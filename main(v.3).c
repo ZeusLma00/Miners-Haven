@@ -21,7 +21,7 @@
 // ===================================================================
 //  TUNING - change these numbers to rebalance the game
 // ===================================================================
-#define START_BACKPACK        5      // ore slots at the start
+#define START_BACKPACK        20      // ore slots at the start
 #define CRIT_MULT             25     // critical click = this many times click damage
 #define CRIT_SPLASH           5      // extra neighboring blocks a crit breaks
 #define OPEN_CELLS            8      // empty "cave pockets" per floor (0 = completely full floors)
