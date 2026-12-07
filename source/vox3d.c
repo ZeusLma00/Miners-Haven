@@ -180,10 +180,12 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
     float p[4][3], c[3];
     for (int k = q0; k < q1; k++) {
         const VoxQuad* q = &m->q[k];
-        for (int i = 0; i < 4; i++) voxXfApply(xf, q->p[i], p[i]);
+        voxXfApply(xf, q->p[0], p[0]);
         const float* n = wn[q->dir];
         // back-face cull: the GPU draws both sides, so skip faces turned away from the camera
+        // (one corner decides it, so the other three are only placed for faces that stay)
         if ((eyeX - p[0][0]) * n[0] + (eyeY - p[0][1]) * n[1] + (eyeZ - p[0][2]) * n[2] < 0.0f) continue;
+        for (int i = 1; i < 4; i++) voxXfApply(xf, q->p[i], p[i]);
         const VoxCol* col = &pal[q->col];
         float r = col->r / 255.0f, g = col->g / 255.0f, b = col->b / 255.0f;
         if (col->glow) {

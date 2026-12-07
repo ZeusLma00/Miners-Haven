@@ -8,6 +8,7 @@
 #include "cart3d.h"
 #include "c3parts.h"
 #include "vox3d.h"
+#include "mesh3d.h"
 #include "tex3d.h"
 #include <math.h>
 #include <string.h>
@@ -275,6 +276,7 @@ void cart3dBuild(const C3State* s, const C3Camera* cam) {
     float far = cam->fogFar + 4.0f;
     float ex = cam->eye[0] - CART3D_X, ez = cam->eye[2] - C.z;
     if (ex * ex + ez * ez > far * far) return;            // lost in the dark up the tunnel
+    if (!meshBoxView(CART3D_X - 2.0f, -0.3f, C.z - 2.2f, CART3D_X + 2.0f, 3.0f, C.z + 2.2f)) return;   // off screen
     if (!built) buildCart();
     voxFrame(cam->eye);
 

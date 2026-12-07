@@ -7,6 +7,7 @@
 // Model space: x = the model's right, y = up, -z = the way it faces.
 #include "actors3d.h"
 #include "vox3d.h"
+#include "mesh3d.h"
 #include "c3parts.h"
 #include "cart3d.h"
 #include <math.h>
@@ -488,6 +489,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
 }
 
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]) {
+    if (!meshBoxView(p->x - 1.5f, p->y - 0.3f, p->z - 1.5f, p->x + 1.5f, p->y + 2.6f, p->z + 1.5f)) return;   // off screen
     voxFrame(camEye);
     MinerModel* M = minerFor(p->look);
     VoxXf base; voxXfIdent(&base);
@@ -639,6 +641,7 @@ static void buildPet(int pet) {
 void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
                      const float light[3], const float camEye[3]) {
     if (pet < 0 || pet >= N_PETS) return;
+    if (!meshBoxView(x - 1.6f, y - 0.4f, z - 1.6f, x + 1.6f, y + 2.0f, z + 1.6f)) return;   // off screen: skip the whole model
     voxFrame(camEye);
     PetModel* P = &petM[pet];
     if (!P->built) buildPet(pet);
