@@ -931,8 +931,11 @@ static void buildPool(void) {
 #define SFX_CH_COUNT    4
 #define MUSIC_CH        8
 #define MUSIC_VOLUME    0.55f          // music loudness (0.0 - 1.0)
-#define MUSIC_BUFS      4
-#define MUSIC_CHUNK     2048           // samples per music buffer (~93 ms each)
+#define MUSIC_BUFS      16             // same ~370 ms of music queued as before, in small slices:
+#define MUSIC_CHUNK     512            // samples per music buffer (~23 ms each). The song is synthesized
+                                       // on the CPU, so 2048-sample buffers cost ~4 ms in one frame every
+                                       // 5-6 frames (and up to 4 at once): small ones spread it evenly.
+#define MUSIC_PER_FRAME 2              // most buffers synthesized in one frame (1 frame plays ~368 samples)
 
 static bool audioReady;
 static s16* sfxBuf;
@@ -943,6 +946,7 @@ static ndspWaveBuf fxWave[SFX_CH_COUNT];
 static int         fxNext;
 static s16*        musBuf;
 static ndspWaveBuf musWave[MUSIC_BUFS];
+static int         musNext;            // the next buffer to refill: always in play order
 
 static void setupChannel(int ch, float vol) {
     ndspChnReset(ch);
@@ -1115,12 +1119,14 @@ static void audioUpdate(int track) {
     if (!audioReady) return;
     applyVolumes();
     music_set(track);
-    for (int i = 0; i < MUSIC_BUFS; i++) {
-        if (musWave[i].status != NDSP_WBUF_DONE && musWave[i].status != NDSP_WBUF_FREE) continue;
-        s16* d = musBuf + i * MUSIC_CHUNK;
+    for (int n = 0; n < MUSIC_PER_FRAME; n++) {   // buffers finish in the order they were queued
+        ndspWaveBuf* w = &musWave[musNext];
+        if (w->status != NDSP_WBUF_DONE && w->status != NDSP_WBUF_FREE) break;
+        s16* d = musBuf + musNext * MUSIC_CHUNK;
         music_render(d, MUSIC_CHUNK);
         DSP_FlushDataCache(d, MUSIC_CHUNK * sizeof(s16));
-        ndspChnWaveBufAdd(MUSIC_CH, &musWave[i]);
+        ndspChnWaveBufAdd(MUSIC_CH, w);
+        musNext = (musNext + 1) % MUSIC_BUFS;
     }
 }
 
