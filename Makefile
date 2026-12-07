@@ -42,7 +42,7 @@ INCLUDES	:=	include
 GRAPHICS	:=	gfx
 GFXBUILD	:=	$(BUILD)
 APP_TITLE   :=  Miner's Haven 3D
-APP_DESCRIPTION := 3D walkaround BETA v0.1
+APP_DESCRIPTION := 3D walkaround v0.1
 APP_AUTHOR  := Chase Belmont
 ICON        := assets/icon.png
 # CIA only (used by "make cia"): HOME Menu banner image and its jingle
@@ -201,7 +201,7 @@ clean:
 cia: all
 	@test -f $(RSF) || { echo "make cia: $(RSF) is missing (see assets/README.md, step 2b)"; exit 1; }
 	@bannertool makebanner -i $(BANNER_IMAGE) -a $(BANNER_AUDIO) -o $(BUILD)/banner.bnr
-	@bannertool makesmdh -s "$(APP_TITLE)" -l "$(APP_TITLE): 3D Beta" -p "$(APP_AUTHOR)" -i $(ICON) -o $(BUILD)/icon.icn
+	@bannertool makesmdh -s "$(APP_TITLE)" -l "$(APP_TITLE)" -p "$(APP_AUTHOR)" -i $(ICON) -o $(BUILD)/icon.icn
 	@makerom -f cia -o $(TARGET).cia -target t -exefslogo -elf $(TARGET).elf -rsf $(RSF) -icon $(BUILD)/icon.icn -banner $(BUILD)/banner.bnr
 	@echo built ... $(TARGET).cia
 
