@@ -19,6 +19,25 @@
 #include "blockart.h"
 #include "riverside.h"
 #include "title.h"
+#include "saveslots.h"
+#include "coop.h"
+#if defined(__has_include)
+#if __has_include("settings.h")
+#include "settings.h"
+#define HAVE_SETTINGS 1
+#endif
+#endif
+#include "fish3d.h"
+#include "cave3d.h"
+#include "actors3d.h"       // 3D miner, partner and pets (voxel models)
+#include "cart3d.h"         // the Mine Cart as one 3D cart on rails (shared in co-op)
+#include "boss3d.h"         // boss floors in 3D: the giant boss ore + the Boss Gong
+#include "gfx3d.h"
+#include "room3d.h"         // the 3D Rebirth Room (room3d.c) and its GPU side
+#include "room3d_gpu.h"
+#include "places3d.h"       // Shop room + Barnaby, Wardrobe, Pet Corner, board writing
+#include "boards3d.h"
+#include "npcui.h"         // NPC dialogue box
 
 // Debug cheats (set to 0 before you release):
 //   ZL = open/close the cheat menu (New 3DS only). Pick a cheat with
@@ -39,7 +58,8 @@
 #define CRIT_MULT             20     // critical click = this many times damage (+2 per Crit Power level)
 #define CRIT_SPLASH           7      // extra neighboring blocks a crit breaks
 #define OPEN_CELLS            8      // empty "cave pockets" per floor (0 = completely full floors)
-#define PLAYER_SPEED          3.0f   // walking speed in town (pixels per frame)
+#define PLAYER_SPEED          3.0f   // Walk Speed stat at Lv 0 (Shop shows 3.0 -> 8.0). In 3D, 3.0 = the old walk of 0.078 blocks/frame
+#define WALK_SPEED_MAX        8.0f   // Walk Speed upgrade: +0.1 per level up to this (Lv 50 = 2.67x walk and sprint)
 
 #define HP_PER_FLOOR_PCT      2      // block health grows this many % per floor
 #define FADE_IN_MIN_PCT       8      // a new ore starts at this % of its normal frequency...
@@ -222,7 +242,7 @@ static const char* const CAVE_OLD_NAMES[NUM_CAVES] = {
 //  Upgrades
 // ===================================================================
 enum { UP_PACK, UP_DAMAGE, UP_SPEED, UP_HOLDDMG, UP_CRIT, UP_VALUE, UP_CART,
-       UP_LUCK, UP_CRITPOW, UP_PETDMG, UP_CHEST, NUM_UPGRADES };
+       UP_LUCK, UP_CRITPOW, UP_PETDMG, UP_CHEST, UP_WALK, NUM_UPGRADES };
 
 typedef struct {
     const char* name;
@@ -245,6 +265,7 @@ static const UpgradeInfo UPGRADES[NUM_UPGRADES] = {
     { "Crit Power",      400, 1.50, 15, 0, 15 },   // crits hit +CRIT_POWER_PER harder per level
     { "Pet Training",   2500, 1.50, 20, 0, 20 },   // pets hit +5% harder per level
     { "Treasure Hunter",1500, 1.50, 15, 0, 15 },   // +2% chance a floor has a treasure chest, per level
+    { "Walk Speed",      500, 1.80, 15, 3, 50 },   // same price curve and caps as Ore Value: +0.1 speed per level, 3.0 -> 8.0
 };
 #define CRIT_POWER_PER  2     // Crit Power: crit multiplier added per level
 #define LUCK_UP_PERMILLE 5     // Lucky Find: +0.5% lucky drops per level
@@ -256,6 +277,10 @@ static int packCapAt(int lv)  { return START_BACKPACK + 8 * lv; }
 static int tapDmgAt(int lv)   { return DMG_SCALE * (2 + lv) / 2; }      // 1.0, 1.5, 2.0, 2.5... (+0.5 per level)
 static int critAt(int lv)     { return 5 * lv; }                        // per-mille: level 1 = 0.5%
 static int valueAt(int lv)    { return 1000 + 100 * lv; }               // per-mille: +10% per level
+static int walkTenthsAt(int lv) {                                       // Walk Speed x10: 30, 31, 32... up to 80
+    int t = (int)(PLAYER_SPEED * 10 + 0.5f) + lv, mx = (int)(WALK_SPEED_MAX * 10 + 0.5f);
+    return t > mx ? mx : t;
+}
 static int intervalAt(int lv) {      // QUARTER-frames between held taps (240 = 1 sec); 0 = off
     if (lv <= 0) return 0;
     if (lv <= 10) return 4 * (45 - 4 * lv);   // Lv 1-10: same as before, Lv 10 = 20 (12 taps/sec)
@@ -286,7 +311,8 @@ typedef struct {
     int ing[4][2];     // { ore, count } - unused slots have count 0
 } Recipe;
 
-static const char* KIND_NAMES[NUM_PKINDS] = { "Fast Clicks", "Money", "Luck" };
+static const char* KIND_NAMES[NUM_PKINDS] = { "Fast Clicks", "Money", "Luck" };   // save keys: never rename
+static const char* KIND_LABELS[NUM_PKINDS] = { "Fast Clicks", "Sell Value", "Luck" }; // what the effect is called on screen
 
 static const Recipe RECIPES[NUM_POTIONS] = {
     // Doubles use the ores of floors 26-50
@@ -333,7 +359,8 @@ static bool floorCleared;
 static int  clearTimer;
 static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current floor
 
-enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG };
+enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
+       MENU_WARDROBE, MENU_PETS, MENU_TALK };   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
 enum { SCENE_TOWN, SCENE_ROOM };
 enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE };
 
@@ -361,6 +388,7 @@ static int   comboIdle = 999;          // frames since your last hit
 static bool  cartOn = true;            // Mine Cart auto-sell switch (Select)
 static bool  cartWarned;               // told you the cart left your pickaxe ores alone
 static int   cartTimer;                // frames into the cart's trip on the top screen (0 = parked)
+static int   cartTrips;                // auto-sells so far (the 3D cart rolls up to town on each one; co-op tells the partner)
 static float topCam;                   // top screen: 0 = town, 1 = depth view
 static float depthScroll = 1.0f;       // floor the depth view is centered on (eases toward floorNum)
 static int   townInputAge = 9999;      // frames since you last pressed a town button
@@ -560,7 +588,9 @@ static long long playFrames, runFrames, bestRebirthFrames;   // 60 frames = 1 se
 static bool runTimed = true;           // false if this run started before stats existed
 
 static int   townArea;                 // 0 = town, 1 = Hall of Fame (walk off the left edge)
-static int   shopTab;                  // 0 upgrades, 1 pickaxes, 2 pets
+static int   shopTab;                  // 0 upgrades, 1 pickaxes (pets + wardrobe have their own places now)
+static bool  shopIntroSeen;            // Barnaby explained the shop + the game once (saved, never repeats)
+static int   roomFade;                 // black fade when you walk in or out of the Shop
 static int   alchTab;                  // Alchemist: 0 brew, 1 merchant potions
 static int   statFish;                 // fish caught (Riverside)
 static int   fishLure;                 // Golden Lure casts left
@@ -569,6 +599,13 @@ static int   fishCaught[FISH_SPECIES];  // Fish Log: how many of each fish you'v
 static int   fishRewards;               // Fish Log milestone rewards already given (bit mask, FL_* below)
 #define ANGLER_VALUE_PCT 5              // Master Angler (every fish in the log): ore sells for +5% forever
 static const char* fishName(int i);     // FISH[i].name (the table is in the Riverside section)
+// Drip fish (3D beta): every species has a rare "Drip" variant (shades, gold chain,
+// shimmering scales). Rarer than the normal fish, harder to reel, much bigger rewards.
+static int   dripCaught[FISH_SPECIES];  // Drip Log: how many Drip versions of each fish you've landed
+static int   dripRewards;               // Drip Log milestones already given (bit mask, DL_* in the Riverside section)
+static int   statDrip;                  // Drip fish caught in total
+#define DRIP_VALUE_PCT 5                // Drip Lord (every Drip fish): ore sells for another +5% forever
+static int   dripSpecies(void);         // Drip species caught (Riverside section)
 static int   merchantNight = -1;       // night (sceneryDayNumber) the merchant's stock belongs to
 static int   merchantBought;           // sold-out slots of that night (bit mask)
 static int   merchantRolled = -1;      // night the deals[] array was filled for (not saved)
@@ -610,7 +647,7 @@ static int achCount(void) {
 //  Unlocked by achievements, bosses, worlds and other progress; worn in
 //  the Shop's WARDROBE tab. Art is in scenery.c (same order as here).
 // ===================================================================
-enum { UL_FREE, UL_ACH, UL_WORLD, UL_BOSSES, UL_GOLDEN, UL_FISH, UL_ALLACH };
+enum { UL_FREE, UL_ACH, UL_WORLD, UL_BOSSES, UL_GOLDEN, UL_FISH, UL_ALLACH, UL_DRIP };
 enum { LOOK_CHAR, LOOK_HAT, LOOK_OUTFIT, LOOK_PICK, NUM_LOOK_SLOTS };
 typedef struct {
     const char* name;
@@ -640,6 +677,7 @@ static const LookInfo LOOK_HATS[NUM_HATS] = {
     { "Top Hat",       UL_ACH,    "money_100m", 0, "Earn $100,000,000 in total" },
     { "Royal Crown",   UL_ACH,    "boss_50", 0, "Defeat 50 bosses" },
     { "Halo",          UL_ACH,    "floor_300", 0, "Reach Celestial World floor 300" },
+    { "Drip Cap",      UL_DRIP,   0, 6, "Catch 6 different Drip fish" },
 };
 static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Classic Overalls",  UL_FREE,   0, 0, "" },
@@ -729,20 +767,35 @@ static int weatherValuePct(void) {
     if (wxFrames <= 0) return 100;
     return wxKind == TOWNWX_GOLDRUSH ? WX_GOLD_PCT : WX_METEOR_PCT;
 }
-static long long valuePermille(void) { // everything that multiplies what ore sells for, x1000
+// Money potions and Gold Rush / Meteor Shower boost SELLING ore only (x100, 100 = none).
+// Chest cash, boss payouts, quest goals/rewards and merchant prices use baseValuePermille(),
+// so a potion never doubles prices, rewards or anything else.
+static long long sellBoostPct(void) { return (long long)potionMultOf(PK_MONEY) * weatherValuePct(); }
+static long long baseValuePermille(void) { // permanent multipliers on ore value, x1000 (no potion/weather)
     long long v = valueAt(upgradeLevel[UP_VALUE]);
     v = v * ORE_VALUE_PCT / 100;       // global ore price tuning
     v = v * moneyPct() / 100;
     v = v * cave()->valuePct / 100;
-    v = v * potionMultOf(PK_MONEY);
-    v = v * weatherValuePct() / 100;
     if (fishRewards & 4) v = v * (100 + ANGLER_VALUE_PCT) / 100;   // Master Angler
+    if (dripRewards & 4) v = v * (100 + DRIP_VALUE_PCT) / 100;     // Drip Lord
     v = v * (100 + ACH_VALUE_PCT * achCount()) / 100;
     return v;
 }
-static long long worthOf(int type, int count) {
+static long long valuePermille(void) { // what ore SELLS for, x1000: base x Money potion x weather
+    return baseValuePermille() * sellBoostPct() / 100;
+}
+static long long worthOf(int type, int count) {       // sell price (potion + weather included)
     double v = (double)count * BLOCKS[type].value * (double)valuePermille() / 1000.0;
     return v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
+}
+static long long baseWorthOf(int type, int count) {   // for cash rewards: no potion or weather
+    double v = (double)count * BLOCKS[type].value * (double)baseValuePermille() / 1000.0;
+    return v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
+}
+static long long saleBoostExtra;       // what potions/weather added to sales (not saved), kept out of incomePerMinute()
+static void noteSale(long long total) {
+    long long b = sellBoostPct();
+    if (b > 100 && total > 0) saleBoostExtra += total - total * 100 / b;
 }
 static long long sellTotal(void) {
     double sum = 0;
@@ -1041,8 +1094,26 @@ static void playBreak(int t) {
 }
 
 // Call once per frame: picks the song for where the player is and keeps it fed
+// Settings: music and sound volume (applied when they change)
+static void setVolume(int ch, float vol) {
+    float mix[12];
+    memset(mix, 0, sizeof(mix));
+    mix[0] = vol;
+    mix[1] = vol;
+    ndspChnSetMix(ch, mix);
+}
+static void applyVolumes(void) {
+    static int lastM = -1, lastS = -1;
+    if (gSettings.musicVol == lastM && gSettings.sfxVol == lastS) return;
+    lastM = gSettings.musicVol; lastS = gSettings.sfxVol;
+    setVolume(MUSIC_CH, MUSIC_VOLUME * lastM / 10.0f);
+    setVolume(0, lastS / 10.0f);
+    for (int c = 0; c < SFX_CH_COUNT; c++) setVolume(SFX_CH_FIRST + c, lastS / 10.0f);
+}
+
 static void audioUpdate(int track) {
     if (!audioReady) return;
+    applyVolumes();
     music_set(track);
     for (int i = 0; i < MUSIC_BUFS; i++) {
         if (musWave[i].status != NDSP_WBUF_DONE && musWave[i].status != NDSP_WBUF_FREE) continue;
@@ -1090,6 +1161,16 @@ static void placeChest(bool force) {
 #define BOSS_HP_BLOCKS    120   // boss health = this many normal blocks of its ore
 #define BOSS_PAYOUT_ORES  250   // defeating it pays cash worth this many of its ore (all bonuses apply)
 #define BOSS_PET_XP       150   // pet XP for a boss kill
+#define BOSS_TIME_SECS    60    // the boss clock (chase, Dec 7): break it in this many seconds or it knocks you
+                                // back a floor. The clock starts when you walk up to it or first hit it.
+#define BOSS_WARN_SECS    10    // the last seconds tick and flash red
+static int       bossClock;            // frames left on the boss clock
+static bool      bossClockOn;          // the clock is running
+static int       bossBackCave = -1;    // a boss in this world...
+static int       bossBackFloor;        // ...on this floor beat the clock (0 = none): dig the floor before it, ring the gong to retry
+static bool      bossKnock3;           // 3D: put the miner in front of the floor they were knocked back to
+static int       bossTimeUpFx;         // frames left of the "TIME'S UP!" banner
+static int       gongRingAge = 999;    // frames since the Boss Gong was rung
 static bool      bossActive;           // the current floor is a boss that's still standing
 static bool      bossRedig;            // re-digging the last floor: the boss only shows up the first time
 static int       bossType;             // ore the boss is made of
@@ -1099,6 +1180,11 @@ static long long bossPayout;           // cash from the last boss (shown on the 
 static int       statBosses;           // bosses defeated
 static bool isBossFloor(int f) { return f % BOSS_EVERY == 0; }
 static void setupBossFloor(void);
+// Knocked back by a boss and still on the floor before it: the gong is out, A after a clear digs it again
+static bool bossRetryReady(void) {
+    return bossBackFloor > 0 && curCave == bossBackCave && floorNum == bossBackFloor - 1 && !bossActive;
+}
+static void bossClockStart(void);
 static void questRefresh(bool rebirth);
 enum { Q_ORE, Q_BLOCKS, Q_FLOORS, Q_EARN, NUM_QKINDS };
 #define NUM_QUESTS        3
@@ -1188,10 +1274,16 @@ static void generateFloor(void) {
     floorCleared = false;
     clearTimer = 0;
     holdTimer = 0;
+    coopOnFloorGenerated();           // co-op: host shares the floor, guest asks for the host's
 }
 
 // ===================================================================
 //  Saving / loading
+//
+//  Save slots (saveslots.c): every save path below is the active slot's
+//  file in sdmc:/3ds/MinersHaven3D/, picked on the title screen.
+#undef  SAVE_PATH
+#define SAVE_PATH saveSlotPath()
 //
 //  The save is a small text file of "key=value" lines. Lists are saved
 //  by name (inv.Coal=12, up.Backpack=3, pet.Mole=1...), so adding ores,
@@ -1267,10 +1359,22 @@ static bool buildSave(void) {
     putInt("cavesAllCheat", cavesAllCheat);
     putInt("playerX", (int)playerX);
     putInt("townArea", townArea);
+    {   // 3D beta: where you stand, which way you look (inside a room: the spot outside it)
+        float sx = c3p.x, sz = c3p.z, syaw = c3p.yaw;
+        c3OutsidePos(&sx, &sz, &syaw);
+        putInt("p3.x", (long long)(sx * 100));
+        putInt("p3.z", (long long)(sz * 100));
+        putInt("p3.yaw", (long long)(syaw * 1000));
+    }
+    putInt("p3.cam", c3p.thirdPerson ? 1 : 0);
+    putInt("shopIntro", shopIntroSeen ? 1 : 0);
     putInt("fish.caught", statFish);
     putInt("fish.lure", fishLure);
     putInt("fish.rewards", fishRewards);
     for (int i = 0; i < FISH_SPECIES; i++) if (fishCaught[i]) putNamed("fishlog", fishName(i), fishCaught[i]);
+    putInt("fish.drip", statDrip);
+    putInt("fish.driprewards", dripRewards);
+    for (int i = 0; i < FISH_SPECIES; i++) if (dripCaught[i]) putNamed("driplog", fishName(i), dripCaught[i]);
     putInt("merchant.night", merchantNight);
     putInt("merchant.bought", merchantBought);
     for (int c = 0; c < NUM_CAVES; c++) {
@@ -1327,8 +1431,14 @@ static bool buildSave(void) {
     // Boss on the current floor (only while it's standing)
     if (bossActive) {
         putLine("boss.type=%s\n", BLOCKS[bossType].name);
-        putInt("boss.hp", bossHp);
-        putInt("boss.max", bossMaxHp);
+        long long cs = coopScale();          // co-op: save solo health (the scale goes back on when co-op starts)
+        putInt("boss.hp", bossHp > 0 && bossHp / cs < 1 ? 1 : bossHp / cs);
+        putInt("boss.max", bossMaxHp / cs < 1 ? 1 : bossMaxHp / cs);
+        putInt("boss.clock", bossClock);     // frames left (it waits again after loading)
+    }
+    if (bossBackFloor > 0) {                 // knocked back by a boss: the gong stays out
+        putInt("bossBack.cave", bossBackCave);
+        putInt("bossBack.floor", bossBackFloor);
     }
     // Daily quests
     putInt("quest.day", questDay);
@@ -1346,8 +1456,17 @@ static bool buildSave(void) {
     // The floor you're on (thrown away and re-dug if the ore list changes)
     putInt("numTypes", NUM_TYPES);
     for (int y = 0; y < ROWS; y++) putRow("grid", y, grid[y], COLS);
-    for (int y = 0; y < ROWS; y++) putRow("hp", y, hp[y], COLS);
-    for (int y = 0; y < ROWS; y++) putRow("maxHp", y, maxHp[y], COLS);
+    int hpScale = coopScale();            // co-op: save solo health, or it scales up again on the next co-op start
+    for (int y = 0; y < ROWS; y++) {
+        int row[COLS];
+        for (int x = 0; x < COLS; x++) row[x] = hp[y][x] > 0 && hp[y][x] / hpScale < 1 ? 1 : hp[y][x] / hpScale;
+        putRow("hp", y, row, COLS);
+    }
+    for (int y = 0; y < ROWS; y++) {
+        int row[COLS];
+        for (int x = 0; x < COLS; x++) row[x] = maxHp[y][x] > 0 && maxHp[y][x] / hpScale < 1 ? 1 : maxHp[y][x] / hpScale;
+        putRow("maxHp", y, row, COLS);
+    }
 
     if (saveOverflow) return false;
     putChecksum();
@@ -1609,10 +1728,20 @@ static void applySave(void) {
     cavesAllCheat = getInt("cavesAllCheat", 0) != 0;
     playerX = (float)clampLL(getInt("playerX", 200), 8, 392);
     townArea = (int)clampLL(getInt("townArea", 0), 0, 2);
+    c3p.x = clampLL(getInt("p3.x", 0), -4000, 6000) / 100.0f;      // 3D beta (default: the plaza)
+    c3p.z = clampLL(getInt("p3.z", 2200), -200000, 6000) / 100.0f;   // floor 300 is about z -1500
+    c3p.yaw = clampLL(getInt("p3.yaw", 0), -3142, 3142) / 1000.0f;
+    c3p.thirdPerson = getInt("p3.cam", 1) != 0;
+    c3p.y = 0.0f; c3p.vy = 0.0f; c3p.pitch = -0.08f; c3p.ground = true; c3p.riding = false;
+    c3ForgetRoom();                                                 // a loaded game starts outside
+    shopIntroSeen = getInt("shopIntro", 0) != 0;
     statFish = (int)clampLL(getInt("fish.caught", 0), 0, 2000000000);
     fishLure = (int)clampLL(getInt("fish.lure", 0), 0, 100000);
     fishRewards = (int)clampLL(getInt("fish.rewards", 0), 0, 7);
     for (int i = 0; i < FISH_SPECIES; i++) fishCaught[i] = (int)clampLL(getNamed("fishlog", fishName(i), 0), 0, 2000000000);
+    statDrip = (int)clampLL(getInt("fish.drip", 0), 0, 2000000000);
+    dripRewards = (int)clampLL(getInt("fish.driprewards", 0), 0, 7);
+    for (int i = 0; i < FISH_SPECIES; i++) dripCaught[i] = (int)clampLL(getNamed("driplog", fishName(i), 0), 0, 2000000000);
     merchantNight = (int)clampLL(getInt("merchant.night", -1), -1, 2000000000);
     merchantBought = (int)clampLL(getInt("merchant.bought", 0), 0, 255);
     merchantRolled = -1;
@@ -1734,12 +1863,19 @@ static void applySave(void) {
             for (int t = STONE; t < NUM_TYPES; t++) if (bt && strcmp(bt, BLOCKS[t].name) == 0) bossType = t;
             bossMaxHp = getInt("boss.max", 0);
             bossHp = clampLL(getInt("boss.hp", 0), 0, bossMaxHp);
+            bossClock = (int)clampLL(getInt("boss.clock", BOSS_TIME_SECS * 60), 5 * 60, BOSS_TIME_SECS * 60);
             if (bossType >= 0 && bossHp > 0 && grid[BOSS_Y0][BOSS_X0] == bossType) bossActive = true;
             else generateFloor();
         } else if (!isBossFloor(floorNum) && getInt("boss.max", 0) > 0) {
             generateFloor();
         }
     }
+    // A boss knocked you back: the gong waits in front of the floor before it (the clock waits until you walk up)
+    bossBackCave = (int)getInt("bossBack.cave", -1);
+    bossBackFloor = (int)clampLL(getInt("bossBack.floor", 0), 0, 1000000);
+    bossClockOn = false;
+    bossTimeUpFx = 0;
+    bossKnock3 = false;
 }
 
 // Idle money: IDLE_PCT_PER_HOUR % of your money for every hour the game was
@@ -1787,6 +1923,7 @@ static bool loadGame(void) {
 // Stats Board > X > Y: deletes the save file and starts a brand new game.
 // Waits for any background save that's mid-write and cancels queued ones,
 // so the old save can't be written back afterwards.
+static void resetToNewGame(void);
 static void wipeSave(void) {
     saveWorkerWait();
     saveDirty = false;
@@ -1800,6 +1937,14 @@ static void wipeSave(void) {
     remove(path);
     remove(SAVE_PATH);
 
+    resetToNewGame();
+    playSfx(SFX_PORTAL);
+    setToast("Save wiped. Fresh start!");
+}
+
+// Every saved value back to its new-game default, with a fresh floor.
+// Used by wipeSave() and before loading a save slot.
+static void resetToNewGame(void) {
     // Load "nothing": every saved value falls back to its new-game default
     keyCount = 0;
     applySave();
@@ -1819,14 +1964,96 @@ static void wipeSave(void) {
     invOpen = false;
     resetConfirm = false;
     jumpH = jumpV = 0.0f;
-    playSfx(SFX_PORTAL);
-    setToast("Save wiped. Fresh start!");
+}
+
+// ---- Save slots on the title screen (title.c draws them, saveslots.c
+//      owns the files). Fills one card per slot from its save file.
+static void buildTitleSlots(TitleSlot* out) {
+    for (int i = 0; i < SAVE_SLOTS && i < TITLE_MAX_SLOTS; i++) {
+        SlotSummary ss;
+        saveSlotScan(i, &ss);
+        TitleSlot* T = &out[i];
+        memset(T, 0, sizeof *T);
+        T->used = ss.used;
+        T->damaged = ss.damaged;
+        if (!ss.used || ss.damaged) continue;
+        T->world = 0;
+        for (int c = 0; c < NUM_CAVES; c++)
+            if (strcmp(ss.cave, CAVES[c].name) == 0 || strcmp(ss.cave, CAVE_OLD_NAMES[c]) == 0) T->world = c;
+        if (T->world > 4) T->world = 4;                 // title.c draws 5 worlds
+        for (int k = 0; k < 4 && k < NUM_LOOK_SLOTS; k++)
+            T->look[k] = ss.look[k] < LOOK_N[k] ? ss.look[k] : 0;
+        snprintf(T->name, sizeof T->name, "%s", CAVES[T->world].name);
+        if (ss.rebirths > 0) snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", ss.floor, ss.rebirths);
+        else                 snprintf(T->line1, sizeof T->line1, "Floor %d  -  No rebirths yet", ss.floor);
+        long long mins = ss.playFrames / 3600;
+        snprintf(T->line2, sizeof T->line2, "$%s  -  %lldh %02lldm played", moneyStr(ss.money), mins / 60, mins % 60);
+    }
+}
+
+// The player picked a slot: load it, or start a brand new miner there
+static void startSlot(int slot) {
+    saveWorkerWait();
+    saveDirty = savePending = false;
+    saveSlotSelect(slot);
+    resetToNewGame();                 // nothing from the last slot leaks into this one
+    if (!loadGame()) saveDirty = true;   // new game: write the slot file right away
+}
+
+// Title screen: the player deleted or copied a slot; do it and refresh the cards
+static void doTitleSlotAction(void) {
+    int a, b;
+    int act = titleSlotAction(&a, &b);
+    if (act == TSA_NONE) return;
+    if (act == TSA_DELETE) saveSlotDelete(a);
+    if (act == TSA_COPY)   saveSlotCopy(a, b);
+    TitleSlot ts[TITLE_MAX_SLOTS];
+    buildTitleSlots(ts);
+    titleSetSlots(ts, SAVE_SLOTS, -1);
+}
+
+// Co-op has its own game file (coop.sav): load it as soon as Co-op is picked
+// on the title, so the lobby already shows this co-op miner's world and floor
+static void startCoopSave(void) {
+    saveWorkerWait();
+    saveDirty = savePending = false;
+    saveSlotSelectCoop();
+    resetToNewGame();
+    if (!loadGame()) saveDirty = true;   // first co-op game: write coop.sav right away
+}
+
+// The title screen (intro, Play / Co-op / Settings / Quit, save slots)
+static void openTitle(bool coopLobby) {
+    TitleSlot ts[TITLE_MAX_SLOTS];
+    buildTitleSlots(ts);
+    int last = saveSlotActive();
+    TitleInfo ti;
+    memset(&ti, 0, sizeof ti);
+    if (ts[last].used && !ts[last].damaged) {
+        ti.world = ts[last].world;
+        for (int s = 0; s < 4; s++) ti.look[s] = ts[last].look[s];
+        snprintf(ti.line, sizeof ti.line, "Last played: Slot %d - %s", last + 1, ts[last].name);
+    } else {
+        snprintf(ti.line, sizeof ti.line, "%d save slots", SAVE_SLOTS);
+    }
+    ti.version = "v1.0.2";
+    titleStart(&ti);
+    titleSetSlots(ts, SAVE_SLOTS, last);
+    titleEnableMenu(true);
+    if (coopLobby) titleEnterCoop();
 }
 
 // ===================================================================
 //  Floors
 // ===================================================================
 static void nextFloor(void) {
+    if (coopBlockNextFloor()) return;           // co-op guest: the host moves both of you down
+    if (bossRetryReady()) {                     // knocked back by a boss: dig this floor again until you ring the gong
+        generateFloor();
+        setToast("Digging floor %d again. Ring the Boss Gong when you're ready", floorNum);
+        saveDirty = true;
+        return;
+    }
     if (floorNum < maxFloor()) floorNum++;
     caveFloor[curCave] = floorNum;
     generateFloor();
@@ -1838,12 +2065,12 @@ static void nextFloor(void) {
 
 #if DEBUG_CHEATS
 // ---- Debug cheat menu (ZL) ----
-enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, NUM_CHEATS };
+enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, NUM_CHEATS };
 static const char* const CHEAT_NAMES[NUM_CHEATS] = {
     "+$100,000", "Next floor", "+10 floors", "Skip to floor 100",
     "Spawn Rebirth Portals", "Unlock all worlds", "+20 potion ingredients", "Clock +1 minute",
     "Spawn treasure chest", "+1,000 pet XP", "Start a weather event", "Bring the merchant now", "Golden floor",
-    "Unlock all looks",
+    "Unlock all looks", "Go to the next boss floor", "Boss clock: 5 seconds left",
 };
 
 static void cheatJumpFloor(int f) {
@@ -1889,6 +2116,21 @@ static void runCheat(int id) {
             if (chestX >= 0) setToast("Debug: a %s chest appeared", CHEST_RARITY[chestRarity].name);
             else             setToast("No blocks left for a chest");
             break;
+        case CH_BOSS: {                       // test the boss fight: the next boss floor of this world
+            int f = isBossFloor(floorNum) ? floorNum : (floorNum / BOSS_EVERY + 1) * BOSS_EVERY;
+            if (f > maxFloor()) { setToast("No boss floor left in this world"); break; }
+            bossBackFloor = 0;
+            cheatJumpFloor(f);
+            break;
+        }
+        case CH_BOSSCLOCK:
+            if (!bossActive) { setToast("Not on a boss floor"); break; }
+            if (coopIsGuest()) { setToast("In co-op the host runs the boss clock"); break; }
+            bossClockStart();
+            bossClock = 5 * 60;
+            coopBossClockSync();
+            setToast("Debug: 5 seconds left on the boss clock");
+            break;
         case CH_LOOKS:
             looksCheat = true;
             for (int i = 0; i < NUM_LOOK_SLOTS; i++) lookSeen[i] = 0xFFFFFFFFu;   // no toast for each one
@@ -1921,6 +2163,7 @@ static void runCheat(int id) {
 #endif
 
 static void switchCave(int c) {
+    if (coopBlockCaveSwitch()) return;          // co-op guest: the host picks the world
     caveFloor[curCave] = floorNum;
     curCave = c;
     floorNum = caveFloor[c];
@@ -1966,7 +2209,7 @@ static void openChest(int rarity) {
     if (cash) {
         int best = STONE;
         for (int i = 0; i < poolN; i++) if (BLOCKS[pool[i]].value > BLOCKS[best].value) best = pool[i];
-        long long v = (long long)worthOf(best, CHEST_CASH_ORES) * cr->cashPct / 100 * (75 + rand() % 51) / 100;
+        long long v = (long long)baseWorthOf(best, CHEST_CASH_ORES) * cr->cashPct / 100 * (75 + rand() % 51) / 100;
         amt = v > MONEY_CAP ? MONEY_CAP : v;
         if (amt < 25) amt = 25;
         addMoney(amt);
@@ -2017,6 +2260,8 @@ static void setupBossFloor(void) {
     bossMaxHp = bossHp = blockHpOf(bossType) * BOSS_HP_BLOCKS;
     if (bossMaxHp > 1000000000000000LL) bossMaxHp = bossHp = 1000000000000000LL;
     bossActive = true;
+    bossClock = BOSS_TIME_SECS * 60;            // a full clock that waits for you to walk up to it
+    bossClockOn = false;
 }
 
 // Shared by normal floors and bosses
@@ -2025,6 +2270,7 @@ static void onFloorCleared(void) {
     floorCleared = true;
     clearTimer = 0;
     statFloors++;
+    coopOnFloorCleared();
     saveDirty = true;
     questEvent(Q_FLOORS, -1, 1);
     if (floorNum >= REBIRTH_UNLOCK_FLOOR && !rebirthUnlocked) {
@@ -2034,9 +2280,13 @@ static void onFloorCleared(void) {
 }
 
 static void defeatBoss(void) {
+    bool timed = bossClockOn;
+    int left = (bossClock + 59) / 60;
+    bossClockOn = false;
+    if (curCave == bossBackCave && floorNum == bossBackFloor) bossBackFloor = 0;   // the boss that beat you is beaten
     bossActive = false;
     bossHp = 0;
-    bossPayout = worthOf(bossType, BOSS_PAYOUT_ORES);
+    bossPayout = baseWorthOf(bossType, BOSS_PAYOUT_ORES);
     addMoney(bossPayout);
     statEarned += bossPayout;
     statBosses++;
@@ -2047,7 +2297,8 @@ static void defeatBoss(void) {
     targetsLeft = 0;
     playExplosion();
     playSfx(SFX_SELL);
-    setToast("BOSS DEFEATED! +$%s", moneyStr(bossPayout));
+    if (timed) setToast("BOSS DEFEATED with %ds to spare! +$%s", left, moneyStr(bossPayout));
+    else setToast("BOSS DEFEATED! +$%s", moneyStr(bossPayout));
     onFloorCleared();
 }
 
@@ -2056,11 +2307,78 @@ static bool hitBoss(int dmg, bool canCrit, bool quiet) {
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
     long long d = dmg;
     if (crit) { d *= critMult(); statCrits++; setToast("CRITICAL HIT!"); }
-    bossHp -= d;
+    if (coopActive()) coopLocalBossHit(&d, quiet); else bossHp -= d;   // co-op: shared boss health
     if (bossFlash < 6) bossFlash = quiet ? 3 : 6;
     if (bossHp <= 0) { defeatBoss(); return true; }
     if (!quiet) playMineHit();
+    if (!quiet && !bossClockOn) bossClockStart();       // your first swing starts the boss clock
     return false;
+}
+
+// ===================================================================
+//  The boss clock (chase, Dec 7 2026). A boss has to be broken within
+//  BOSS_TIME_SECS. The clock starts when you walk up to it (3D: into its
+//  floor's chunk) or first hit it. Out of time = knocked back to the floor
+//  before it, which you can dig again and again; the Boss Gong in front of
+//  that floor starts the fight again whenever you ring it. Co-op: the host
+//  runs the clock and both players have to ring the gong (like rebirthing).
+// ===================================================================
+static void bossClockStart(void) {
+    if (!bossActive || bossClockOn) return;
+    if (coopIsGuest()) { coopBossClockRequest(); return; }     // co-op: the host starts it for both of you
+    bossClockOn = true;
+    playSfx(SFX_BOSS_START);
+    setToast("FIGHT! Break the Giant %s in %d seconds!", BLOCKS[bossType].name, (bossClock + 59) / 60);
+    coopBossClockSync();
+}
+
+// Both consoles: the boss beat the clock (the floor before it comes next)
+static void bossKnockedBack(int bossFloor) {
+    bossBackCave = curCave;
+    bossBackFloor = bossFloor;
+    bossClockOn = false;
+    bossKnock3 = true;
+    bossTimeUpFx = 170;
+    roomFade = 20;                              // a short black fade hides the step back
+    gongRingAge = 999;
+    c3Shake(0.35f);
+    playSfx(SFX_BOSS_TIMEUP);
+    setToast("TIME'S UP! Dig floor %d, then ring the Boss Gong to try again", bossFloor - 1);
+    saveDirty = true;
+}
+
+// Solo, or the co-op host: out of time
+static void bossTimeUp(void) {
+    int f = floorNum, back = floorNum - 1;
+    if (back < cave()->minFloor) back = cave()->minFloor;
+    coopOnBossFail(f);                          // co-op: tell your partner first (the new floor follows it)
+    bossKnockedBack(f);
+    floorNum = back;
+    caveFloor[curCave] = floorNum;
+    bossRedig = true;                           // (never a boss on the floor before one, but be sure)
+    generateFloor();
+    bossRedig = false;
+}
+
+// Solo, or the co-op host once you both rang the gong: the boss again, at full health with a full clock
+static void bossRetry(void) {
+    if (!bossRetryReady()) return;
+    floorNum = bossBackFloor;
+    caveFloor[curCave] = floorNum;
+    generateFloor();                            // co-op: the host's new floor goes to your partner
+    if (bossActive) setToast("BOSS FLOOR %d! The Giant %s waits for you", floorNum, BLOCKS[bossType].name);
+    playSfx(SFX_PORTAL);
+    saveDirty = true;
+}
+
+// A at the Boss Gong
+static void ringGong(void) {
+    if (!bossRetryReady()) return;
+    gongRingAge = 0;
+    playSfx(SFX_GONG);
+    c3Shake(0.08f);
+    if (coopBossRetryVote()) return;            // co-op: your vote; the fight starts once you both rang it
+    bossRetry();
 }
 
 // ===================================================================
@@ -2084,7 +2402,7 @@ static long long floorWorth(void) {
     for (int i = 0; i < poolN; i++)
         v += (long long)BLOCKS[pool[i]].weight * orePct(pool[i], floorNum) * BLOCKS[pool[i]].value;
     v = v * (COLS * ROWS - OPEN_CELLS) / tw;
-    return v * valuePermille() / 1000;
+    return v * baseValuePermille() / 1000;      // no potion/weather: sets quest goals, rewards and prices
 }
 static long long niceRound(long long v) {   // 1234 -> 1250, 87 -> 85
     long long step = 5;
@@ -2237,6 +2555,7 @@ static int hazardMask(void) {
 
 static void breakBlock(int cx, int cy) {
     if (inBoss(cx, cy)) return;               // the boss only takes damage through hitBoss()
+    coopOnBreak(cx, cy);                      // co-op: tell the partner (no-op when solo)
     int t = grid[cy][cx];
     int drop = t;
     petGainXp(petActive, PET_XP_BLOCK);
@@ -2246,6 +2565,8 @@ static void breakBlock(int cx, int cy) {
         chestX = chestY = -1;
         statBlocks++;
         openChest(chestRarity);
+    } else if (coopAssistMode() && backpackCount() >= backpackCap()) {
+        statBlocks++;                         // co-op Assist: backpack full, you helped but get no ore
     } else {
         // Lucky drop: sometimes the block turns out to be a pricier ore from this floor
         int lp = luckyPermille();
@@ -2268,6 +2589,10 @@ static void breakBlock(int cx, int cy) {
             inventory[drop]++;                    // Crystal Fox: Gem Sense
             oreMined[drop]++;
         }
+        if (coopRushActive() && backpackCount() < backpackCap()) {
+            inventory[drop]++;                    // co-op Haven Rush: bonus ore
+            oreMined[drop]++;
+        }
     }
     questEvent(Q_BLOCKS, -1, 1);
     grid[cy][cx] = EMPTY;
@@ -2277,6 +2602,7 @@ static void breakBlock(int cx, int cy) {
 }
 
 // A critical hit also breaks up to CRIT_SPLASH random neighbors (as long as the backpack has room)
+static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet);
 static void critSplash(int cx, int cy) {
     int nx[8], ny[8], n = 0;
     for (int dy = -1; dy <= 1; dy++)
@@ -2295,7 +2621,14 @@ static void critSplash(int cx, int cy) {
     }
     for (int i = 0; i < n && i < CRIT_SPLASH; i++) {
         if (backpackCount() >= backpackCap()) break;
-        breakBlock(nx[i], ny[i]);
+        if (coopActive()) {
+            // co-op: health scales with the number of players, so a splash is one
+            // player's share of the block (its solo health), not an outright break
+            if (inBoss(nx[i], ny[i])) continue;
+            long long share = (long long)maxHp[ny[i]][nx[i]] / coopScale();
+            if (share < 1) share = 1;
+            hitBlockEx(nx[i], ny[i], share > 2000000000LL ? 2000000000 : (int)share, false, true);
+        } else breakBlock(nx[i], ny[i]);
     }
 }
 
@@ -2305,13 +2638,13 @@ static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return false;
     if (grid[cy][cx] == EMPTY) return false;
     if (inBoss(cx, cy)) return hitBoss(dmg, canCrit, quiet);   // boss: no backpack room needed
-    if (backpackCount() >= backpackCap()) return false;   // backpack full: sell first
+    if (backpackCount() >= backpackCap() && !coopAssistMode()) return false;   // backpack full: sell first (co-op: you can still help)
 
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
     if (crit) { dmg = (int)((long long)dmg * critMult() > 2000000000LL ? 2000000000LL : (long long)dmg * critMult()); statCrits++; }
 
     bool broke = false;
-    hp[cy][cx] -= dmg;
+    if (coopActive()) coopLocalHit(cx, cy, &dmg, quiet); else hp[cy][cx] -= dmg;   // co-op: shared health
     if (hp[cy][cx] <= 0) { int bt = grid[cy][cx]; breakBlock(cx, cy); playBreak(bt); broke = true; }
     else if (!quiet) playMineHit();
 
@@ -2344,7 +2677,7 @@ static int comboDamage(int base) {
     return d > DMG_CAP ? DMG_CAP : (int)d;
 }
 static void comboHit(int cx, int cy, int weightPct) {
-    if (!inBoss(cx, cy) && backpackCount() >= backpackCap()) return;   // a full backpack: the tap doesn't land
+    if (!inBoss(cx, cy) && backpackCount() >= backpackCap() && !coopAssistMode()) return;   // a full backpack: the tap doesn't land
     int before = comboTier();
     comboMeter += weightPct / 100.0f;
     if (comboMeter > COMBO_MAX) comboMeter = COMBO_MAX;
@@ -2357,6 +2690,212 @@ static void comboTick(void) {
     comboMeter -= comboMeter / COMBO_TAU;
     if (++comboIdle >= COMBO_RESET_FRAMES) comboMeter = 0;
 }
+
+// ===================================================================
+//  Co-op bridge (owned by the co-op thread: source/coop.c, coop.h).
+//  These let coop.c read and change the shared floor and this
+//  player's state. Every function here does nothing special solo.
+// ===================================================================
+#if COOP
+static void startRebirth(void);
+static bool mhcSoloSaved;
+static int  mhcSoloCave, mhcSoloFloor, mhcSoloRebirths;
+
+int mhcCellType(int cx, int cy) {
+    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return -1;
+    return grid[cy][cx];
+}
+long long mhcCellMaxHp(int cx, int cy) {
+    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return 1;
+    return maxHp[cy][cx] > 0 ? maxHp[cy][cx] : 1;
+}
+u32 mhcCellFrac(int cx, int cy) {
+    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || hp[cy][cx] <= 0 || maxHp[cy][cx] <= 0) return 0;
+    unsigned long long f = (unsigned long long)hp[cy][cx] * COOP_FRAC_ONE / (unsigned long long)maxHp[cy][cx];
+    if (f < 1) f = 1;
+    return f > COOP_FRAC_ONE ? COOP_FRAC_ONE : (u32)f;
+}
+void mhcSetCellHp(int cx, int cy, u32 frac) {
+    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY) return;
+    if (frac == 0) { hp[cy][cx] = 0; return; }
+    unsigned long long h = ((unsigned long long)frac * (unsigned long long)maxHp[cy][cx] + COOP_FRAC_ONE - 1) / COOP_FRAC_ONE;
+    hp[cy][cx] = h < 1 ? 1 : h > 2000000000ULL ? 2000000000 : (int)h;
+}
+void mhcRemoteBreak(int cx, int cy) {
+    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY || inBoss(cx, cy)) return;
+    int bt = grid[cy][cx];
+    breakBlock(cx, cy);                       // the ore, lucky drops, chest loot are all rolled here, for you
+    if (coopPartnerNearby()) playBreak(bt);          // only when you're in the same place
+}
+void mhcRemoteHitFx(int cx, int cy) {
+    if (cx < 0 && bossFlash < 3) bossFlash = 3;   // the boss shakes when your partner hits it
+}
+void mhcScaleFloorHp(int num, int den) {
+    if (num <= 0 || den <= 0) return;
+    for (int y = 0; y < ROWS; y++)
+        for (int x = 0; x < COLS; x++) {
+            if (grid[y][x] == EMPTY || inBoss(x, y)) continue;
+            long long m = (long long)maxHp[y][x] * num / den, h = (long long)hp[y][x] * num / den;
+            if (m < 1) m = 1;
+            if (m > 2000000000LL) m = 2000000000LL;
+            if (h > m) h = m;
+            if (h < 1 && hp[y][x] > 0) h = 1;
+            maxHp[y][x] = (int)m;
+            hp[y][x] = (int)h;
+        }
+    if (bossActive) {
+        bossMaxHp = bossMaxHp * num / den;
+        bossHp = bossHp * num / den;
+        if (bossMaxHp < 1) bossMaxHp = 1;
+        if (bossHp < 1) bossHp = 1;
+    }
+}
+void mhcFillFloor(CoopFloor* f) {
+    f->cave = (u8)curCave;
+    f->floor = (u16)floorNum;
+    f->golden = goldenFloor;
+    f->goldenOre = (u8)goldenOre;
+    f->chestX = (s8)chestX;
+    f->chestY = (s8)chestY;
+    f->chestRarity = (u8)chestRarity;
+    f->bossActive = bossActive;
+    f->bossType = (u8)bossType;
+    for (int y = 0; y < ROWS; y++)
+        for (int x = 0; x < COLS; x++) f->type[y][x] = (u8)grid[y][x];
+}
+void mhcLoadFloor(const CoopFloor* f) {
+    int mult = f->hpMult ? f->hpMult : COOP_HP_MULT_DEF;
+    curCave = f->cave < NUM_CAVES ? f->cave : 0;
+    floorNum = f->floor;
+    buildPool();
+    goldenFloor = f->golden;
+    goldenOre = f->goldenOre;
+    chestX = f->chestX;
+    chestY = f->chestY;
+    chestRarity = f->chestRarity < NUM_CHEST_RARITIES ? f->chestRarity : 0;
+    bossActive = f->bossActive;
+    bossType = f->bossType;
+    bossFlash = 0;
+    bossPayout = 0;
+    targetsLeft = 0;
+    for (int y = 0; y < ROWS; y++)
+        for (int x = 0; x < COLS; x++) {
+            int t = f->type[y][x];
+            grid[y][x] = (t < NUM_TYPES) ? t : EMPTY;
+            if (grid[y][x] == EMPTY) { hp[y][x] = maxHp[y][x] = 0; continue; }
+            targetsLeft++;
+            if (inBoss(x, y)) { hp[y][x] = maxHp[y][x] = 1; continue; }
+            long long m = blockHpAt(t, floorNum, curCave);
+            if (x == chestX && y == chestY) m *= CHEST_RARITY[chestRarity].hpMult;
+            m *= mult;
+            if (m > 2000000000LL) m = 2000000000LL;
+            maxHp[y][x] = (int)m;
+            hp[y][x] = (int)m;
+            mhcSetCellHp(x, y, f->frac[y][x] ? f->frac[y][x] : 1);
+        }
+    if (bossActive) {
+        bossMaxHp = blockHpAt(bossType, floorNum, curCave) * BOSS_HP_BLOCKS * mult;
+        if (bossMaxHp > 1000000000000000LL) bossMaxHp = 1000000000000000LL;
+        bossHp = bossMaxHp;
+        mhcSetBossHp(f->bossFrac ? f->bossFrac : 1);
+    }
+    floorCleared = targetsLeft <= 0;
+    clearTimer = 0;
+    holdTimer = 0;
+}
+bool mhcBossActive(void) { return bossActive; }
+long long mhcBossMaxHp(void) { return bossMaxHp > 0 ? bossMaxHp : 1; }
+u32 mhcBossFrac(void) {
+    if (!bossActive || bossHp <= 0 || bossMaxHp <= 0) return 0;
+    double f = (double)bossHp / (double)bossMaxHp * COOP_FRAC_ONE;
+    if (f < 1) f = 1;
+    return f > COOP_FRAC_ONE ? COOP_FRAC_ONE : (u32)f;
+}
+void mhcSetBossHp(u32 frac) {
+    if (!bossActive) return;
+    if (frac == 0) { bossHp = 0; return; }
+    double h = ceil((double)frac / COOP_FRAC_ONE * (double)bossMaxHp);
+    bossHp = h < 1 ? 1 : (long long)h;
+}
+void mhcDefeatBoss(void) { if (bossActive) defeatBoss(); }
+void mhcNextFloor(void) { if (floorNum < maxFloor()) nextFloor(); }
+bool mhcFloorCleared(void) { return floorCleared; }
+bool mhcRebirthEligible(char* why, int n) {
+    if (!rebirthUnlocked) { if (why) snprintf(why, n, "Clear floor %d first to rebirth", REBIRTH_UNLOCK_FLOOR); return false; }
+    if (money < rebirthCost()) { if (why) snprintf(why, n, "You need $%s to rebirth", moneyStr(rebirthCost())); return false; }
+    return true;
+}
+void mhcStartRebirth(void) { startRebirth(); }
+void mhcGetLook(int look[4]) { for (int i = 0; i < 4; i++) look[i] = i < NUM_LOOK_SLOTS ? lookSel[i] : 0; }
+void mhcPack(int* used, int* cap) { *used = backpackCount(); *cap = backpackCap(); }
+u32 mhcTapFrac(void) {
+    if (poolN <= 0) return 0;
+    long long h = blockHpAt(pool[0], floorNum, curCave) * coopScale();
+    if (h <= 0) return 0;
+    unsigned long long f = (unsigned long long)tapDamage() * COOP_FRAC_ONE / (unsigned long long)h;
+    return f > COOP_FRAC_ONE ? COOP_FRAC_ONE : (u32)f;
+}
+void mhcSoloSave(void) {
+    mhcSoloSaved = true;
+    mhcSoloCave = curCave;
+    mhcSoloFloor = floorNum;
+    mhcSoloRebirths = rebirths;
+}
+void mhcSoloRestore(void) {
+    if (!mhcSoloSaved) { generateFloor(); return; }
+    mhcSoloSaved = false;
+    if (rebirths == mhcSoloRebirths) { curCave = mhcSoloCave; floorNum = mhcSoloFloor; }
+    else { curCave = 0; floorNum = caveFloor[0]; }      // you reborn together: start fresh
+    bossRedig = false;
+    generateFloor();
+    saveDirty = true;
+}
+int mhcCave(void) { return curCave; }
+const char* mhcCaveName(int c) { return CAVES[c >= 0 && c < NUM_CAVES ? c : 0].name; }
+int mhcFloor(void) { return floorNum; }
+int mhcRebirths(void) { return rebirths; }
+void mhcToast(const char* text) { setToast("%s", text); }
+void mhcSfx(int which) {
+    static const int MAP[6] = { SFX_CURSOR, SFX_TAB, SFX_BUY, SFX_DENY, SFX_PORTAL, SFX_SELL };
+    if (which >= 0 && which < 6) playSfx(MAP[which]);
+}
+void mhcSaveSoon(void) { saveDirty = true; }
+u8 mhcCartState(void) {                          // the one shared 3D Mine Cart (cart3d.c): your side of it
+    if (upgradeLevel[UP_CART] <= 0) return 0;
+    int cap = backpackCap(), fill = cap > 0 ? backpackCount() * 7 / cap : 0;
+    if (fill > 7) fill = 7;
+    if (fill < 0) fill = 0;
+    return (u8)(COOP_CART_OWNED | (cartOn ? COOP_CART_ON : 0) | (fill << 2) | ((cartTrips & 7) << 5));
+}
+// ---- boss clock + Boss Gong rematch (Dec 7) ----
+void mhcBossClockGet(u8* on, u16* left, u16* backFloor) {
+    int l = bossClock < 0 ? 0 : bossClock > 65535 ? 65535 : bossClock;
+    *on = (u8)(bossActive && bossClockOn);
+    *left = (u16)l;
+    *backFloor = (u16)(bossBackFloor > 0 && curCave == bossBackCave ? bossBackFloor : 0);
+}
+void mhcBossSync(bool on, int left, int backFloor) {
+    if (backFloor >= 0) { bossBackFloor = backFloor; bossBackCave = curCave; }
+    if (!bossActive) { bossClockOn = false; return; }
+    if (left < 0) left = 0;
+    if (left > BOSS_TIME_SECS * 60) left = BOSS_TIME_SECS * 60;
+    bossClock = left;
+    if (on && !bossClockOn) {
+        playSfx(SFX_BOSS_START);
+        setToast("FIGHT! Break the Giant %s in %d seconds!", BLOCKS[bossType].name, (bossClock + 59) / 60);
+    }
+    bossClockOn = on;
+}
+void mhcBossClockStart(void) { bossClockStart(); }
+void mhcBossFailed(int floor) { bossKnockedBack(floor); }
+bool mhcBossRetryReady(void) { return bossRetryReady(); }
+void mhcBossRetry(void) { bossRetry(); }
+void mhcBossGongRung(void) {
+    gongRingAge = 0;
+    if (bossRetryReady() && c3InCave()) playSfx(SFX_GONG);     // you hear it from the cave
+    else playSfx(SFX_CURSOR);
+}
+#endif  // COOP bridge
 
 static void singleTapBlock(int cx, int cy) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY) return;
@@ -2390,6 +2929,7 @@ static void sellAll(void) {
     if (total > 0) {
         addMoney(total);
         statEarned += total;
+        noteSale(total);
         questEvent(Q_EARN, -1, total);
         playSfx(SFX_SELL);
         setToast("Sold everything for $%s", moneyStr(total));
@@ -2442,9 +2982,11 @@ static void cartTick(void) {
     long long total = v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
     addMoney(total);
     statEarned += total;
+    noteSale(total);
     questEvent(Q_EARN, -1, total);
     playSfx(SFX_SELL);
     cartTimer = 1;
+    cartTrips++;                                  // the 3D cart makes its trip (cart3d.c)
     setToast("Mine cart sold %d ore for $%s", n, moneyStr(total));
     saveDirty = true;
 }
@@ -2471,6 +3013,7 @@ static void sellSome(int type, int count) {
     inventory[type] -= count;
     addMoney(total);
     statEarned += total;
+    noteSale(total);
     questEvent(Q_EARN, -1, total);
     playSfx(SFX_SELL);
     setToast("Sold %d %s for $%s", count, BLOCKS[type].name, moneyStr(total));
@@ -2536,6 +3079,11 @@ static void describeUpgrade(int id, char* out, size_t n) {
         case UP_CHEST:
             snprintf(out, n, "Chest chance per floor: %d%% -> %d%%", CHEST_FLOOR_PCT + CHEST_UP_PCT * lv, CHEST_FLOOR_PCT + CHEST_UP_PCT * nx);
             break;
+        case UP_WALK:
+            fmtTenths(a, sizeof(a), walkTenthsAt(lv));
+            fmtTenths(b, sizeof(b), walkTenthsAt(nx));
+            snprintf(out, n, "Walk speed: %s -> %s   (sprint gets faster too)", a, b);
+            break;
         case UP_CART:
             if (lv == 0) snprintf(out, n, "Auto-sells a full backpack at %d%% (Select: on/off)", CART_BASE_PCT + 5 * nx);
             else if (maxed) snprintf(out, n, "Auto-sells at full price (Select: on/off)");
@@ -2571,12 +3119,14 @@ static void drinkPotion(int id) {
     potions[id]--;
     potMult[k] = m;
     potFrames[k] = POTION_FRAMES;
-    setToast("%s x%d for 15 minutes", KIND_NAMES[k], m);
+    setToast("%s x%d for 15 minutes", KIND_LABELS[k], m);
     saveDirty = true;
 }
 
 static void doRebirth(void) {
     rebirths++;
+    bossBackFloor = 0;                 // a fresh run: no boss is waiting for a rematch
+    bossClockOn = false;
     if (runTimed && (bestRebirthFrames == 0 || runFrames < bestRebirthFrames)) bestRebirthFrames = runFrames;
     runFrames = 0;
     runTimed = true;
@@ -2615,6 +3165,7 @@ static void doRebirth(void) {
 }
 
 static void startRebirth(void) {
+    if (coopBlockRebirth()) { roomPrompt = PROMPT_NONE; return; }   // co-op: both players must be ready
     roomPrompt = PROMPT_NONE;
     fxTimer = 1;
     playExplosion();
@@ -2760,6 +3311,7 @@ static bool lookUnlocked(int slot, int i) {
         case UL_GOLDEN: return statGolden >= L->n;
         case UL_FISH:   return statFish >= L->n;
         case UL_ALLACH: return achCount() >= NUM_ACH;
+        case UL_DRIP:   return dripSpecies() >= L->n;
     }
     return false;
 }
@@ -2775,7 +3327,7 @@ static void wardrobeStep(int slot, int dir) {          // Wardrobe: show the nex
     else playSfx(SFX_CURSOR);
 }
 static void looksTick(void) {                          // every frame: tell the art what you wear, announce new looks
-    bool inWardrobe = menu == MENU_SHOP && shopTab == 3;
+    bool inWardrobe = menu == MENU_WARDROBE;
     for (int s = 0; s < NUM_LOOK_SLOTS; s++) {
         if (!lookUnlocked(s, lookSel[s])) lookSel[s] = 0;
         if (!inWardrobe) wardBrowse[s] = lookSel[s];
@@ -2788,7 +3340,7 @@ static void looksTick(void) {                          // every frame: tell the 
             lookSeen[s] |= 1u << i;
             saveDirty = true;
             if (LOOKS[s][i].kind == UL_FREE) continue;
-            setToast("New look: %s! Try it on in the Shop", LOOKS[s][i].name);
+            setToast("New look: %s! Try it on at the Wardrobe", LOOKS[s][i].name);
             playSfx(SFX_BUY);
             return;
         }
@@ -2871,7 +3423,8 @@ static void petTickOne(int id, float gap, float* topX, float* bx, float* by,
     // In the cave it flies to a block and chips away at it
     if (floorCleared) return;
     if (*ptx < 0 || grid[*pty][*ptx] == EMPTY) {
-        if (!randomBlock(ptx, pty)) { *ptx = -1; return; }
+        // 3D: a block the pet can reach, near what you're mining (else any block, as in 2D)
+        if (!actors3dPetPick(ptx == &pet2TX, ptx, pty) && !randomBlock(ptx, pty)) { *ptx = -1; return; }
         *timer = 0;
     }
     float tx = FIELD_X + *ptx * BLOCK + BLOCK / 2;
@@ -2884,9 +3437,11 @@ static void petTickOne(int id, float gap, float* topX, float* bx, float* by,
         *by += dy / d * s;
         if (fabsf(dx) > 1.0f) *faceL = dx < 0;
     }
-    if (d < 8.0f && ++*timer >= p->interval) {
+    // 3D: the pet only strikes once it is standing at its block (actors3d.c walks / flies it there)
+    if (actors3dPetReady(ptx == &pet2TX, *ptx, *pty, d < 8.0f) && ++*timer >= p->interval) {
         *timer = 0;
         petStrike(id, *ptx, *pty);
+        actors3dPetHit(ptx == &pet2TX);
     }
 }
 
@@ -2910,19 +3465,21 @@ static u32 mixHash(u32 n) {
 // ---- Income estimate: what the player earns per minute right now ----
 // Merchant prices are "minutes of income", so they stay fair at every stage.
 #define INCOME_MINUTES 10
-static long long earnHist[INCOME_MINUTES];   // statEarned at the start of each of the last 10 minutes
+static long long earnHist[INCOME_MINUTES];   // potion-free earnings at the start of each of the last 10 minutes
 static int       earnHistN;
+static long long baseEarned(void) { return statEarned - saleBoostExtra; }   // money earned minus potion/weather sale boosts
 static void incomeTick(void) {
     if (frameCount % 3600 != 0) return;      // once a minute
     for (int i = INCOME_MINUTES - 1; i > 0; i--) earnHist[i] = earnHist[i - 1];
-    earnHist[0] = statEarned;
+    earnHist[0] = baseEarned();
     if (earnHistN < INCOME_MINUTES) earnHistN++;
 }
+// Sets merchant prices and fish cash, so Money potions and weather are left out of it
 static long long incomePerMinute(void) {
     long long rate = 0;
-    if (earnHistN >= 2) rate = (statEarned - earnHist[earnHistN - 1]) / (earnHistN - 1);
-    // never below about two floors' worth of ore per minute (what steady mining earns), weather boost removed
-    long long fw = floorWorth() * 2 * 100 / weatherValuePct();
+    if (earnHistN >= 2) rate = (baseEarned() - earnHist[earnHistN - 1]) / (earnHistN - 1);
+    // never below about two floors' worth of ore per minute (what steady mining earns)
+    long long fw = floorWorth() * 2;
     return rate > fw ? rate : fw;
 }
 
@@ -2989,12 +3546,68 @@ static const char* fishName(int i) { return FISH[i].name; }
 #define FL_POTION_AT  8         // 8 species: a Quintuple Money Potion
 enum { FL_LURE = 1, FL_POTION = 2, FL_ANGLER = 4 };   // all 12: Master Angler (+5% ore value, golden rod)
 
+// ---- Drip fish: the rare, flashy version of every species ----
+// Shades, a gold chain and shimmering scales. Rarer than the normal fish,
+// a little harder to reel in, and it brings up far more.
+#define DRIP_PCT            6   // chance a bite is the Drip version (about 1 in 17)
+#define DRIP_PCT_LURE      10   // ... with a Golden Lure on
+#define DRIP_ORE_MULT       3   // Drip fish bring up 3x the ingredients / cash (Golden Carp: 2x, 4 potions)
+#define DRIP_BLING_MINUTES  1   // plus its gold chain, worth 1 minute of your income
+#define DRIP_ZONE_MINUS     3   // catch zone 3% of the bar narrower
+#define DRIP_SPEED_PLUS     3   // and it darts faster
+#define DL_LURE_AT          3   // 3 Drip species: 2 Golden Lures (40 casts)
+#define DL_CAP_AT           6   // 6 Drip species: the Drip Cap hat (Wardrobe, UL_DRIP)
+enum { DL_LURE = 1, DL_CAP = 2, DL_LORD = 4 };         // all 12: Drip Lord (another +5% ore value, drip rod)
+
 static int   fishState, fishTimer, fishType;   // fishLure, statFish, fishCaught: with the game state (saved)
 static float fishPos, fishVel, fishGoal, zonePos, zoneVel, fishProg, fishBobX;
 static char  fishMsg[72];
 static bool  fishNew;                           // the fish just landed is new to the log
 static int   fishLogSel;
 static bool  fishLogFromFishing;                // B in the log goes back to fishing
+static bool  fishDrip;                          // the hooked / landed fish is the Drip version
+static bool  dripNew;                           // ... and new to the Drip Log
+static int   fishLogPage;                       // 0 Fish Log, 1 Drip Log (L/R)
+static float fishCastDist = 5, fishCastSide;    // 3D: where the bobber landed (units out / to the right)
+static int   fishLanded3D, fishLost3D;          // 3D: counters that start the catch leap / escape splash
+
+static int dripSpecies(void) {
+    int n = 0;
+    for (int i = 0; i < NUM_FISH; i++) if (dripCaught[i] > 0) n++;
+    return n;
+}
+static const char* dripName(int i) {
+    static char b[2][32];
+    static int k;
+    k ^= 1;
+    snprintf(b[k], sizeof(b[k]), "Drip %s", FISH[i].name);
+    return b[k];
+}
+static const char* hookedName(void) { return fishDrip ? dripName(fishType) : FISH[fishType].name; }
+static int fishZonePct(int i)  { return FISH[i].zonePct - (fishDrip ? DRIP_ZONE_MINUS : 0); }
+static int fishSpeed(int i)    { return FISH[i].speed + (fishDrip ? DRIP_SPEED_PLUS : 0); }
+
+// Hands the fishing state to the 3D view (fish3d.c). Cheap: call it every frame.
+void fishSync3D(void) {
+    Fish3DState* s = &fish3dState;
+    s->active   = townArea == 2 && (menu == MENU_FISH || (menu == MENU_FISHLOG && fishLogFromFishing));
+    s->state    = fishState;
+    s->timer    = fishTimer;
+    s->castDist = fishCastDist;
+    s->castSide = fishCastSide;
+    s->species  = fishType;
+    if (fishType >= 0) { s->r = FISH[fishType].r; s->g = FISH[fishType].g; s->b = FISH[fishType].b; s->rare = FISH[fishType].rare; }
+    s->drip     = fishType >= 0 && fishDrip;
+    s->fishPos  = fishPos;
+    s->fishVel  = fishVel;
+    s->zonePos  = zonePos;
+    s->zoneW    = fishType >= 0 ? fishZonePct(fishType) / 100.0f : 0.2f;
+    s->progress = fishProg;
+    s->landed   = fishLanded3D;
+    s->lost     = fishLost3D;
+    s->goldRod  = (fishRewards & FL_ANGLER) != 0;
+    s->dripRod  = (dripRewards & DL_LORD) != 0;
+}
 
 static bool fishCanBite(int i) {
     switch (FISH[i].cond) {
@@ -3040,40 +3653,81 @@ static void fishLogMilestones(void) {
         setToast("MASTER ANGLER! Ore sells for +%d%% forever", ANGLER_VALUE_PCT);
     }
 }
+static void dripLogMilestones(void) {
+    int n = dripSpecies();
+    if (n >= DL_LURE_AT && !(dripRewards & DL_LURE)) {
+        dripRewards |= DL_LURE;
+        fishLure += 2 * FISH_LURE_CASTS;
+        setToast("Drip Log %d/%d! Reward: 2 Golden Lures", n, NUM_FISH);
+    }
+    if (n >= DL_CAP_AT && !(dripRewards & DL_CAP)) {
+        dripRewards |= DL_CAP;
+        setToast("Drip Log %d/%d! Reward: the Drip Cap (Wardrobe)", n, NUM_FISH);
+    }
+    if (n >= NUM_FISH && !(dripRewards & DL_LORD)) {
+        dripRewards |= DL_LORD;
+        setToast("DRIP LORD! Ore sells for another +%d%% forever", DRIP_VALUE_PCT);
+    }
+}
 static void landFish(void) {
     const FishInfo* f = &FISH[fishType];
+    const char* nm = hookedName();
+    int mult = fishDrip ? DRIP_ORE_MULT : 1;
     statFish++;
     fishNew = fishCaught[fishType] == 0;
-    if (fishCaught[fishType] < 2000000000) fishCaught[fishType]++;
+    if (fishCaught[fishType] < 2000000000) fishCaught[fishType]++;   // a Drip fish still counts for its species
+    dripNew = false;
+    if (fishDrip) {
+        statDrip++;
+        dripNew = dripCaught[fishType] == 0;
+        if (dripCaught[fishType] < 2000000000) dripCaught[fishType]++;
+    }
+    fishLanded3D++;
     playSfx(SFX_BUY);
+    if (fishDrip) playSfx(SFX_ALCH_OPEN);
     if (f->special == FSP_RECIPES) {          // ingredients may overfill the backpack, like quest rewards
-        int d = rand() % (NUM_CRAFTABLE / 2), t = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2);
-        addRecipeIngredients(d);
-        addRecipeIngredients(t);
-        snprintf(fishMsg, sizeof(fishMsg), "GOLDEN CARP! Ingredients for 2 potions!");
+        int n = fishDrip ? 2 : 1;
+        for (int k = 0; k < n; k++) {
+            int d = rand() % (NUM_CRAFTABLE / 2), t = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2);
+            addRecipeIngredients(d);
+            addRecipeIngredients(t);
+        }
+        snprintf(fishMsg, sizeof(fishMsg), "%s! Ingredients for %d potions!", fishDrip ? "DRIP GOLDEN CARP" : "GOLDEN CARP", 2 * n);
     } else if (f->special == FSP_TRIPLE) {
-        int t = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2);
-        addRecipeIngredients(t);
-        snprintf(fishMsg, sizeof(fishMsg), "GHOST PIKE! Ingredients for a %s", RECIPES[t].name);
+        int t = 0;
+        for (int k = 0; k < mult; k++) { t = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2); addRecipeIngredients(t); }
+        if (fishDrip) snprintf(fishMsg, sizeof(fishMsg), "DRIP GHOST PIKE! Ingredients for %d Triple potions", mult);
+        else          snprintf(fishMsg, sizeof(fishMsg), "GHOST PIKE! Ingredients for a %s", RECIPES[t].name);
     } else if (f->special == FSP_CASH) {
-        long long c = niceRound(incomePerMinute() * GOBY_CASH_MINUTES);
+        long long c = niceRound(incomePerMinute() * GOBY_CASH_MINUTES * mult);
         addMoney(c);
         statEarned += c;
-        snprintf(fishMsg, sizeof(fishMsg), "%s! It coughed up $%s", f->name, moneyStr(c));
+        snprintf(fishMsg, sizeof(fishMsg), "%s! It coughed up $%s", nm, moneyStr(c));
     } else {
-        int a = f->min1 + rand() % (f->max1 - f->min1 + 1);
+        int a = (f->min1 + rand() % (f->max1 - f->min1 + 1)) * mult;
         inventory[f->ore1] += a;
         if (f->ore2 >= 0) {
-            int b = f->min2 + rand() % (f->max2 - f->min2 + 1);
+            int b = (f->min2 + rand() % (f->max2 - f->min2 + 1)) * mult;
             inventory[f->ore2] += b;
-            snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s, +%d %s", f->name, a, BLOCKS[f->ore1].name, b, BLOCKS[f->ore2].name);
+            snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s, +%d %s", nm, a, BLOCKS[f->ore1].name, b, BLOCKS[f->ore2].name);
         } else {
-            snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s", f->name, a, BLOCKS[f->ore1].name);
+            snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s", nm, a, BLOCKS[f->ore1].name);
         }
+    }
+    if (fishDrip) {                           // the gold chain: a little extra cash on every Drip fish
+        long long c = niceRound(incomePerMinute() * DRIP_BLING_MINUTES);
+        addMoney(c);
+        statEarned += c;
     }
     if (fishNew) {
         setToast("NEW FISH! %s added to your Fish Log (%d/%d)", f->name, fishSpecies(), NUM_FISH);
         fishLogMilestones();                  // a milestone toast replaces the "new fish" one
+    }
+    if (dripNew) {
+        setToast("NEW DRIP FISH! %s added to your Drip Log (%d/%d)", nm, dripSpecies(), NUM_FISH);
+        dripLogMilestones();
+    } else if (fishDrip && !fishNew) {
+        setToast("DRIP! %s landed, %dx rewards + its gold chain", nm, mult);
     }
     saveDirty = true;
 }
@@ -3089,10 +3743,17 @@ static void fishLogTick(u32 kDown) {
     if (kDown & KEY_DDOWN)  fishLogSel = (fishLogSel + 1) % NUM_FISH;
     if (kDown & (KEY_DLEFT | KEY_DRIGHT)) fishLogSel = (fishLogSel + NUM_FISH / 2) % NUM_FISH;   // other column
     if (fishLogSel != s0) playSfx(SFX_CURSOR);
+    if (kDown & (KEY_L | KEY_R)) { fishLogPage ^= 1; playSfx(SFX_TAB); }   // Fish Log <-> Drip Log
+    if (kDown & KEY_TOUCH) {                                               // touch the page tabs at the top
+        touchPosition t;
+        hidTouchRead(&t);
+        if (t.py < 26) { int p = t.px < 160 ? 0 : 1; if (p != fishLogPage) { fishLogPage = p; playSfx(SFX_TAB); } }
+    }
     if (kDown & (KEY_B | KEY_Y)) {
         if (fishLogFromFishing) { menu = MENU_FISH; fishState = FS_READY; }
         else menu = MENU_NONE;
     }
+    fishSync3D();
 }
 static void fishEnd(const char* msg, int state) {
     snprintf(fishMsg, sizeof(fishMsg), "%s", msg);
@@ -3103,9 +3764,16 @@ static void castLine(void) {
     fishState = FS_WAIT;
     fishTimer = 90 + rand() % 240;                      // 1.5 - 5.5 s until a bite
     fishBobX = 292 + rand() % 70;
+    fishCastDist = 3.0f + (rand() % 400) / 100.0f;      // 3D: 3 - 7 blocks out over the river
+    fishCastSide = ((rand() % 300) - 150) / 100.0f;     // up to 1.5 blocks left or right
     playSfx(SFX_CURSOR);
 }
+static void fishTickInner(u32 kDown, u32 kHeld);
 static void fishTick(u32 kDown, u32 kHeld) {
+    fishTickInner(kDown, kHeld);
+    fishSync3D();
+}
+static void fishTickInner(u32 kDown, u32 kHeld) {
     if (kDown & KEY_B) { menu = MENU_NONE; return; }
     if ((kDown & KEY_Y) && (fishState == FS_READY || fishState == FS_DONE)) { openFishLog(true); return; }
     bool a = (kDown & KEY_A) != 0;
@@ -3114,32 +3782,35 @@ static void fishTick(u32 kDown, u32 kHeld) {
         if (a) castLine();
         break;
     case FS_WAIT:
-        if (a) { fishEnd("Too soon! The fish swam off.", FS_DONE); fishType = -1; playSfx(SFX_DENY); break; }
+        if (a) { fishEnd("Too soon! The fish swam off.", FS_DONE); fishType = -1; fishLost3D++; playSfx(SFX_DENY); break; }
         if (--fishTimer <= 0) { fishState = FS_BITE; fishTimer = 45; playSfx(SFX_TAB); }
         break;
     case FS_BITE:
         if (a) {
             fishType = rollFish();
+            fishDrip = rand() % 100 < (fishLure > 0 ? DRIP_PCT_LURE : DRIP_PCT);
             if (fishLure > 0) fishLure--;
             fishState = FS_REEL;
             fishPos = 0.5f; fishVel = 0; fishGoal = (rand() % 100) / 100.0f;
-            zonePos = 0.5f - FISH[fishType].zonePct / 200.0f; zoneVel = 0;
+            zonePos = 0.5f - fishZonePct(fishType) / 200.0f; zoneVel = 0;
             fishProg = 0.3f;
             fishTimer = 0;
-        } else if (--fishTimer <= 0) { fishEnd("It got away... Press A right when it bites.", FS_DONE); fishType = -1; playSfx(SFX_DENY); }
+            if (fishDrip) { setToast("Something FLASHY is on the line... a DRIP fish!"); playSfx(SFX_ALCH_OPEN); }
+        } else if (--fishTimer <= 0) { fishEnd("It got away... Press A right when it bites.", FS_DONE); fishType = -1; fishLost3D++; playSfx(SFX_DENY); }
         break;
     case FS_REEL: {
         const FishInfo* f = &FISH[fishType];
-        float zw = f->zonePct / 100.0f;
+        int spd = fishSpeed(fishType);
+        float zw = fishZonePct(fishType) / 100.0f;
         // the green zone: hold A to push it right, let go and it drifts back left
-        zoneVel += (kHeld & KEY_A) ? 0.0011f : -0.0009f;
+        zoneVel += (kHeld & (KEY_A | KEY_TOUCH)) ? 0.0011f : -0.0009f;   // touch the bottom screen works too
         zoneVel *= 0.94f;
         zonePos += zoneVel;
         if (zonePos < 0)      { zonePos = 0;      zoneVel = 0; }
         if (zonePos > 1 - zw) { zonePos = 1 - zw; zoneVel = 0; }
         // the fish darts between random spots
-        if (++fishTimer % (40 - f->speed) == 0 || fabsf(fishGoal - fishPos) < 0.02f) fishGoal = (rand() % 100) / 100.0f;
-        float sp = f->speed * 0.00045f;
+        if (++fishTimer % (40 - spd) == 0 || fabsf(fishGoal - fishPos) < 0.02f) fishGoal = (rand() % 100) / 100.0f;
+        float sp = spd * 0.00045f;
         fishVel += (fishGoal > fishPos ? sp : -sp) * 0.25f;
         if (fishVel >  sp * 2.2f) fishVel =  sp * 2.2f;
         if (fishVel < -sp * 2.2f) fishVel = -sp * 2.2f;
@@ -3151,9 +3822,11 @@ static void fishTick(u32 kDown, u32 kHeld) {
         if (fishProg >= 1) { landFish(); fishState = FS_DONE; fishTimer = 130; }
         else if (fishProg <= 0) {
             char m[72];
-            snprintf(m, sizeof(m), "The %s slipped off the hook!", f->name);
+            snprintf(m, sizeof(m), "The %s slipped off the hook!", hookedName());
+            (void)f;
             fishEnd(m, FS_DONE);
             fishType = -1;
+            fishLost3D++;
             playSfx(SFX_DENY);
         }
         break;
@@ -3169,8 +3842,10 @@ static void startFishing(void) {
     invOpen = false;
     fishState = FS_READY;
     fishType = -1;
+    fishDrip = false;
     fishMsg[0] = 0;
     playSfx(SFX_TAB);
+    fishSync3D();
 }
 
 // ---- Traveling merchant: visits on some nights ----
@@ -3225,7 +3900,7 @@ static const char* dealName(int i) {
 }
 static void dealInfo(int i, char* out, size_t n) {
     switch (deals[i].kind) {
-    case DEAL_POTION: snprintf(out, n, "%s x%d for 15 minutes", KIND_NAMES[RECIPES[deals[i].potion].kind], RECIPES[deals[i].potion].mult); break;
+    case DEAL_POTION: snprintf(out, n, "%s x%d for 15 minutes", KIND_LABELS[RECIPES[deals[i].potion].kind], RECIPES[deals[i].potion].mult); break;
     case DEAL_CRATE:  snprintf(out, n, "Ingredients for 2 Triple potions"); break;
     case DEAL_TREAT:  snprintf(out, n, "+%d XP for each pet following you", DEAL_TREAT_XP); break;
     default:          snprintf(out, n, "Next %d fish: rare fish 3x as likely", FISH_LURE_CASTS); break;
@@ -3272,7 +3947,9 @@ static void riversideTick(void) {
     if (menu == MENU_MERCHANT && !merchantHere()) { menu = MENU_NONE; setToast("The merchant packed up at sunrise"); }
 }
 
+static void bossClockTick(void);
 static void extrasTick(void) {
+    bossClockTick();                              // the boss clock (with the 3D code, it needs the 3D world)
     for (int c = 0; c < NUM_CAVES; c++)
         if (c == curCave && floorNum > deepest[c]) deepest[c] = floorNum;
     if (scene == SCENE_TOWN) {
@@ -3301,24 +3978,16 @@ static void extrasTick(void) {
 #define DOOR_X0   346
 #define DOOR_X1   394
 
-static bool inZone(float a, float b) { return townArea == 0 && playerX >= a && playerX <= b; }
-static bool nearBoard(void)   { return townArea == 1 && playerX >= HALL_BOARD_X0 && playerX <= HALL_BOARD_X1; }
-static bool nearQuestBoard(void) { return townArea == 1 && playerX >= HALL_PLOT_X0 && playerX <= HALL_PLOT_X1; }
-static bool nearTrophies(void) { return townArea == 1 && playerX >= HALL_TROPHY_X0 && playerX <= HALL_TROPHY_X1; }
-static bool nearSeller(void) { return inZone(SELLER_X0, SELLER_X1); }
-static bool nearShop(void)   { return inZone(SHOP_X0, SHOP_X1); }
-static bool nearAlch(void)   { return inZone(ALCH_X0, ALCH_X1); }
-static bool cavesPortalOpen(void) { return rebirths >= 1 || cavesPortalCheat || cavesAllCheat; }
-static bool nearPortal(void) { return cavesPortalOpen() && inZone(PORTAL_X0, PORTAL_X1); }
-static bool nearDoor(void)   { return rebirthUnlocked && inZone(DOOR_X0, DOOR_X1); }
-static bool nearFishSpot(void) { return townArea == 2 && playerX >= FISH_SPOT_X0 && playerX <= FISH_SPOT_X1; }
-static bool nearMerchant(void) { return townArea == 2 && playerX >= MERCHANT_X0 && playerX <= MERCHANT_X1; }
 
 // Buttons on the bottom screen
 #define BTN_X 60
 #define BTN_Y 110
 #define BTN_W 200
 #define BTN_H 56
+#define RETRY_BTN_X 60          // "Fight the Boss!" under it, after a boss knocked you back (the co-op strip starts at y 196)
+#define RETRY_BTN_Y 172
+#define RETRY_BTN_W 200
+#define RETRY_BTN_H 22
 
 #define YES_X 36
 #define NO_X  174
@@ -3337,6 +4006,11 @@ static bool inRect(touchPosition t, int x, int y, int w, int h) {
 static void enterRoom(void) {
     scene = SCENE_ROOM;
     playSfx(SFX_PORTAL);
+    {   // the 3D Rebirth Room (room3d.c): stand just inside the portal, facing the guide
+        float rx, rz, ryaw;
+        r3StartPos(&rx, &rz, &ryaw);
+        c3EnterRoom(ROOM_REBIRTH, rx, rz, ryaw);
+    }
     roomX = 160.0f;
     roomY = 222.0f;
     roomPrompt = PROMPT_NONE;
@@ -3346,9 +4020,9 @@ static void enterRoom(void) {
 }
 
 static int menuRowCount(void) {
-    if (menu == MENU_SHOP && shopTab == 3) return NUM_LOOK_SLOTS;
+    if (menu == MENU_WARDROBE) return NUM_LOOK_SLOTS;
+    if (menu == MENU_PETS) return NUM_PETS + 1;                      // + Second Pet Slot row
     if (menu == MENU_SHOP && shopTab == 1) return NUM_PICKS - 1;
-    if (menu == MENU_SHOP && shopTab == 2) return NUM_PETS + 1;      // + Second Pet Slot row
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
     if (menu == MENU_QUEST) return NUM_QUESTS;
     if (menu == MENU_SHOP) {
@@ -3374,41 +4048,657 @@ static int shopUpgradeAt(int row) {        // map a visible row to an upgrade id
     return 0;
 }
 
+// ===================================================================
+//  3D world (beta): you walk around a 3D town and into the cave.
+//  cave3d.c is the world, gfx3d.c draws it. Every floor's 14 x 15 grid
+//  is one 14 x 3 x 5 chunk at the end of the tunnel, so all the mining
+//  rules above work unchanged. The "near" checks are now places you
+//  stand at in 3D (c3Spot).
+// ===================================================================
+static C3State  g3;
+static C3Camera cam3;
+static int   spot3 = SPOT_NONE;            // what A / X / Y would use right now
+static int   aim3Cx = -1, aim3Cy = -1;     // block under the crosshair
+static float aim3Dist;
+static int   prev3Grid[ROWS][COLS], prev3Hp[ROWS][COLS];
+static long long prev3Boss, prev3Crits;
+static int   prev3Key = -1;                // cave/floor the copies above belong to
+static int   deny3Timer;                   // "too far" toasts: not every frame
+static int   floor3Shown = -1;             // floor banner when you walk into a new floor
+static int   banner3Timer, banner3Floor;
+static int   banner3Deepest = -1;          // deepest floor bannered this trip: walking back and forth won't re-pop it
+static int   banner3Cave = -1;             // world the trip above is in
+static int   banner3TownTime;              // frames spent in town since the last banner (a new trip after ~10 s)
+static bool  fishView3;                    // the fishing camera is on
+static Fish3DView fishV3;
+
+#define POP3_MAX 12                        // "+1 Coal" texts that float up from broken blocks
+typedef struct { float p[3]; int ore, age; } Pop3;
+static Pop3 pop3[POP3_MAX];
+
+static bool cavesPortalOpen(void) { return rebirths >= 1 || cavesPortalCheat || cavesAllCheat; }
+static bool nearBoard(void)      { return spot3 == SPOT_STATS; }
+static bool nearQuestBoard(void) { return spot3 == SPOT_QUEST; }
+static bool nearTrophies(void)   { return spot3 == SPOT_TROPHY; }
+static bool nearSeller(void)     { return spot3 == SPOT_MARKET; }
+static bool nearShop(void)       { return spot3 == SPOT_SHOP; }
+static bool nearAlch(void)       { return spot3 == SPOT_ALCH; }
+static bool nearPortal(void)     { return cavesPortalOpen() && spot3 == SPOT_PORTAL; }
+static bool nearDoor(void)       { return rebirthUnlocked && spot3 == SPOT_TEMPLE; }
+static bool nearFishSpot(void)   { return spot3 == SPOT_FISH; }
+static bool nearMerchant(void)   { return spot3 == SPOT_MERCHANT; }
+
+static void caveTint(int* r, int* g, int* b);
+// Copies the game state cave3d.c draws from (cheap: pointers + a few numbers)
+static void fill3d(void) {
+    C3State* s = &g3;
+    s->cave = curCave;
+    s->floor = floorNum;
+    s->minFloor = cave()->minFloor;
+    s->maxFloor = maxFloor();
+    s->frame = frameCount;
+    s->grid = &grid[0][0];
+    s->hp = &hp[0][0];
+    s->maxHp = &maxHp[0][0];
+    s->chestX = chestX; s->chestY = chestY; s->chestRarity = chestRarity;
+    s->bossActive = bossActive; s->bossType = bossType;
+    s->bossX0 = BOSS_X0; s->bossY0 = BOSS_Y0; s->bossCells = BOSS_CELLS; s->bossFlash = bossFlash;
+    s->golden = goldenFloor && !floorCleared;
+    s->cleared = floorCleared;
+    s->portalOpen = cavesPortalOpen();
+    s->templeOpen = rebirthUnlocked;
+    s->merchantHere = merchantHere();
+    s->questReady = anyQuestReady();
+    s->hasCart = upgradeLevel[UP_CART] > 0;
+    s->cartOn = cartOn;                                // the Mine Cart in 3D (cart3d.c)
+    s->cartFill = backpackCap() > 0 ? (float)backpackCount() / (float)backpackCap() : 0.0f;
+    s->cartTrips = cartTrips;
+    {   // three of this floor's ores for the heap in the cart (all gold on a golden floor)
+        static int keyFloor = -1, keyCave = -1, keyGold = -1;
+        int gk = goldenFloor ? goldenOre : -1;
+        if (keyFloor != floorNum || keyCave != curCave || keyGold != gk) {
+            keyFloor = floorNum; keyCave = curCave; keyGold = gk;
+            int cand[NUM_TYPES], n = 0;
+            for (int t = COAL; t < NUM_TYPES; t++) if (orePct(t, floorNum) > 0) cand[n++] = t;
+            for (int i = 0; i < 3; i++) {
+                int t = gk >= 0 ? gk : n > 0 ? cand[(i * 2 + floorNum) % n] : STONE;
+                int r = BLOCKS[t].r, g = BLOCKS[t].g, b = BLOCKS[t].b;
+                caveTint(&r, &g, &b);
+                s->cartOre[i][0] = (unsigned char)r; s->cartOre[i][1] = (unsigned char)g; s->cartOre[i][2] = (unsigned char)b;
+            }
+        }
+    }
+    s->walkMul = walkTenthsAt(upgradeLevel[UP_WALK]) / (PLAYER_SPEED * 10);   // Walk Speed upgrade: 1.0 at 3.0 .. 2.67 at 8.0
+    s->pets[0] = petActive;
+    s->pets[1] = petSlot2 ? petActive2 : -1;
+    s->targetCx = aim3Cx; s->targetCy = aim3Cy;
+    s->room = c3Room();                                // inside the Shop (places3d.c)
+    if (bossActive) {                                  // the giant boss ore (boss3d.c), in this world's tint
+        int br = BLOCKS[bossType].r, bg = BLOCKS[bossType].g, bb = BLOCKS[bossType].b;
+        caveTint(&br, &bg, &bb);
+        s->bossRgb[0] = (unsigned char)br; s->bossRgb[1] = (unsigned char)bg; s->bossRgb[2] = (unsigned char)bb;
+        s->bossHpFrac = bossMaxHp > 0 ? (float)((double)bossHp / (double)bossMaxHp) : 0.0f;
+    }
+    s->bossGong = bossRetryReady();                    // knocked back by a boss: the Boss Gong is out
+    s->bossGongRing = gongRingAge;
+    s->bossGongVoted = coopBossVoteLocal();
+
+    // the outside: the same day/night light, sky and weather as the 2D town
+    scenerySetWorld(curCave);
+    int r, g, b;
+    sceneryAmbient(&r, &g, &b);
+    s->outside[0] = r / 256.0f; s->outside[1] = g / 256.0f; s->outside[2] = b / 256.0f;
+    scenerySkyColor(1.0f, &r, &g, &b);
+    s->sky[0] = r / 255.0f; s->sky[1] = g / 255.0f; s->sky[2] = b / 255.0f;
+    s->night = sceneryIsNight();
+    SceneryColors sc;
+    sceneryWorldColors(&sc);
+    s->weatherKind = (float)sc.weather;
+    memcpy(s->weatherRgb, sc.fly, 3);
+
+    // co-op teammates (up to 3; each only when they're in the same place as you)
+    s->partner = false;
+    s->partnerCx = s->partnerCy = -1;
+    int rider = -1;
+    bool mOwned = false, mOn = false;
+    float mFill = 0;
+    int mTrips = 0;
+    if (coopActive()) coopMatesCart(&mOwned, &mOn, &mFill, &mTrips, &rider);
+    int firstHere = -1;
+    for (int i = 0; i < C3_MATES; i++) {
+        C3Mate* m = &s->mate[i];
+        memset(m, 0, sizeof *m);
+        m->cx = m->cy = -1;
+        if (!coopActive() || i >= COOP_MATES || !coopMateNearby(i)) continue;
+        if (!coopMatePose(i, &m->x, &m->z, &m->yaw, &m->anim, m->look)) continue;
+        m->on = true;
+        m->riding = (i == rider);
+        int cx, cy;
+        if (coopMateTarget(i, &cx, &cy)) { m->cx = cx; m->cy = cy; }
+        if (firstHere < 0) firstHere = i;
+    }
+    // the summary the one-cart code uses: the rider if any, else the first teammate here
+    int pick = (rider >= 0 && rider < C3_MATES && s->mate[rider].on) ? rider : firstHere;
+    if (pick >= 0) {
+        const C3Mate* m = &s->mate[pick];
+        s->partner = true;
+        s->partnerX = m->x; s->partnerZ = m->z; s->partnerYaw = m->yaw; s->partnerAnim = m->anim;
+        s->partnerCx = s->mate[firstHere].cx; s->partnerCy = s->mate[firstHere].cy;
+    }
+    // co-op: the teammates' side of the ONE shared Mine Cart (their auto-sells send it up too)
+    s->partnerCart = mOwned;
+    s->partnerCartOn = mOn;
+    s->partnerCartFill = mFill;
+    s->partnerCartTrips = mTrips;
+    s->partnerRiding = pick >= 0 && pick == rider;
+}
+
+// Art that depends on the save: world colors, Wardrobe looks, trophies (rebakes only on change)
+static void look3d(void) {
+    Gfx3dLook lk;
+    memset(&lk, 0, sizeof lk);
+    lk.world = curCave;
+    lk.look[0] = lookSel[LOOK_CHAR]; lk.look[1] = lookSel[LOOK_HAT];
+    lk.look[2] = lookSel[LOOK_OUTFIT]; lk.look[3] = lookSel[LOOK_PICK];
+    static int partnerLook[4];               // the first teammate's look (the 3D voxel teammates use their own, in C3Mate)
+    if (coopActive()) {
+        float x, z, yaw; int anim, look[4];
+        for (int i = 0; i < COOP_MATES; i++)
+            if (coopMatePose(i, &x, &z, &yaw, &anim, look)) { memcpy(partnerLook, look, sizeof partnerLook); break; }
+    }
+    memcpy(lk.partnerLook, partnerLook, sizeof partnerLook);
+    lk.trophies = achDone;
+    lk.nTrophies = NUM_ACH;
+    for (int i = 0; i < 5 && i < NUM_CHEST_RARITIES; i++) {
+        memcpy(lk.chestWood[i], CHEST_RARITY[i].wood, 3);
+        memcpy(lk.chestTrim[i], CHEST_RARITY[i].trim, 3);
+    }
+    gfx3dSetLook(&lk);
+    actors3dSetLook(lk.look, lk.partnerLook);           // the 3D voxel miner + partner (actors3d.c)
+}
+
+// A block you can hit from where you stand (bottom-screen taps)
+static bool reach3(int cx, int cy) {
+    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY) return false;
+    if (inBoss(cx, cy)) return c3CellDist(&g3, cx, cy) < 7.0f;      // the boss is one giant block
+    return c3CellExposed(&g3, cx, cy) && c3CellDist(&g3, cx, cy) < 4.8f;
+}
+static bool atDigFace3(void) {             // standing in (or right in front of) the current floor
+    return c3PlayerFloor(&g3) == floorNum || (floorNum == cave()->minFloor && c3InCave());
+}
+
+// Standing at the Boss Gong (and turned toward it): A rings it
+static bool nearGong3(void) {
+    float gx, gz;
+    if (!bossRetryReady() || !c3InCave() || c3Room() != ROOM_NONE || c3p.riding || !boss3dGongPos(&g3, &gx, &gz)) return false;
+    float dx = gx - c3p.x, dz = gz - c3p.z, d = sqrtf(dx * dx + dz * dz);
+    if (d > 1.9f) return false;
+    float fx = -sinf(c3p.yaw), fz = -cosf(c3p.yaw);
+    return d < 0.9f || (fx * dx + fz * dz) / d > 0.35f;
+}
+
+// The boss clock, every frame (in menus too; the solo pause menu stops it)
+static void bossClockTick(void) {
+    if (bossTimeUpFx > 0) bossTimeUpFx--;
+    if (gongRingAge < 999) gongRingAge++;
+    if (!bossActive) { bossClockOn = false; return; }
+    if (!bossClockOn) {                                // it starts when you walk up to the boss (or hit it)
+        if (scene == SCENE_TOWN && gfx3dReady() && c3InCave() && c3Room() == ROOM_NONE && c3PlayerFloor(&g3) == floorNum)
+            bossClockStart();
+        return;
+    }
+    if (bossClock > 0) {
+        bossClock--;
+        if (bossClock > 0 && bossClock % 60 == 0 && bossClock <= BOSS_WARN_SECS * 60) playSfx(SFX_BOSS_TICK);
+    }
+    if (coopIsHost() && frameCount % 120 == 0) coopBossClockSync();   // keeps your partner's clock in step
+    if (bossClock <= 0 && !coopIsGuest()) bossTimeUp();               // co-op: the host's message knocks you back
+}
+
+static void goNextFloor(void) {
+    if (floorNum < maxFloor()) nextFloor();
+    else {
+        bossRedig = true; generateFloor(); bossRedig = false;
+        if (goldenFloor) { setToast("GOLDEN FLOOR! Every block is %s", BLOCKS[goldenOre].name); playSfx(SFX_BUY); }
+        else setToast("Digging floor %d again", floorNum);
+    }
+}
+
+// Breaks and hits show up in 3D: compare the grid with last frame's copy, so
+// taps, held taps, pets, the Auto-Miner, crit splashes and the co-op partner
+// all get chips, debris and a floating "+ore" with no hooks in the rules.
+static void fx3d(void) {
+    int key = curCave * 100000 + floorNum * 8 + (coopFloorLoads() & 7);
+    bool crit = statCrits != prev3Crits;
+    prev3Crits = statCrits;
+    if (key == prev3Key) {
+        for (int y = 0; y < ROWS; y++)
+            for (int x = 0; x < COLS; x++) {
+                int was = prev3Grid[y][x];
+                if (was != EMPTY && grid[y][x] == EMPTY && !(bossActive && inBoss(x, y))) {
+                    c3BreakFx(&g3, x, y, was, crit ? 18 : 10);
+                    if (c3CellDist(&g3, x, y) < 9.0f) {        // "+1 Coal" over the hole
+                        int slot = 0;
+                        for (int i = 1; i < POP3_MAX; i++) if (pop3[i].age > pop3[slot].age) slot = i;
+                        c3CellCenter(&g3, x, y, pop3[slot].p);
+                        pop3[slot].ore = was;
+                        pop3[slot].age = 0;
+                    }
+                } else if (grid[y][x] != EMPTY && grid[y][x] == was && hp[y][x] < prev3Hp[y][x] && !inBoss(x, y)) {
+                    c3HitFx(&g3, x, y, crit);
+                }
+            }
+        if (bossActive && bossHp < prev3Boss) {        // chips fly off where you aim (else the middle of its front)
+            bool aimed = aim3Cx >= 0 && inBoss(aim3Cx, aim3Cy);
+            c3HitFx(&g3, aimed ? aim3Cx : BOSS_X0 + BOSS_CELLS / 2, aimed ? aim3Cy : BOSS_Y0, crit);
+            c3Shake(crit ? 0.2f : 0.06f);
+        }
+    } else {
+        for (int i = 0; i < POP3_MAX; i++) pop3[i].age = 999;
+    }
+    memcpy(prev3Grid, grid, sizeof grid);
+    memcpy(prev3Hp, hp, sizeof hp);
+    prev3Boss = bossActive ? bossHp : 0;
+    prev3Key = key;
+    for (int i = 0; i < POP3_MAX; i++) if (pop3[i].age < 999) pop3[i].age++;
+}
+
+// Fishing: the camera moves over your shoulder and fish3d.c draws the scene
+static void fishCam3d(void) {
+    fishView3 = fish3dState.active;
+    if (!fishView3) return;
+    fishV3.dockX = 25.5f; fishV3.dockY = 0.15f; fishV3.dockZ = 14.0f;
+    fishV3.yaw = -(float)M_PI * 0.5f;
+    fishV3.waterY = -0.25f;
+    fishV3.world = curCave;
+    for (int i = 0; i < 3; i++) fishV3.light[i] = g3.outside[i];
+    fishV3.frame = frameCount;
+    float eye[3], target[3];
+    fish3dCamera(&fishV3, eye, target);
+    float dx = target[0] - eye[0], dy = target[1] - eye[1], dz = target[2] - eye[2];
+    memcpy(cam3.eye, eye, sizeof eye);
+    cam3.yaw = atan2f(-dx, -dz);                       // forward = (-sin yaw, -cos yaw)
+    cam3.pitch = atan2f(dy, sqrtf(dx * dx + dz * dz));
+}
+
+// Bottom screen pages (drawn with drawBottom): which one, and the tab rail on the right
+enum { TAB_HOME, TAB_BAG, TAB_FLOOR, TAB_QUESTS, TAB_PETS, NUM_TABS };
+static int infoTab = TAB_HOME;
+#define RAIL_X 272
+#define RAIL_W 48
+static int railTabH(void) { return coopActive() ? 39 : 48; }   // co-op: the strip at y 196+ stays free
+static int infoBottom(void) { return coopActive() ? 194 : 238; }
+
+// true if the touch was on the rail (switches the page)
+static bool infoRailTouch(touchPosition t) {
+    if (t.px < RAIL_X || t.py >= railTabH() * NUM_TABS) return false;
+    int tab = t.py / railTabH();
+    if (tab != infoTab) { infoTab = tab; playSfx(SFX_TAB); }
+    return true;
+}
+
+// ---- The Shop is a room you walk into (places3d.c builds it) ----
+static const char* const SHOP_INTRO[] = {
+    "Well hello there, a new face! Welcome to Haven Outfitters. I'm Barnaby, and I've kept this shop since the first miner came to town.",
+    "Here's how the Haven works. Walk into the cave past the plaza and swing your pickaxe at the rock. Every block you break drops ore in your backpack.",
+    "When your backpack is full, carry it to the Marketplace and sell it. The deeper you dig, the richer the ore. Watch out: every 25th floor a boss block waits.",
+    "That's where I come in! Spend your coins here on UPGRADES: harder hits, a bigger backpack, faster clicks and more. Bring me ore and I'll forge you a better PICKAXE.",
+    "Dig all the way down and the Rebirth Room opens. Rebirth starts you over, but stronger every time, with new worlds to mine.",
+    "Oh, and my friend Willow sells pets in her corner behind this shop. Fancy new clothes? The Wardrobe stands by the plaza. Daily quests go up on the Quest Board.",
+    "Right, enough of my chatter. Come to the counter any time. Let's see what you'd like!",
+};
+static const char* const BARNABY_HELLO[] = { "Welcome back!", "What'll it be today?", "Fresh stock, just in!", "Ah, my best customer!" };
+
+static void openShopMenu(void) { menu = MENU_SHOP; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
+static void enterShop3(void) {
+    places3dEnterShop();
+    roomFade = 16;
+    invOpen = false;
+    playSfx(SFX_SHOP_OPEN);
+    places3dSay(NPC_BARNABY, shopIntroSeen ? BARNABY_HELLO[rand() % 4] : "Come in, come in!");
+}
+static void leaveShop3(void) {
+    places3dLeaveShop();
+    roomFade = 16;
+    playSfx(SFX_CURSOR);
+}
+static void talkToBarnaby(void) {
+    invOpen = false;
+    if (shopIntroSeen) { openShopMenu(); return; }    // after the first chat: straight to the shop
+    menu = MENU_TALK;
+    npcuiOpen(NPC_BARNABY, SHOP_INTRO, (int)(sizeof SHOP_INTRO / sizeof SHOP_INTRO[0]));
+    playSfx(SFX_TAB);
+}
+
+// Everything you do in the 3D world (when no menu is open)
+static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
+    bool lHeld = (kHeld & KEY_L) != 0;                 // L: sprint (L + D-Pad / X are co-op pings)
+
+    // ---- walk + look ----
+    float fwd = cp.dy / 156.0f, strafe = cp.dx / 156.0f;
+    if (fabsf(fwd) < 0.15f) fwd = 0;
+    if (fabsf(strafe) < 0.15f) strafe = 0;
+    circlePosition cs = { 0, 0 };
+    hidCstickRead(&cs);                                // New 3DS C-Stick looks around
+    float dYaw = 0, dPitch = 0;
+    if (abs(cs.dx) > 12) dYaw -= cs.dx / 146.0f * 0.055f;
+    if (abs(cs.dy) > 12) dPitch += cs.dy / 146.0f * 0.04f;
+    if (!lHeld) {                                      // D-Pad looks too (every 3DS has one)
+        if (kHeld & KEY_DLEFT)  dYaw += 0.05f;
+        if (kHeld & KEY_DRIGHT) dYaw -= 0.05f;
+        if (kHeld & KEY_DUP)    dPitch += 0.035f;
+        if (kHeld & KEY_DDOWN)  dPitch -= 0.035f;
+    }
+    float ls = gSettings.lookSpeed / 3.0f;            // Settings: look speed, invert look
+    dYaw *= ls; dPitch *= ls;
+    if (gSettings.invertY) dPitch = -dPitch;
+    c3Look(dYaw, dPitch);
+    c3Move(&g3, fwd, strafe, (kDown & KEY_B) != 0, lHeld);
+
+    if (kDown & KEY_R) invOpen = !invOpen;
+    spot3 = c3Spot(&g3);
+
+    // ---- aim ----
+    aim3Cx = aim3Cy = -1;
+    int cx, cy;
+    if (c3InCave() && !floorCleared && c3Raycast(&g3, &cx, &cy, &aim3Dist)) { aim3Cx = cx; aim3Cy = cy; }
+
+    // ---- A: use what's here, or mine ----
+    if (kDown & KEY_A) {
+        if (nearSeller())     sellAll();
+        else if (nearShop())  enterShop3();
+        else if (spot3 == SPOT_SHOPKEEP) talkToBarnaby();
+        else if (spot3 == SPOT_SHOPDOOR) leaveShop3();
+        else if (spot3 == SPOT_WARDROBE) { menu = MENU_WARDROBE; menuSel = 0; invOpen = false; playSfx(SFX_TAB); }
+        else if (spot3 == SPOT_PETS) {
+            menu = MENU_PETS; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN);
+            places3dSay(NPC_WILLOW, petActive >= 0 ? "How's your buddy doing?" : "Which one catches your eye?");
+        }
+        else if (nearAlch())  { menu = MENU_ALCH;  menuSel = 0; invOpen = false; playSfx(SFX_ALCH_OPEN); }
+        else if (nearBoard())    { menu = MENU_STATS; statsTab = 0; menuSel = 0; invOpen = false; resetConfirm = false; }
+        else if (nearTrophies()) { menu = MENU_STATS; statsTab = 1; menuSel = 0; invOpen = false; }
+        else if (nearQuestBoard()) { questCheckDay(false); menu = MENU_QUEST; menuSel = 0; invOpen = false; playSfx(SFX_TAB); }
+        else if (nearFishSpot()) { c3PlaceAtDock(); townArea = 2; invOpen = false; startFishing(); }
+        else if (nearMerchant()) {
+            if (merchantHere()) { merchantRoll(); menu = MENU_MERCHANT; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
+            else setToast("The merchant only visits on some nights");
+        }
+        else if (nearGong3()) ringGong();              // the Boss Gong: fight the boss that beat you again
+        else if (floorCleared && c3InCave()) goNextFloor();
+        else if (aim3Cx >= 0) { singleTapBlock(aim3Cx, aim3Cy); c3p.swing = 8; mineTapAge = 0; }
+        holdTimer = 0;
+    } else if ((kHeld & KEY_A) && aim3Cx >= 0) {        // hold A: Fast Clicks, same rate as holding a tap
+        int iv = holdInterval();
+        holdTimer += 4;                                // quarter-frames
+        if (iv > 0 && holdTimer >= iv) {
+            holdTapBlock(aim3Cx, aim3Cy);
+            if (c3p.swing <= 0) c3p.swing = 8;
+            holdTimer -= iv;
+            if (holdTimer >= iv) holdTimer = 0;
+        } else if (iv <= 0) holdTimer = 0;
+    }
+
+    // ---- B by the Shop door: out ----
+    if ((kDown & KEY_B) && c3Room() == ROOM_SHOP && spot3 == SPOT_SHOPDOOR) leaveShop3();
+
+    // ---- Y: sell menu / fish log, or switch the camera ----
+    if (kDown & KEY_Y) {
+        if (nearFishSpot()) openFishLog(false);
+        else if (nearSeller()) {                       // Marketplace: choose what to sell
+            if (sellRowCount() == 0) { setToast("Nothing to sell"); playSfx(SFX_DENY); }
+            else {
+                menu = MENU_SELL; menuSel = 0; sellScroll = 0; invOpen = false;
+                sellQty = inventory[sellRowType(0)];
+                playSfx(SFX_TAB);
+            }
+        } else {
+            c3p.thirdPerson = !c3p.thirdPerson;
+            playSfx(SFX_CURSOR);
+            saveDirty = true;
+        }
+    }
+
+    // ---- X: doors, portals, the rail cart ----
+    if ((kDown & KEY_X) && !lHeld) {
+        if (nearDoor())        enterRoom();
+        else if (nearPortal()) { menu = MENU_CAVES; menuSel = curCave; invOpen = false; }
+        else if (c3CanRide(&g3)) {                     // Mine Cart upgrade: ride the rails
+            c3p.riding = true;
+            float face = ENTRY_LEN + CHUNK_D * (float)(floorNum - cave()->minFloor);   // blocks from the mouth to the dig
+            c3p.rideDir = c3DistToTown() > face * 0.5f ? 1.0f : -1.0f;               // deep half: up, else down
+            setToast(c3p.rideDir > 0 ? "All aboard! Riding up to town" : "All aboard! Riding down to the dig");
+            playSfx(SFX_TAB);
+        } else if (upgradeLevel[UP_CART] > 0 && g3.partnerRiding) {
+            setToast("%s is riding the cart right now", coopNames(COOP_NAMES_RIDER));   // one cart in co-op
+        } else if (c3InCave() && upgradeLevel[UP_CART] == 0 && c3DistToTown() > 20.0f) {
+            setToast("Buy the Mine Cart in the Shop to ride the rails");
+        }
+    }
+
+    // ---- touch: the bottom screen is a map of this floor ----
+    if (coopActive() && (kDown & KEY_TOUCH) && touch.py >= 196 && coopTouchStrip(touch)) return;
+    if ((kDown & KEY_TOUCH) && infoRailTouch(touch)) return;     // bottom screen page tabs
+    if (floorCleared) {
+        clearTimer++;
+        if ((kDown & KEY_TOUCH) && clearTimer > 20 && inRect(touch, BTN_X, BTN_Y, BTN_W, BTN_H)) goNextFloor();
+        else if ((kDown & KEY_TOUCH) && clearTimer > 20 && bossRetryReady() &&
+                 inRect(touch, RETRY_BTN_X, RETRY_BTN_Y, RETRY_BTN_W, RETRY_BTN_H)) ringGong();   // = ringing the Boss Gong
+        return;
+    }
+    if (infoTab != TAB_FLOOR) return;                  // mining taps only on the Floor page
+    if (kDown & KEY_TOUCH) {
+        if (touchCell(touch, &cx, &cy) && cx < COLS && cy < ROWS) {
+            if (reach3(cx, cy)) { singleTapBlock(cx, cy); c3p.swing = 8; }
+            else if (grid[cy][cx] != EMPTY && deny3Timer == 0) {
+                if (!atDigFace3()) setToast("Walk into the cave to dig floor %d", floorNum);
+                else if (!inBoss(cx, cy) && !c3CellExposed(&g3, cx, cy)) setToast("Dig your way to that block first");
+                else setToast("Too far away: walk closer");
+                playSfx(SFX_DENY);
+                deny3Timer = 45;
+            }
+        }
+        holdTimer = 0;
+    } else if (kHeld & KEY_TOUCH) {
+        int iv = holdInterval();
+        holdTimer += 4;
+        if (iv > 0 && holdTimer >= iv) {
+            if (touchCell(touch, &cx, &cy) && reach3(cx, cy)) { holdTapBlock(cx, cy); if (c3p.swing <= 0) c3p.swing = 8; }
+            holdTimer -= iv;
+            if (holdTimer >= iv) holdTimer = 0;
+        } else if (iv <= 0) holdTimer = 0;
+    }
+}
+
+// The Stats Board and Quest Board show their writing in 3D (boards3d.c paints
+// it into one texture). Repainted only when you're near the Hall and only
+// when a line changed, at most twice a second.
+static void fmtTime(char* out, size_t n, long long frames);
+static void boards3dFeed(void) {
+    static int pickInfoTier = -1;
+    if (pickInfoTier != pickTier) {                     // the pickaxe rack in the Shop
+        unsigned char rgb[NUM_PICKS][3];
+        for (int i = 0; i < NUM_PICKS; i++) { rgb[i][0] = PICKS[i].r; rgb[i][1] = PICKS[i].g; rgb[i][2] = PICKS[i].b; }
+        places3dSetShopInfo(NUM_PICKS, (const unsigned char (*)[3])rgb, pickTier);
+        pickInfoTier = pickTier;
+    }
+    static bool first = true;
+    if (c3Room() || (!first && frameCount % 30 != 7)) return;
+    float dx = c3p.x - 0.0f, dz = c3p.z - 40.0f;        // the Hall of Fame boards stand around z 40
+    if (!first && dx * dx + dz * dz > 40.0f * 40.0f) return;
+    first = false;
+
+    static BoardsInput in;
+    memset(&in, 0, sizeof in);
+    long long ore = 0;
+    for (int t = STONE; t < NUM_TYPES; t++) ore += oreMined[t];
+    char m[32];
+#define BST(L, ...) do { BoardStat* b_ = &in.stats[in.nStats++]; snprintf(b_->label, sizeof b_->label, "%s", L); snprintf(b_->value, sizeof b_->value, __VA_ARGS__); } while (0)
+    fmtTime(m, sizeof m, playFrames);             BST("Play time", "%s", m);
+    fmtTime(m, sizeof m, runFrames);              BST("This run", "%s", m);
+    if (bestRebirthFrames > 0) fmtTime(m, sizeof m, bestRebirthFrames); else snprintf(m, sizeof m, "--");
+                                                  BST("Fastest rebirth", "%s", m);
+                                                  BST("Rebirths", "%d", rebirths);
+                                                  BST("Max depth", "%d", deepestAny());
+    fmtNum(m, sizeof m, statFloors);              BST("Floors cleared", "%s", m);
+    fmtNum(m, sizeof m, statBlocks);              BST("Blocks broken", "%s", m);
+    fmtNum(m, sizeof m, ore);                     BST("Ore collected", "%s", m);
+    fmtNum(m, sizeof m, statEarned);              BST("Money earned", "$%s", m);
+    in.stats[in.nStats - 1].gold = true;
+    fmtNum(m, sizeof m, statCrits);               BST("Critical hits", "%s", m);
+    fmtNum(m, sizeof m, statPotions);             BST("Potions crafted", "%s", m);
+    fmtNum(m, sizeof m, statPicks);               BST("Pickaxes crafted", "%s", m);
+    fmtNum(m, sizeof m, statPetBlocks);           BST("Mined by pets", "%s", m);
+                                                  BST("Achievement bonus", "+%d%%", achCount() * ACH_VALUE_PCT);
+    in.stats[in.nStats - 1].gold = true;
+#undef BST
+    snprintf(in.statsFoot, sizeof in.statsFoot, "A: ore collection + more");
+
+    in.nQuests = NUM_QUESTS < 3 ? NUM_QUESTS : 3;
+    for (int i = 0; i < in.nQuests; i++) {
+        const Quest* q = &quests[i];
+        BoardQuest* b = &in.quests[i];
+        describeQuest(q, b->text, sizeof b->text);
+        char a[24], g[24];
+        fmtNum(a, sizeof a, q->prog);
+        fmtNum(g, sizeof g, q->goal);
+        snprintf(b->count, sizeof b->count, "%s / %s", a, g);
+        b->frac = q->goal > 0 ? (float)q->prog / (float)q->goal : 0.0f;
+        if (b->frac > 1.0f) b->frac = 1.0f;
+        if (q->cash > 0) { fmtNum(a, sizeof a, q->cash); snprintf(b->reward, sizeof b->reward, "$%s", a); }   // the note already says "Reward"
+        else if (q->recipe >= 0) snprintf(b->reward, sizeof b->reward, "%s ingredients", RECIPES[q->recipe].name);
+        b->state = q->claimed ? 2 : questReady(i) ? 1 : 0;
+        if (q->kind == Q_ORE && q->ore >= 0) {
+            b->hasOre = true;
+            b->ore[0] = BLOCKS[q->ore].r; b->ore[1] = BLOCKS[q->ore].g; b->ore[2] = BLOCKS[q->ore].b;
+        }
+    }
+    int s = secsToNewDay();
+    snprintf(in.questFoot, sizeof in.questFoot, "New quests in %dh %02dm", s / 3600, (s / 60) % 60);
+
+    int y0, y1;
+    if (boardsUpdate(&in, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+}
+
+// Runs every frame in town (menus open or not): the world keeps moving
+static void update3dWorld(void) {
+    if (deny3Timer > 0) deny3Timer--;
+    fill3d();
+    if (c3p.riding && g3.partnerRiding && !cart3dAboard()) {   // co-op: you both jumped for the one cart at once
+        c3p.riding = false;
+        setToast("%s got to the cart first", coopNames(COOP_NAMES_RIDER));
+    }
+    if (bossKnock3 && floorNum == bossBackFloor - 1) { // a boss beat the clock: step back out in front of the floor before it
+        c3PlaceBeforeFloor(&g3);
+        bossKnock3 = false;
+    }
+    c3KeepOut(&g3);                                    // the floor can change under you (co-op, new world)
+    townArea = c3Room() ? 0 : c3p.x > 18.0f ? 2 : c3p.z > 33.0f ? 1 : 0;   // for the rules that still ask (fishing, merchant)
+    if (menu == MENU_FISH || (menu == MENU_FISHLOG && fishLogFromFishing)) townArea = 2;
+
+    int pf = c3PlayerFloor(&g3);                       // walked into another floor: show its name
+    if (curCave != banner3Cave) { banner3Cave = curCave; banner3Deepest = -1; }
+    if (pf <= 0) { if (banner3TownTime < 600) banner3TownTime++; else banner3Deepest = -1; }   // back in town a while: next trip shows floors again
+    else banner3TownTime = 0;
+    if (pf != floor3Shown) {
+        // Only new ground pops the banner: a floor deeper than any shown this trip.
+        // Stepping back over a floor line (or in and out of the cave mouth) stays quiet.
+        if (pf > 0 && floor3Shown >= 0 && pf > banner3Deepest) {
+            banner3Floor = pf;
+            if (banner3Timer > 30) { if (banner3Timer < 100) banner3Timer = 100; }  // already up: swap the number, don't fade in again
+            else banner3Timer = 120;
+        }
+        if (pf > banner3Deepest) banner3Deepest = pf;
+        floor3Shown = pf;
+    }
+    if (banner3Timer > 0) banner3Timer--;
+
+    c3ShakeScale = gSettings.shake ? 1.0f : 0.0f;     // Settings: screen shake
+    fx3d();
+    c3Tick(&g3);
+    c3Camera(&g3, &cam3);
+    fishCam3d();
+    look3d();
+    places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
+    boards3dFeed();                                    // the Stats + Quest Boards' writing
+    if (roomFade > 0) roomFade--;
+    c3Build(&g3, &cam3, gfx3dFacRects());
+
+    // co-op: where you are and what you aim at
+    coopSetLocalPose(c3p.x, c3p.z, c3p.yaw, (c3p.swing > 0 ? (c3p.swing > 4 ? 2 : 3) : ((int)(c3p.walk * 2.2f) & 1))
+                                           | (c3p.riding ? COOP_ANIM_RIDING : 0));   // riding the shared Mine Cart
+    coopSetLocalAim(aim3Cx, aim3Cy);
+    coopSetLocalScene(scene == SCENE_ROOM ? 2 : c3Room() == ROOM_SHOP ? 3 : 0);   // town and cave are one 3D world; the Shop is its own room
+}
+
+static void leaveRoom(void) {
+    roomPrompt = PROMPT_NONE;
+    scene = SCENE_TOWN;                    // the main loop puts you back in front of the door (c3ExitRoom)
+    playSfx(SFX_PORTAL);
+}
+
+// Talking to the guide: in co-op everyone has to be in the room (chase's rule)
+static void roomTalk(void) {
+    if (coopActive() && !coopAllInScene(2)) {
+        setToast("Waiting for %s to join you in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+        playSfx(SFX_DENY);
+        return;
+    }
+    roomPrompt = (money >= rebirthCost()) ? PROMPT_ASK : PROMPT_BROKE;
+    playSfx(SFX_TAB);
+}
+
+static int roomTalkState(void) {
+    if (roomPrompt == PROMPT_ASK) return R3_TALK_ASK;
+    if (roomPrompt == PROMPT_BROKE) return R3_TALK_BROKE;
+    if (coopActive() && (coopLocalReady() || coopPartnerReady())) return R3_TALK_WAIT;
+    return R3_TALK_NONE;
+}
+
 static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
-    (void)kHeld;
     if (roomPrompt == PROMPT_ASK) {
         bool yes = (kDown & KEY_A) || ((kDown & KEY_TOUCH) && inRect(touch, YES_X, PBTN_Y, PBTN_W, PBTN_H));
         bool no  = (kDown & KEY_B) || ((kDown & KEY_TOUCH) && inRect(touch, NO_X, PBTN_Y, PBTN_W, PBTN_H));
-        if (yes) startRebirth();
+        if (yes) {
+            if (coopActive() && !coopAllInScene(2)) {          // a teammate walked out while you were deciding
+                roomPrompt = PROMPT_NONE;
+                setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+                playSfx(SFX_DENY);
+            } else startRebirth();                             // co-op: records your vote; everyone's vote = all reborn
+        }
         else if (no) declineRebirth();
         return;
     }
     if (roomPrompt == PROMPT_BROKE) {
-        if ((kDown & (KEY_A | KEY_B)) || ((kDown & KEY_TOUCH) && inRect(touch, OK_X, PBTN_Y, PBTN_W, PBTN_H))) {
+        if ((kDown & (KEY_A | KEY_B)) || ((kDown & KEY_TOUCH) && inRect(touch, OK_X, PBTN_Y, PBTN_W, PBTN_H)))
             roomPrompt = PROMPT_NONE;
-            promptCooldown = true;
-        }
         return;
     }
+    if (!gfx3dReady()) { if (kDown & KEY_B) leaveRoom(); return; }
 
-    float dx = 0.0f, dy = 0.0f;
-    if ((kHeld & KEY_DLEFT)  || cp.dx < -30) dx -= 2.2f;
-    if ((kHeld & KEY_DRIGHT) || cp.dx >  30) dx += 2.2f;
-    if ((kHeld & KEY_DUP)    || cp.dy >  30) dy -= 2.2f;
-    if ((kHeld & KEY_DDOWN)  || cp.dy < -30) dy += 2.2f;
-    roomX += dx;
-    roomY += dy;
-    if (roomX < 22.0f)  roomX = 22.0f;
-    if (roomX > 298.0f) roomX = 298.0f;
-    if (roomY < 34.0f)  roomY = 34.0f;
-    if (roomY > 226.0f) roomY = 226.0f;
+    // ---- walk + look: the same controls as the town ----
+    bool lHeld = (kHeld & KEY_L) != 0;
+    float fwd = cp.dy / 156.0f, strafe = cp.dx / 156.0f;
+    if (fabsf(fwd) < 0.15f) fwd = 0;
+    if (fabsf(strafe) < 0.15f) strafe = 0;
+    circlePosition cs = { 0, 0 };
+    hidCstickRead(&cs);
+    float dYaw = 0, dPitch = 0;
+    if (abs(cs.dx) > 12) dYaw -= cs.dx / 146.0f * 0.055f;
+    if (abs(cs.dy) > 12) dPitch += cs.dy / 146.0f * 0.04f;
+    if (kHeld & KEY_DLEFT)  dYaw += 0.05f;
+    if (kHeld & KEY_DRIGHT) dYaw -= 0.05f;
+    if (kHeld & KEY_DUP)    dPitch += 0.035f;
+    if (kHeld & KEY_DDOWN)  dPitch -= 0.035f;
+    float ls = gSettings.lookSpeed / 3.0f;
+    dYaw *= ls; dPitch *= ls;
+    if (gSettings.invertY) dPitch = -dPitch;
+    c3Look(dYaw, dPitch);
+    c3Move(&g3, fwd, strafe, (kDown & KEY_B) != 0, lHeld);
+    if (kDown & KEY_Y) { c3p.thirdPerson = !c3p.thirdPerson; playSfx(SFX_CURSOR); saveDirty = true; }
 
-    if (kDown & KEY_B) { scene = SCENE_TOWN; playSfx(SFX_PORTAL); return; }
-
-    bool nearNpc = roomY < 98.0f && fabsf(roomX - 160.0f) < 46.0f;
-    if (!nearNpc && roomY > 122.0f) promptCooldown = false;
-    if (nearNpc && !promptCooldown)
-        roomPrompt = (money >= rebirthCost()) ? PROMPT_ASK : PROMPT_BROKE;
+    int sp = r3Spot(c3p.x, c3p.z);
+    if ((kDown & KEY_A) && sp == R3_SPOT_GUIDE) roomTalk();
+    if (((kDown & KEY_X) && sp == R3_SPOT_DOOR) || r3InPortal(c3p.x, c3p.z)) leaveRoom();
 }
 
 // Top screen camera: slides down into the depth view once you've been mining
@@ -3491,7 +4781,16 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (menu == MENU_FISH) { fishTick(kDown, kHeld); goto done; }   // fishing uses A (hold) itself
     if (menu == MENU_FISHLOG) { fishLogTick(kDown); goto done; }
 
+    if (coopLobbyOpen()) goto done;               // the co-op lobby uses the buttons itself
+
     // ---- Menus ----
+    if (menu == MENU_TALK) {                      // talking to Barnaby: A / B turn the pages
+        if (npcuiInput(kDown)) {
+            if (!shopIntroSeen) { shopIntroSeen = true; saveDirty = true; }
+            openShopMenu();                       // the intro ends at the counter
+        }
+        goto done;
+    }
     if (menu != MENU_NONE) {
         int rows = menuRowCount();
         if (menuSel >= rows) menuSel = rows - 1;
@@ -3502,17 +4801,18 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
 
         if (menu == MENU_SHOP) {
             if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {          // switch tab
-                shopTab = (shopTab + ((kDown & KEY_DRIGHT) ? 1 : 3)) % 4;
+                shopTab ^= 1;                                // Upgrades <-> Pickaxes
                 playSfx(SFX_TAB);
                 menuSel = 0;
-            } else if (shopTab == 3) {                       // Wardrobe: A/R next look, Y/L previous
-                int step = (kDown & (KEY_A | KEY_R)) ? 1 : (kDown & (KEY_Y | KEY_L)) ? -1 : 0;
-                if (step) wardrobeStep(menuSel, step);
             } else if (kDown & KEY_A) {
-                if (shopTab == 0)      buyUpgrade(shopUpgradeAt(menuSel));
-                else if (shopTab == 1) craftPick(menuSel + 1);
-                else                   petAction(menuSel);
+                if (shopTab == 0) buyUpgrade(shopUpgradeAt(menuSel));
+                else              craftPick(menuSel + 1);
             }
+        } else if (menu == MENU_WARDROBE) {                  // Wardrobe: A/R next look, Y/L previous
+            int step = (kDown & (KEY_A | KEY_R)) ? 1 : (kDown & (KEY_Y | KEY_L)) ? -1 : 0;
+            if (step) wardrobeStep(menuSel, step);
+        } else if (menu == MENU_PETS) {                      // Willow's Pet Corner
+            if (kDown & KEY_A) petAction(menuSel);
         } else if (menu == MENU_STATS) {
             if ((kDown & (KEY_DLEFT | KEY_DRIGHT)) && statsTab != 1) {   // board: stats <-> ores
                 statsTab = statsTab == 0 ? 2 : 0;
@@ -3573,90 +4873,8 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         goto done;
     }
 
-    // ---- Town ----
-    if (kDown & KEY_R) invOpen = !invOpen;
-    if (kDown & KEY_L) {                                      // depth view on/off
-        depthAuto = !depthAuto;
-        setToast(depthAuto ? "Depth view ON: the top screen follows you down" : "Depth view OFF: the top screen stays in town");
-        playSfx(SFX_TAB);
-        saveDirty = true;
-    }
-
-    float move = 0.0f;
-    if ((kHeld & KEY_DLEFT)  || cp.dx < -30) move -= PLAYER_SPEED;
-    if ((kHeld & KEY_DRIGHT) || cp.dx >  30) move += PLAYER_SPEED;
-    playerX += move;
-    if (townArea == 0 && playerX < 8.0f && move < 0)        { townArea = 1; playerX = 384.0f; petTopX = 400.0f; }   // walk left: Hall of Fame
-    else if (townArea == 1 && playerX > 392.0f && move > 0) { townArea = 0; playerX = 16.0f;  petTopX = 0.0f; }     // walk right: back to town
-    else if (townArea == 0 && playerX > 392.0f && move > 0) { townArea = 2; playerX = 16.0f;  petTopX = 0.0f; }     // walk right: Riverside
-    else if (townArea == 2 && playerX < 8.0f && move < 0)   { townArea = 0; playerX = 384.0f; petTopX = 400.0f; }   // walk left: back to town
-    if (playerX < 8.0f)   playerX = 8.0f;
-    if (playerX > 392.0f) playerX = 392.0f;
-    if (townArea == 2 && playerX > RIVERSIDE_MAX_X) playerX = RIVERSIDE_MAX_X;   // end of the dock
-
-    if ((kDown & KEY_B) && jumpH == 0.0f) jumpV = 6.5f;      // just for fun
-    if (jumpH > 0.0f || jumpV > 0.0f) {
-        jumpH += jumpV;
-        jumpV -= 0.55f;
-        if (jumpH <= 0.0f) { jumpH = 0.0f; jumpV = 0.0f; }
-    }
-
-    if (kDown & KEY_A) {
-        if (nearSeller())     sellAll();
-        else if (nearShop())  { menu = MENU_SHOP;  menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
-        else if (nearAlch())  { menu = MENU_ALCH;  menuSel = 0; invOpen = false; playSfx(SFX_ALCH_OPEN); }
-        else if (nearBoard())    { menu = MENU_STATS; statsTab = 0; menuSel = 0; invOpen = false; resetConfirm = false; }
-        else if (nearTrophies()) { menu = MENU_STATS; statsTab = 1; menuSel = 0; invOpen = false; }
-        else if (nearQuestBoard()) { questCheckDay(false); menu = MENU_QUEST; menuSel = 0; invOpen = false; playSfx(SFX_TAB); }
-        else if (nearFishSpot()) startFishing();
-        else if (nearMerchant()) {
-            if (merchantHere()) { merchantRoll(); menu = MENU_MERCHANT; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
-            else setToast("The merchant only visits on some nights");
-        }
-    }
-    if ((kDown & KEY_Y) && nearFishSpot()) openFishLog(false);
-    if ((kDown & KEY_Y) && nearSeller()) {                    // Marketplace: choose what to sell
-        if (sellRowCount() == 0) { setToast("Nothing to sell"); playSfx(SFX_DENY); }
-        else {
-            menu = MENU_SELL; menuSel = 0; sellScroll = 0; invOpen = false;
-            sellQty = inventory[sellRowType(0)];
-            playSfx(SFX_TAB);
-        }
-    }
-    if (kDown & KEY_X) {
-        if (nearDoor())        enterRoom();
-        else if (nearPortal()) { menu = MENU_CAVES; menuSel = curCave; invOpen = false; }
-    }
-
-    // ---- Mining on the bottom screen ----
-    if (floorCleared) {
-        clearTimer++;
-        if ((kDown & KEY_TOUCH) && clearTimer > 20 && inRect(touch, BTN_X, BTN_Y, BTN_W, BTN_H)) {
-            if (floorNum < maxFloor()) nextFloor();
-            else {
-                bossRedig = true; generateFloor(); bossRedig = false;
-                if (goldenFloor) { setToast("GOLDEN FLOOR! Every block is %s", BLOCKS[goldenOre].name); playSfx(SFX_BUY); }
-                else setToast("Digging floor %d again", floorNum);
-            }
-        }
-        goto done;
-    }
-
-    {
-        int cx, cy;
-        if (kDown & KEY_TOUCH) {
-            if (touchCell(touch, &cx, &cy)) singleTapBlock(cx, cy);   // a fresh tap
-            holdTimer = 0;
-        } else if (kHeld & KEY_TOUCH) {
-            int iv = holdInterval();                                  // holding needs Fast Clicks
-            holdTimer += 4;                                           // quarter-frames
-            if (iv > 0 && holdTimer >= iv) {
-                if (touchCell(touch, &cx, &cy)) holdTapBlock(cx, cy);
-                holdTimer -= iv;                                      // keep the remainder for exact rates
-                if (holdTimer >= iv) holdTimer = 0;
-            } else if (iv <= 0) holdTimer = 0;
-        }
-    }
+    // ---- The 3D world: walk, look, use places, mine (update3dInput) ----
+    update3dInput(kDown, kHeld, touch, cp);
 
 done:
     saveTick();
@@ -3828,6 +5046,17 @@ static void upgradeIcon(int id, float x, float y) {
         rect(x, y + 6, 12, 1, 240, 196, 60, 255);
         rect(x + 5, y + 5, 2, 3, 240, 196, 60, 255);
         break;
+    case UP_WALK:       // winged boot with speed lines
+        rect(x + 5, y + 1, 4, 7, 80, 160, 230, 255);       // shaft
+        rect(x + 5, y + 1, 4, 1, 200, 230, 255, 255);      // cuff
+        rect(x + 4, y + 7, 8, 3, 80, 160, 230, 255);       // foot
+        rect(x + 4, y + 10, 8, 2, 60, 60, 70, 255);        // sole
+        rect(x + 9, y + 2, 3, 2, 235, 240, 255, 255);      // little wing
+        rect(x + 9, y + 4, 2, 1, 235, 240, 255, 255);
+        rect(x, y + 3, 4, 1, 255, 255, 255, 200);          // speed lines
+        rect(x + 1, y + 6, 3, 1, 255, 255, 255, 200);
+        rect(x, y + 9, 3, 1, 255, 255, 255, 200);
+        break;
     default:            // anything else: a gem
         rect(x + 3, y + 2, 6, 8, 120, 200, 255, 255);
         rect(x + 1, y + 4, 10, 4, 120, 200, 255, 255);
@@ -3836,8 +5065,8 @@ static void upgradeIcon(int id, float x, float y) {
 }
 
 static void drawShopTabs(void) {
-    static const char* const names[4] = { "UPGRADES", "PICKAXES", "PETS", "WARDROBE" };
-    for (int i = 0; i < 4; i++) {
+    static const char* const names[2] = { "UPGRADES", "PICKAXES" };
+    for (int i = 0; i < 2; i++) {
         float x = 22 + i * 68;
         bool sel = (i == shopTab);
         if (sel) {
@@ -3975,7 +5204,7 @@ static void drawPetTab(void) {
     else
         drawTextf(AL_CENTER, 200, 197, 0.38f, grey(), petSlot2 ? "Pets mine on their own. Two can follow you at once."
                                                                : "Pets mine on their own. One can follow you at a time.");
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   Up/Down: select   A: adopt / call / rest   B: close");
+    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: select   A: adopt / call / rest   B: close");
 }
 
 static void statLine(float x, float y, const char* label, const char* value) {
@@ -4038,7 +5267,7 @@ static void drawStats(void) {
                                            petLevel(petActive), PETS[petActive2].name, petLevel(petActive2));
             else                 drawTextf(AL_LEFT, 42, 187, 0.42f, gold(), "Pet: %s Lv %d", PETS[petActive].name, petLevel(petActive));
         } else {
-            drawTextf(AL_LEFT, 42, 187, 0.42f, grey(), "No pet (adopt one in the Shop)");
+            drawTextf(AL_LEFT, 42, 187, 0.42f, grey(), "No pet (adopt one from Willow behind the Shop)");
         }
         drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: switch page   X: reset save   B: close");
     } else if (statsTab == 1) {
@@ -4154,16 +5383,23 @@ static void drawWardrobeTab(void) {
     }
     drawTextf(AL_CENTER, 260, 196, 0.38f, gold(), "Looks unlocked: %d / %d", looksUnlockedCount(),
               NUM_CHARACTERS + NUM_HATS + NUM_OUTFITS + NUM_PICKSKINS);
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: slot   A/R: next   Y/L: back   Left/Right: tab");
+    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: slot   A/R: next   Y/L: back   B: close");
 }
+
+// The Wardrobe (coat stand by the plaza) and Willow's Pet Corner: same wood panel as the Shop
+static void drawPlacePanel(const char* title, u32 col) {
+    shopPanel();
+    drawTextf(AL_LEFT, 26, 17, 0.55f, col, "%s", title);
+    drawTextf(AL_RIGHT, 372, 18, 0.55f, green(), "$%s", moneyStr(money));
+}
+static void drawWardrobeMenu(void) { drawPlacePanel("WARDROBE", gold()); drawWardrobeTab(); }
+static void drawPetMenu(void)      { drawPlacePanel("WILLOW'S PET CORNER", C2D_Color32(255, 190, 150, 255)); drawPetTab(); }
 
 static void drawShop(void) {
     shopPanel();
     drawShopTabs();
     drawTextf(AL_RIGHT, 372, 18, 0.55f, green(), "$%s", moneyStr(money));
-    if (shopTab == 3) { drawWardrobeTab(); return; }
     if (shopTab == 1) { drawPickTab(); return; }
-    if (shopTab == 2) { drawPetTab(); return; }
 
     int n = menuRowCount();
     enum { UP_VIS = 7 };                               // 7 rows fit above the footer; the list scrolls
@@ -4214,7 +5450,7 @@ static void drawAlchemy(void) {
             rect(24, y - 2, 352, 26, r == menuSel ? 70 : 32, r == menuSel ? 45 : 28, r == menuSel ? 110 : 50, 255);
             drawTextf(AL_LEFT, 32, y - 2, 0.46f, potions[i] > 0 ? white() : grey(), "%s", RECIPES[i].name);
             drawTextf(AL_RIGHT, 368, y - 2, 0.46f, potions[i] > 0 ? gold() : grey(), "Owned: %d", potions[i]);
-            drawTextf(AL_LEFT, 32, y + 11, 0.37f, purple(), "%s x%d for 15 minutes", KIND_NAMES[RECIPES[i].kind], RECIPES[i].mult);
+            drawTextf(AL_LEFT, 32, y + 11, 0.37f, purple(), "%s x%d for 15 minutes", KIND_LABELS[RECIPES[i].kind], RECIPES[i].mult);
         }
         drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   X: drink   B: close");
         return;
@@ -4245,7 +5481,11 @@ static void drawSellMenu(void) {
     rect(30, 14, 340, 224, 12, 16, 14, 247);
     rect(30, 14, 340, 2, 120, 220, 120, 255);
     drawTextf(AL_LEFT,  42,  18, 0.6f, green(), "MARKETPLACE");
-    drawTextf(AL_RIGHT, 358, 22, 0.4f, grey(), "Choose what to sell");
+    long long boost = sellBoostPct();      // Money potion / weather: say so, since every price here is boosted
+    if (boost > 100) {
+        if (boost % 100) drawTextf(AL_RIGHT, 358, 22, 0.4f, gold(), "Ore sells x%lld.%lld right now", boost / 100, boost % 100 / 10);
+        else             drawTextf(AL_RIGHT, 358, 22, 0.4f, gold(), "Ore sells x%lld right now", boost / 100);
+    } else drawTextf(AL_RIGHT, 358, 22, 0.4f, grey(), "Choose what to sell");
 
     int rows = sellRowCount();
     if (menuSel < sellScroll) sellScroll = menuSel;
@@ -4408,103 +5648,159 @@ static void drawInventoryPopup(void) {
 // ===================================================================
 //  Top screen
 // ===================================================================
-// ---- Riverside: fishing panel, merchant menu, labels ----
+// ---- Riverside: fishing panel + Fish/Drip Log (bottom screen, 320 x 240) ----
+// The 3D view on the top screen shows the cast, the bite and the catch leap;
+// these panels carry the reel bar and the text.
+static void drawDripIcon(float x, float y, int s, int r, int g, int b, bool faceLeft) {
+    drawFishIcon(x, y, s, r, g, b, faceLeft);
+    float ex = faceLeft ? x + 1 * s : x + 4 * s;                 // shades over the eye
+    rect(ex, y + 1 * s, 3 * s, s, 18, 16, 26, 255);
+    rect(faceLeft ? ex + s : ex + 2 * s, y + 1 * s, s > 2 ? s / 2 : 1, s > 2 ? s / 2 : 1, 255, 255, 255, 255);
+    rect(faceLeft ? x + 2 * s : x + 4 * s, y + 3 * s + s / 2, 2 * s, s > 1 ? s / 2 + 1 : 1, 250, 205, 60, 255);   // gold chain
+    if ((frameCount / 8) % 3 == 0) rect(x + (faceLeft ? 0 : 7) * s, y - s, s, s, 255, 240, 160, 255);           // twinkle
+}
+static u32 rainbow(int k) {
+    float h = (frameCount + k) * 0.02f;
+    int i = (int)h % 6; float f = h - (int)h;
+    float r = 1, g = 1, b = 1;
+    switch (i) { case 0: g = f; b = 0; break; case 1: r = 1 - f; b = 0; break; case 2: r = 0; b = f; break;
+                 case 3: r = 0; g = 1 - f; break; case 4: r = f; g = 0; break; default: g = 0; b = 1 - f; break; }
+    return C2D_Color32(140 + (int)(115 * r), 140 + (int)(115 * g), 140 + (int)(115 * b), 255);
+}
 static void drawFishing(void) {
-    rect(64, 54, 272, 100, 10, 18, 34, 225);
-    rect(64, 54, 272, 2, 90, 150, 220, 255);
-    drawTextf(AL_LEFT, 74, 57, 0.5f, C2D_Color32(140, 200, 255, 255), "FISHING");
-    if (fishLure > 0) drawTextf(AL_CENTER, 200, 59, 0.38f, gold(), "Golden Lure: %d", fishLure);
-    drawTextf(AL_RIGHT, 326, 59, 0.38f, grey(), "Fish caught: %d", statFish);
+    rect(0, 0, 320, 240, 10, 18, 34, 255);
+    rect(0, 0, 320, 22, 18, 34, 60, 255);
+    rect(0, 22, 320, 2, 90, 150, 220, 255);
+    drawTextf(AL_LEFT, 8, 3, 0.5f, C2D_Color32(140, 200, 255, 255), "FISHING");
+    drawTextf(AL_RIGHT, 312, 5, 0.38f, grey(), "Caught %d   Drip %d", statFish, statDrip);
+    if (fishLure > 0) drawTextf(AL_CENTER, 160, 28, 0.38f, gold(), "Golden Lure: %d casts (more rare + Drip fish)", fishLure);
 
     switch (fishState) {
     case FS_READY:
-        drawTextf(AL_CENTER, 200, 80, 0.55f, white(), "A: Cast your line");
-        if (wxFrames > 0)          drawTextf(AL_CENTER, 200, 100, 0.38f, gold(), "Weather fish are biting right now!");
-        else if (sceneryIsNight()) drawTextf(AL_CENTER, 200, 100, 0.38f, C2D_Color32(175, 195, 255, 255), "Night fish are biting!");
-        else                       drawTextf(AL_CENTER, 200, 100, 0.38f, grey(), "Fish bring up potion ingredients");
-        drawTextf(AL_CENTER, 200, 114, 0.38f, grey(), "Y: Fish Log (%d/%d)", fishSpecies(), NUM_FISH);
+        drawTextf(AL_CENTER, 160, 70, 0.7f, white(), "A: Cast your line");
+        if (wxFrames > 0)          drawTextf(AL_CENTER, 160, 100, 0.4f, gold(), "Weather fish are biting right now!");
+        else if (sceneryIsNight()) drawTextf(AL_CENTER, 160, 100, 0.4f, C2D_Color32(175, 195, 255, 255), "Night fish are biting!");
+        else                       drawTextf(AL_CENTER, 160, 100, 0.4f, grey(), "Fish bring up potion ingredients");
+        drawTextf(AL_CENTER, 160, 118, 0.38f, purple(), "Watch for DRIP fish: rare, flashy, 3x the rewards");
+        drawTextf(AL_CENTER, 160, 150, 0.42f, grey(), "Y: Fish Log (%d/%d)   Drip Log (%d/%d)", fishSpecies(), NUM_FISH, dripSpecies(), NUM_FISH);
         break;
     case FS_WAIT: {
         static const char* const dots[4] = { "", ".", "..", "..." };
-        drawTextf(AL_CENTER, 200, 84, 0.55f, white(), "Waiting for a bite%s", dots[(frameCount / 20) % 4]);
-        drawTextf(AL_CENTER, 200, 104, 0.38f, grey(), "Press A the moment the bobber dips");
+        drawTextf(AL_CENTER, 160, 78, 0.65f, white(), "Waiting for a bite%s", dots[(frameCount / 20) % 4]);
+        drawTextf(AL_CENTER, 160, 108, 0.4f, grey(), "Press A the moment the bobber dips");
         break;
     }
     case FS_BITE:
-        drawTextf(AL_CENTER, 200, 80, 0.8f, (frameCount / 4) % 2 ? gold() : white(), "! A: HOOK IT !");
+        rect(20, 64, 280, 56, (frameCount / 4) % 2 ? 80 : 50, 40, 20, 255);
+        drawTextf(AL_CENTER, 160, 74, 0.95f, (frameCount / 4) % 2 ? gold() : white(), "! A: HOOK IT !");
         break;
     case FS_REEL: {
-        const FishInfo* f = &FISH[fishType];
-        float bx = 80, bw = 240, by = 98;
-        drawTextf(AL_CENTER, 200, 76, 0.42f, white(), "Hold A: green zone right.  Let go: it drifts left.");
-        rect(bx - 2, by - 2, bw + 4, 18, 30, 50, 80, 255);
-        rect(bx, by, bw, 14, 20, 60, 110, 255);
-        float zw = f->zonePct / 100.0f;
+        float bx = 20, bw = 280, by = 96;
+        if (fishDrip) {                                            // a rainbow frame: a Drip fish is at stake
+            rect(bx - 6, by - 36, bw + 12, 96, 40, 26, 60, 255);
+            rect(bx - 6, by - 36, bw + 12, 2, 255, 210, 80, 255);
+            rect(bx - 6, by + 58, bw + 12, 2, 255, 210, 80, 255);
+            drawTextf(AL_CENTER, 160, by - 32, 0.48f, rainbow(0), "Something FLASHY is on the line!");
+        } else {
+            drawTextf(AL_CENTER, 160, by - 32, 0.48f, white(), "Something's on the line!");
+        }
+        drawTextf(AL_CENTER, 160, by - 16, 0.36f, grey(), "Hold A (or touch): green zone right. Let go: it drifts left.");
+        rect(bx - 2, by - 2, bw + 4, 24, 30, 50, 80, 255);
+        rect(bx, by, bw, 20, 20, 60, 110, 255);
+        float zw = fishZonePct(fishType) / 100.0f;
         bool inside = fishPos >= zonePos && fishPos <= zonePos + zw;
-        rect(bx + zonePos * bw, by, zw * bw, 14, inside ? 90 : 60, inside ? 230 : 170, inside ? 110 : 90, 200);
-        drawFishIcon(bx + fishPos * bw - 8, by + 2, 2, f->r, f->g, f->b, fishVel < 0);
+        rect(bx + zonePos * bw, by, zw * bw, 20, inside ? 90 : 60, inside ? 230 : 170, inside ? 110 : 90, 200);
+        const FishInfo* f = &FISH[fishType];
+        if (fishDrip) drawDripIcon(bx + fishPos * bw - 8, by + 5, 2, f->r, f->g, f->b, fishVel < 0);
+        else          drawFishIcon(bx + fishPos * bw - 8, by + 5, 2, f->r, f->g, f->b, fishVel < 0);
         // catch progress
-        rect(bx, by + 22, bw, 6, 24, 30, 44, 255);
-        rect(bx, by + 22, bw * fishProg, 6, 255, 200, 70, 255);
-        drawTextf(AL_CENTER, 200, by + 32, 0.38f, grey(), "Something's on the line!");
+        rect(bx, by + 30, bw, 8, 24, 30, 44, 255);
+        rect(bx, by + 30, bw * fishProg, 8, 255, 200, 70, 255);
+        drawTextf(AL_CENTER, 160, by + 42, 0.36f, inside ? green() : red(), inside ? "Reeling it in..." : "It's pulling free!");
         break;
     }
     case FS_DONE:
         if (fishType >= 0) {
             const FishInfo* f = &FISH[fishType];
-            drawFishIcon(84, 82, 3, f->r, f->g, f->b, false);
-            drawTextf(AL_LEFT, 116, 80, 0.44f, FISH[fishType].rare ? gold() : green(), "%s", fishMsg);
-            if (fishNew) drawTextf(AL_LEFT, 116, 92, 0.38f, purple(), "New to your Fish Log!");
+            if (fishDrip) {
+                rect(10, 40, 300, 92, 40, 26, 60, 255);
+                rect(10, 40, 300, 2, 255, 210, 80, 255);
+                drawDripIcon(24, 62, 5, f->r, f->g, f->b, false);
+                drawTextf(AL_LEFT, 74, 48, 0.62f, rainbow(0), "DRIP!");
+            } else {
+                drawFishIcon(24, 62, 5, f->r, f->g, f->b, false);
+            }
+            drawTextf(AL_LEFT, 74, 70, 0.4f, fishDrip ? gold() : (f->rare ? gold() : green()), "%s", fishMsg);
+            if (dripNew)      drawTextf(AL_LEFT, 74, 88, 0.38f, purple(), "New to your Drip Log!");
+            else if (fishNew) drawTextf(AL_LEFT, 74, 88, 0.38f, purple(), "New to your Fish Log!");
+            if (fishDrip)     drawTextf(AL_LEFT, 74, 104, 0.36f, grey(), "%dx rewards + its gold chain", DRIP_ORE_MULT);
         } else {
-            drawTextf(AL_CENTER, 200, 82, 0.44f, red(), "%s", fishMsg);
+            drawTextf(AL_CENTER, 160, 80, 0.46f, red(), "%s", fishMsg);
         }
-        drawTextf(AL_CENTER, 200, 108, 0.38f, grey(), "A: Cast again    Y: Fish Log");
+        drawTextf(AL_CENTER, 160, 150, 0.42f, grey(), "A: Cast again    Y: Fish Log");
         break;
     }
-    drawTextf(AL_CENTER, 200, 136, 0.38f, grey(), "B: Stop fishing");
+    rect(0, 214, 320, 26, 18, 34, 60, 255);
+    drawTextf(AL_CENTER, 160, 220, 0.42f, grey(), "B: Stop fishing");
 }
 
 static void drawFishLog(void) {
-    rect(16, 14, 368, 224, 10, 22, 38, 247);
-    rect(16, 14, 368, 2, 90, 150, 220, 255);
-    drawTextf(AL_LEFT, 28, 18, 0.6f, C2D_Color32(140, 200, 255, 255), "FISH LOG");
-    drawTextf(AL_RIGHT, 372, 20, 0.42f, fishSpecies() >= NUM_FISH ? gold() : green(), "%d/%d species   %d caught", fishSpecies(), NUM_FISH, statFish);
+    bool drip = fishLogPage == 1;
+    rect(0, 0, 320, 240, 10, 22, 38, 255);
+    // page tabs (touch them, or L / R)
+    for (int p = 0; p < 2; p++) {
+        bool on = p == fishLogPage;
+        rect(p * 160, 0, 160, 24, on ? (p ? 60 : 30) : 16, on ? (p ? 36 : 56) : 26, on ? (p ? 90 : 96) : 44, 255);
+        if (p == 0) drawTextf(AL_CENTER, 80, 4, 0.46f, on ? C2D_Color32(140, 200, 255, 255) : grey(), "FISH LOG %d/%d", fishSpecies(), NUM_FISH);
+        else        drawTextf(AL_CENTER, 240, 4, 0.46f, on ? rainbow(0) : grey(), "DRIP LOG %d/%d", dripSpecies(), NUM_FISH);
+    }
+    rect(0, 24, 320, 2, drip ? 255 : 90, drip ? 210 : 150, drip ? 80 : 220, 255);
 
     for (int i = 0; i < NUM_FISH; i++) {
         const FishInfo* f = &FISH[i];
         int col = i / (NUM_FISH / 2), row = i % (NUM_FISH / 2);
-        float x = 24 + col * 178, y = 40 + row * 24;
-        bool sel = (i == fishLogSel), got = fishCaught[i] > 0;
-        rect(x, y, 174, 22, sel ? 40 : 22, sel ? 70 : 36, sel ? 110 : 58, 255);
-        if (got) drawFishIcon(x + 5, y + 6, 2, f->r, f->g, f->b, false);
-        else     drawFishIcon(x + 5, y + 6, 2, 46, 58, 80, false);          // silhouette
+        float x = 6 + col * 156, y = 30 + row * 22;
+        int n = drip ? dripCaught[i] : fishCaught[i];
+        bool sel = (i == fishLogSel), got = n > 0;
+        rect(x, y, 152, 20, sel ? 40 : 22, sel ? 70 : 36, sel ? 110 : 58, 255);
+        if (got) { if (drip) drawDripIcon(x + 4, y + 5, 2, f->r, f->g, f->b, false); else drawFishIcon(x + 4, y + 5, 2, f->r, f->g, f->b, false); }
+        else drawFishIcon(x + 4, y + 5, 2, 46, 58, 80, false);           // silhouette
         if (got) {
-            drawTextf(AL_LEFT, x + 26, y + 3, 0.44f, f->rare ? gold() : white(), "%s", f->name);
-            drawTextf(AL_RIGHT, x + 168, y + 4, 0.4f, grey(), "x%d", fishCaught[i]);
+            drawTextf(AL_LEFT, x + 24, y + 3, 0.38f, drip ? gold() : (f->rare ? gold() : white()), "%s", drip ? dripName(i) : f->name);
+            drawTextf(AL_RIGHT, x + 148, y + 4, 0.34f, grey(), "x%d", n);
         } else {
-            drawTextf(AL_LEFT, x + 26, y + 3, 0.44f, C2D_Color32(110, 120, 150, 255), "???");
+            drawTextf(AL_LEFT, x + 24, y + 3, 0.38f, C2D_Color32(110, 120, 150, 255), drip && fishCaught[i] > 0 ? "Drip %s?" : "???", f->name);
         }
     }
 
     // details of the selected fish
     const FishInfo* f = &FISH[fishLogSel];
-    static const char* const when[4] = { "Bites any time", "Only bites at night", "Only bites during a Gold Rush", "Only bites during a Meteor Shower" };
-    char d[64];
-    if (fishCaught[fishLogSel] <= 0) snprintf(d, sizeof(d), "Not caught yet");
-    else if (f->special == FSP_RECIPES) snprintf(d, sizeof(d), "Brings up a Double + a Triple recipe");
-    else if (f->special == FSP_TRIPLE)  snprintf(d, sizeof(d), "Brings up a Triple potion recipe");
-    else if (f->special == FSP_CASH)    snprintf(d, sizeof(d), "Coughs up gold coins");
-    else if (f->ore2 >= 0) snprintf(d, sizeof(d), "Brings up %s + %s", BLOCKS[f->ore1].name, BLOCKS[f->ore2].name);
-    else snprintf(d, sizeof(d), "Brings up %s", BLOCKS[f->ore1].name);
-    drawTextf(AL_LEFT, 28, 186, 0.4f, f->cond == FC_ANY ? grey() : C2D_Color32(175, 195, 255, 255), "%s%s", when[f->cond], f->rare ? " (rare)" : "");
-    drawTextf(AL_RIGHT, 372, 186, 0.4f, grey(), "%s", d);
+    static const char* const when[4] = { "Bites any time", "Only bites at night", "Only bites in a Gold Rush", "Only bites in a Meteor Shower" };
+    char d[72];
+    int got = drip ? dripCaught[fishLogSel] : fishCaught[fishLogSel];
+    if (got <= 0) snprintf(d, sizeof(d), drip ? "Not caught yet: about 1 in %d of its bites" : "Not caught yet", 100 / DRIP_PCT);
+    else if (f->special == FSP_RECIPES) snprintf(d, sizeof(d), drip ? "Brings up 2 Double + 2 Triple recipes" : "Brings up a Double + a Triple recipe");
+    else if (f->special == FSP_TRIPLE)  snprintf(d, sizeof(d), drip ? "Brings up %d Triple potion recipes" : "Brings up a Triple potion recipe", DRIP_ORE_MULT);
+    else if (f->special == FSP_CASH)    snprintf(d, sizeof(d), drip ? "Coughs up %dx the gold coins" : "Coughs up gold coins", DRIP_ORE_MULT);
+    else if (f->ore2 >= 0) snprintf(d, sizeof(d), "Brings up %s%s + %s", drip ? "3x " : "", BLOCKS[f->ore1].name, BLOCKS[f->ore2].name);
+    else snprintf(d, sizeof(d), "Brings up %s%s", drip ? "3x " : "", BLOCKS[f->ore1].name);
+    rect(0, 164, 320, 50, 16, 28, 48, 255);
+    drawTextf(AL_LEFT, 8, 167, 0.38f, f->cond == FC_ANY ? grey() : C2D_Color32(175, 195, 255, 255), "%s%s%s", when[f->cond], f->rare ? " (rare)" : "", drip ? ", Drip version" : "");
+    drawTextf(AL_LEFT, 8, 180, 0.38f, drip ? gold() : grey(), "%s", d);
 
     // milestone rewards
-    float x = 28;
-    x += drawTextf(AL_LEFT, x, 202, 0.36f, (fishRewards & FL_LURE) ? green() : grey(), "%d: Golden Lure", FL_LURE_AT) + 12;
-    x += drawTextf(AL_LEFT, x, 202, 0.36f, (fishRewards & FL_POTION) ? green() : grey(), "%d: Quintuple Money Potion", FL_POTION_AT) + 12;
-    drawTextf(AL_LEFT, x, 202, 0.36f, (fishRewards & FL_ANGLER) ? gold() : grey(), "%d: Master Angler (+%d%% ore value)", NUM_FISH, ANGLER_VALUE_PCT);
-    drawTextf(AL_CENTER, 200, 218, 0.38f, grey(), "D-Pad: select   B: back");
+    float x = 8;
+    if (!drip) {
+        x += drawTextf(AL_LEFT, x, 196, 0.32f, (fishRewards & FL_LURE) ? green() : grey(), "%d: Golden Lure", FL_LURE_AT) + 8;
+        x += drawTextf(AL_LEFT, x, 196, 0.32f, (fishRewards & FL_POTION) ? green() : grey(), "%d: x5 Money Potion", FL_POTION_AT) + 8;
+        drawTextf(AL_LEFT, x, 196, 0.32f, (fishRewards & FL_ANGLER) ? gold() : grey(), "%d: Master Angler +%d%%", NUM_FISH, ANGLER_VALUE_PCT);
+    } else {
+        x += drawTextf(AL_LEFT, x, 196, 0.32f, (dripRewards & DL_LURE) ? green() : grey(), "%d: 2 Golden Lures", DL_LURE_AT) + 8;
+        x += drawTextf(AL_LEFT, x, 196, 0.32f, (dripRewards & DL_CAP) ? green() : grey(), "%d: Drip Cap", DL_CAP_AT) + 8;
+        drawTextf(AL_LEFT, x, 196, 0.32f, (dripRewards & DL_LORD) ? gold() : grey(), "%d: Drip Lord +%d%%, rainbow rod", NUM_FISH, DRIP_VALUE_PCT);
+    }
+    rect(0, 214, 320, 26, 18, 34, 60, 255);
+    drawTextf(AL_CENTER, 160, 220, 0.38f, grey(), "D-Pad: select   L/R: Fish/Drip Log   B: back");
 }
 
 static void drawMerchantMenu(void) {
@@ -4663,11 +5959,42 @@ static void drawDepth(void) {
     drawTextf(AL_RIGHT, 380, 226, 0.34f, C2D_Color32(170, 170, 195, 255), "D-Pad: town    L: depth view off");
 }
 
+// Boss floors on the top screen: the boss's name, its health bar and the clock,
+// and the "TIME'S UP!" banner when it beat the clock
+static bool bossHudShown(void) { return bossActive && (bossClockOn || c3InCave()) && bossTimeUpFx == 0; }
+static void drawBossHud3(void) {
+    if (bossTimeUpFx > 0) {
+        int a = bossTimeUpFx > 150 ? (170 - bossTimeUpFx) * 12 : bossTimeUpFx < 40 ? bossTimeUpFx * 6 : 240;
+        if (a > 240) a = 240;
+        rect(50, 96, 300, 56, 34, 6, 8, a * 3 / 4);
+        rect(50, 96, 300, 2, 255, 90, 70, a);
+        rect(50, 150, 300, 2, 255, 90, 70, a);
+        drawTextf(AL_CENTER, 200, 99, 0.85f, C2D_Color32(255, 96, 76, a), "TIME'S UP!");
+        drawTextf(AL_CENTER, 200, 131, 0.4f, C2D_Color32(240, 226, 220, a), "Back to floor %d. Ring the Boss Gong to try again", bossBackFloor - 1);
+        return;
+    }
+    if (!bossHudShown()) return;
+    float frac = bossMaxHp > 0 ? (float)((double)bossHp / (double)bossMaxHp) : 0.0f;
+    drawTextf(AL_CENTER, 200, 26, 0.42f, C2D_Color32(255, 150, 120, 255), "BOSS: Giant %s", BLOCKS[bossType].name);
+    const float bx = 124, by = 42, bw = 152, bh = 8;                  // the same red bar as the 2D boss
+    rect(bx - 2, by - 2, bw + 4, bh + 4, 10, 6, 8, 235);
+    rect(bx, by, bw * frac, bh, 220, 50, 40, 255);
+    rect(bx, by, bw * frac, 2, 255, 120, 100, 255);
+    int secs = (bossClock + 59) / 60;
+    if (bossClockOn) {
+        bool warn = secs <= BOSS_WARN_SECS;
+        float sc = warn ? 0.6f + 0.14f * (bossClock % 60) / 60.0f : 0.56f;   // the last seconds throb
+        u32 col = warn ? ((frameCount / 6) % 2 ? C2D_Color32(255, 70, 60, 255) : C2D_Color32(255, 200, 190, 255)) : white();
+        drawTextf(AL_CENTER, 200, 52, sc, col, "%d:%02d", secs / 60, secs % 60);
+    } else {
+        drawTextf(AL_CENTER, 200, 53, 0.36f, grey(), "%d:%02d on the clock - it starts when you reach the boss", secs / 60, secs % 60);
+    }
+}
+
 static void drawTownHud(void) {
     bool full = backpackCount() >= backpackCap();
 
-    // Dark band so the HUD stays readable over a bright sky
-    rect(0, 0, 400, 50, 0, 0, 0, 80);
+    // (no dark band: the outlined text reads fine over the 3D world)
 
     if (noticeTimer > 0)
         drawTextf(AL_CENTER, 200, 218, 0.42f, purple(), "Rebirthing has been unlocked! Walk to the right and press X.");
@@ -4688,15 +6015,16 @@ static void drawTownHud(void) {
     if (upgradeLevel[UP_CART] > 0)
         drawTextf(AL_RIGHT, 392, 34, 0.34f, cartOn ? C2D_Color32(150, 220, 150, 255) : C2D_Color32(200, 150, 150, 255),
                   cartOn ? "Mine cart ON (Select)" : "Mine cart OFF (Select)");
+    drawBossHud3();                                    // boss floors: name, health bar, the clock
     if (full)
-        drawTextf(AL_CENTER, 200, 56, 0.5f, C2D_Color32(255, 160, 60, 255), "Backpack full! Visit the Marketplace.");
+        drawTextf(AL_CENTER, 200, bossHudShown() ? 100 : 56, 0.5f, C2D_Color32(255, 160, 60, 255), "Backpack full! Visit the Marketplace.");
 
     // Active potions
     int line = 0;
     for (int k = 0; k < NUM_PKINDS; k++) {
         if (potFrames[k] <= 0) continue;
         int secs = potFrames[k] / 60;
-        drawTextf(AL_LEFT, 8, 58 + line * 12, 0.38f, gold(), "%s x%d  %d:%02d", KIND_NAMES[k], potMult[k], secs / 60, secs % 60);
+        drawTextf(AL_LEFT, 8, 58 + line * 12, 0.38f, gold(), "%s x%d  %d:%02d", KIND_LABELS[k], potMult[k], secs / 60, secs % 60);
         line++;
     }
     if (wxFrames > 0) {
@@ -4712,20 +6040,22 @@ static void drawTownHud(void) {
     }
 
     if (menu == MENU_SHOP)   drawShop();
+    if (menu == MENU_WARDROBE) drawWardrobeMenu();
+    if (menu == MENU_PETS)   drawPetMenu();
+    if (menu == MENU_TALK)   npcuiDraw();
     if (menu == MENU_ALCH)   drawAlchemy();
     if (menu == MENU_SELL)   drawSellMenu();
     if (menu == MENU_CAVES)  drawCaves();
     if (menu == MENU_STATS)  drawStats();
     if (menu == MENU_STATS && resetConfirm) drawResetConfirm();
     if (menu == MENU_QUEST)  drawQuests();
-    if (menu == MENU_FISH)   drawFishing();
-    if (menu == MENU_FISHLOG) drawFishLog();
-    if (menu == MENU_MERCHANT) drawMerchantMenu();
+    if (menu == MENU_MERCHANT) drawMerchantMenu();   // (fishing + Fish Log are on the bottom screen: 3D fishing is on top)
 
     if (toastTimer > 0)
         drawTextf(AL_CENTER, 200, (menu != MENU_NONE && menu != MENU_CAVES) ? 2 : 76, 0.55f, gold(), "%s", toastText);
 }
 
+static void drawFx(float cx, float cy);
 static void drawRoomTop(void) {
     drawRebirthRoomTop(frameCount);         // wall, floor, pillars, star braziers, torches, rune circle (scenery.c)
 
@@ -4739,7 +6069,332 @@ static void drawRoomTop(void) {
     drawTextf(AL_LEFT, 8, 226, 0.4f, grey(), "B: leave");
 }
 
-static void drawTop(C3D_RenderTarget* top) {
+// ===================================================================
+//  3D top screen: sky, world, then names, the crosshair and the HUD
+// ===================================================================
+static void fishHook3(int stage, const C3D_Mtx* proj, const C3D_Mtx* view) {
+    if (!fishView3) return;
+    if (stage == 0) fish3dDrawUnder(proj, view, &fishV3);
+    else            fish3dDrawOver(proj, view, &fishV3);
+}
+
+static void outline(float x, float y, float w, float h, u8 r, u8 g, u8 b, u8 a) {
+    rect(x, y, w, 1, r, g, b, a);
+    rect(x, y + h - 1, w, 1, r, g, b, a);
+    rect(x, y + 1, 1, h - 2, r, g, b, a);
+    rect(x + w - 1, y + 1, 1, h - 2, r, g, b, a);
+}
+
+static u32 spotColor3(int sp) {
+    if (sp == SPOT_PORTAL) return C2D_Color32(255, 130, 110, 255);
+    if (sp == SPOT_TEMPLE || sp == SPOT_MERCHANT) return purple();
+    if (sp == SPOT_QUEST && anyQuestReady()) return gold();
+    if (sp == SPOT_FISH) return C2D_Color32(140, 200, 255, 255);
+    if (sp == SPOT_COOP) return C2D_Color32(140, 230, 255, 255);
+    if (sp == SPOT_WARDROBE || sp == SPOT_SHOPKEEP) return gold();
+    if (sp == SPOT_PETS) return C2D_Color32(255, 190, 150, 255);
+    return white();
+}
+
+// What A / X / Y do right here (the same hints as the 2D town, plus the cave)
+static void hint3d(char* out, size_t n, u32* col) {
+    *col = C2D_Color32(200, 225, 200, 255);
+    if (nearSeller())      { snprintf(out, n, "A: Sell everything    Y: Choose what to sell"); *col = white(); }
+    else if (nearShop())   { snprintf(out, n, "A: Go into the Shop"); *col = white(); }
+    else if (spot3 == SPOT_SHOPKEEP) { snprintf(out, n, shopIntroSeen ? "A: Shop with Barnaby" : "A: Talk to Barnaby"); *col = gold(); }
+    else if (spot3 == SPOT_SHOPDOOR) { snprintf(out, n, "A: Leave the Shop"); *col = white(); }
+    else if (spot3 == SPOT_WARDROBE) { snprintf(out, n, "A: Change your look"); *col = gold(); }
+    else if (spot3 == SPOT_PETS)     { snprintf(out, n, "A: See Willow's pets"); *col = C2D_Color32(255, 190, 150, 255); }
+    else if (nearAlch())   { snprintf(out, n, "A: Alchemist"); *col = white(); }
+    else if (nearPortal()) { snprintf(out, n, "X: Choose a world"); *col = white(); }
+    else if (nearDoor())   { snprintf(out, n, "X: Enter the Rebirth Room"); *col = purple(); }
+    else if (nearBoard())    { snprintf(out, n, "A: Ore collection + more stats"); *col = white(); }
+    else if (nearTrophies()) { snprintf(out, n, "A: Look at your trophies"); *col = gold(); }
+    else if (nearQuestBoard()) { snprintf(out, n, anyQuestReady() ? "A: Claim your quest reward!" : "A: Open the Quest Board"); *col = anyQuestReady() ? gold() : white(); }
+    else if (nearFishSpot()) { snprintf(out, n, "A: Fish    Y: Fish Log"); *col = C2D_Color32(140, 200, 255, 255); }
+    else if (nearMerchant()) { snprintf(out, n, merchantHere() ? "A: See the merchant's wares" : "A traveling merchant camps here on some nights"); *col = merchantHere() ? purple() : grey(); }
+    else if (c3p.riding)     { snprintf(out, n, cart3dAboard() ? "Riding the rails..." : "Here comes your cart..."); *col = gold(); }
+    else if (c3Room() == ROOM_SHOP) { snprintf(out, n, "Walk up to the counter to shop    B at the door: leave"); }
+    else if (c3InCave()) {
+        int deep = (int)c3DistToTown();
+        float face = ENTRY_LEN + CHUNK_D * (float)(floorNum - cave()->minFloor);
+        if (nearGong3()) {                             // the Boss Gong (a boss knocked you back)
+            if (coopBossVoteLocal()) snprintf(out, n, "Waiting for %s to ring the gong too", coopNames(COOP_NAMES_NOT_GONG));
+            else if (coopBossVotePartner()) snprintf(out, n, "A: Ring the gong too - %s rang it!", coopNames(COOP_NAMES_GONG));
+            else snprintf(out, n, "A: Ring the Boss Gong - fight the floor %d boss again", bossBackFloor);
+            *col = C2D_Color32(255, 180, 100, 255);
+        }
+        else if (floorCleared && bossRetryReady()) { snprintf(out, n, "A: Dig floor %d again    Ready? Ring the Boss Gong", floorNum); *col = gold(); }
+        else if (floorCleared)   { snprintf(out, n, "A: Dig down to the next floor"); *col = gold(); }
+        else if (bossActive && !bossClockOn && !atDigFace3()) { snprintf(out, n, "BOSS FLOOR! The clock starts when you reach the boss"); *col = C2D_Color32(255, 150, 120, 255); }
+        else if (aim3Cx >= 0)    { snprintf(out, n, holdInterval() > 0 ? "A: Mine (hold to mine fast)    %d m deep" : "A: Mine    %d m deep", deep); *col = white(); }
+        else if (!atDigFace3())  snprintf(out, n, "Floor %d is %d m further in%s", floorNum, (int)(face - c3DistToTown()), c3CanRide(&g3) ? "    X: Ride the cart" : "");
+        else                     snprintf(out, n, "Aim at a block to mine it    %d m deep%s", deep, c3CanRide(&g3) ? "    X: Cart" : "");
+    }
+    else if (c3CanRide(&g3)) { snprintf(out, n, "X: Ride the Mine Cart down to the dig"); *col = gold(); }   // on its rails by the cave mouth
+    else snprintf(out, n, "Circle Pad: walk   D-Pad: look   B: jump   Y: camera");
+}
+
+static void drawWorldOverlay3(float iod) {
+    bool outside = cam3.caveAmount < 0.9f;
+    bool inShop = c3Room() == ROOM_SHOP;
+
+    // names over the buildings near you (in the Shop: Barnaby and the door)
+    if ((outside || inShop) && !fishView3 && gSettings.showNames) {
+        for (int sp = SPOT_MARKET; sp < NUM_SPOTS_ALL; sp++) {
+            if (sp == SPOT_CART) continue;
+            if (sp == SPOT_COOP) continue;                         // the Co-op Camp is gone (co-op is on the title menu)
+            if ((sp == SPOT_SHOPKEEP || sp == SPOT_SHOPDOOR) != inShop) continue;
+            if (sp == SPOT_PORTAL && !cavesPortalOpen()) continue;
+            if (sp == SPOT_TEMPLE && !rebirthUnlocked) continue;
+            if (sp == SPOT_MERCHANT && !merchantHere()) continue;
+            float p[3];
+            c3SpotLabel(sp, p);
+            float dx = p[0] - c3p.x, dz = p[2] - c3p.z;
+            float d2 = dx * dx + dz * dz;
+            if (d2 > 22.0f * 22.0f) continue;
+            float sx, sy;
+            if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
+            float sc = d2 < 64.0f ? 0.5f : d2 < 196.0f ? 0.42f : 0.36f;
+            drawTextf(AL_CENTER, sx, sy - 8, sc, spot3 == sp ? gold() : spotColor3(sp), "%s",
+                      sp == SPOT_QUEST && anyQuestReady() ? "QUEST BOARD!" : c3SpotName(sp));
+        }
+    }
+
+    // NPC speech bubbles (Barnaby, Willow)
+    for (int who = 0; who < NUM_NPCS && !fishView3; who++) {
+        float p[3]; const char* text; int age;
+        if (menu == MENU_TALK || !places3dBubble(who, p, &text, &age) || age > 180) continue;
+        float sx, sy;
+        if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
+        int a = age < 150 ? 235 : 235 - (age - 150) * 7;
+        float w = fontWidth(text, 0.42f) + 14;
+        rect(sx - w / 2 - 1, sy - 25, w + 2, 22, 60, 40, 24, a);
+        rect(sx - w / 2, sy - 24, w, 20, 252, 246, 228, a);
+        rect(sx - 3, sy - 4, 6, 3, 252, 246, 228, a);
+        rect(sx - 1, sy - 1, 2, 2, 252, 246, 228, a);
+        drawTextf(AL_CENTER, sx, sy - 22, 0.42f, C2D_Color32(70, 46, 28, a), "%s", text);
+    }
+
+    // "+1 Coal" floating up from broken blocks
+    for (int i = 0; i < POP3_MAX && gSettings.showPops; i++) {
+        if (pop3[i].age >= 50) continue;
+        float p[3] = { pop3[i].p[0], pop3[i].p[1] + 0.3f + pop3[i].age * 0.022f, pop3[i].p[2] };
+        float sx, sy;
+        if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
+        int t = pop3[i].ore;
+        int r = BLOCKS[t].r, g = BLOCKS[t].g, b = BLOCKS[t].b;
+        r = (r + 255) / 2; g = (g + 255) / 2; b = (b + 255) / 2;            // lighter, readable in the dark
+        int a = pop3[i].age < 30 ? 255 : 255 - (pop3[i].age - 30) * 12;
+        drawTextf(AL_CENTER, sx, sy, 0.42f, C2D_Color32(r, g, b, a), "+1 %s", BLOCKS[t].name);
+    }
+
+    // co-op teammates: name (in their tag color), quick-chat bubble
+    for (int m = 0; m < C3_MATES; m++) {
+        if (!g3.mate[m].on) continue;
+        float p[3] = { g3.mate[m].x, 2.25f + (g3.mate[m].riding ? 0.4f : 0.0f), g3.mate[m].z };
+        float sx, sy;
+        if (gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) {
+            drawTextf(AL_CENTER, sx, sy - 10, 0.38f, coopMateColor(m), "%s", coopMateName(m));
+            const char* text; int age;
+            if (coopMateEmote(m, &text, &age) && age < 150) {
+                float w = fontWidth(text, 0.45f) + 12;
+                rect(sx - w / 2, sy - 34, w, 20, 250, 248, 235, 235);
+                rect(sx - 3, sy - 14, 6, 4, 250, 248, 235, 235);
+                drawTextf(AL_CENTER, sx, sy - 32, 0.45f, C2D_Color32(40, 30, 20, 255), "%s", text);
+            }
+        }
+    }
+    if (coopActive())
+        for (int i = 0; i < COOP_PING_MAX; i++) {
+            int cx, cy, kind, age; bool mine;
+            if (!coopPingGet(i, &cx, &cy, &kind, &age, &mine) || cx < 0) continue;
+            float p[3];
+            c3CellCenter(&g3, cx, cy, p);
+            p[1] += 0.9f + 0.1f * sinf(frameCount * 0.15f);
+            float sx, sy;
+            if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
+            u32 col = kind == PING_HELP ? C2D_Color32(255, 120, 100, 255) : C2D_Color32(120, 230, 255, 255);
+            drawTextf(AL_CENTER, sx, sy - 10, 0.6f, col, kind == PING_HELP ? "!" : "v");
+            drawTextf(AL_CENTER, sx, sy - 24, 0.32f, col, "%s", mine ? "you" : coopPingFrom(i));
+        }
+
+    // the Boss Gong: its name floats over it while it waits to be rung
+    if (g3.bossGong && !fishView3 && gSettings.showNames && menu == MENU_NONE) {
+        float gx, gz;
+        if (boss3dGongPos(&g3, &gx, &gz)) {
+            float dx = gx - c3p.x, dz = gz - c3p.z;
+            float p[3] = { gx + 0.1f, 2.7f, gz }, sx, sy;
+            if (dx * dx + dz * dz < 14.0f * 14.0f && gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) {
+                bool here = nearGong3();
+                drawTextf(AL_CENTER, sx, sy - 10, here ? 0.5f : 0.42f, C2D_Color32(255, 170, 90, 255), "BOSS GONG");
+                if (here && coopBossVoteLocal()) drawTextf(AL_CENTER, sx, sy + 6, 0.38f, white(), "Waiting for %s", coopNames(COOP_NAMES_NOT_GONG));
+                else if (here) drawTextf(AL_CENTER, sx, sy + 6, 0.4f, white(), "A: Ring it");
+            }
+        }
+    }
+
+    // crosshair, at the depth of the block you aim at
+    if (c3InCave() && !floorCleared && !fishView3 && !c3p.riding && menu == MENU_NONE && gSettings.crosshair) {
+        float fx = -sinf(cam3.yaw) * cosf(cam3.pitch), fy = sinf(cam3.pitch), fz = -cosf(cam3.yaw) * cosf(cam3.pitch);
+        float d = aim3Cx >= 0 ? aim3Dist : 4.0f;
+        float p[3] = { cam3.eye[0] + fx * d, cam3.eye[1] + fy * d, cam3.eye[2] + fz * d };
+        float sx = 200, sy = 120;
+        gfx3dProjectEye(&cam3, p, iod, &sx, &sy);
+        bool on = aim3Cx >= 0;
+        u8 r = on ? 255 : 230, g = on ? 215 : 230, b = on ? 90 : 230;
+        rect(sx - 6, sy - 1, 4, 2, 0, 0, 0, 160); rect(sx + 2, sy - 1, 4, 2, 0, 0, 0, 160);
+        rect(sx - 1, sy - 6, 2, 4, 0, 0, 0, 160); rect(sx - 1, sy + 2, 2, 4, 0, 0, 0, 160);
+        rect(sx - 5, sy - 0.5f, 3, 1, r, g, b, 255); rect(sx + 2, sy - 0.5f, 3, 1, r, g, b, 255);
+        rect(sx - 0.5f, sy - 5, 1, 3, r, g, b, 255); rect(sx - 0.5f, sy + 2, 1, 3, r, g, b, 255);
+    }
+
+    // a new floor's name as you walk into it
+    if (banner3Timer > 0 && menu == MENU_NONE && !(bossActive && banner3Floor == floorNum)) {   // (boss floors: the boss HUD says it)
+        int a = banner3Timer > 100 ? (120 - banner3Timer) * 12 : banner3Timer < 30 ? banner3Timer * 8 : 240;
+        if (a > 240) a = 240;
+        rect(100, 70, 200, 40, 0, 0, 0, a * 2 / 3);
+        drawTextf(AL_CENTER, 200, 72, 0.6f, C2D_Color32(255, 225, 140, a), "Floor %d", banner3Floor);
+        drawTextf(AL_CENTER, 200, 93, 0.38f, C2D_Color32(220, 220, 235, a), "%s", mineSectionName(mineSection(curCave, banner3Floor)));
+    }
+
+    if (coopActive() && coopRushFrames() > 0 && menu == MENU_NONE) {
+        int p = 200 + (int)(55 * sinf(frameCount * 0.2f));
+        drawTextf(AL_CENTER, 200, 160, 0.6f, C2D_Color32(255, p, 60, 255), "HAVEN RUSH!  %d", coopRushFrames() / 60 + 1);
+    }
+
+    // what you can do here
+    if (menu == MENU_NONE && !fishView3 && gSettings.showControls) {   // Settings: Show controls
+        char h[96]; u32 col;
+        hint3d(h, sizeof h, &col);
+        drawTextf(AL_CENTER, 200, 220, 0.42f, col, "%s", h);
+    }
+}
+
+// The 3D Rebirth Room, one eye: the room, the names over the guide and the portal, the guide's words
+static void drawRoomHud3(float iod) {
+    int sp = r3Spot(c3p.x, c3p.z);
+    if (gSettings.showNames)
+        for (int k = R3_SPOT_GUIDE; k <= R3_SPOT_DOOR; k++) {
+            float p[3], sx, sy;
+            r3SpotLabel(k, p);
+            if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
+            bool here = sp == k && roomPrompt == PROMPT_NONE;
+            const char* name = k == R3_SPOT_GUIDE ? "THE GUIDE" : "EXIT";
+            drawTextf(AL_CENTER, sx, sy - 8, here ? 0.5f : 0.42f, here ? gold() : purple(), "%s", name);
+            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : "X: Leave");
+        }
+    drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
+    // the guide speaks (the choice itself is on the touch screen too)
+    if (roomPrompt != PROMPT_NONE || roomTalkState() == R3_TALK_WAIT) {
+        rect(24, 150, 352, 64, 10, 4, 20, 225);
+        rect(24, 150, 352, 2, 200, 160, 80, 255);
+        rect(24, 212, 352, 2, 200, 160, 80, 255);
+        drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE GUIDE");
+        if (roomPrompt == PROMPT_ASK) {
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "You have dug deep, miner. Will you be reborn?");
+            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Cost $%s       A: Yes     B: No", moneyStr(rebirthCost()));
+        } else if (roomPrompt == PROMPT_BROKE) {
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Not yet... the earth asks more of you.");
+            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Come back with $%s       A: OK", moneyStr(rebirthCost()));
+        } else if (coopLocalReady()) {
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "I will wait for %s to answer too.", coopNames(COOP_NAMES_NOT_READY));
+            drawTextf(AL_LEFT, 34, 192, 0.4f, grey(), "Everyone must agree. Leaving the room takes back your answer.");
+        } else {
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Chose rebirth: %s. Speak to me to join.", coopNames(COOP_NAMES_READY));
+            drawTextf(AL_LEFT, 34, 192, 0.4f, grey(), "You will all be reborn together.");
+        }
+    } else if (gSettings.showControls) {
+        const char* h = sp == R3_SPOT_GUIDE ? "A: Speak to the guide" : sp == R3_SPOT_DOOR ? "X: Leave the Rebirth Room"
+                                            : "Walk up the carpet to the guide";
+        drawTextf(AL_CENTER, 200, 220, 0.42f, grey(), "%s", h);
+    }
+    if (toastTimer > 0) drawTextf(AL_CENTER, 200, 26, 0.5f, gold(), "%s", toastText);
+}
+
+static void drawRoom3DEye(C3D_RenderTarget* t, float iod) {
+    C2D_TargetClear(t, C2D_Color32(6, 3, 12, 255));
+    C2D_SceneBegin(t);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);      // (citro2d would write depth and hide the 3D world)
+    gfx3dDrawWorld(&cam3, iod, room3dGpuHook);
+    if (fxTimer == 0) drawRoomHud3(iod);
+#if DEBUG_CHEATS
+    if (menu == MENU_CHEAT) drawCheatMenu();
+#endif
+    drawFx(200, 120);
+    titleDrawFadeIn(400);
+}
+
+static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
+    C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
+    C2D_SceneBegin(t);
+    gfx3dDrawSkyEye(&cam3, frameCount, iod);
+    gfx3dDrawWorld(&cam3, iod, fishView3 ? fishHook3 : NULL);
+    drawWorldOverlay3(iod);
+    if (roomFade > 0) rect(0, 0, 400, 240, 0, 0, 0, roomFade * 15);   // walking in / out of the Shop
+    drawTownHud();
+    if (coopLobbyOpen()) coopDrawLobbyTop();
+#if DEBUG_CHEATS
+    if (menu == MENU_CHEAT) drawCheatMenu();
+#endif
+    drawFx(200, 120);
+    titleDrawFadeIn(400);
+}
+
+// Bottom screen extras: the grid is a map of the floor's 3D chunk
+static void drawMap3d(void) {
+    for (int r = 3; r < ROWS; r += 3)                  // every 3 rows: one step deeper into the rock
+        rect(FIELD_X, r * BLOCK - 1, COLS * BLOCK, 2, 0, 0, 0, 170);
+    bool here = atDigFace3();
+    if (floorCleared) return;
+    if (here)                                          // blocks you can't reach yet are shaded
+        for (int y = 0; y < ROWS; y++)
+            for (int x = 0; x < COLS; x++)
+                if (grid[y][x] != EMPTY && !inBoss(x, y) && !reach3(x, y))
+                    rect(FIELD_X + x * BLOCK, y * BLOCK, BLOCK, BLOCK, 0, 0, 0, 100);
+    if (aim3Cx >= 0) {
+        int p = 170 + (int)(85 * sinf(frameCount * 0.2f));
+        outline(FIELD_X + aim3Cx * BLOCK - 1, aim3Cy * BLOCK - 1, BLOCK + 2, BLOCK + 2, 255, p, 80, 255);
+    }
+    if (coopActive()) {
+        if (g3.partnerCx >= 0) outline(FIELD_X + g3.partnerCx * BLOCK, g3.partnerCy * BLOCK, BLOCK, BLOCK, 120, 220, 255, 255);
+        for (int y = 0; y < ROWS; y++)
+            for (int x = 0; x < COLS; x++) {
+                int f = coopTandemFlash(x, y);
+                if (f > 0) rect(FIELD_X + x * BLOCK, y * BLOCK, BLOCK, BLOCK, 255, 230, 120, f * 8 > 200 ? 200 : f * 8);
+            }
+        for (int i = 0; i < COOP_PING_MAX; i++) {
+            int cx, cy, kind, age; bool mine;
+            if (!coopPingGet(i, &cx, &cy, &kind, &age, &mine) || cx < 0) continue;
+            u8 r = kind == PING_HELP ? 255 : 120, g = kind == PING_HELP ? 120 : 230, b = kind == PING_HELP ? 100 : 255;
+            outline(FIELD_X + cx * BLOCK - 2, cy * BLOCK - 2, BLOCK + 4, BLOCK + 4, r, g, b, 255);
+        }
+    }
+    if (!here) {
+        float face = ENTRY_LEN + CHUNK_D * (float)(floorNum - cave()->minFloor);
+        int left = (int)(c3InCave() ? face - c3DistToTown() : face + c3p.z);
+        if (left < 1) left = 1;
+        rect(FIELD_X + 10, 92, COLS * BLOCK - 20, 52, 0, 0, 0, 205);
+        drawTextf(AL_CENTER, 160, 96, 0.5f, white(), c3InCave() ? "Keep walking in" : "Walk into the cave");
+        drawTextf(AL_CENTER, 160, 118, 0.4f, gold(), "Floor %d is %d m %s", floorNum, left, c3InCave() ? "ahead" : "into the cave");
+    }
+}
+
+// Top screen. In town the 3D world (both eyes when the 3D slider is up);
+// the Rebirth Room stays the original 2D room.
+static void drawTop(C3D_RenderTarget* top, C3D_RenderTarget* topR, bool stereo) {
+    if (scene == SCENE_TOWN && gfx3dReady()) {
+        float iod = stereo ? osGet3DSliderState() / 3.0f * gSettings.depthPct / 100.0f : 0.0f;   // Settings: 3D depth
+        drawTop3DEye(top, -iod);
+        if (stereo) drawTop3DEye(topR, iod);
+        return;
+    }
+    if (scene == SCENE_ROOM && gfx3dReady()) {             // the 3D Rebirth Room
+        float iod = stereo ? osGet3DSliderState() / 3.0f * gSettings.depthPct / 100.0f : 0.0f;
+        drawRoom3DEye(top, -iod);
+        if (stereo) drawRoom3DEye(topR, iod);
+        return;
+    }
     C2D_TargetClear(top, C2D_Color32(24, 26, 44, 255));
     C2D_SceneBegin(top);
     if (scene == SCENE_ROOM) drawRoomTop();
@@ -4758,6 +6413,8 @@ static void drawTop(C3D_RenderTarget* top) {
             drawTextf(AL_CENTER, 200, 2, 0.55f, C2D_Color32(255, 225, 110, 255), "%s", toastText);
     }
 #endif
+    drawFx(200, 120);
+    titleDrawFadeIn(400);           // the game fades in after the title
 }
 
 // ===================================================================
@@ -4765,10 +6422,34 @@ static void drawTop(C3D_RenderTarget* top) {
 // ===================================================================
 static void drawRoomBottom(void) {
     drawRebirthRoomBottom(frameCount);      // floor, walls, torches, dais, carpet, the guide (scenery.c)
-    drawRoomPlayer(roomX, roomY, frameCount);
-
-    if (roomPrompt == PROMPT_NONE)
-        drawTextf(AL_CENTER, 160, 222, 0.42f, grey(), "Walk up to the guide     B: leave");
+    if (!gfx3dReady()) {
+        drawRoomPlayer(roomX, roomY, frameCount);
+        if (roomPrompt == PROMPT_NONE) drawTextf(AL_CENTER, 160, 222, 0.42f, grey(), "Walk up to the guide     B: leave");
+        return;
+    }
+    // a map of the 3D room: you (and your teammates) where you stand
+    float mx = 160.0f + (c3p.x - R3_ORIGIN_X) * (142.0f / R3_HALF_W);
+    float my = 240.0f + (c3p.z - R3_ORIGIN_Z) * (216.0f / R3_LEN);
+    for (int m = 0; coopActive() && m < COOP_MATES; m++) {
+        float px, pz, pyaw; int anim, look[4];
+        if (!coopMateNearby(m) || !coopMatePose(m, &px, &pz, &pyaw, &anim, look)) continue;
+        float qx = 160.0f + (px - R3_ORIGIN_X) * (142.0f / R3_HALF_W), qy = 240.0f + (pz - R3_ORIGIN_Z) * (216.0f / R3_LEN);
+        u32 c = coopMateColor(m);
+        rect(qx - 4, qy - 4, 8, 8, c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, 255);
+        drawTextf(AL_CENTER, qx, qy - 18, 0.32f, c, "%s", coopMateName(m));
+    }
+    drawRoomPlayer(mx, my - 4, frameCount);
+    if (roomPrompt == PROMPT_NONE) {        // what a rebirth costs and gives, beside the carpet
+        int next = moneyPct() * REBIRTH_MONEY_PCT / 100;
+        rect(22, 96, 100, 70, 8, 4, 16, 200);
+        drawTextf(AL_CENTER, 72, 100, 0.36f, purple(), "REBIRTH");
+        drawTextf(AL_CENTER, 72, 118, 0.34f, gold(), "$%s", moneyStr(rebirthCost()));
+        drawTextf(AL_CENTER, 72, 136, 0.32f, money >= rebirthCost() ? green() : red(), "You: $%s", moneyStr(money));
+        rect(198, 96, 100, 70, 8, 4, 16, 200);
+        drawTextf(AL_CENTER, 248, 100, 0.36f, purple(), "NEXT");
+        drawTextf(AL_CENTER, 248, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
+        drawTextf(AL_CENTER, 248, 136, 0.32f, white(), "Ore x%d.%02d", next / 100, next % 100);
+    }
 }
 
 static void drawRoomPrompt(void) {
@@ -4845,14 +6526,16 @@ static void drawMineStats(void) {
     drawCombo();
     rect(2, 3, FIELD_X - 4, 34, 0, 0, 0, 150);
     if (bossActive) {
-        drawTextf(AL_CENTER, FIELD_X / 2, 5, 0.36f, C2D_Color32(255, 150, 120, 255), "BOSS");
+        int secs = (bossClock + 59) / 60;                  // the boss clock, once it runs
+        if (bossClockOn) drawTextf(AL_CENTER, FIELD_X / 2, 5, 0.36f, secs <= BOSS_WARN_SECS ? red() : C2D_Color32(255, 150, 120, 255), "%d:%02d", secs / 60, secs % 60);
+        else drawTextf(AL_CENTER, FIELD_X / 2, 5, 0.36f, C2D_Color32(255, 150, 120, 255), "BOSS");
         drawTextf(AL_CENTER, FIELD_X / 2, 17, 0.5f, white(), "%d%%",
                   (int)((bossHp * 100 + bossMaxHp - 1) / (bossMaxHp > 0 ? bossMaxHp : 1)));
     } else {
         drawTextf(AL_CENTER, FIELD_X / 2, 5, 0.34f, goldenFloor ? gold() : grey(), goldenFloor ? "GOLDEN" : "BLOCKS");
         drawTextf(AL_CENTER, FIELD_X / 2, 17, 0.5f, white(), "%d", targetsLeft);
     }
-    if (rebirths > 0) {
+    if (rebirths > 0 && RAIL_X > 320) {                    // (the tab rail is here now: rebirths are on the Home page)
         float x0 = FIELD_X + COLS * BLOCK;
         float w = 320 - x0;
         rect(x0 + 2, 3, w - 4, 34, 0, 0, 0, 150);
@@ -4868,15 +6551,289 @@ static void drawMineStats(void) {
     }
 }
 
+// ===================================================================
+//  Bottom screen in the 3D beta: info pages with a tab rail on the right.
+//  Home = the dashboard, then Bag, Floor (the touch-to-mine grid),
+//  Quests and Pets. The rail sits where the mine's right wall was, so
+//  the Floor page keeps the full 14 x 15 grid.
+// ===================================================================
+static void infoPanel(float x, float y, float w, float h, const char* title) {
+    rect(x, y, w, h, 34, 26, 22, 255);
+    rect(x, y, w, 2, 200, 150, 60, 255);
+    rect(x, y + h - 2, w, 2, 14, 10, 8, 255);
+    if (title) drawTextf(AL_LEFT, x + 5, y + 3, 0.34f, gold(), "%s", title);
+}
+static void infoBar(float x, float y, float w, float h, float frac, u8 r, u8 g, u8 b) {
+    if (frac < 0) frac = 0;
+    if (frac > 1) frac = 1;
+    rect(x, y, w, h, 18, 16, 26, 255);
+    rect(x, y, w * frac, h, r, g, b, 255);
+}
+
+static void drawInfoRail(void) {
+    static const char* const NAMES[NUM_TABS] = { "Home", "Bag", "Floor", "Quests", "Pets" };
+    int th = railTabH();
+    rect(RAIL_X, 0, RAIL_W, 240, 22, 16, 14, 255);
+    rect(RAIL_X, 0, 2, 240, 200, 150, 60, 255);
+    for (int i = 0; i < NUM_TABS; i++) {
+        float y = i * th;
+        bool on = i == infoTab;
+        rect(RAIL_X + 3, y + 2, RAIL_W - 5, th - 4, on ? 92 : 44, on ? 66 : 34, on ? 34 : 28, 255);
+        if (on) rect(RAIL_X + 3, y + 2, 3, th - 4, 255, 200, 70, 255);
+        bool alert = (i == TAB_QUESTS && anyQuestReady()) || (i == TAB_BAG && backpackCount() >= backpackCap());
+        drawTextf(AL_CENTER, RAIL_X + 3 + (RAIL_W - 5) / 2.0f, y + th / 2.0f - 7, 0.36f,
+                  on ? C2D_Color32(255, 230, 150, 255) : alert ? gold() : grey(), "%s", NAMES[i]);
+        if (alert && (frameCount / 20) % 2) rect(RAIL_X + RAIL_W - 9, y + 5, 4, 4, 255, 200, 70, 255);
+    }
+}
+
+// Ores you carry, most valuable first
+static int heldOres(int* out, int max) {
+    int n = 0;
+    for (int t = STONE; t < NUM_TYPES; t++) if (inventory[t] > 0 && n < max) out[n++] = t;
+    for (int i = 1; i < n; i++)                         // insertion sort by what the stack is worth
+        for (int j = i; j > 0 && worthOf(out[j], inventory[out[j]]) > worthOf(out[j - 1], inventory[out[j - 1]]); j--) {
+            int k = out[j]; out[j] = out[j - 1]; out[j - 1] = k;
+        }
+    return n;
+}
+
+static void drawHomePage(void) {
+    float bottom = infoBottom();
+    bool full = backpackCount() >= backpackCap();
+    // header
+    rect(0, 0, RAIL_X, 20, 60, 40, 24, 255);
+    rect(0, 20, RAIL_X, 2, 200, 150, 60, 255);
+    drawTextf(AL_LEFT, 5, 3, 0.42f, curCave > 0 ? C2D_Color32(255, 150, 120, 255) : white(), "%s", cave()->name);
+    drawTextf(AL_RIGHT, RAIL_X - 5, 3, 0.42f, gold(), c3InCave() ? "Floor %d  -  %d m deep" : "Floor %d", floorNum, (int)c3DistToTown());
+
+    // backpack
+    infoPanel(2, 24, 132, 104, NULL);
+    drawTextf(AL_LEFT, 7, 27, 0.34f, full ? C2D_Color32(255, 160, 60, 255) : gold(), "BACKPACK %d/%d", backpackCount(), backpackCap());
+    infoBar(7, 40, 122, 5, (float)backpackCount() / backpackCap(), full ? 255 : 120, full ? 160 : 200, full ? 60 : 255);
+    int held[NUM_TYPES];
+    int n = heldOres(held, NUM_TYPES);
+    for (int i = 0; i < n && i < 9; i++) {
+        float x = 7 + (i % 3) * 42, y = 49 + (i / 3) * 22;
+        drawOreBlock(held[i], x, y, 100, 0);
+        drawTextf(AL_LEFT, x + 18, y + 2, 0.36f, white(), "%d", inventory[held[i]]);
+    }
+    if (n == 0) drawTextf(AL_CENTER, 68, 70, 0.38f, grey(), "Empty");
+    drawTextf(AL_LEFT, 7, 114, 0.34f, green(), "Worth $%s", moneyStr(sellTotal()));
+
+    // this floor: a small map of the chunk
+    infoPanel(138, 24, 132, 104, "THIS FLOOR");
+    const int cs = 6;
+    float mx = 143, my = 37;
+    for (int y = 0; y < ROWS; y++)
+        for (int x = 0; x < COLS; x++) {
+            int t = grid[y][x];
+            if (t == EMPTY) { rect(mx + x * cs, my + y * cs, cs, cs, 40, 32, 30, 255); continue; }
+            int r = BLOCKS[t].r, g = BLOCKS[t].g, b = BLOCKS[t].b;
+            caveTint(&r, &g, &b);
+            if (x == chestX && y == chestY) { r = 255; g = 200; b = 70; }
+            rect(mx + x * cs, my + y * cs, cs - 1, cs - 1, r, g, b, 255);
+        }
+    for (int r = 3; r < ROWS; r += 3) rect(mx, my + r * cs - 1, COLS * cs, 1, 0, 0, 0, 255);
+    if (aim3Cx >= 0) {
+        int p = 170 + (int)(85 * sinf(frameCount * 0.2f));
+        rect(mx + aim3Cx * cs - 1, my + aim3Cy * cs - 1, cs + 1, cs + 1, 255, p, 80, 255);
+    }
+    float sx = mx + COLS * cs + 4;
+    if (bossActive) {
+        drawTextf(AL_LEFT, sx, 38, 0.34f, C2D_Color32(255, 150, 120, 255), "BOSS");
+        drawTextf(AL_LEFT, sx, 50, 0.42f, white(), "%d%%", (int)((bossHp * 100 + bossMaxHp - 1) / (bossMaxHp > 0 ? bossMaxHp : 1)));
+        int secs = (bossClock + 59) / 60;
+        drawTextf(AL_LEFT, sx, 66, 0.34f, !bossClockOn ? grey() : secs <= BOSS_WARN_SECS ? red() : white(), "%d:%02d", secs / 60, secs % 60);
+    } else {
+        drawTextf(AL_LEFT, sx, 38, 0.5f, white(), "%d", targetsLeft);
+        drawTextf(AL_LEFT, sx, 54, 0.3f, grey(), "blocks");
+        drawTextf(AL_LEFT, sx, 63, 0.3f, grey(), "left");
+    }
+    if (goldenFloor && !floorCleared) drawTextf(AL_LEFT, sx, 80, 0.32f, gold(), "GOLDEN");
+    else if (chestX >= 0)            drawTextf(AL_LEFT, sx, 80, 0.32f, gold(), "Chest!");
+    if (rebirths > 0) drawTextf(AL_LEFT, sx, 100, 0.3f, purple(), "Reb. %d", rebirths);
+
+    // pet, potions + combo, quest
+    float h = bottom - 132;
+    infoPanel(2, 132, 86, h, "PET");
+    if (petActive >= 0) {
+        drawTextf(AL_LEFT, 7, 145, 0.3f, white(), "%s", PETS[petActive].name);
+        drawPetEx(17, 163, petActive, petTX >= 0, false, false);
+        int lv = petLevel(petActive);
+        drawTextf(AL_LEFT, 34, 158, 0.32f, grey(), "Lv %d", lv);
+        float frac = lv >= PET_MAX_LEVEL ? 1.0f : (float)(petXp[petActive] - petXpFor(lv)) / (float)(petXpFor(lv + 1) - petXpFor(lv));
+        infoBar(7, 172, 76, 4, frac, 255, 170, 80);
+        if (h > 60) drawTextf(AL_LEFT, 7, 180, 0.3f, grey(), petTX >= 0 ? "mining row %d" : "following you", petTY + 1);
+        if (h > 80 && petSlot2 && petActive2 >= 0) drawTextf(AL_LEFT, 7, 194, 0.3f, grey(), "+ %s", PETS[petActive2].name);
+    } else drawTextf(AL_LEFT, 7, 150, 0.32f, grey(), "No pet out");
+
+    infoPanel(92, 132, 88, h, "BOOSTS");
+    int line = 0;
+    for (int k = 0; k < NUM_PKINDS && 146 + line * 12 < bottom - 22; k++) {
+        if (potFrames[k] <= 0) continue;
+        int secs = potFrames[k] / 60;
+        drawTextf(AL_LEFT, 97, 146 + line * 12, 0.3f, gold(), "%s x%d", KIND_LABELS[k], potMult[k]);
+        drawTextf(AL_RIGHT, 176, 146 + line * 12, 0.3f, white(), "%d:%02d", secs / 60, secs % 60);
+        line++;
+    }
+    if (wxFrames > 0 && 146 + line * 12 < bottom - 22) {
+        drawTextf(AL_LEFT, 97, 146 + line * 12, 0.3f, C2D_Color32(255, 220, 90, 255), wxKind == TOWNWX_GOLDRUSH ? "Gold Rush" : "Meteors");
+        line++;
+    }
+    if (line == 0) drawTextf(AL_LEFT, 97, 146, 0.3f, grey(), "No potions");
+    int tier = comboTier();
+    drawTextf(AL_LEFT, 97, bottom - 18, 0.3f, tier ? gold() : grey(), "Combo x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
+    infoBar(152, bottom - 15, 24, 5, comboMeter / COMBO_MAX, 255, 215, 80);
+
+    infoPanel(184, 132, 86, h, "QUEST");
+    int qi = -1;
+    for (int i = 0; i < NUM_QUESTS; i++) if (!quests[i].claimed) { qi = i; break; }
+    if (qi >= 0) {
+        const Quest* q = &quests[qi];
+        char d[64];
+        describeQuest(q, d, sizeof d);
+        drawTextf(AL_LEFT, 189, 146, 0.28f, white(), "%.18s", d);
+        if (strlen(d) > 18) drawTextf(AL_LEFT, 189, 157, 0.28f, white(), "%.18s", d + 18);
+        infoBar(189, 171, 76, 4, q->goal > 0 ? (float)q->prog / (float)q->goal : 0, 120, 220, 110);
+        if (questReady(qi)) drawTextf(AL_LEFT, 189, 179, 0.3f, gold(), "Ready! Quest Board");
+        else drawTextf(AL_LEFT, 189, 179, 0.3f, grey(), "%s / %s", moneyStr(q->prog), moneyStr(q->goal));
+    } else drawTextf(AL_LEFT, 189, 146, 0.3f, grey(), "All done today");
+}
+
+static void drawBagPage(void) {
+    float bottom = infoBottom();
+    rect(0, 0, RAIL_X, 20, 60, 40, 24, 255);
+    rect(0, 20, RAIL_X, 2, 200, 150, 60, 255);
+    drawTextf(AL_LEFT, 5, 3, 0.42f, white(), "Backpack %d/%d", backpackCount(), backpackCap());
+    drawTextf(AL_RIGHT, RAIL_X - 5, 3, 0.42f, green(), "Worth $%s", moneyStr(sellTotal()));
+    int held[NUM_TYPES];
+    int n = heldOres(held, NUM_TYPES);
+    int rows = (int)((bottom - 24) / 52), shown = rows * 5;
+    for (int i = 0; i < n && i < shown; i++) {
+        float x = 3 + (i % 5) * 53.6f, y = 25 + (i / 5) * 52;
+        rect(x, y, 51, 49, 34, 26, 22, 255);
+        rect(x, y, 51, 2, 200, 150, 60, 255);
+        if (i == shown - 1 && n > shown) {
+            drawTextf(AL_CENTER, x + 25, y + 16, 0.4f, grey(), "+%d more", n - shown + 1);
+            break;
+        }
+        drawOreBlock(held[i], x + 17, y + 4, 100, 0);
+        drawTextf(AL_CENTER, x + 25, y + 21, 0.28f, white(), "%s", BLOCKS[held[i]].name);
+        drawTextf(AL_CENTER, x + 25, y + 29, 0.32f, gold(), "x%d", inventory[held[i]]);
+        drawTextf(AL_CENTER, x + 25, y + 39, 0.26f, green(), "$%s", moneyStr(worthOf(held[i], inventory[held[i]])));
+    }
+    if (n == 0) drawTextf(AL_CENTER, RAIL_X / 2, 100, 0.45f, grey(), "Nothing yet. Go dig!");
+    if (upgradeLevel[UP_CART] > 0)
+        drawTextf(AL_CENTER, RAIL_X / 2, bottom - 14, 0.32f, cartOn ? green() : grey(), cartOn ? "Mine cart ON: sells when you're full (Select)" : "Mine cart OFF (Select)");
+}
+
+static void drawQuestsPage(void) {
+    float bottom = infoBottom();
+    rect(0, 0, RAIL_X, 20, 60, 40, 24, 255);
+    rect(0, 20, RAIL_X, 2, 200, 150, 60, 255);
+    drawTextf(AL_LEFT, 5, 3, 0.42f, white(), "Today's quests");
+    int s = secsToNewDay();
+    drawTextf(AL_RIGHT, RAIL_X - 5, 5, 0.32f, grey(), "new in %dh %02dm", s / 3600, (s / 60) % 60);
+    float ch = (bottom - 26) / NUM_QUESTS;
+    for (int i = 0; i < NUM_QUESTS; i++) {
+        const Quest* q = &quests[i];
+        float y = 25 + i * ch;
+        bool ready = questReady(i);
+        infoPanel(3, y, RAIL_X - 6, ch - 4, NULL);
+        rect(3, y + 2, 3, ch - 8, ready ? 255 : q->claimed ? 90 : 170, ready ? 200 : q->claimed ? 90 : 120, ready ? 70 : q->claimed ? 90 : 60, 255);
+        char d[64];
+        describeQuest(q, d, sizeof d);
+        drawTextf(AL_LEFT, 11, y + 4, 0.36f, q->claimed ? grey() : white(), "%s", d);
+        infoBar(11, y + 20, 160, 6, q->goal > 0 ? (float)q->prog / (float)q->goal : 0, 120, 220, 110);
+        char a[24], b[24];
+        fmtNum(a, sizeof a, q->prog); fmtNum(b, sizeof b, q->goal);
+        drawTextf(AL_LEFT, 176, y + 16, 0.32f, grey(), "%s / %s", a, b);
+        if (ch > 44) {
+            if (q->claimed) drawTextf(AL_LEFT, 11, y + 30, 0.32f, grey(), "Claimed");
+            else if (ready) drawTextf(AL_LEFT, 11, y + 30, 0.32f, gold(), "Done! Claim it at the Quest Board");
+            else if (q->cash > 0) drawTextf(AL_LEFT, 11, y + 30, 0.32f, green(), "Reward: $%s", moneyStr(q->cash));
+            else if (q->recipe >= 0) drawTextf(AL_LEFT, 11, y + 30, 0.32f, purple(), "Reward: potion ingredients");
+        }
+    }
+}
+
+static void drawPetsPage(void) {
+    float bottom = infoBottom();
+    rect(0, 0, RAIL_X, 20, 60, 40, 24, 255);
+    rect(0, 20, RAIL_X, 2, 200, 150, 60, 255);
+    drawTextf(AL_LEFT, 5, 3, 0.42f, white(), "Pets");
+    int owned = 0;
+    for (int i = 0; i < NUM_PETS; i++) if (petOwned[i]) owned++;
+    drawTextf(AL_RIGHT, RAIL_X - 5, 5, 0.32f, grey(), "%d of %d adopted", owned, NUM_PETS);
+    float y = 25;
+    for (int i = 0; i < NUM_PETS && y + 30 < bottom; i++) {
+        if (!petOwned[i]) continue;
+        bool out = i == petActive || (petSlot2 && i == petActive2);
+        infoPanel(3, y, RAIL_X - 6, 36, NULL);
+        if (out) rect(3, y + 2, 3, 32, 255, 200, 70, 255);
+        drawPetEx(20, y + 18, i, false, false, false);
+        int lv = petLevel(i);
+        drawTextf(AL_LEFT, 38, y + 3, 0.38f, out ? C2D_Color32(255, 230, 150, 255) : white(), "%s", PETS[i].name);
+        drawTextf(AL_RIGHT, RAIL_X - 10, y + 4, 0.32f, out ? gold() : grey(), out ? "Lv %d  OUT" : "Lv %d", lv);
+        float frac = lv >= PET_MAX_LEVEL ? 1.0f : (float)(petXp[i] - petXpFor(lv)) / (float)(petXpFor(lv + 1) - petXpFor(lv));
+        infoBar(38, y + 18, 90, 4, frac, 255, 170, 80);
+        if (PET_ABILITY[i].name)
+            drawTextf(AL_LEFT, 134, y + 15, 0.28f, petAbilityOn(i) ? green() : grey(),
+                      petAbilityOn(i) ? "%s" : "%s at Lv 5", PET_ABILITY[i].name);
+        y += 39;
+    }
+    if (owned == 0) drawTextf(AL_CENTER, RAIL_X / 2, 100, 0.42f, grey(), "No pets yet");
+}
+
+// "Floor cleared" box with the Next Floor / Dig Again button (every page)
+static void drawClearedOverlay(void) {
+        rect(0, 0, 320, 240, 0, 0, 0, 170);
+        bool last = floorNum >= maxFloor();
+        if (isBossFloor(floorNum) && bossPayout > 0) {
+            drawTextf(AL_CENTER, 160, 30, 0.8f, gold(), "BOSS DEFEATED!");
+            char pay[24];
+            fmtNum(pay, sizeof(pay), bossPayout);
+            drawTextf(AL_CENTER, 160, 60, 0.55f, green(), "+$%s", pay);
+        } else
+        drawTextf(AL_CENTER, 160, 40, 0.8f, white(), "FLOOR %d CLEARED!", floorNum);
+        bool farm = bossRetryReady();                      // knocked back by a boss: dig again, or fight it now
+        if (farm)
+            drawTextf(AL_CENTER, 160, 80, 0.42f, C2D_Color32(255, 170, 120, 255), "The boss of floor %d is waiting for a rematch", bossBackFloor);
+        else if (last)
+            drawTextf(AL_CENTER, 160, 80, 0.45f, grey(), "Last floor of this world. Dig again to farm.");
+        rect(BTN_X, BTN_Y, BTN_W, BTN_H, 40, 140, 70, 255);
+        drawTextf(AL_CENTER, 160, BTN_Y + 12, 0.8f, white(), (last || farm) ? "Dig Again" : "Next Floor");
+        if (farm) {
+            bool voted = coopBossVoteLocal();
+            rect(RETRY_BTN_X, RETRY_BTN_Y, RETRY_BTN_W, RETRY_BTN_H, voted ? 90 : 160, voted ? 40 : 44, voted ? 30 : 32, 255);
+            rect(RETRY_BTN_X, RETRY_BTN_Y, RETRY_BTN_W, 2, 255, 150, 90, 255);
+            if (voted) drawTextf(AL_CENTER, 160, RETRY_BTN_Y + 5, 0.4f, white(), "Waiting for %s...", coopNames(COOP_NAMES_NOT_GONG));
+            else drawTextf(AL_CENTER, 160, RETRY_BTN_Y + 4, 0.48f, white(), "Fight the Boss!");
+        }
+    }
+
+static void drawInfoPage(void) {
+    rect(0, 0, 320, 240, 16, 14, 24, 255);
+    if (infoTab == TAB_HOME)        drawHomePage();
+    else if (infoTab == TAB_BAG)    drawBagPage();
+    else if (infoTab == TAB_QUESTS) drawQuestsPage();
+    else if (infoTab == TAB_PETS)   drawPetsPage();
+}
+
 static void drawBottom(C3D_RenderTarget* bot) {
     C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(bot);
 
+    if (coopLobbyOpen()) { coopDrawLobby(); return; }   // co-op lobby: the whole bottom screen
     if (scene == SCENE_ROOM) {
         drawRoomBottom();
         if (roomPrompt != PROMPT_NONE) drawRoomPrompt();
+        if (coopActive()) coopDrawBottom();
         return;
     }
+    if (menu == MENU_FISH)    { drawFishing(); return; }   // the fish are in 3D on the top screen
+    if (menu == MENU_FISHLOG) { drawFishLog(); return; }
 
     // Cave walls on both sides; the look changes with the cave and the depth
     int theme = mineTheme(curCave, floorNum);
@@ -4887,6 +6844,13 @@ static void drawBottom(C3D_RenderTarget* bot) {
         for (int i = 0; i < NUM_TYPES; i++) { rgb[i][0] = BLOCKS[i].r; rgb[i][1] = BLOCKS[i].g; rgb[i][2] = BLOCKS[i].b; }
         blockArtBake(rgb, cave()->tintPct, cave()->tr, cave()->tg, cave()->tb);
         bakedCave = curCave;
+    }
+    if (infoTab != TAB_FLOOR) {                            // info pages (Home, Bag, Quests, Pets)
+        drawInfoPage();
+        if (floorCleared) drawClearedOverlay();
+        drawInfoRail();
+        if (coopActive()) coopDrawBottom();
+        return;
     }
     drawMineSides(theme, FIELD_X, COLS * BLOCK, frameCount);
     drawMineFrame(theme, FIELD_X, COLS * BLOCK);
@@ -4953,23 +6917,12 @@ static void drawBottom(C3D_RenderTarget* bot) {
     }
 
     drawPetBottom();
+    drawMap3d();                                           // 3D: reach, aim, depth slices, co-op marks
     drawMineStats();
 
-    if (floorCleared) {
-        rect(0, 0, 320, 240, 0, 0, 0, 170);
-        bool last = floorNum >= maxFloor();
-        if (isBossFloor(floorNum) && bossPayout > 0) {
-            drawTextf(AL_CENTER, 160, 30, 0.8f, gold(), "BOSS DEFEATED!");
-            char pay[24];
-            fmtNum(pay, sizeof(pay), bossPayout);
-            drawTextf(AL_CENTER, 160, 60, 0.55f, green(), "+$%s", pay);
-        } else
-        drawTextf(AL_CENTER, 160, 40, 0.8f, white(), "FLOOR %d CLEARED!", floorNum);
-        if (last)
-            drawTextf(AL_CENTER, 160, 80, 0.45f, grey(), "Last floor of this world. Dig again to farm.");
-        rect(BTN_X, BTN_Y, BTN_W, BTN_H, 40, 140, 70, 255);
-        drawTextf(AL_CENTER, 160, BTN_Y + 12, 0.8f, white(), last ? "Dig Again" : "Next Floor");
-    }
+    if (floorCleared) drawClearedOverlay();
+    drawInfoRail();                                        // page tabs on the right
+    if (coopActive()) coopDrawBottom();                   // co-op strip (y 196-240)
 }
 
 // ===================================================================
@@ -5001,6 +6954,91 @@ static void drawFx(float cx, float cy) {
 }
 
 // ===================================================================
+//  START: pause menu (Resume / Settings / Quit to title / Quit game).
+//  Solo the world stops. In co-op it's a soft pause: your partner keeps
+//  playing and your side of the world keeps running, you just can't act.
+// ===================================================================
+static bool paused;
+static int  pauseSel;
+enum { PA_NONE, PA_RESUME, PA_TELEPORT, PA_SETTINGS, PA_TITLE, PA_QUIT, NUM_PAUSE };
+// Teleport: in the cave -> the plaza; in town -> in front of the floor you're digging.
+// Not from a room (Shop, Rebirth Room), the Mine Cart, or while fishing.
+static bool teleportOk(void) {
+    return scene == SCENE_TOWN && gfx3dReady() && c3Room() == ROOM_NONE && !c3p.riding && !fishView3
+        && fishState != FS_WAIT && fishState != FS_BITE && fishState != FS_REEL;
+}
+static void doTeleport(void) {
+    menu = MENU_NONE; invOpen = false;
+    if (c3InCave()) { c3ResetPlayer(); setToast("Teleported to the plaza"); }
+    else            { c3PlaceAtFace(&g3); setToast("Teleported to floor %d", floorNum); }
+    saveDirty = true;
+}
+static const char* pauseLabel(int item) {
+    static char tp[48];
+    switch (item) {
+    case PA_RESUME:   return "Resume";
+    case PA_TELEPORT:
+        if (!teleportOk()) return "Teleport (not from here)";
+        if (c3InCave()) return "Teleport to the plaza";
+        snprintf(tp, sizeof tp, "Teleport to floor %d", floorNum);
+        return tp;
+    case PA_SETTINGS: return "Settings";
+    case PA_TITLE:    return coopActive() ? "Leave co-op" : "Save & quit to title";
+    default:          return "Save & quit game";
+    }
+}
+#define PAUSE_BTN_X 40
+#define PAUSE_BTN_Y 30
+#define PAUSE_BTN_W 240
+#define PAUSE_BTN_H 32
+#define PAUSE_BTN_GAP 38
+// Returns PA_TITLE / PA_QUIT when main() has to act, else PA_NONE
+static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
+    if (settingsActive()) { settingsInput(kDown, kHeld, touch, playSfx); return PA_NONE; }
+    int pick = PA_NONE;
+    if (kDown & (KEY_START | KEY_B)) { paused = false; playSfx(SFX_CURSOR); return PA_NONE; }
+    if (kDown & (KEY_DUP | KEY_CPAD_UP))     { pauseSel = (pauseSel + NUM_PAUSE - 2) % (NUM_PAUSE - 1); playSfx(SFX_CURSOR); }
+    if (kDown & (KEY_DDOWN | KEY_CPAD_DOWN)) { pauseSel = (pauseSel + 1) % (NUM_PAUSE - 1); playSfx(SFX_CURSOR); }
+    if (kDown & KEY_A) pick = PA_RESUME + pauseSel;
+    if (kDown & KEY_TOUCH)
+        for (int i = 0; i < NUM_PAUSE - 1; i++)
+            if (inRect(touch, PAUSE_BTN_X, PAUSE_BTN_Y + i * PAUSE_BTN_GAP, PAUSE_BTN_W, PAUSE_BTN_H)) { pauseSel = i; pick = PA_RESUME + i; }
+    if (pick == PA_RESUME)   { paused = false; playSfx(SFX_CURSOR); }
+    if (pick == PA_TELEPORT) {
+        if (teleportOk()) { doTeleport(); paused = false; playSfx(SFX_PORTAL); }
+        else playSfx(SFX_DENY);
+    }
+    if (pick == PA_SETTINGS) { settingsOpen(); playSfx(SFX_TAB); }
+    if (pick == PA_TITLE || pick == PA_QUIT) { playSfx(SFX_TAB); return pick; }
+    return PA_NONE;
+}
+static void drawPauseTop(void) {
+    if (settingsActive()) { settingsDrawTop(); return; }
+    rect(0, 0, 400, 240, 0, 0, 0, 120);
+    rect(120, 84, 160, 56, 20, 16, 30, 230);
+    rect(120, 84, 160, 2, 200, 150, 60, 255);
+    rect(120, 138, 160, 2, 200, 150, 60, 255);
+    drawTextf(AL_CENTER, 200, 92, 0.8f, gold(), "PAUSED");
+    if (coopActive()) drawTextf(AL_CENTER, 200, 150, 0.4f, grey(), "Your team keeps playing while you're paused");
+}
+static void drawPauseBottom(void) {
+    if (settingsActive()) { settingsDrawBottom(); return; }
+    rect(0, 0, 320, 240, 16, 14, 24, 255);
+    rect(0, 0, 320, 24, 60, 40, 24, 255);
+    rect(0, 24, 320, 2, 200, 150, 60, 255);
+    drawTextf(AL_CENTER, 160, 4, 0.5f, gold(), "Paused");
+    for (int i = 0; i < NUM_PAUSE - 1; i++) {
+        float y = PAUSE_BTN_Y + i * PAUSE_BTN_GAP;
+        bool on = i == pauseSel;
+        rect(PAUSE_BTN_X, y, PAUSE_BTN_W, PAUSE_BTN_H, on ? 92 : 46, on ? 66 : 36, on ? 34 : 30, 255);
+        rect(PAUSE_BTN_X, y, PAUSE_BTN_W, 2, on ? 255 : 120, on ? 200 : 96, on ? 70 : 50, 255);
+        rect(PAUSE_BTN_X, y + PAUSE_BTN_H - 2, PAUSE_BTN_W, 2, 20, 14, 10, 255);
+        drawTextf(AL_CENTER, 160, y + 6, 0.55f, on ? C2D_Color32(255, 230, 150, 255) : white(), "%s", pauseLabel(PA_RESUME + i));
+    }
+    drawTextf(AL_CENTER, 160, 222, 0.38f, grey(), "START / B: resume");
+}
+
+// ===================================================================
 //  Main
 // ===================================================================
 int main(void) {
@@ -5012,25 +7050,25 @@ int main(void) {
     C2D_Prepare();
     fontInit();                         // smooth game font (font.c)
     blockArtInit();                     // ore textures + mine back walls (blockart.c)
+    gfx3dInit();                        // 3D world: shader, textures, vertex buffers (gfx3d.c)
+    places3dInit();                     // the Shop room, NPCs, board writing (places3d.c, boards3d.c)
+    fish3dInit();                       // 3D fishing scene (fish3d.c)
+    c3Init();                           // the player stands in the plaza until a save says otherwise
+    room3dGpuInit();                    // the 3D Rebirth Room: its art atlas + vertex buffers (room3d_gpu.c)
+    r3Register();                       // ...and its walls, light and collision (room3d.c)
 
     C3D_RenderTarget* top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
     C3D_RenderTarget* bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+    C3D_RenderTarget* topR = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);   // right eye (3D slider up)
     textBuf = C2D_TextBufNew(4096);
 
     srand(time(NULL));
     audioInit();
-    bool hadSave = loadGame();
-    if (!hadSave) generateFloor();
-    {   // title screen + intro (title.c): shows your world's sky and your miner's look
-        TitleInfo ti;
-        memset(&ti, 0, sizeof ti);
-        ti.world = curCave;
-        for (int s = 0; s < 4 && s < NUM_LOOK_SLOTS; s++) ti.look[s] = lookSel[s];
-        if (hadSave) snprintf(ti.line, sizeof ti.line, "Continue - %s - Floor %d", CAVES[curCave].name, floorNum);
-        else         snprintf(ti.line, sizeof ti.line, "New Game");
-        ti.version = "v1.0.2";
-        titleStart(&ti);
-    }
+    saveSlotsInit();                    // save slots: the game is loaded once you pick one on the title
+    settingsInit();                     // settings.cfg (look speed, volumes, hide controls...)
+    resetToNewGame();
+    bool slotLoaded = false;
+    openTitle(false);                   // title screen + intro (title.c): shows your last slot's world sky and miner
     saveWorkerStart();
 
     while (aptMainLoop()) {
@@ -5044,27 +7082,128 @@ int main(void) {
         hidCircleRead(&cp);
 
         if (titleActive()) {            // title screen: START starts the game here instead of quitting
-            sceneryUpdate();
-            scenerySetLook(lookSel[LOOK_CHAR], lookSel[LOOK_HAT], lookSel[LOOK_OUTFIT], lookSel[LOOK_PICK]);
-            titleUpdate(kDown & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_TOUCH),
-                        kDown & (KEY_A | KEY_START | KEY_TOUCH), playSfx);
+            gfxSet3D(false);
+            sceneryUpdate();               // (title.c sets the miner's look itself)
+            coopTick();                    // the co-op lobby runs on the title screen
+#ifdef HAVE_SETTINGS
+            if (settingsActive()) {        // Settings (from the title menu)
+                settingsInput(kDown, kHeld, touch, playSfx);
+                titleUpdate(false, false, playSfx);
+                audioUpdate(titleMusic());
+                C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+                C2D_TextBufClear(textBuf);
+                C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+                C2D_SceneBegin(top);
+                settingsDrawTop();
+                C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
+                C2D_SceneBegin(bot);
+                settingsDrawBottom();
+                C3D_FrameEnd(0);
+                continue;
+            }
+#endif
+            if (titleInCoop()) {           // co-op lobby: it reads the buttons itself
+                if (coopTakeStart()) {     // both players in: coop.sav is already loaded
+                    slotLoaded = true;
+                    coopBegin();
+                    titleLeave(playSfx);
+                } else if (!coopLobbyOpen()) titleBackToMenu();
+            } else {   // title menu + save slot picker
+                unsigned tk = 0;
+                if (kDown & (KEY_UP | KEY_CPAD_UP))     tk |= TK_UP;
+                if (kDown & (KEY_DOWN | KEY_CPAD_DOWN)) tk |= TK_DOWN;
+                if (kDown & (KEY_A | KEY_START))        tk |= TK_A;
+                if (kDown & KEY_B) tk |= TK_B;
+                if (kDown & KEY_X) tk |= TK_X;
+                if (kDown & KEY_Y) tk |= TK_Y;
+                if (kDown & KEY_TOUCH) { hidTouchRead(&touch); tk |= TK_TOUCH; }
+                titleMenuInput(tk, touch.px, touch.py, playSfx);
+                titleSlotInput(tk, touch.px, touch.py, playSfx);
+                doTitleSlotAction();
+            }
+            {   // Play / Co-op / Settings / Quit
+                int pick = titleMenuChoice();
+                if (pick == TM_COOP) { startCoopSave(); coopOpenLobby(); }
+#ifdef HAVE_SETTINGS
+                else if (pick == TM_SETTINGS) settingsOpen();
+#endif
+                else if (pick == TM_QUIT) break;
+            }
+            bool lobby = titleInCoop() || coopLobbyOpen();
+            titleUpdate(!lobby && (kDown & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_TOUCH)),
+                        !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playSfx);
+            if (!slotLoaded && titleChosenSlot() >= 0) { startSlot(titleChosenSlot()); slotLoaded = true; }
             audioUpdate(titleMusic());
             C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
             C2D_TextBufClear(textBuf);
-            C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
-            C2D_SceneBegin(top);
-            titleDrawTop();
+            {   // stereo 3D title: with the 3D slider up the logo floats out of the screen (titleDrawTopEye)
+                float sl = osGet3DSliderState();
+                bool st3 = sl > 0.01f;
+                gfxSet3D(st3);
+                C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+                C2D_SceneBegin(top);
+                titleDrawTopEye(st3 ? -sl : 0.0f);
+                if (st3) {
+                    C2D_TargetClear(topR, C2D_Color32(0, 0, 0, 255));
+                    C2D_SceneBegin(topR);
+                    titleDrawTopEye(sl);
+                }
+            }
             C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
             C2D_SceneBegin(bot);
-            titleDrawBottom();
+            if (coopLobbyOpen()) coopDrawLobby();   // co-op lobby (title menu > Co-op)
+            else titleDrawBottom();
             C3D_FrameEnd(0);
             continue;
         }
 
-        if (kDown & KEY_START) break;
+        if (!slotLoaded) { startSlot(saveSlotActive()); slotLoaded = true; }
 
+        // START: pause menu. Paused, your buttons only drive the menu.
+        if (!paused && (kDown & KEY_START) && fxTimer == 0) { paused = true; pauseSel = 0; playSfx(SFX_CURSOR); kDown = 0; }
+        else if (paused) {
+            int act = pauseInput(kDown, kHeld, touch);
+            kDown = kHeld = 0;
+            memset(&touch, 0, sizeof touch);
+            cp.dx = cp.dy = 0;
+            if (act == PA_QUIT) break;
+            if (act == PA_TITLE) {
+                paused = false;
+                if (coopActive()) coopLeave();          // ends the session; back to the title next frame
+                else {
+                    saveGame();
+                    saveWorkerWait();
+                    slotLoaded = false;
+                    gfxSet3D(false);
+                    openTitle(false);
+                    continue;
+                }
+            }
+        }
+        bool frozen = paused && !coopActive();          // solo: the world stops; co-op: soft pause
+
+        coopTick();                     // co-op link (does nothing when solo)
+        if (coopTakeEnded()) {          // co-op game over (you or your partner left): save coop.sav, back to the title
+            saveGame();
+            saveWorkerWait();
+            slotLoaded = false;
+            openTitle(true);
+            continue;
+        }
         sceneryUpdate();
-        update(kDown, kHeld, touch, cp);
+        if (!frozen) {
+            update(kDown, kHeld, touch, cp);
+            if (scene == SCENE_TOWN && gfx3dReady()) update3dWorld();   // camera, effects, this frame's 3D meshes
+            else if (scene == SCENE_ROOM && gfx3dReady()) {                // the 3D Rebirth Room (room3d.c)
+                r3SetState(roomTalkState(), fxTimer);
+                update3dWorld();                                            // camera, player, partner, the room's meshes
+            }
+            else if (scene == SCENE_ROOM) coopSetLocalScene(2);          // co-op: you're in the Rebirth Room
+            if (scene != SCENE_ROOM && c3Room() == ROOM_REBIRTH) {         // left the room (walked out, said no, reborn)
+                c3ExitRoom();
+                c3p.yaw += c3p.yaw > 0 ? -(float)M_PI : (float)M_PI;     // turn around: face away from the door
+            }
+        }
 
         // Music: silent during the rebirth explosion, then by location
         int track = MUS_HAVEN;
@@ -5073,23 +7212,37 @@ int main(void) {
         else if (curCave >= 1)         track = MUS_CAVE1 + (curCave - 1);   // each rebirth cave has its own 6-song rotation
         audioUpdate(track);
 
+        // Stereo 3D only in the 3D world with no menu open (menus stay flat and cheap)
+        bool stereo = (scene == SCENE_TOWN || scene == SCENE_ROOM) && gfx3dReady() && osGet3DSliderState() > 0.01f
+                      && menu == MENU_NONE && !coopLobbyOpen() && !paused;
+        gfxSet3D(stereo);
+
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
         C2D_TextBufClear(textBuf);
-        drawTop(top);
-        C2D_SceneBegin(top);
-        drawFx(200, 120);
-        titleDrawFadeIn(400);           // the game fades in after the title
-        drawBottom(bot);
+        if (scene == SCENE_TOWN || (scene == SCENE_ROOM && gfx3dReady())) gfx3dUpload();
+        if (scene == SCENE_ROOM) room3dGpuUpload();
+        drawTop(top, topR, stereo);
+        if (paused) {                   // pause menu (or Settings) over the world
+            C2D_SceneBegin(top);
+            drawPauseTop();
+            C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
+            C2D_SceneBegin(bot);
+            drawPauseBottom();
+        } else drawBottom(bot);
         C2D_SceneBegin(bot);
         drawFx(160, 120);
         titleDrawFadeIn(320);
         C3D_FrameEnd(0);
     }
 
-    saveGame();                          // resume exactly where you left off
+    if (slotLoaded) saveGame();          // resume exactly where you left off (never over a slot that wasn't opened)
     saveWorkerStop();
+    coopExit();
     audioExit();
     C2D_TextBufDelete(textBuf);
+    fish3dExit();
+    room3dGpuExit();
+    gfx3dExit();
     blockArtExit();
     fontExit();
     C2D_Fini();
