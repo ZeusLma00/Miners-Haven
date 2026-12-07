@@ -29,12 +29,28 @@ FIRST, LAST = 32, 126            # printable ASCII
 ATLAS_W, ATLAS_H = 512, 1024     # 2 styles x 10 sizes; 1 MB LA8 texture
 BASELINE = 0.95                  # baseline sits this many ems below the draw y
 SHADOW_ALPHA = 0.55
-SHINE = 0.12                     # how much darker the fill gets toward the baseline
+SHINE = 0.12
+SMALL = 12                       # outlined sizes up to this get the small-text treatment                     # how much darker the fill gets toward the baseline
+
+
+def spacing(px, ch, ink):
+    # Extra pen advance for the outlined style. Each outlined letter is 1 px
+    # wider on both sides than its advance, so at small sizes neighbours'
+    # outlines touched (hardware photos, Dec 7: "Mine cart" read as
+    # "Mine cait", "2:01" as "201", "60 Iron" as "60Iron").
+    # +1 px per letter at 10 px and below, and a minimum word gap, fix that.
+    if ink or px > SMALL:
+        return 0
+    if ch == " ":
+        return None                # handled in main: minimum gap
+    return 1 if px <= 10 else 0
 
 
 def outline_weight(px):
     # Lighter strokes at small sizes keep the counters (a, e, o) open and leave
     # a gap between letters once the outline is added. Width stays about the same.
+    if px <= SMALL:
+        return 600
     if px <= 14:
         return 650
     if px <= 16:
@@ -119,7 +135,10 @@ def main():
     line_h = [round(px * 1.30) for px in SIZES]
     cx = cy = shelf = 0
     for ink, px in [(False, p) for p in SIZES] + [(True, p) for p in SIZES]:
-        font = ImageFont.truetype(ttf, px)
+        # Small outlined text uses FreeType's hinted layout (BASIC): whole-pixel
+        # advances and stems on the pixel grid, so letter gaps come out even.
+        small = not ink and px <= SMALL
+        font = ImageFont.truetype(ttf, px, layout_engine=ImageFont.Layout.BASIC if small else ImageFont.Layout.RAQM)
         try:
             font.set_variation_by_axes([INK_WEIGHT if ink else outline_weight(px)])
         except Exception:
@@ -127,6 +146,11 @@ def main():
         row = []
         for code in range(FIRST, LAST + 1):
             g, adv = render_glyph(font, chr(code), px, ink)
+            extra = spacing(px, chr(code), ink)
+            if extra is None:
+                adv = max(adv, round(px * 0.3))
+            else:
+                adv += extra
             if g is None:
                 row.append((0, 0, 0, 0, 0, 0, adv))
                 continue
