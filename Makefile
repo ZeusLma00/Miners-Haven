@@ -42,7 +42,7 @@ INCLUDES	:=	include
 GRAPHICS	:=	gfx
 GFXBUILD	:=	$(BUILD)
 APP_TITLE   :=  Miner's Haven 3D
-APP_DESCRIPTION := 3D version of Miner's Haven, a game where cave out floors inside a cave and sell ores for money. V1.0.6
+APP_DESCRIPTION := 3D version of Miner's Haven, a game where cave out floors inside a cave and sell ores for money. V1.0.7
 APP_AUTHOR  := CB Games Studio
 ICON        := assets/icon.png
 # CIA only (used by "make cia"): HOME Menu banner image and its jingle
