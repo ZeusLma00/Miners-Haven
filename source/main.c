@@ -4556,8 +4556,11 @@ static void boards3dFeed(void) {
     }
     static bool first = true;
     if (c3Room() || (!first && frameCount % 30 != 7)) return;
-    float dx = c3p.x - 0.0f, dz = c3p.z - 40.0f;        // the Hall of Fame boards stand around z 40
-    if (!first && dx * dx + dz * dz > 40.0f * 40.0f) return;
+    // The Hall of Fame boards stand around z 40. Their writing is painted on the CPU and
+    // re-uploaded, and the play-time clocks change every second: only keep it fresh when
+    // you're close enough to read it (it used to repaint from anywhere in town).
+    float dx = c3p.x - 0.0f, dz = c3p.z - 40.0f;
+    if (!first && dx * dx + dz * dz > 16.0f * 16.0f) return;
     first = false;
 
     static BoardsInput in;
