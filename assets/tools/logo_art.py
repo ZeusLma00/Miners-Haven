@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Miner's Haven logo, HOME Menu icon and CIA banner, drawn pixel by pixel.
+"""Miner's Haven 3D logo, HOME Menu icon and CIA banner, drawn pixel by pixel.
+
+Same look as the 2D game's logo (chunky gold 5x7 letters, outline, cave
+backdrop, the miner, one ore per world), redone for the 3D beta: the letters
+are extruded into solid gold blocks, a crystal "3D" stamps in under HAVEN,
+the ores are 3D cubes and the cave floor runs off into the distance.
 
 Same rules as source/scenery.c: hard-edged pixels only, no anti-aliasing,
 colors picked from the game's palette. Run:  python3 logo_art.py <out_dir>
@@ -32,6 +37,9 @@ STONE = (112, 104, 112)
 STONE_LT = (150, 142, 150)
 STONE_DK = (74, 68, 78)
 IRON = (176, 184, 196)
+CRYSTAL_RAMP = [(236, 252, 255), (150, 230, 255), (96, 200, 250), (64, 160, 236), (44, 116, 206)]
+CRYSTAL_SIDE = [(30, 84, 168), (24, 64, 140), (18, 48, 112)]
+GOLD_SIDE = [(196, 124, 30), (160, 96, 26), (126, 72, 22)]
 IRON_DK = (110, 116, 130)
 
 # The five worlds: ore colour (base, highlight, dark)
@@ -152,6 +160,9 @@ FONT = {
     "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
     "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
     "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+    "q": ["111", "001", "011", "001", "111"],          # small 3 (icon badge)
+    "p": ["110", "101", "101", "101", "110"],          # small D (icon badge)
+    "d": ["111100", "100010", "100001", "100001", "100001", "100010", "111100"],   # the big "3D"'s D: rounder so it can't read as 0
     "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
     "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
     "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
@@ -176,28 +187,45 @@ def text_mask(s, scale, gap):
     return x - gap, 7 * scale, pts
 
 
-def draw_title(cv, s, cx, y, scale, ramp=None, outline=OUTLINE, shadow=2, gap=None):
-    """Chunky gold title: gradient fill, top highlight, outline, drop shadow."""
+def draw_title(cv, s, cx, y, scale, ramp=None, outline=OUTLINE, shadow=2, gap=None,
+               extrude=0, side=None):
+    """Chunky title: gradient fill, top highlight, outline, drop shadow.
+    extrude > 0 pushes each letter back into a solid block (depth faces go
+    down and to the right, darker the further back), like a 3D sign."""
     if gap is None:
         gap = max(1, scale // 2 + 1)
     w, h, pts = text_mask(s, scale, gap)
-    x0 = cx - w // 2
+    x0 = cx - w // 2 - extrude // 2
     ramp = ramp or [GOLD_HI, GOLD, GOLD, GOLD_MID, GOLD_DK]
+    side = side or GOLD_SIDE
+    depth = {}                     # extruded pixels -> how far back (1..extrude)
+    for k in range(extrude, 0, -1):
+        for (x, y_) in pts:
+            q = (x + k, y_ + k)
+            if q not in pts:
+                depth[q] = k
+    solid = pts | set(depth)
     ring = set()
-    for (x, y_) in pts:
+    for (x, y_) in solid:
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 q = (x + dx, y_ + dy)
-                if q not in pts:
+                if q not in solid:
                     ring.add(q)
     # drop shadow (below + right)
-    for (x, y_) in pts | ring:
+    for (x, y_) in solid | ring:
         for k in range(1, shadow + 1):
-            q = (x, y_ + k)
-            if q not in pts and q not in ring:
-                cv.px(x0 + x, y + y_ + k, SHADOW)
+            q = (x + (k if extrude else 0), y_ + k)
+            if q not in solid and q not in ring:
+                cv.px(x0 + q[0], y + q[1], SHADOW)
     for (x, y_) in ring:
         cv.px(x0 + x, y + y_, outline)
+    for (x, y_), k in depth.items():
+        # faces that look down (lit less) vs right (darkest), stepped like pixel art
+        down = (x - 1, y_ - 1) in solid and (x, y_ - 1) in solid
+        t = (k - 1) * len(side) // max(1, extrude)
+        c = side[min(len(side) - 1, t + (0 if down else 1))]
+        cv.px(x0 + x, y + y_, c)
     for (x, y_) in pts:
         t = y_ / max(1, h - 1)
         c = ramp[min(len(ramp) - 1, int(t * len(ramp)))]
@@ -232,6 +260,65 @@ def ore_block(cv, x, y, world, size=14, seed=0):
         cv.px(X, Y, hi)
         if W > 2:
             cv.px(X + 1, Y, hi)
+
+
+def ore_cube(cv, x, y, world, size=12, seed=0):
+    """A mine block as a little 3D cube: front face (like ore_block), a lit
+    top face and a dark side face going back up and to the right."""
+    _, base, hi, dk = world
+    d = max(3, size // 3)              # depth of the top/side faces
+    # top face: parallelogram from (x, y) back to (x + d, y - d)
+    for k in range(1, d + 1):
+        for i in range(size):
+            c = STONE_LT if (i + k) % 5 else (170, 162, 170)
+            if hash2(i, k, seed + 5) % 7 == 0:
+                c = base if k > 1 and 2 < i < size - 3 else STONE
+            cv.px(x + i + k, y - k, c)
+    # side face
+    for k in range(1, d + 1):
+        for j in range(size):
+            c = STONE_DK if (j + k) % 4 else (60, 54, 64)
+            if hash2(k, j, seed + 9) % 8 == 0:
+                c = dk
+            cv.px(x + size - 1 + k, y + j - k, c)
+    ore_block(cv, x, y, world, size=size, seed=seed)
+    # outline around the whole cube
+    pts = set()
+    for j in range(size):
+        for i in range(size):
+            pts.add((x + i, y + j))
+    for k in range(1, d + 1):
+        for i in range(size):
+            pts.add((x + i + k, y - k))
+        for j in range(size):
+            pts.add((x + size - 1 + k, y + j - k))
+    for (px_, py_) in list(pts):
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            q = (px_ + dx, py_ + dy)
+            if q not in pts:
+                cv.px(q[0], q[1], OUTLINE)
+
+
+def perspective_floor(cv, horizon, top_col, far_col, seed=1, vx=None, rows=7, cols=14):
+    """Mine floor tiles running off into the distance (a 3D look in flat pixels):
+    rows get thinner toward the horizon and the seams meet at one vanishing point."""
+    vx = cv.w // 2 if vx is None else vx
+    H = cv.h - horizon
+    for y in range(horizon, cv.h):
+        t = (y - horizon) / max(1, H - 1)              # 0 at the horizon, 1 at the bottom
+        c = tuple(int(far_col[k] + (top_col[k] - far_col[k]) * t) for k in range(3))
+        # row seams: depth 1/z spacing
+        z = 1.0 / (0.12 + t * 0.88)
+        seam = (int(z * 2.2) != int((1.0 / (0.12 + min(1, t + 1.0 / H) * 0.88)) * 2.2))
+        for x in range(cv.w):
+            u = (x - vx) / max(0.15, t + 0.12)          # column seams converge on the vanishing point
+            colseam = abs(u - round(u / 26) * 26) < 0.9
+            cc = c
+            if seam or colseam:
+                cc = tuple(int(v * 0.62) for v in c)
+            elif hash2(x // 2, y // 2, seed) % 13 == 0:
+                cc = tuple(min(255, int(v * 1.18)) for v in c)
+            cv.px(x, y, cc)
 
 
 def sparkle(cv, x, y, c=(255, 255, 230), big=False):
@@ -284,7 +371,7 @@ def rock_frame(cv, thick=4, seed=3):
 
 
 # ---------------------------------------------------------------- big miner head (icon)
-def miner_head(cv, ox, oy):
+def miner_head(cv, ox, oy, lamp_dx=-4):
     """28x30 close-up miner: hard hat with glowing lamp, face, blue collar."""
     W = 28
     # hard hat dome: half ellipse
@@ -313,7 +400,7 @@ def miner_head(cv, ox, oy):
     cv.rect(ox + 1, by, W - 2, 1, GOLD)
     cv.rect(ox + 1, by + 2, W - 2, 1, GOLD_DK)
     # lamp on the front of the hat
-    lx, ly = cxh - 4, top + 3
+    lx, ly = cxh + lamp_dx, top + 3
     cv.rect(lx - 1, ly - 1, 7, 7, (90, 90, 100))
     cv.rect(lx, ly, 5, 5, (255, 236, 150))
     cv.rect(lx + 1, ly + 1, 3, 3, LAMP)
@@ -371,31 +458,34 @@ def paste(dst, src, x=0, y=0):
 
 
 # ================================================================ ICON 48x48
+def badge_3d(cv, cx, y, scale=2, extrude=2):
+    """Small crystal "3D" stamp (icon corner), 3x5 letters."""
+    draw_title(cv, "qp", cx, y, scale, ramp=CRYSTAL_RAMP[:4], side=CRYSTAL_SIDE,
+               shadow=1, extrude=extrude, gap=scale)
+
+
 def make_icon():
     cv = Canvas(48, 48)
     cave_backdrop(cv, top=(46, 34, 52), bottom=(18, 12, 22), seed=5,
                   glow=(24, 14, 26, (255, 230, 150)))
-    # five world ores along the bottom, half buried
+    # five world ores along the bottom, half buried (flat: cubes get muddy at 48 px)
     for i, w in enumerate(WORLDS):
-        ore_block(cv, 1 + i * 9 + (0 if i % 2 else 0), 38 + (i % 2), w, size=10, seed=i + 1)
+        ore_block(cv, 1 + i * 9, 38 + (i % 2), w, size=10, seed=i + 1)
     cv.rect(0, 47, 48, 1, (10, 8, 12))
     # character layer
     ch = Canvas(48, 48)
-    pk = Canvas(48, 48)
-    pk.sprite(PICK, PICK_PAL, 27, 9, scale=1)
-    # make the pickaxe bigger: 2x but draw just the head region
     big = Canvas(48, 48)
     big.sprite(PICK, PICK_PAL, 22, 4, scale=2)
     outline_alpha(big)
     paste(ch, big)
     head = Canvas(48, 48)
-    miner_head(head, 6, 6)
+    miner_head(head, 6, 6, lamp_dx=0)           # lamp a bit right of centre: the 3D stamp sits top-left
     outline_alpha(head)
     paste(ch, head)
     paste(cv, ch)
-    # lamp beam sparkle + ore twinkles
-    sparkle(cv, 41, 37, big=False)
-    sparkle(cv, 4, 36)
+    # crystal "3D" stamp in the top-left corner, over the hat
+    badge_3d(cv, 9, 2, scale=2, extrude=2)
+    sparkle(cv, 41, 37)
     sparkle(cv, 22, 44)
     # border: 1px dark frame so it reads on the HOME menu
     for x in range(48):
@@ -406,51 +496,42 @@ def make_icon():
 
 # ================================================================ LOGO
 def make_logo(transparent=False):
-    W, H = 220, 152
+    W, H = 248, 156
     cv = Canvas(W, H)
     if not transparent:
-        cave_backdrop(cv, seed=2, glow=(W // 2, 40, 110, (255, 210, 120)))
+        cave_backdrop(cv, seed=2, glow=(W // 2, 44, 124, (255, 210, 120)))
+        # crystal glow behind the "3D"
+        gx, gy, r = W // 2 + 80, 64, 46
+        for y in range(cv.h):
+            for x in range(cv.w):
+                d = ((x - gx) ** 2 + (y - gy) ** 2) ** 0.5
+                if d < r:
+                    a = (int(60 * (1 - d / r)) // 12) * 12
+                    if a > 0:
+                        cv.px(x, y, (120, 210, 255, a))
+        perspective_floor(cv, H - 34, (100, 78, 62), (40, 30, 30), seed=3)
         rock_frame(cv, thick=4, seed=4)
-        # ground ledge
-        for x in range(W):
-            hgt = 20 + (hash2(x // 4, 1, 9) % 3)
-            for y in range(H - hgt, H):
-                c = (66, 50, 44) if y > H - hgt + 1 else (98, 76, 60)
-                if hash2(x, y, 3) % 11 == 0:
-                    c = (50, 38, 34)
-                cv.px(x, y, c)
-        rock_frame(cv, thick=4, seed=4)
-    # title
-    draw_title(cv, "MINER'S", W // 2, 10, 4, shadow=3)
-    draw_title(cv, "HAVEN", W // 2, 46, 5, shadow=3)
-    # "3DS EDITION" on a wooden plank sign
-    tw, th, _ = text_mask("3DS EDITION", 1, 1)
-    sx, sy, sw, sh = W // 2 - tw // 2 - 6, 91, tw + 12, 13
-    cv.rect(sx - 1, sy - 1, sw + 2, sh + 2, OUTLINE)
-    cv.rect(sx, sy, sw, sh, WOOD)
-    cv.rect(sx, sy, sw, 1, WOOD_LT)
-    cv.rect(sx, sy + sh - 1, sw, 1, WOOD_DK)
-    for gx in range(sx + 7, sx + sw, 17):
-        cv.rect(gx, sy + 2, 1, sh - 3, WOOD_DK)
-    cv.px(sx + 2, sy + 2, IRON); cv.px(sx + sw - 3, sy + 2, IRON)
-    cv.px(sx + 2, sy + sh - 3, IRON); cv.px(sx + sw - 3, sy + sh - 3, IRON)
-    draw_title(cv, "3DS EDITION", W // 2, sy + 3, 1, ramp=[(255, 255, 255), (236, 228, 214)],
-               outline=OUTLINE, shadow=0, gap=1)
-    # five world ores on the ground, the miner next to them
+    # title: extruded gold, then the crystal 3D stamped next to HAVEN
+    draw_title(cv, "MINER'S", W // 2 - 4, 9, 4, shadow=2, extrude=3)
+    draw_title(cv, "HAVEN", W // 2 - 34, 44, 5, shadow=2, extrude=4)
+    draw_title(cv, "3d", W // 2 + 76, 40, 6, ramp=CRYSTAL_RAMP, side=CRYSTAL_SIDE, shadow=2, extrude=6)
+    # five world ores as 3D cubes on the floor, the miner next to them
     by = H - 22
-    n = len(WORLDS)
-    bx0 = W // 2 - (n * 18) // 2 + 26
-    for i, w in enumerate(WORLDS):
-        ore_block(cv, bx0 + i * 18, by - 14 + (0 if i % 2 == 0 else 2), w, size=14, seed=i + 7)
+    bx0 = 106
+    if not transparent:
+        for i, w in enumerate(WORLDS):
+            ore_cube(cv, bx0 + i * 24, by - 12 + (i % 2) * 2, w, size=13, seed=i + 7)
     mlayer = Canvas(W, H)
-    mlayer.sprite(MINER, MINER_PAL, bx0 - 50, by - 21 * 2 + 4, scale=2)
-    mlayer.sprite(PICK, PICK_PAL, bx0 - 28, by - 27, scale=2)
+    mlayer.sprite(MINER, MINER_PAL, bx0 - 66, by - 40, scale=2)
+    mlayer.sprite(PICK, PICK_PAL, bx0 - 44, by - 46, scale=2)
     outline_alpha(mlayer)
-    paste(cv, mlayer)
-    # sparkles
-    for (x, y, b) in [(40, 20, True), (182, 16, True), (28, 66, False), (196, 70, False),
-                      (bx0 + 5, by - 16, False), (bx0 + 41, by - 15, True), (bx0 + 77, by - 14, False)]:
-        sparkle(cv, x, y, big=b)
+    if not transparent:
+        paste(cv, mlayer)
+        for (x, y, b) in [(30, 22, True), (214, 12, True), (24, 70, False), (226, 100, False),
+                          (bx0 + 5, by - 14, False), (bx0 + 53, by - 15, True), (bx0 + 101, by - 13, False)]:
+            sparkle(cv, x, y, big=b)
+    sparkle(cv, W // 2 + 60, 42, big=True)
+    sparkle(cv, W // 2 + 104, 82)
     return cv
 
 
@@ -459,43 +540,44 @@ def make_banner():
     W, H = 256, 128
     cv = Canvas(W, H)
     cave_backdrop(cv, seed=8, glow=(W // 2, 34, 130, (255, 210, 120)))
-    # five world strips in the floor: each world's ground colour, left to right
+    # five world strips in the floor, each running off into the distance
     ground = [(98, 76, 60), (120, 40, 44), (200, 214, 230), (70, 60, 80), (120, 100, 170)]
     seg = W // 5 + 1
+    floor = Canvas(W, H)
     for i, g in enumerate(ground):
-        for x in range(i * seg, min(W, (i + 1) * seg)):
-            hgt = 22 + (hash2(x // 4, 2, 5) % 3)
-            for y in range(H - hgt, H):
-                c = g if y <= H - hgt + 1 else tuple(int(v * 0.62) for v in g)
-                if hash2(x, y, 6) % 11 == 0:
-                    c = tuple(int(v * 0.45) for v in g)
-                cv.px(x, y, c)
+        strip = Canvas(W, H)
+        perspective_floor(strip, H - 24, g, tuple(int(v * 0.45) for v in g), seed=6 + i, vx=W // 2)
+        for y in range(H - 24, H):
+            for x in range(i * seg, min(W, (i + 1) * seg)):
+                floor.p[x, y] = strip.p[x, y]
+    paste(cv, floor)
     rock_frame(cv, thick=3, seed=9)
-    draw_title(cv, "MINER'S HAVEN", W // 2, 12, 3, shadow=2, gap=2)
-    # sub sign
-    tw, _, _ = text_mask("3DS EDITION", 1, 1)
-    sx, sy, sw, sh = W // 2 - tw // 2 - 6, 42, tw + 12, 13
-    cv.rect(sx - 1, sy - 1, sw + 2, sh + 2, OUTLINE)
-    cv.rect(sx, sy, sw, sh, WOOD)
-    cv.rect(sx, sy, sw, 1, WOOD_LT)
-    cv.rect(sx, sy + sh - 1, sw, 1, WOOD_DK)
-    draw_title(cv, "3DS EDITION", W // 2, sy + 3, 1, ramp=[(255, 255, 255), (236, 228, 214)],
-               shadow=0, gap=1)
-    # one ore per world sitting on its own strip
-    by = H - 23
+    # crystal glow behind the 3D
+    gx, gy, r = W // 2, 60, 40
+    for y in range(cv.h):
+        for x in range(cv.w):
+            d = ((x - gx) ** 2 + (y - gy) ** 2) ** 0.5
+            if d < r:
+                a = (int(56 * (1 - d / r)) // 12) * 12
+                if a > 0:
+                    cv.px(x, y, (120, 210, 255, a))
+    draw_title(cv, "MINER'S HAVEN", W // 2, 10, 3, shadow=2, gap=2, extrude=2)
+    draw_title(cv, "3d", W // 2, 40, 5, ramp=CRYSTAL_RAMP, side=CRYSTAL_SIDE, shadow=2, extrude=5)
+    # one ore cube per world sitting on its own strip
+    by = H - 24
     for i, w in enumerate(WORLDS):
         x = i * seg + seg // 2 - 8
         if i == 0:
-            x += 10
-        ore_block(cv, x, by - 16, w, size=16, seed=i + 20)
+            x += 12
+        ore_cube(cv, x, by - 12, w, size=14, seed=i + 20)
         sparkle(cv, x + 3, by - 17, big=(i % 2 == 0))
     # the miner, left of Haven's ore, mid-swing
     ml = Canvas(W, H)
-    ml.sprite(MINER, MINER_PAL, 8, by - 42 + 2, scale=2)
-    ml.sprite(PICK, PICK_PAL, 24, by - 44, scale=2)
+    ml.sprite(MINER, MINER_PAL, 6, by - 42 + 2, scale=2)
+    ml.sprite(PICK, PICK_PAL, 22, by - 44, scale=2)
     outline_alpha(ml)
     paste(cv, ml)
-    for (x, y) in [(30, 26), (226, 22), (60, 50), (198, 54)]:
+    for (x, y) in [(30, 30), (226, 26), (84, 52), (172, 56)]:
         sparkle(cv, x, y, big=True)
     return cv
 
@@ -523,7 +605,7 @@ if __name__ == "__main__":
 
     logo = make_logo()
     logo.save(os.path.join(OUT, "logo_native.png"))
-    logo.save(os.path.join(OUT, "logo.png"), 6)            # 1320x792 for sharing
+    logo.save(os.path.join(OUT, "logo.png"), 6)            # 1488x936 for sharing
     tl = make_logo(transparent=True)
     x0, y0, x1, y1 = tl.img.getbbox()
     tl.img = tl.img.crop((max(0, x0 - 4), max(0, y0 - 4), min(tl.w, x1 + 4), min(tl.h, y1 + 4)))
