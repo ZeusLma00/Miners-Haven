@@ -7059,6 +7059,45 @@ static void drawPauseBottom(void) {
 }
 
 // ===================================================================
+//  Performance meter (Settings > Show FPS): frames per second, and how long
+//  the last frames took on the CPU (game logic + building the draw lists)
+//  and on the GPU. 60 fps = 16.7 ms a frame; the bigger of CPU/GPU decides.
+// ===================================================================
+static u64   perfLoopTick, perfDrawTick;   // start of this frame / of its drawing
+static float perfUpdMs, perfCpuMs, perfGpuMs, perfFps = 60.0f;
+static float perfWorstMs;                  // slowest CPU frame in the last second
+static int   perfFrames;
+static u64   perfSecStart;
+static float perfWorstRun;
+static void perfFrameStart(void) { perfLoopTick = svcGetSystemTick(); }
+static void perfUpdateEnd(void) { perfUpdMs = (svcGetSystemTick() - perfLoopTick) / CPU_TICKS_PER_MSEC; }
+static void perfDrawStart(void) { perfDrawTick = svcGetSystemTick(); }   // after C3D_FrameBegin's wait for the screen
+static void perfDrawEnd(void) {
+    float drawMs = (svcGetSystemTick() - perfDrawTick) / CPU_TICKS_PER_MSEC;
+    float cpu = perfUpdMs + drawMs;
+    perfCpuMs += (cpu - perfCpuMs) * 0.1f;            // smoothed so it can be read
+    perfGpuMs += (C3D_GetDrawingTime() - perfGpuMs) * 0.1f;
+    if (cpu > perfWorstRun) perfWorstRun = cpu;
+    u64 now = osGetTime();
+    if (perfSecStart == 0) perfSecStart = now;
+    perfFrames++;
+    if (now - perfSecStart >= 1000) {
+        perfFps = perfFrames * 1000.0f / (float)(now - perfSecStart);
+        perfWorstMs = perfWorstRun;
+        perfWorstRun = 0;
+        perfFrames = 0;
+        perfSecStart = now;
+    }
+}
+static void drawPerfMeter(void) {
+    if (!gSettings.showFps) return;
+    u32 c = perfFps >= 57.0f ? C2D_Color32(140, 238, 140, 255) : perfFps >= 45.0f ? C2D_Color32(255, 215, 110, 255) : C2D_Color32(255, 125, 120, 255);
+    rect(272, 182, 124, 30, 0, 0, 0, 150);
+    drawTextf(AL_RIGHT, 392, 183, 0.38f, c, "%d fps", (int)(perfFps + 0.5f));
+    drawTextf(AL_RIGHT, 392, 197, 0.32f, white(), "CPU %.1f (max %.0f)  GPU %.1f ms", perfCpuMs, perfWorstMs, perfGpuMs);
+}
+
+// ===================================================================
 //  Main
 // ===================================================================
 int main(void) {
@@ -7092,6 +7131,7 @@ int main(void) {
     saveWorkerStart();
 
     while (aptMainLoop()) {
+        perfFrameStart();
         hidScanInput();
         u32 kDown = hidKeysDown();
         u32 kHeld = hidKeysHeld();
@@ -7237,7 +7277,9 @@ int main(void) {
                       && menu == MENU_NONE && !coopLobbyOpen() && !paused;
         gfxSet3D(stereo);
 
+        perfUpdateEnd();
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        perfDrawStart();
         C2D_TextBufClear(textBuf);
         if (scene == SCENE_TOWN || (scene == SCENE_ROOM && gfx3dReady())) gfx3dUpload();
         if (scene == SCENE_ROOM) room3dGpuUpload();
@@ -7252,6 +7294,12 @@ int main(void) {
         C2D_SceneBegin(bot);
         drawFx(160, 120);
         titleDrawFadeIn(320);
+        if (gSettings.showFps) {        // Settings > Show FPS
+            C2D_SceneBegin(top);
+            drawPerfMeter();
+            if (stereo) { C2D_SceneBegin(topR); drawPerfMeter(); }
+        }
+        perfDrawEnd();
         C3D_FrameEnd(0);
     }
 

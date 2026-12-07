@@ -24,6 +24,7 @@ typedef struct {
     int  depthPct;          // 3D slider strength: 50 .. 150 %
     int  musicVol;          // 0 .. 10
     int  sfxVol;            // 0 .. 10
+    bool showFps;           // performance meter on the top screen (FPS, CPU + GPU time per frame)
 } Settings;
 
 extern Settings gSettings;

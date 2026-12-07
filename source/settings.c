@@ -14,10 +14,10 @@ static bool open_;
 static int  sel;
 static int  flash;                 // frames of the "Saved" note after Defaults
 
-enum { ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_DEFAULTS, NUM_ST };
+enum { ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_FPS, ST_DEFAULTS, NUM_ST };
 static const char* const NAMES[NUM_ST] = {
     "Show controls", "Building names", "Ore pop-ups", "Crosshair", "Screen shake",
-    "Look speed", "Invert look", "3D depth", "Music volume", "Sound volume", "Reset to defaults",
+    "Look speed", "Invert look", "3D depth", "Music volume", "Sound volume", "Show FPS", "Reset to defaults",
 };
 static const char* const HELP[NUM_ST] = {
     "The hint line at the bottom of the top screen (A: Mine, X: Ride the cart...).",
@@ -30,12 +30,14 @@ static const char* const HELP[NUM_ST] = {
     "How strong the 3D effect is with the 3D slider all the way up.",
     "Music loudness.",
     "Loudness of mining, selling, menus and everything else.",
+    "Frames per second and how long each frame takes (CPU / GPU), top right.",
     "Put every setting back the way it started.",
 };
 
 static void defaults(Settings* s) {
     s->showControls = true; s->showNames = true; s->showPops = true; s->crosshair = true; s->shake = true;
     s->invertY = false; s->lookSpeed = 3; s->depthPct = 100; s->musicVol = 8; s->sfxVol = 10;
+    s->showFps = false;
 }
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -57,6 +59,7 @@ void settingsInit(void) {
         else if (!strcmp(key, "depth")) gSettings.depthPct = clampi(v, 50, 150);
         else if (!strcmp(key, "music")) gSettings.musicVol = clampi(v, 0, 10);
         else if (!strcmp(key, "sfx")) gSettings.sfxVol = clampi(v, 0, 10);
+        else if (!strcmp(key, "fps")) gSettings.showFps = v != 0;
     }
     fclose(f);
 }
@@ -67,9 +70,9 @@ void settingsSave(void) {
     FILE* f = fopen(SETTINGS_PATH, "wb");
     if (!f) return;
     const Settings* s = &gSettings;
-    fprintf(f, "controls=%d\nnames=%d\npops=%d\ncrosshair=%d\nshake=%d\ninvert=%d\nlook=%d\ndepth=%d\nmusic=%d\nsfx=%d\n",
+    fprintf(f, "controls=%d\nnames=%d\npops=%d\ncrosshair=%d\nshake=%d\ninvert=%d\nlook=%d\ndepth=%d\nmusic=%d\nsfx=%d\nfps=%d\n",
             s->showControls, s->showNames, s->showPops, s->crosshair, s->shake, s->invertY,
-            s->lookSpeed, s->depthPct, s->musicVol, s->sfxVol);
+            s->lookSpeed, s->depthPct, s->musicVol, s->sfxVol, s->showFps);
     fclose(f);
 }
 
@@ -84,6 +87,7 @@ static bool* boolOf(int row) {
     case ST_CROSS:    return &gSettings.crosshair;
     case ST_SHAKE:    return &gSettings.shake;
     case ST_INVERT:   return &gSettings.invertY;
+    case ST_FPS:      return &gSettings.showFps;
     default:          return NULL;
     }
 }
