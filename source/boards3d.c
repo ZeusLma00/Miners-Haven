@@ -215,8 +215,11 @@ static void paintStats(const BoardsInput* in) {
         int x0 = A->x + 12 + col * 186, y = A->y + 36 + row * 19;
         const BoardStat* s = &in->stats[i];
         text(x0, y, SZ13, 192, 220, 202, 1, s->label);
-        if (s->gold) textR(x0 + 172, y, SZ13, 252, 232, 140, 1, s->value);
-        else         textR(x0 + 172, y, SZ13, 252, 252, 244, 1, s->value);
+        int vs = SZ13, room = 172 - textW(SZ13, s->label) - 6;   // a long value (e.g. Rebirths + boost) writes smaller
+        while (vs > SZ10 && textW(vs, s->value) > room) vs--;
+        int vy = y + (SZ13 - vs);                                 // keep it on the label's baseline, roughly
+        if (s->gold) textR(x0 + 172, vy, vs, 252, 232, 140, 1, s->value);
+        else         textR(x0 + 172, vy, vs, 252, 252, 244, 1, s->value);
     }
     for (int y = A->y + 38; y < A->y + 36 + perCol * 19 - 4; y += 2) {   // dotted divider between the columns
         unsigned q = hsh((unsigned)y * 7u);

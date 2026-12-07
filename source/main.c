@@ -4551,6 +4551,15 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
 // The Stats Board and Quest Board show their writing in 3D (boards3d.c paints
 // it into one texture). Repainted only when you're near the Hall and only
 // when a line changed, at most twice a second.
+// A rebirth multiplier, short enough for the Stats Board: 1.5, 8, 128, 1K, 3.3K, 1M
+static void boostX(char* out, size_t n, double v) {
+    static const char* suf[] = { "", "K", "M", "B" };
+    int i = 0;
+    while (v >= 1000.0 && i < 3) { v /= 1000.0; i++; }
+    double r = (double)(long long)(v * 10.0 + 0.5) / 10.0;     // one decimal under 10, dropped when it's .0
+    if (r >= 10.0 || r == (double)(long long)r) snprintf(out, n, "%.0f%s", v, suf[i]);
+    else                                         snprintf(out, n, "%.1f%s", r, suf[i]);
+}
 static void fmtTime(char* out, size_t n, long long frames);
 static void boards3dFeed(void) {
     static int pickInfoTier = -1;
@@ -4579,7 +4588,12 @@ static void boards3dFeed(void) {
     fmtTime(m, sizeof m, runFrames);              BST("This run", "%s", m);
     if (bestRebirthFrames > 0) fmtTime(m, sizeof m, bestRebirthFrames); else snprintf(m, sizeof m, "--");
                                                   BST("Fastest rebirth", "%s", m);
-                                                  BST("Rebirths", "%d", rebirths);
+    if (rebirths > 0) {                           // what your rebirths boost: damage and sell value
+        char dm[16], mm[16];
+        boostX(dm, sizeof dm, (double)damageMult());
+        boostX(mm, sizeof mm, moneyPct() / 100.0);
+                                                  BST("Rebirths", "%d (x%s dmg, x%s $)", rebirths, dm, mm);
+    } else                                        BST("Rebirths", "%d", rebirths);
                                                   BST("Max depth", "%d", deepestAny());
     fmtNum(m, sizeof m, statFloors);              BST("Floors cleared", "%s", m);
     fmtNum(m, sizeof m, statBlocks);              BST("Blocks broken", "%s", m);
