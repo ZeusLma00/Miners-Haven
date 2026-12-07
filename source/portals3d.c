@@ -161,8 +161,7 @@ bool portals3dBuild(int which, float x, float z, int dir, const C3State* s) {
     float L[3];
     c3pLight(x, 2.0f, z, 1.0f, L);
     if (which == 0) {
-        // Worlds Portal: arch centered at the placed point (cart beside it)
-        voxXfTrans(&XF, -3.5f * 2, 0, 0);
+        // Worlds Portal: the arch is built centered on x = 0, so it sits square on the path stub (cart beside it)
         voxDraw(&mesh, wq0, wq1, &XF, PAL, L);
         // the swirl: 9 bands drifting side to side, layered at three depths
         float glowA = (40 + 30 * sinf(f * 0.05f)) / 255.0f;
