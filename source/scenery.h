@@ -27,7 +27,18 @@ int   sceneryDayNumber(void);          // counts up by 1 every full day/night cy
 void  sceneryAmbient(int* r, int* g, int* b);   // current outdoor light, 256 = full (for art in other files)
 
 // ---- Outside (top screen town) ----
-void scenerySetWorld(int world);                  // 0 Haven, 1 Crimson, 2 Frost, 3 Fungal, 4 Celestial (= curCave)
+void scenerySetWorld(int world);
+// For the 3D view: the same sky / sun / palette the 2D town uses
+void scenerySkyColor(float v, int* r, int* g, int* b);           // v: 0 = top of the sky, 1 = horizon
+void sceneryCelestial(float* sunP, float* moonP, int* world);    // sun / moon path 0..1 (outside = below the horizon)
+typedef struct {
+    u8 grass[3], grassTop[3], tuft[3], soil1[3], soil2[3], soil3[3], pebble[3];
+    u8 mtn[3], mtnShade[3], cap[3], hill[3], hillLit[3], leaf[3], trunk[3], cloud[3], fly[3];
+    u8 flower[4][3];
+    int weather;            // 0 none, 1 embers, 2 snow, 3 spores, 4 stardust
+    bool stars;             // Celestial: stars even by day
+} SceneryColors;
+void sceneryWorldColors(SceneryColors* c);                        // the current world's (scenerySetWorld)                  // 0 Haven, 1 Crimson, 2 Frost, 3 Fungal, 4 Celestial (= curCave)
 void drawOutsideBack(int frame);                   // sky, sun/moon, stars, mountains, trees, ground
 void drawOutsideFront(int frame);                  // lamps, fireflies (in front of the buildings)
 void drawOutsideParticles(int frame);              // just the world weather + fireflies (no lamps)
@@ -41,7 +52,7 @@ void drawPlayerSprite(float x, float feetY, int frame);
 // ---- Miner looks (Wardrobe) ----
 // Art lives in scenery.c; names and unlocks are in main.c (same order).
 #define NUM_CHARACTERS  7       // Max, Ruby, Brokk, Yuki, Spore, Bolt, Nova
-#define NUM_HATS       10       // Miner Helmet, No Hat, Cowboy, Beanie, Viking, Wizard, Fox Ears, Top Hat, Crown, Halo
+#define NUM_HATS       11       // Miner Helmet, No Hat, Cowboy, Beanie, Viking, Wizard, Fox Ears, Top Hat, Crown, Halo, Drip Cap
 #define NUM_OUTFITS    10       // Classic, Ranger, Fisher, Diamond, Ninja, Dragon, Speedrunner, Golden, Royal, Starweave
 #define NUM_PICKSKINS   9       // Iron, Golden, Candy Cane, Crystal, Flame, Bone, Eternium, Starfall, Prism
 void scenerySetLook(int character, int hat, int outfit, int pickSkin);   // what the miner wears everywhere
@@ -109,3 +120,8 @@ typedef struct {
 void        drawDepthView(const DepthView* v, int frame);
 float       depthFloorScreenY(const DepthView* v, int floor);   // screen y of that floor's ground
 const char* depthLayerName(int cave, int floor);                // "Crystal Caverns", ...
+
+// ---- 3D beta: the town's animated sky wrapped around the 3D camera ----
+// yaw/pitch = camera angles (radians, yaw 0 looks toward -z), eyeDX = stereo
+// shift for this eye in pixels (things at infinity), frame = animation clock.
+void drawSky3D(float yaw, float pitch, float eyeDX, int frame);

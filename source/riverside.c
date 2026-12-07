@@ -384,3 +384,11 @@ void drawTownWeather(int kind, int frame, float strength) {
     if (kind == TOWNWX_METEORS)  drawMeteors(frame, strength);
     if (kind == TOWNWX_GOLDRUSH) drawGoldRush(frame, strength);
 }
+
+// For the 3D view: this world's river colors
+void riversideWaterColors(int world, u8 deep[3], u8 mid[3], u8 top[3], u8 shine[3]) {
+    if (world < 0) world = 0;
+    if (world > 4) world = 4;
+    const WaterLook* w = &WATER[world];
+    for (int i = 0; i < 3; i++) { deep[i] = w->deep[i]; mid[i] = w->mid[i]; top[i] = w->top[i]; shine[i] = w->shine[i]; }
+}

@@ -65,6 +65,11 @@ static const float SFX_SECONDS[NUM_SFX] = {
     0.32f, 0.32f, 0.32f,   // break: ice
     0.26f, 0.26f, 0.26f,   // break: fungal
     0.40f, 0.40f, 0.40f,   // break: cosmic
+    1.90f,                 // intro 3D: zoom + slam + crystal chord
+    1.30f,                 // boss start
+    0.12f,                 // boss clock tick
+    1.70f,                 // boss time's up
+    2.60f,                 // Boss Gong
 };
 
 // Loudness of each effect (1.0 = full scale)
@@ -92,6 +97,11 @@ static const float SFX_PEAK[NUM_SFX] = {
     0.58f, 0.58f, 0.58f,   // break: ice
     0.66f, 0.66f, 0.66f,   // break: fungal
     0.60f, 0.60f, 0.60f,   // break: cosmic
+    0.85f,                 // intro 3D
+    0.80f,                 // boss start
+    0.40f,                 // boss clock tick (every second for 10 s)
+    0.82f,                 // boss time's up
+    0.80f,                 // Boss Gong
 };
 
 int sfx_length(int id) { return (int)(SFX_SECONDS[id] * SR); }
@@ -614,6 +624,127 @@ static void renderTitleStart(float* out, int n) {
     }
 }
 
+// The crystal "3D" on the title (3D beta): a whoosh that rushes toward you
+// for 14 frames, then a punchy low slam and a bright E major crystal chord
+// (each note doubled a hair apart so it shimmers), glitter falling after it.
+static void renderIntro3D(float* out, int n) {
+    static const float chord[5] = { 659.3f, 830.6f, 987.8f, 1318.5f, 1480.0f };   // E5 G#5 B5 E6 F#6
+    static const float glit[7]  = { 5274.0f, 4698.6f, 3951.1f, 3520.0f, 2960.0f, 2637.0f, 2349.3f };
+    const float hit = 14.0f / 60.0f;                 // lands with the intro's T_EXTRUDE
+    float low = 0.0f, band = 0.0f, lp = 0.0f, ph = 0.0f, zph = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, s = 0.0f;
+        if (t < hit + 0.05f) {                       // the rush: band-passed noise sweeping up, getting louder
+            float x = t / hit; if (x > 1.0f) x = 1.0f;
+            float fc = 300.0f + 4200.0f * x * x;
+            float f = 2.0f * sinf(3.14159f * fc / SR);
+            float high = noise() - low - 0.35f * band;
+            band += f * high; low += f * band;
+            float env = x * x * (t < hit ? 1.0f : expf(-(t - hit) * 60.0f));
+            zph += (180.0f + 700.0f * x * x) / SR; if (zph >= 1.0f) zph -= 1.0f;
+            s += band * 0.45f * env + sinf(TWO_PI * zph) * 0.12f * env;
+        }
+        float u = t - hit;
+        if (u >= 0.0f) {
+            float f = 45.0f + 120.0f * expf(-u * 10.0f);
+            ph += f / SR; if (ph >= 1.0f) ph -= 1.0f;
+            s += sinf(TWO_PI * ph) * expf(-u * 5.0f) * 1.0f;                  // slam
+            lp += (noise() - lp) * 0.25f;
+            s += lp * expf(-u * 14.0f) * 1.1f;                               // crunch
+            for (int k = 0; k < 5; k++) {                                    // crystal chord, shimmering
+                float t0 = hit + k * 0.018f;
+                s += bell(t, t0, chord[k], 2.6f) * 0.16f + bell(t, t0, chord[k] * 1.004f, 2.8f) * 0.12f;
+            }
+            for (int k = 0; k < 7; k++) s += bell(t, hit + 0.12f + k * 0.06f, glit[k], 8.0f) * 0.10f;   // glitter falling
+        }
+        out[i] = s;
+    }
+}
+
+// ---- Boss fights ----
+// The clock starts: two war-drum hits, then a horn call rising a fifth (detuned saws, softened)
+static void renderBossStart(float* out, int n) {
+    float ph[3] = { 0, 0, 0 }, lp = 0.0f, dph = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, s = 0.0f;
+        for (int k = 0; k < 2; k++) {                                    // drum: thump + skin noise
+            float u = t - k * 0.16f;
+            if (u < 0) continue;
+            float f = 55.0f + 90.0f * expf(-u * 18.0f);
+            dph += f / SR; if (dph >= 1.0f) dph -= 1.0f;
+            s += sinf(TWO_PI * dph) * expf(-u * 9.0f) * (k ? 0.9f : 0.7f);
+            s += noise() * expf(-u * 40.0f) * 0.25f;
+        }
+        if (t > 0.3f) {                                                  // horn: D then A, swelling
+            float u = t - 0.3f;
+            float f = u < 0.28f ? 146.8f : 220.0f;
+            float env = (u < 0.06f ? u / 0.06f : 1.0f) * (t > 1.0f ? (1.3f - t) / 0.3f : 1.0f);
+            if (env < 0) env = 0;
+            float h = 0.0f;
+            static const float DET[3] = { 1.0f, 1.006f, 0.995f };
+            for (int k = 0; k < 3; k++) {
+                ph[k] += f * DET[k] / SR; if (ph[k] >= 1.0f) ph[k] -= 1.0f;
+                h += (ph[k] * 2.0f - 1.0f);                              // saw
+            }
+            lp += (h - lp) * 0.12f;                                      // brassy, not buzzy
+            s += lp * 0.28f * env;
+        }
+        out[i] = s;
+    }
+}
+// One tick of the last seconds: a short hollow wood-block knock
+static void renderBossTick(float* out, int n) {
+    for (int i = 0; i < n; i++) {
+        float t = i / SR;
+        float e = expf(-t * 60.0f);
+        out[i] = (sinf(TWO_PI * 1180.0f * t) * 0.7f + sinf(TWO_PI * 1770.0f * t) * 0.3f) * e
+               + noise() * expf(-t * 300.0f) * 0.3f;
+    }
+}
+// Out of time: two heavy blows falling in pitch, a low rumble under them
+static void renderBossTimeUp(float* out, int n) {
+    float ph = 0.0f, lp = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, s = 0.0f;
+        for (int k = 0; k < 2; k++) {
+            float u = t - k * 0.32f;
+            if (u < 0) continue;
+            float base = k ? 98.0f : 131.0f;                             // G2 then... down a fourth
+            s += sinf(TWO_PI * base * u) * expf(-u * 3.2f) * 0.55f
+               + sinf(TWO_PI * base * 1.5f * u) * expf(-u * 4.0f) * 0.25f
+               + sinf(TWO_PI * base * 0.5f * u) * expf(-u * 2.5f) * 0.35f;
+            s += noise() * expf(-u * 30.0f) * 0.3f;
+        }
+        float f = 38.0f + 10.0f * sinf(t * 3.0f);                        // rumble
+        ph += f / SR; if (ph >= 1.0f) ph -= 1.0f;
+        lp += (noise() - lp) * 0.02f;
+        float env = t < 0.1f ? t / 0.1f : expf(-(t - 0.1f) * 1.6f);
+        s += (sinf(TWO_PI * ph) * 0.4f + lp * 1.4f) * env;
+        out[i] = s;
+    }
+}
+// The Boss Gong: a bronze crash with inharmonic partials that bloom and hum out, a slow beat
+static void renderGong(float* out, int n) {
+    static const float P[7] = { 1.0f, 1.52f, 2.31f, 2.92f, 3.61f, 4.48f, 5.37f };   // gong-like partial ratios
+    static const float A[7] = { 0.55f, 0.42f, 0.35f, 0.28f, 0.22f, 0.16f, 0.12f };
+    static const float D[7] = { 1.1f, 1.5f, 2.0f, 2.6f, 3.3f, 4.2f, 5.0f };
+    const float f0 = 92.0f;
+    float lp = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, s = 0.0f;
+        float bloom = 1.0f - expf(-t * 9.0f);                            // the high partials swell in a moment late
+        for (int k = 0; k < 7; k++) {
+            float beat = 1.0f + 0.08f * sinf(TWO_PI * (0.7f + k * 0.37f) * t);
+            float a = A[k] * expf(-t * D[k] * 0.55f) * (k < 2 ? 1.0f : bloom) * beat;
+            s += sinf(TWO_PI * f0 * P[k] * t + k * 0.7f) * a;
+        }
+        lp += (noise() - lp) * 0.3f;                                     // the mallet strike
+        s += lp * expf(-t * 25.0f) * 0.9f;
+        s += sinf(TWO_PI * 46.0f * t) * expf(-t * 6.0f) * 0.4f;          // thump
+        out[i] = s * (t < 0.003f ? t / 0.003f : 1.0f);
+    }
+}
+
 void sfx_render(int id, int16_t* out) {
     int n = sfx_length(id);
     float* buf = (float*)malloc(n * sizeof(float));
@@ -639,6 +770,11 @@ void sfx_render(int id, int16_t* out) {
     case SFX_INTRO_LOGO:    renderIntroLogo(buf, n);    break;
     case SFX_INTRO_SHINE:   renderIntroShine(buf, n);   break;
     case SFX_TITLE_START:   renderTitleStart(buf, n);   break;
+    case SFX_INTRO_3D:      renderIntro3D(buf, n);      break;
+    case SFX_BOSS_START:    renderBossStart(buf, n);    break;
+    case SFX_BOSS_TICK:     renderBossTick(buf, n);     break;
+    case SFX_BOSS_TIMEUP:   renderBossTimeUp(buf, n);   break;
+    case SFX_GONG:          renderGong(buf, n);         break;
     case SFX_BREAK_STONE2: case SFX_BREAK_STONE3:
         renderBreakStone(buf, n, id - SFX_BREAK_STONE2 + 1); break;
     case SFX_BREAK_METAL1: case SFX_BREAK_METAL2: case SFX_BREAK_METAL3:

@@ -108,6 +108,8 @@ const char* mineSectionName(int section) {
     return (section >= 0 && section < NUM_SECTIONS) ? BACKWALL_ART[section].name : "";
 }
 
+const unsigned int* blockArtPixels(void) { return pix; }
+
 #ifdef SCENERY_PREVIEW
 // ---- PC preview: draw the atlas pixels as rectangles ----
 static void blitAt(int ax, int ay, float x, float y, int w, int h, int shadePct) {
@@ -178,6 +180,7 @@ void blockArtInit(void) {
     upload();
     ready = true;
 }
+C3D_Tex* blockArtTexture(void) { return ready ? &atlas : NULL; }
 void blockArtExit(void) {
     if (ready) C3D_TexDelete(&atlas);
     ready = false;

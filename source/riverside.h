@@ -29,3 +29,6 @@ void drawFishIcon(float x, float y, int s, int r, int g, int b, bool faceLeft);
 // Town weather events, drawn over the outside (town, Hall of Fame, Riverside)
 enum { TOWNWX_NONE, TOWNWX_GOLDRUSH, TOWNWX_METEORS, NUM_TOWNWX };
 void drawTownWeather(int kind, int frame, float strength);   // strength 0..1 fades it in/out
+
+// For the 3D view: this world's river colors (0 Haven .. 4 Celestial)
+void riversideWaterColors(int world, u8 deep[3], u8 mid[3], u8 top[3], u8 shine[3]);

@@ -13,6 +13,8 @@
 static u8 fb[FW * FH * 3];
 static int offX, offY, clipW;        // where the screen being drawn sits in fb
 static int rects, maxTop, maxBot;
+static float shiftX;                 // title.c's stereo layers (previewViewShift)
+void previewViewShift(float dx) { shiftX = dx; }
 static u64 fakeMs;
 u64 osGetTime(void) { return fakeMs; }
 
@@ -23,6 +25,7 @@ static void blend(int x, int y, int r, int g, int b, int a) {
 }
 bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, u32 c) {
     (void)z; rects++;
+    x += shiftX;
     int x0 = (int)floorf(x), y0 = (int)floorf(y), x1 = (int)floorf(x + w), y1 = (int)floorf(y + h);
     int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = c >> 24;
     for (int yy = y0; yy < y1; yy++) for (int xx = x0; xx < x1; xx++) blend(xx, yy, r, g, b, a);
@@ -40,7 +43,7 @@ float fontWidth(const char* s, float scale) {
     return w;
 }
 float fontDraw(const char* s, float x, float y, float scale, u32 color) {
-    int sz = fontPick(scale); int px = (int)floorf(x + 0.5f), py = (int)floorf(y + 0.5f), start = px;
+    int sz = fontPick(scale); int px = (int)floorf(x + shiftX + 0.5f), py = (int)floorf(y + 0.5f), start = px;
     int cr = color & 255, cg = (color >> 8) & 255, cb = (color >> 16) & 255;
     for (; *s; s++) {
         int c = (unsigned char)*s - FONT_FIRST_CHAR; if (c < 0 || c >= FONT_NUM_GLYPHS) c = '?' - FONT_FIRST_CHAR;
@@ -74,7 +77,8 @@ int main(int argc, char** argv) {
     // the full intro in Haven World by day, saving key frames
     struct { int f; const char* n; } shots[] = {
         { 40, "title_1_first_strike" }, { 100, "title_2_cracks" }, { 128, "title_3_shatter" },
-        { 172, "title_4_letters" }, { 210, "title_5_haven_slam" }, { 240, "title_6_shine" }, { 0, 0 } };
+        { 140, "title_3b_burst" }, { 172, "title_4_letters" }, { 207, "title_5_haven_slam" },
+        { 221, "title_5b_3d_flies_out" }, { 231, "title_5c_3d_lands" }, { 248, "title_6_shine" }, { 0, 0 } };
     TitleInfo in = { 0, { 0, 0, 0, 0 }, "Continue - Haven World - Floor 12", "v.6" };
     fakeMs = 300 * 1000; sceneryUpdate();
     titleStart(&in);
@@ -99,6 +103,39 @@ int main(int argc, char** argv) {
         for (int f = 0; f < 8; f++) titleUpdate(true, false, noSfx);
         for (int f = 0; f < 140 + w * 9; f++) { titleUpdate(false, false, noSfx); frame(); }
         char n[64]; snprintf(n, sizeof n, "title_idle_%s", wn[w]); save(dir, n);
+    }
+    // the title menu (Play / Co-op / Settings / Quit)
+    {
+        TitleInfo i4 = in;
+        fakeMs = 300 * 1000; sceneryUpdate();
+        titleStart(&i4);
+        titleEnableMenu(true);
+        for (int f = 0; f < 300; f++) titleUpdate(false, false, noSfx);
+        titleUpdate(false, true, noSfx);
+        titleMenuInput(TK_DOWN, 0, 0, noSfx);
+        for (int f = 0; f < 40; f++) { titleUpdate(false, false, noSfx); frame(); }
+        save(dir, "title_9_menu");
+        titleEnableMenu(false);
+    }
+    // stereo: red/cyan anaglyph of the idle title (left eye red, right eye cyan), and the stereo rect count
+    {
+        static u8 left[FW * 240 * 3];
+        TitleInfo i3 = in;
+        fakeMs = 300 * 1000; sceneryUpdate();
+        titleStart(&i3);
+        for (int f = 0; f < 300; f++) titleUpdate(false, false, noSfx);
+        memset(fb, 0, sizeof fb); offX = 0; offY = 0; clipW = 400; rects = 0;
+        titleDrawTopEye(-1.0f);
+        memcpy(left, fb, sizeof left);
+        memset(fb, 0, sizeof fb);
+        titleDrawTopEye(1.0f);
+        int stereoRects = rects;
+        for (int i = 0; i < FW * 240; i++) fb[i * 3] = (u8)((left[i * 3] * 30 + left[i * 3 + 1] * 59 + left[i * 3 + 2] * 11) / 100);
+        offX = 40; offY = 240; clipW = 320; rects = 0;
+        titleDrawBottom();
+        save(dir, "title_stereo_anaglyph");
+        printf("stereo top (both eyes) %d rects + bottom %d\n", stereoRects, rects);
+        previewViewShift(0);
     }
     // pressing A
     titleUpdate(false, true, noSfx);

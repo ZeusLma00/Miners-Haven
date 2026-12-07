@@ -1,15 +1,22 @@
-// Miner's Haven - title screen with an animated intro (see title.h).
+// Miner's Haven 3D - title screen with an animated intro (see title.h).
 //
 // Intro timeline (frames at 60 fps, about 4.3 s, any button skips):
 //   0-24     fade in on a rock wall lit by a lantern
 //   30/62/94 three pickaxe strikes: sparks, shake, cracks that leak light
-//   122      the wall shatters: chunks fly off and rain into the cave below,
-//            revealing your world's sky
-//   142-190  the letters of MINER'S drop in one by one (a clink each)
+//   122      the wall shatters: the middle bursts out toward you (the chunks
+//            grow as they come closer and fly past), the rest rains into the
+//            cave below, revealing your world's sky
+//   142-190  the letters of MINER'S drop in one by one (a clink each), flat
+//            like the 2D game's logo
 //   196-206  HAVEN slams down (boom + shimmer chord), dust bursts out
-//   214      the "3DS EDITION" plank drops in on two ropes
-//   228      a shine sweeps across the gold
+//   212-226  a crystal "3D" flies out of the screen next to HAVEN; when it
+//            lands every letter pops out into a solid extruded block
+//   238      a shine sweeps across the gold
 //   236      the title song starts; at 256 the prompt appears
+//
+// With the 3D slider up the top screen is drawn once per eye
+// (titleDrawTopEye): the world sits on the screen, the gold logo floats a
+// little in front of it and the crystal 3D further out.
 #include "title.h"
 #include "sound.h"
 #include <math.h>
@@ -32,9 +39,11 @@ float fontWidth(const char* s, float scale);
 #define LETTER_FALL  16
 #define T_HAVEN     196
 #define HAVEN_FALL   10
-#define T_PLANK     214
-#define PLANK_FALL   10
-#define T_SHINE     228
+#define T_3D        212      // the crystal 3D starts flying out of the screen
+#define FLY_3D       14
+#define T_EXTRUDE   (T_3D + FLY_3D)   // it lands: the letters pop out into solid blocks
+#define EXTRUDE_LEN   8
+#define T_SHINE     238
 #define SHINE_LEN    34
 #define T_MUSIC     236
 #define T_DONE      256
@@ -57,6 +66,17 @@ static void R(float x, float y, float w, float h, int r, int g, int b, int a) {
     C2D_DrawRectSolid(x, y, 0.0f, w, h, C2D_Color32(r, g, b, a > 255 ? 255 : a));
 }
 
+// ---- stereo 3D (titleDrawTopEye): each layer is shifted sideways per eye ----
+static float curEye;                  // -slider (left eye) .. +slider (right eye), 0 = flat
+#ifdef SCENERY_PREVIEW
+void previewViewShift(float dx);      // tools/title_preview.c
+static void viewShift(float dx) { previewViewShift(dx); }
+#else
+static void viewShift(float dx) { C2D_ViewReset(); if (dx != 0.0f) C2D_ViewTranslate(dx, 0.0f); }
+#endif
+// depth = pixels of shift at full slider: < 0 floats out of the screen, 0 = on it
+static void layer(float depth) { viewShift(floorf(curEye * depth + 0.5f)); }
+
 static unsigned hash2(int x, int y, int s) {
     unsigned n = (unsigned)x * 374761393u + (unsigned)y * 668265263u + (unsigned)s * 2246822519u;
     n = (n ^ (n >> 13)) * 1274126177u;
@@ -78,10 +98,11 @@ static const unsigned char WORLD_ORE[5][3][3] = {
 
 // ===================================================================
 //  Logo letters: the 5x7 pixel font from the logo, drawn as merged
-//  runs of cells (about 45 rectangles per letter).
+//  runs of cells. For Miner's Haven 3D they are extruded: every run is
+//  pushed back a few pixels (down and to the right) into a solid block.
 // ===================================================================
 static const char* glyphRows(char c) {
-    switch (c) {   // 7 rows of 5 (apostrophe: 1 column)
+    switch (c) {   // 7 rows of 5 (apostrophe: 1 column, D: 6 so the big "3D" can't read as "30")
     case 'M': return "10001" "11011" "11111" "10101" "10001" "10001" "10001";
     case 'I': return "11111" "00100" "00100" "00100" "00100" "00100" "11111";
     case 'N': return "10001" "11001" "10101" "10011" "10001" "10001" "10001";
@@ -91,38 +112,51 @@ static const char* glyphRows(char c) {
     case 'H': return "10001" "10001" "10001" "11111" "10001" "10001" "10001";
     case 'A': return "01110" "10001" "10001" "11111" "10001" "10001" "10001";
     case 'V': return "10001" "10001" "10001" "10001" "10001" "01010" "00100";
+    case '3': return "11110" "00001" "00001" "01110" "00001" "00001" "11110";
+    case 'D': return "111100" "100010" "100001" "100001" "100001" "100010" "111100";
     case '\'': return "1" "1" "0" "0" "0" "0" "0";
     default:  return "00000" "00000" "00000" "00000" "00000" "00000" "00000";
     }
 }
+static int glyphCols(char c) { return c == '\'' ? 1 : c == 'D' ? 6 : 5; }
 
 typedef struct {
     char c;
     int  cols, scale;
     float x, y;           // final top-left
-    int  line;            // 0 = MINER'S, 1 = HAVEN
+    int  line;            // 0 = MINER'S, 1 = HAVEN, 2 = the crystal 3D
 } Letter;
 
-#define LOGO_SCALE    6
-#define LINE1_Y      20
-#define LINE2_Y      72
-#define PLANK_W     128
-#define PLANK_H      20
-#define PLANK_Y     124
-static Letter letters[12];
-static int    numLetters, numLine1;
+#define LOGO_SCALE      6
+#define BIG3D_SCALE     7
+#define LINE1_Y        14
+#define LINE2_Y        68
+#define LINE2_GAP      16     // HAVEN .. 3D
+#define GOLD_DEPTH      4     // how far the gold letters are extruded (pixels)
+#define CRYSTAL_DEPTH   6
+static Letter letters[16];
+static int    numLetters, numLine1, numLine2;
 
-static void layoutLine(const char* s, int line, float y) {
-    int gap = LOGO_SCALE / 2 + 1, w = 0;
-    for (const char* p = s; *p; p++) w += (*p == '\'' ? 1 : 5) * LOGO_SCALE + (p[1] ? gap : 0);
-    float x = 200 - w / 2;
+// gold (same as logo_art.py) and crystal ramps: face top..bottom, then the extruded sides near..far
+static const unsigned char GOLD_RAMP[5][3]    = { { GOLD_HI }, { GOLD }, { GOLD }, { GOLD_MID }, { GOLD_DK } };
+static const unsigned char GOLD_SIDE[3][3]    = { { 196, 124, 30 }, { 160, 96, 26 }, { 126, 72, 22 } };
+static const unsigned char CRYSTAL_RAMP[5][3] = { { 236, 252, 255 }, { 150, 230, 255 }, { 96, 200, 250 }, { 64, 160, 236 }, { 44, 116, 206 } };
+static const unsigned char CRYSTAL_SIDE[3][3] = { { 30, 84, 168 }, { 24, 64, 140 }, { 18, 48, 112 } };
+
+static int lineWidth(const char* s, int scale) {
+    int gap = scale / 2 + 1, w = 0;
+    for (const char* p = s; *p; p++) w += glyphCols(*p) * scale + (p[1] ? gap : 0);
+    return w;
+}
+static void placeLine(const char* s, int line, float x, float y, int scale) {
+    int gap = scale / 2 + 1;
     for (const char* p = s; *p; p++) {
         Letter* L = &letters[numLetters++];
         L->c = *p;
-        L->cols = *p == '\'' ? 1 : 5;
-        L->scale = LOGO_SCALE;
+        L->cols = glyphCols(*p);
+        L->scale = scale;
         L->x = x; L->y = y; L->line = line;
-        x += L->cols * LOGO_SCALE + gap;
+        x += L->cols * scale + gap;
     }
 }
 
@@ -142,29 +176,44 @@ static void shineOver(float x0, float x1, float y, float h, float sx) {
     if (b > a) R(a, y, b - a, h, 255, 252, 225, 100);
 }
 
-static void drawLetter(const Letter* L, float ox, float oy, float shineX) {
-    static const unsigned char ramp[5][3] = { { GOLD_HI }, { GOLD }, { GOLD }, { GOLD_MID }, { GOLD_DK } };
-    int S = L->scale, H = 7 * S;
-    float X = floorf(ox + 0.5f), Y = floorf(oy + 0.5f);
-    for (int pass = 0; pass < 3; pass++) {
+// One letter with its top-left at (ox, oy), cells s pixels wide (s = scale, or
+// bigger/smaller while the 3D zooms in), pushed back depth pixels.
+static void drawLetter(const Letter* L, float ox, float oy, float s, int depth, float shineX) {
+    bool cr = L->line == 2;
+    const unsigned char (*ramp)[3] = cr ? CRYSTAL_RAMP : GOLD_RAMP;
+    const unsigned char (*side)[3] = cr ? CRYSTAL_SIDE : GOLD_SIDE;
+    float X = floorf(ox + 0.5f), Y = floorf(oy + 0.5f), H = floorf(7 * s + 0.5f);
+    if (depth < 0) depth = 0;
+#define LCX(i) (X + floorf((i) * s + 0.5f))
+#define LCY(j) (Y + floorf((j) * s + 0.5f))
+    for (int pass = 0; pass < 4; pass++) {
         for (int j = 0; j < 7; j++) {
+            float y0 = LCY(j), y1 = LCY(j + 1), h = y1 - y0;
+            if (h <= 0) continue;
             for (int i = 0; i < L->cols; ) {
                 if (!cellOn(L, i, j)) { i++; continue; }
                 int a = i;
                 while (i < L->cols && cellOn(L, i, j)) i++;
-                float x = X + a * S, y = Y + j * S, w = (i - a) * S;
-                if (pass == 0) R(x - 1, y + 1, w + 2, S + 2, SHADOW, 255);        // drop shadow
-                else if (pass == 1) R(x - 1, y - 1, w + 2, S + 2, OUTLINE, 255);   // outline
-                else {
-                    // gold gradient top to bottom over the whole letter height
-                    for (int yy = 0; yy < S; ) {
-                        int k = (j * S + yy) * 5 / H; if (k > 4) k = 4;
-                        int e = yy;
-                        while (e < S && ((j * S + e) * 5 / H) == k) e++;
-                        R(x, y + yy, w, e - yy, ramp[k][0], ramp[k][1], ramp[k][2], 255);
+                float x0 = LCX(a), w = LCX(i) - x0;
+                if (w <= 0) continue;
+                if (pass == 0) R(x0 - 1 + depth + 1, y0 + 1 + depth + 1, w + 2, h + 2, SHADOW, 255);   // drop shadow
+                else if (pass == 1) {                                                              // outline round the whole block
+                    for (int k = 0; k <= depth; k++) R(x0 - 1 + k, y0 - 1 + k, w + 2, h + 2, OUTLINE, 255);
+                } else if (pass == 2) {                                                            // the sides, darker further back
+                    for (int k = depth; k >= 1; k--) {
+                        const unsigned char* c = side[(k - 1) * 3 / depth];
+                        R(x0 + k, y0 + k, w, h, c[0], c[1], c[2], 255);
+                    }
+                } else {
+                    // face: gradient top to bottom over the whole letter height
+                    for (float yy = y0; yy < y1; ) {
+                        int k = (int)((yy - Y) * 5 / H); if (k > 4) k = 4; if (k < 0) k = 0;
+                        float e = yy + 1;
+                        while (e < y1 && (int)((e - Y) * 5 / H) == k) e++;
+                        R(x0, yy, w, e - yy, ramp[k][0], ramp[k][1], ramp[k][2], 255);
                         yy = e;
                     }
-                    if (shineX > -500) shineOver(x, x + w, y, S, shineX);
+                    if (shineX > -500) shineOver(x0, x0 + w, y0, h, shineX);
                 }
             }
         }
@@ -173,16 +222,32 @@ static void drawLetter(const Letter* L, float ox, float oy, float shineX) {
     for (int j = 0; j < 7; j++)
         for (int i = 0; i < L->cols; i++) {
             if (!cellOn(L, i, j)) continue;
-            if (!cellOn(L, i, j - 1)) R(X + i * S, Y + j * S, S, 1, GOLD_HI, 255);
-            if (!cellOn(L, i, j + 1)) R(X + i * S, Y + j * S + S - 1, S, 1, GOLD_DK, 255);
+            float x0 = LCX(i), w = LCX(i + 1) - x0;
+            if (!cellOn(L, i, j - 1)) R(x0, LCY(j), w, 1, ramp[0][0], ramp[0][1], ramp[0][2], 255);
+            if (!cellOn(L, i, j + 1)) R(x0, LCY(j + 1) - 1, w, 1, ramp[4][0], ramp[4][1], ramp[4][2], 255);
         }
+#undef LCX
+#undef LCY
 }
 
 // ===================================================================
 //  State
 // ===================================================================
-enum { PH_INTRO, PH_IDLE, PH_LEAVE, PH_DONE };
+enum { PH_INTRO, PH_IDLE, PH_LEAVE, PH_DONE, PH_SLOTS, PH_MENU, PH_COOP };
+static bool menuOn;                 // title menu block (end of file): set by titleEnableMenu()
+static int  menuSel, menuT, menuPick = TM_NONE;
+static bool inputEaten;             // the menu used this frame's buttons: the slot picker skips them
 static TitleInfo info;
+
+// save slot picker (see title.h)
+enum { SS_PICK, SS_DELETE_ASK, SS_COPY_DEST, SS_COPY_ASK };
+static TitleSlot slots[TITLE_MAX_SLOTS];
+static int  nSlots, slotSel, slotMode, copyDest, chosenSlot = -1;
+static int  pendAct, pendA, pendB;
+static int  slotT;            // frames since the picker opened (cards slide in)
+static int  skyWorld = -1, skyFade;   // top screen: world being shown, and a quick dip to black on change
+static int  msgT;             // "Deleted!" / "Copied!" note under the cards
+static char msg[40];
 static int  phase, t, idleT, leaveT, fadeIn;
 static int  shakeT;
 static float shakeAmp;
@@ -193,7 +258,7 @@ typedef struct { float x, y, vx, vy, g; int life, max; unsigned char r, gg, b, s
 static Part parts[MAX_PARTS];
 
 // rock wall chunks after the shatter (top-screen coordinates; they fall on into the cave below)
-typedef struct { float x, y, vx, vy; unsigned char w, h, shade; bool on; } Chunk;
+typedef struct { float x, y, vx, vy, s, ds; unsigned char w, h, shade; bool on, fly; } Chunk;   // fly: comes at you, s = size
 #define WALL_TW   24
 #define WALL_TH   16
 #define WALL_COLS (400 / WALL_TW + 2)
@@ -251,20 +316,30 @@ void titleStart(const TitleInfo* in) {
     info = *in;
     if (info.world < 0 || info.world > 4) info.world = 0;
     numLetters = 0;
-    layoutLine("MINER'S", 0, LINE1_Y);
+    placeLine("MINER'S", 0, 200 - lineWidth("MINER'S", LOGO_SCALE) / 2 - GOLD_DEPTH / 2, LINE1_Y, LOGO_SCALE);
     numLine1 = numLetters;
-    layoutLine("HAVEN", 1, LINE2_Y);
+    int wh = lineWidth("HAVEN", LOGO_SCALE), w3 = lineWidth("3D", BIG3D_SCALE);
+    float x2 = 200 - (wh + LINE2_GAP + w3) / 2 - CRYSTAL_DEPTH / 2;
+    placeLine("HAVEN", 1, x2, LINE2_Y, LOGO_SCALE);
+    numLine2 = numLetters;
+    placeLine("3D", 2, x2 + wh + LINE2_GAP, LINE2_Y + 7 * LOGO_SCALE - 7 * BIG3D_SCALE, BIG3D_SCALE);
     buildCracks();
     memset(parts, 0, sizeof parts);
     memset(chunks, 0, sizeof chunks);
     phase = PH_INTRO;
     t = idleT = leaveT = fadeIn = shakeT = 0;
+    nSlots = 0;
+    chosenSlot = -1;
+    pendAct = TSA_NONE;
+    slotMode = SS_PICK;
+    skyWorld = info.world;
+    skyFade = msgT = 0;
 }
 
 bool titleActive(void) { return phase != PH_DONE; }
 
 int titleMusic(void) {
-    if (phase == PH_IDLE) return MUS_TITLE;
+    if (phase == PH_IDLE || phase == PH_SLOTS || phase == PH_MENU || phase == PH_COOP) return MUS_TITLE;
     if (phase == PH_INTRO && t >= T_MUSIC) return MUS_TITLE;
     return MUS_NONE;
 }
@@ -272,7 +347,8 @@ int titleMusic(void) {
 // When each letter lands (frame of the intro)
 static int letterLand(int i) {
     if (i < numLine1) return T_LETTERS + i * LETTER_GAP + LETTER_FALL;
-    return T_HAVEN + HAVEN_FALL;
+    if (i < numLine2) return T_HAVEN + HAVEN_FALL;
+    return T_EXTRUDE;
 }
 
 static void shatterWall(void) {
@@ -292,6 +368,12 @@ static void shatterWall(void) {
             c->vx = dx / d * push + (frand(&rng) - 0.5f) * 2;
             c->vy = dy / d * push - 2.5f - frand(&rng) * 2;
             c->shade = hash2(col, row, 3) % 3;
+            // the middle of the wall bursts out toward you (growing as it comes closer),
+            // the rest tumbles down into the cave
+            c->s = 1.0f;
+            c->fly = d < 170 && hash2(col, row, 5) % 4 != 0;
+            c->ds = c->fly ? 0.02f + frand(&rng) * 0.04f + 0.03f * expf(-d / 80.0f) : 0.0f;
+            if (c->fly) { c->vx *= 0.3f; c->vy *= 0.15f; }
         }
 }
 
@@ -325,9 +407,22 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
                 sparks(IMPACT_X, IMPACT_Y, 40, 5.5f);
                 shake(5.0f, 14);
             }
+            if (t == T_3D && play) play(SFX_INTRO_3D);
+            if (t == T_EXTRUDE && numLetters > numLine2) {   // the 3D lands: crystal shards, a big shake
+                shake(5.0f, 16);
+                const Letter* L = &letters[numLine2];
+                float cx = L->x + lineWidth("3D", BIG3D_SCALE) * 0.5f, cy = L->y + 3.5f * BIG3D_SCALE;
+                for (int k = 0; k < 40; k++) {
+                    float a = frand(&rng) * 6.2832f, sp = 1.5f + frand(&rng) * 4.0f;
+                    int c = k % 3;
+                    spawn(cx + cosf(a) * 22, cy + sinf(a) * 16, cosf(a) * sp, sinf(a) * sp - 1.2f, 0.12f, 22 + (int)(frand(&rng) * 22),
+                          c == 0 ? 236 : c == 1 ? 150 : 96, c == 0 ? 252 : c == 1 ? 230 : 200, 255, k % 4 == 0 ? 3 : 2, false);
+                }
+            }
             for (int i = 0; i < numLetters; i++) {
                 if (t != letterLand(i)) continue;
                 const Letter* L = &letters[i];
+                if (L->line == 2) continue;
                 if (L->line == 0) {
                     if (play) play(SFX_INTRO_LETTER);
                     for (int k = 0; k < 6; k++)
@@ -349,7 +444,17 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
         }
     } else if (phase == PH_IDLE) {
         idleT++;
-        if (confirm) {
+        if (confirm && menuOn) {              // Play / Co-op / Settings / Quit (title menu block)
+            phase = PH_MENU;
+            menuSel = 0;
+            menuT = 0;
+            if (play) play(SFX_TAB);
+        } else if (confirm && nSlots > 0) {   // pick a save first (titleSlotInput)
+            phase = PH_SLOTS;
+            slotMode = SS_PICK;
+            slotT = 0;
+            if (play) play(SFX_TAB);
+        } else if (confirm) {
             phase = PH_LEAVE;
             leaveT = 0;
             if (play) play(SFX_TITLE_START);
@@ -359,8 +464,16 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
                       255, 236, 140, 2, true);
             }
         }
+    } else if (phase == PH_MENU || phase == PH_COOP) {
+        idleT++;
+        menuT++;
+    } else if (phase == PH_SLOTS) {
+        idleT++;
+        slotT++;
+        if (msgT > 0) msgT--;
     } else if (phase == PH_LEAVE) {
         idleT++;
+        if (msgT > 0) msgT--;
         if (++leaveT >= LEAVE_LEN) { phase = PH_DONE; fadeIn = FADEIN_LEN; }
     }
 
@@ -373,9 +486,18 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
         p->vy += p->g;
         p->x += p->vx; p->y += p->vy;
     }
+    if (skyFade > 0) skyFade--;
     for (unsigned i = 0; i < sizeof chunks / sizeof chunks[0]; i++) {
         Chunk* c = &chunks[i];
         if (!c->on) continue;
+        if (c->fly) {                               // coming at you: grows faster and faster, then it's past
+            c->s += c->ds; c->ds *= 1.07f;
+            c->x += c->vx; c->y += c->vy; c->vy += 0.05f;
+            float sx = IMPACT_X + (c->x + c->w * 0.5f - IMPACT_X) * c->s, sy = IMPACT_Y + (c->y + c->h * 0.5f - IMPACT_Y) * c->s;
+            float hw = c->w * c->s * 0.5f, hh = c->h * c->s * 0.5f;
+            if (c->s > 7 || sx - hw > 420 || sx + hw < -20 || sy - hh > 260 || sy + hh < -20) c->on = false;
+            continue;
+        }
         c->vy += 0.42f;
         c->x += c->vx; c->y += c->vy;
         if (c->y > 520 || c->x < -60 || c->x > 460) c->on = false;
@@ -485,14 +607,33 @@ static void drawWall(float ox, float oy) {
 }
 
 static void drawChunks(bool bottom) {
-    for (unsigned i = 0; i < sizeof chunks / sizeof chunks[0]; i++) {
-        const Chunk* c = &chunks[i];
-        if (!c->on) continue;
-        float x = c->x, y = c->y;
-        if (bottom) { x -= 40; y -= 250; if (y < -20 || y > 240) continue; }
-        else if (y > 240) continue;
-        rockTile(x, y, c->w, c->h, c->shade, 190);
+    // pass 0: chunks falling into the cave; passes 1-4: the ones flying at you, farthest first
+    for (int pass = 0; pass < 5; pass++) {
+        if (pass > 0 && bottom) break;
+        for (unsigned i = 0; i < sizeof chunks / sizeof chunks[0]; i++) {
+            const Chunk* c = &chunks[i];
+            if (!c->on) continue;
+            if (pass == 0) {
+                if (c->fly) continue;
+                float x = c->x, y = c->y;
+                if (bottom) { x -= 40; y -= 250; if (y < -20 || y > 240) continue; }
+                else if (y > 240) continue;
+                rockTile(x, y, c->w, c->h, c->shade, 190);
+                continue;
+            }
+            if (!c->fly) continue;
+            int bin = c->s < 1.6f ? 1 : c->s < 2.4f ? 2 : c->s < 3.6f ? 3 : 4;
+            if (bin != pass) continue;
+            float w = c->w * c->s, h = c->h * c->s;
+            float cx = IMPACT_X + (c->x + c->w * 0.5f - IMPACT_X) * c->s;
+            float cy = IMPACT_Y + (c->y + c->h * 0.5f - IMPACT_Y) * c->s;
+            int light = 190 + (int)((c->s - 1.0f) * 16);
+            if (light > 250) light = 250;
+            layer(-(c->s - 1.0f) * 2.5f);           // stereo: it really comes out of the screen
+            rockTile(floorf(cx - w / 2), floorf(cy - h / 2), floorf(w), floorf(h), c->shade, light);
+        }
     }
+    if (!bottom) layer(0);
 }
 
 // A stone block with ore chunks in a world's color (like logo_art.py's ore_block)
@@ -521,27 +662,48 @@ static float shineNow(void) {
     return -120 + s * (480.0f / SHINE_LEN);
 }
 
-static void drawPlank(float x, float y) {
-    R(x - 1, y + 2, PLANK_W + 2, PLANK_H + 1, SHADOW, 200);
-    R(x - 1, y - 1, PLANK_W + 2, PLANK_H + 2, OUTLINE, 255);
-    R(x, y, PLANK_W, PLANK_H, 150, 95, 55, 255);
-    R(x, y, PLANK_W, 2, 186, 128, 76, 255);
-    R(x, y + PLANK_H - 2, PLANK_W, 2, 110, 70, 40, 255);
-    R(x + 10, y + 6, 30, 1, 128, 80, 46, 255);           // grain
-    R(x + 70, y + 13, 40, 1, 128, 80, 46, 255);
-    R(x + 3, y + 3, 2, 2, 60, 50, 50, 255);              // nails
-    R(x + PLANK_W - 5, y + 3, 2, 2, 60, 50, 50, 255);
-    const char* s = "3DS EDITION";
-    float w = fontWidth(s, 0.5f);
-    fontDraw(s, x + (PLANK_W - w) / 2, y + 2, 0.5f, C2D_Color32(255, 240, 200, 255));
+// 0 = flat letters (the 2D logo) .. 1 = solid 3D blocks. Pops out a bit past full when the 3D lands.
+static float extrudeK(void) {
+    if (phase != PH_INTRO) return 1.0f;
+    if (t < T_EXTRUDE) return 0.0f;
+    float u = (t - T_EXTRUDE) / (float)EXTRUDE_LEN;
+    if (u >= 1.0f) return 1.0f;
+    return u + 0.4f * sinf(u * 3.14159f);
 }
 
 static void drawLogo(float ox, float oy) {
-    float sh = shineNow();
+    float sh = shineNow(), ek = extrudeK();
+    // the crystal 3D: its two letters zoom about their shared middle
+    float pcx = 0, pcy = 0;
+    if (numLetters > numLine2) {
+        pcx = letters[numLine2].x + lineWidth("3D", BIG3D_SCALE) * 0.5f;
+        pcy = letters[numLine2].y + 3.5f * BIG3D_SCALE;
+        if (phase != PH_INTRO || t >= T_EXTRUDE) {                 // cyan glow behind it once it's landed
+            int a = 12 + (int)(4 * sinf(idleT * 0.06f));
+            if (phase == PH_INTRO) a += (int)(46 * expf(-(t - T_EXTRUDE) * 0.12f));
+            layer(-2.0f);
+            glow(pcx + ox, pcy + oy, 64, 120, 210, 255, a);
+        }
+    }
     for (int i = 0; i < numLetters; i++) {
         const Letter* L = &letters[i];
-        float y = L->y;
-        if (phase == PH_INTRO) {
+        float x = L->x, y = L->y, sc = (float)L->scale;
+        int depth = (int)((L->line == 2 ? CRYSTAL_DEPTH : GOLD_DEPTH) * ek + 0.5f);
+        float pop = L->line == 2 ? -7.0f : -3.0f;                  // stereo: how far it floats out of the screen
+        if (L->line == 2) {
+            float z = 1.0f, by = 0.0f;
+            if (phase == PH_INTRO) {
+                if (t < T_3D) continue;
+                if (t < T_EXTRUDE) { float u = (float)(t - T_3D) / FLY_3D; z = 0.08f + 1.27f * u * u; }   // out of the screen at you
+                else { int d = t - T_EXTRUDE; z = 1.0f + 0.35f * expf(-d * 0.22f) * cosf(d * 0.55f); }   // overshoots, settles
+                depth = (int)(CRYSTAL_DEPTH * (z < 1.5f ? z : 1.5f) + 0.5f);                            // solid all the way in
+                pop *= z;
+            } else {
+                by = 1.4f * sinf(idleT * 0.04f + 1.0f);                   // floats gently...
+                pop += 1.5f * sinf(idleT * 0.03f);                          // ...and breathes in and out of the screen
+            }
+            x = pcx + (L->x - pcx) * z; y = pcy + (L->y - pcy) * z + by; sc = L->scale * z;
+        } else if (phase == PH_INTRO) {
             int land = letterLand(i);
             int fall = L->line == 0 ? LETTER_FALL : HAVEN_FALL;
             int start = land - fall;
@@ -557,23 +719,10 @@ static void drawLogo(float ox, float oy) {
             // idle: the letters ripple gently
             y += 1.6f * sinf(idleT * 0.05f - i * 0.55f);
         }
-        drawLetter(L, L->x + ox, y + oy, sh);
+        layer(pop);
+        drawLetter(L, x + ox, y + oy, sc, depth, sh);
     }
-    // the edition plank hangs under HAVEN on two ropes
-    float py = PLANK_Y;
-    if (phase == PH_INTRO) {
-        if (t < T_PLANK) return;
-        if (t < T_PLANK + PLANK_FALL) { float u = (float)(t - T_PLANK) / PLANK_FALL; py = -30 + (PLANK_Y + 30) * u * u; }
-        else { int d = t - T_PLANK - PLANK_FALL; py = PLANK_Y - 5.0f * expf(-d * 0.2f) * fabsf(sinf(d * 0.5f)); }
-    } else py += 1.6f * sinf(idleT * 0.05f - 6 * 0.55f);
-    float px = 200 - PLANK_W / 2 + ox;
-    py += oy;
-    float ropeTop = LINE2_Y + 7 * LOGO_SCALE + oy;
-    if (py > ropeTop) {
-        R(px + 16, ropeTop, 2, py - ropeTop, 120, 90, 60, 255);
-        R(px + PLANK_W - 18, ropeTop, 2, py - ropeTop, 120, 90, 60, 255);
-    }
-    drawPlank(px, py);
+    layer(0);
 }
 
 // Glitter that twinkles on the gold now and then
@@ -590,26 +739,42 @@ static void drawLogoSparkles(void) {
         float x = L->x + (cell % L->cols) * L->scale + L->scale / 2;
         float y = L->y + (cell / L->cols) * L->scale + 1;
         int a = ph < 23 ? ph * 11 : (46 - ph) * 11;
+        layer(L->line == 2 ? -7.0f : -3.0f);
         sparkle(x, y, a, ph > 10 && ph < 36 ? 3 : 2);
     }
+    layer(0);
 }
 
 // ===================================================================
 //  Top screen
 // ===================================================================
-void titleDrawTop(void) {
+void titleDrawTop(void) { titleDrawTopEye(0.0f); }
+
+void titleDrawTopEye(float eye) {
     int frame = phase == PH_INTRO ? t : T_DONE + idleT;
     float ox = shakeX(), oy = shakeY();
+    curEye = eye;
+    layer(0);
 
     if (phase == PH_INTRO && t < T_SHATTER) {
         R(0, 0, 400, 240, 0, 0, 0, 255);
         drawWall(ox, oy);
+        layer(-2.0f);                               // sparks jump out of the rock at you
         drawParts(false, ox, oy);
+        layer(0);
         if (t < T_FADEIN) R(0, 0, 400, 240, 0, 0, 0, 255 * (T_FADEIN - t) / T_FADEIN);
         return;
     }
 
-    scenerySetWorld(info.world);
+    int world = info.world;
+    const int* look = info.look;
+    if (nSlots > 0 && (phase == PH_SLOTS || phase == PH_LEAVE)) {
+        int k = slotMode == SS_COPY_DEST || slotMode == SS_COPY_ASK ? copyDest : slotSel;
+        if (slots[k].used && !slots[k].damaged) { world = slots[k].world; look = slots[k].look; }
+    }
+    if (world != skyWorld) { skyWorld = world; skyFade = 10; }
+    scenerySetLook(look[0], look[1], look[2], look[3]);
+    scenerySetWorld(world);
     drawOutsideBack(frame + 4000);
     // the miner strolls along the ground under the logo
     float mx = fmodf(frame * 0.35f, 460.0f) - 30;
@@ -619,10 +784,13 @@ void titleDrawTop(void) {
     drawChunks(false);
     drawLogo(ox, oy);
     drawLogoSparkles();
+    layer(-3.0f);
     drawParts(false, 0, 0);
+    layer(0);
 
     if (phase == PH_INTRO && t < T_SHATTER + 14)    // white flash as the wall bursts
         R(0, 0, 400, 240, 255, 250, 230, 255 * (T_SHATTER + 14 - t) / 14);
+    if (skyFade > 0) R(0, 0, 400, 240, 0, 0, 0, 22 * skyFade);   // quick dip as the world changes (counts down in titleUpdate)
     if (phase == PH_LEAVE && leaveT > 12)
         R(0, 0, 400, 240, 0, 0, 0, 255 * (leaveT - 12) / (LEAVE_LEN - 12));
     if (phase == PH_DONE) R(0, 0, 400, 240, 0, 0, 0, 255);
@@ -700,6 +868,279 @@ static void drawButton(float cx, float cy, int pulse, bool flash) {
     if (flash) R(x, y, w, h, 255, 255, 240, 110);
 }
 
+// ===================================================================
+//  Save slot picker (bottom screen)
+// ===================================================================
+#define CARD_X   14
+#define CARD_W  292
+#define CARD_H   50
+#define CARD_Y0  30
+#define CARD_GAP 58
+
+void titleSetSlots(const TitleSlot* in, int n, int sel) {
+    if (n > TITLE_MAX_SLOTS) n = TITLE_MAX_SLOTS;
+    if (n < 0) n = 0;
+    nSlots = n;
+    for (int i = 0; i < n; i++) slots[i] = in[i];
+    if (sel >= 0 && sel < n) slotSel = sel;
+    if (slotSel >= n) slotSel = 0;
+}
+
+int titleSlotAction(int* a, int* b) {
+    int act = pendAct;
+    if (a) *a = pendA;
+    if (b) *b = pendB;
+    pendAct = TSA_NONE;
+    return act;
+}
+
+int titleChosenSlot(void) { return chosenSlot; }
+
+static void setMsg(const char* m) {
+    strncpy(msg, m, sizeof msg - 1);
+    msg[sizeof msg - 1] = '\0';
+    msgT = 120;
+}
+
+static void chooseSlot(void (*play)(int)) {
+    chosenSlot = slotSel;
+    if (slots[slotSel].used && !slots[slotSel].damaged) {
+        info.world = slots[slotSel].world;
+        for (int i = 0; i < 4; i++) info.look[i] = slots[slotSel].look[i];
+    } else {
+        memset(info.look, 0, sizeof info.look);       // a new miner
+    }
+    phase = PH_LEAVE;
+    leaveT = 0;
+    if (play) play(SFX_TITLE_START);
+    float cy = CARD_Y0 + slotSel * CARD_GAP + CARD_H / 2;
+    for (int k = 0; k < 24; k++) {
+        float a = frand(&rng) * 6.2832f, sp = 1.0f + frand(&rng) * 2.5f;
+        spawn(160 + cosf(a) * 120, cy + sinf(a) * 18, cosf(a) * sp, sinf(a) * sp, 0.05f, 30, 255, 236, 140, 2, true);
+    }
+}
+
+static int nextOther(int from, int dir, int skip) {   // next slot that isn't "skip"
+    int k = from;
+    for (int n = 0; n < nSlots; n++) {
+        k = (k + dir + nSlots) % nSlots;
+        if (k != skip) return k;
+    }
+    return from;
+}
+
+// Dialog buttons drawn by drawAsk(): left = confirm, right = cancel
+#define ASK_Y   86
+#define BTN_Y  (ASK_Y + 46)
+static bool inBox(int tx, int ty, float x, float y, float w, float h) {
+    return tx >= x && tx < x + w && ty >= y && ty < y + h;
+}
+
+void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
+    if (inputEaten) { inputEaten = false; return; }
+    if (phase != PH_SLOTS || nSlots <= 0 || keys == 0) return;
+    bool tap = (keys & TK_TOUCH) != 0;
+
+    if (slotMode == SS_PICK) {
+        int tapped = -1;
+        if (tap) for (int i = 0; i < nSlots; i++)
+            if (inBox(tx, ty, CARD_X, CARD_Y0 + i * CARD_GAP, CARD_W, CARD_H)) tapped = i;
+        if (keys & TK_UP)   { slotSel = (slotSel + nSlots - 1) % nSlots; if (play) play(SFX_CURSOR); }
+        else if (keys & TK_DOWN) { slotSel = (slotSel + 1) % nSlots; if (play) play(SFX_CURSOR); }
+        else if (tapped >= 0 && tapped != slotSel) { slotSel = tapped; if (play) play(SFX_CURSOR); }
+        else if ((keys & TK_A) || tapped == slotSel) chooseSlot(play);
+        else if (keys & TK_B) { phase = menuOn ? PH_MENU : PH_IDLE; if (play) play(SFX_CURSOR); }
+        else if (keys & TK_X) {
+            if (slots[slotSel].used) { slotMode = SS_DELETE_ASK; if (play) play(SFX_TAB); }
+            else if (play) play(SFX_DENY);
+        } else if (keys & TK_Y) {
+            if (slots[slotSel].used && !slots[slotSel].damaged && nSlots > 1) {
+                slotMode = SS_COPY_DEST;
+                copyDest = nextOther(slotSel, 1, slotSel);
+                for (int n = 0; n < nSlots; n++)              // prefer an empty slot
+                    if (n != slotSel && !slots[n].used) { copyDest = n; break; }
+                if (play) play(SFX_TAB);
+            } else if (play) play(SFX_DENY);
+        }
+    } else if (slotMode == SS_DELETE_ASK || slotMode == SS_COPY_ASK) {
+        bool yes = (keys & TK_Y) || (tap && inBox(tx, ty, 40, BTN_Y, 112, 26));
+        bool no  = (keys & (TK_B | TK_A)) || (tap && inBox(tx, ty, 168, BTN_Y, 112, 26));
+        if (yes) {
+            if (slotMode == SS_DELETE_ASK) {
+                pendAct = TSA_DELETE; pendA = slotSel; pendB = -1;
+                setMsg("Slot deleted");
+                if (play) play(SFX_BREAK);
+            } else {
+                pendAct = TSA_COPY; pendA = slotSel; pendB = copyDest;
+                slotSel = copyDest;
+                setMsg("Save copied");
+                if (play) play(SFX_BUY);
+            }
+            slotMode = SS_PICK;
+        } else if (no) {
+            slotMode = slotMode == SS_COPY_ASK ? SS_COPY_DEST : SS_PICK;
+            if (play) play(SFX_CURSOR);
+        }
+    } else if (slotMode == SS_COPY_DEST) {
+        int tapped = -1;
+        if (tap) for (int i = 0; i < nSlots; i++)
+            if (i != slotSel && inBox(tx, ty, CARD_X, CARD_Y0 + i * CARD_GAP, CARD_W, CARD_H)) tapped = i;
+        if (keys & TK_UP)        { copyDest = nextOther(copyDest, -1, slotSel); if (play) play(SFX_CURSOR); }
+        else if (keys & TK_DOWN) { copyDest = nextOther(copyDest, 1, slotSel);  if (play) play(SFX_CURSOR); }
+        else if (tapped >= 0 && tapped != copyDest) { copyDest = tapped; if (play) play(SFX_CURSOR); }
+        else if ((keys & TK_A) || tapped == copyDest) {
+            if (slots[copyDest].used) { slotMode = SS_COPY_ASK; if (play) play(SFX_TAB); }
+            else {
+                pendAct = TSA_COPY; pendA = slotSel; pendB = copyDest;
+                slotSel = copyDest;
+                slotMode = SS_PICK;
+                setMsg("Save copied");
+                if (play) play(SFX_BUY);
+            }
+        } else if (keys & (TK_B | TK_Y)) { slotMode = SS_PICK; if (play) play(SFX_CURSOR); }
+    }
+}
+
+// A wooden plank with brass corners (same look as the Press A button)
+static void plank(float x, float y, float w, float h, int lit) {
+    R(x - 1, y + 3, w + 2, h, SHADOW, 160);
+    R(x - 2, y - 2, w + 4, h + 4, OUTLINE, 255);
+    R(x, y, w, h, 150 * lit / 256, 95 * lit / 256, 55 * lit / 256, 255);
+    R(x, y, w, 3, 186 * lit / 256, 128 * lit / 256, 76 * lit / 256, 255);
+    R(x, y + h - 3, w, 3, 110 * lit / 256, 70 * lit / 256, 40 * lit / 256, 255);
+    for (int k = 0; k < 6; k++) {                                  // wood grain
+        unsigned hh = hash2((int)x + k, (int)y, 31);
+        R(x + 8 + hh % (int)(w - 30), y + 7 + (hh >> 5) % (int)(h - 14), 10 + hh % 18, 1,
+          120 * lit / 256, 76 * lit / 256, 44 * lit / 256, 255);
+    }
+    R(x + 2, y + 2, 4, 4, GOLD_DK, 255);
+    R(x + w - 6, y + 2, 4, 4, GOLD_DK, 255);
+    R(x + 2, y + h - 6, 4, 4, GOLD_DK, 255);
+    R(x + w - 6, y + h - 6, 4, 4, GOLD_DK, 255);
+}
+
+static void goldFrame(float x, float y, float w, float h, int a) {
+    R(x - 4, y - 4, w + 8, 2, GOLD_HI, a);
+    R(x - 4, y + h + 2, w + 8, 2, GOLD_HI, a);
+    R(x - 4, y - 4, 2, h + 8, GOLD_HI, a);
+    R(x + w + 2, y - 4, 2, h + 8, GOLD_HI, a);
+}
+
+static void textC(const char* s, float cx, float y, float sc, u32 col) {
+    fontDraw(s, cx - fontWidth(s, sc) / 2, y, sc, col);
+}
+
+static void drawCard(int i, float x, float y) {
+    const TitleSlot* S = &slots[i];
+    bool copying = slotMode == SS_COPY_DEST || slotMode == SS_COPY_ASK;
+    bool sel = copying ? i == copyDest : i == slotSel;
+    bool src = copying && i == slotSel;
+    bool chosen = phase == PH_LEAVE && i == chosenSlot;
+    int pulse = (int)(127 + 127 * sinf(idleT * 0.12f));
+
+    plank(x, y, CARD_W, CARD_H, sel || src ? 256 : 200);
+    if (sel) goldFrame(x, y, CARD_W, CARD_H, 150 + pulse / 3);
+    if (chosen && (leaveT / 3) % 2 == 0 && leaveT < 14) R(x, y, CARD_W, CARD_H, 255, 255, 240, 120);
+
+    // slot number tab
+    char num[8];
+    snprintf(num, sizeof num, "%d", i + 1);
+    R(x + 6, y + 6, 22, CARD_H - 12, 46, 26, 18, 200);
+    R(x + 7, y + 7, 20, 2, GOLD_DK, 255);
+    textC(num, x + 17, y + 13, 0.62f, C2D_Color32(255, 220, 110, 255));
+
+    // portrait niche: that save's miner, or an empty dark hollow
+    float px = x + 34, py = y + 3, pw = 34, ph = CARD_H - 6;
+    R(px, py, pw, ph, 30, 22, 20, 255);
+    R(px, py, pw, 2, 18, 12, 10, 255);
+    if (S->used && !S->damaged) {
+        const unsigned char* oc = WORLD_ORE[S->world < 0 || S->world > 4 ? 0 : S->world][0];
+        R(px, py + ph - 6, pw, 6, oc[0] / 3, oc[1] / 3, oc[2] / 3, 255);   // world-tinted floor
+        int pose = sel && phase == PH_SLOTS ? idleT : 0;
+        drawMinerPreview(px + pw / 2, py + ph - 2, 2, pose, S->look[0], S->look[1], S->look[2], S->look[3]);
+    } else {
+        R(px + 13, py + 10, 8, 2, 120, 100, 80, 200);                    // a little "+" chalk mark
+        R(px + 16, py + 7, 2, 8, 120, 100, 80, 200);
+    }
+
+    float tx = x + 76;
+    u32 white = C2D_Color32(255, 244, 220, 255), dim = C2D_Color32(230, 205, 170, 255);
+    if (!S->used) {
+        fontDraw("New Game", tx, y + 8, 0.58f, white);
+        fontDraw("Empty slot - start a fresh miner", tx, y + 28, 0.38f, dim);
+    } else if (S->damaged) {
+        fontDraw("Damaged save", tx, y + 8, 0.58f, C2D_Color32(255, 150, 130, 255));
+        fontDraw("Can't be read. Playing starts fresh.", tx, y + 28, 0.38f, dim);
+    } else {
+        fontDraw(S->name, tx, y + 4, 0.56f, white);
+        fontDraw(S->line1, tx, y + 21, 0.38f, dim);
+        fontDraw(S->line2, tx, y + 34, 0.38f, dim);
+        oreBlock(x + CARD_W - 32, y + 15, S->world, 18, i * 7 + 3);      // the world's ore
+        int ph2 = (idleT + i * 41) % 140;
+        if (ph2 < 20 && sel) sparkle(x + CARD_W - 26 + (i * 5) % 7, y + 19, (20 - ph2) * 12, 2);
+    }
+
+    if (src) {                                    // copying from this one
+        R(x + CARD_W - 76, y - 7, 70, 13, 46, 26, 18, 255);
+        textC("COPY FROM", x + CARD_W - 41, y - 7, 0.34f, C2D_Color32(140, 220, 255, 255));
+    }
+    if (sel && copying) {
+        R(x + CARD_W - 76, y - 7, 70, 13, 46, 26, 18, 255);
+        textC("COPY TO", x + CARD_W - 41, y - 7, 0.34f, C2D_Color32(255, 220, 110, 255));
+    }
+    if (sel && phase == PH_SLOTS) {               // nudging arrow on the left
+        float nudge = 2.0f * sinf(idleT * 0.15f);
+        for (int k = 0; k < 4; k++) R(x - 10 + nudge + k, y + CARD_H / 2 - 4 + k, 1, 8 - 2 * k, GOLD_HI, 255);
+    }
+}
+
+static void drawAsk(const char* title, const char* line, const char* yes) {
+    R(0, 0, 320, 240, 0, 0, 0, 140);
+    plank(28, ASK_Y, 264, 76, 256);
+    textC(title, 160, ASK_Y + 7, 0.56f, C2D_Color32(255, 230, 150, 255));
+    textC(line, 160, ASK_Y + 26, 0.38f, C2D_Color32(240, 220, 190, 255));
+    R(40, BTN_Y, 112, 26, 120, 40, 34, 255);
+    R(40, BTN_Y, 112, 2, 190, 80, 64, 255);
+    textC(yes, 96, BTN_Y + 5, 0.44f, C2D_Color32(255, 240, 220, 255));
+    R(168, BTN_Y, 112, 26, 70, 52, 40, 255);
+    R(168, BTN_Y, 112, 2, 120, 92, 70, 255);
+    textC("B  Keep", 224, BTN_Y + 5, 0.44f, C2D_Color32(255, 240, 220, 255));
+}
+
+static void drawSlotPicker(void) {
+    R(0, 0, 320, 240, 0, 0, 0, 110);              // dim the chamber behind the cards
+    // header
+    plank(90, 4, 140, 20, 256);
+    textC(slotMode == SS_COPY_DEST || slotMode == SS_COPY_ASK ? "Copy to which slot?" : "Choose a Save",
+          160, 6, 0.46f, C2D_Color32(255, 230, 140, 255));
+    for (int i = 0; i < nSlots; i++) {
+        // cards slide in from the right, one after another, when the picker opens
+        int d = phase == PH_SLOTS ? slotT - i * 4 : 99;
+        float slide = d >= 12 ? 0 : d <= 0 ? 330 : 330 * (1.0f - d / 12.0f) * (1.0f - d / 12.0f);
+        drawCard(i, CARD_X + slide, CARD_Y0 + i * CARD_GAP);
+    }
+    // footer hints / note
+    const char* hint = slotMode == SS_COPY_DEST ? "A  Copy here     B  Cancel"
+                                                : "A  Play    X  Delete    Y  Copy    B  Back";
+    if (msgT > 0) {
+        float w = fontWidth(msg, 0.42f);
+        R(160 - w / 2 - 8, 199, w + 16, 16, 30, 60, 30, 220);
+        textC(msg, 160, 200, 0.42f, C2D_Color32(190, 255, 170, 255));
+    }
+    R(0, 220, 320, 20, 0, 0, 0, 150);
+    textC(hint, 160, 222, 0.40f, C2D_Color32(255, 236, 190, 255));
+
+    if (slotMode == SS_DELETE_ASK) {
+        char t1[40];
+        snprintf(t1, sizeof t1, "Delete Slot %d?", slotSel + 1);
+        drawAsk(t1, "This miner is gone for good.", "Y  Delete");
+    } else if (slotMode == SS_COPY_ASK) {
+        char t1[40];
+        snprintf(t1, sizeof t1, "Overwrite Slot %d?", copyDest + 1);
+        drawAsk(t1, "Its save is replaced by the copy.", "Y  Overwrite");
+    }
+}
+
 void titleDrawBottom(void) {
     int frame = phase == PH_INTRO ? t : T_DONE + idleT;
     // light: dim lantern light during the intro, daylight floods in when the wall breaks
@@ -740,6 +1181,15 @@ void titleDrawBottom(void) {
         return;
     }
 
+    if (phase == PH_MENU) { titleDrawMenu(); return; }
+
+    if (phase == PH_SLOTS || (phase == PH_LEAVE && chosenSlot >= 0)) {
+        drawSlotPicker();
+        if (phase == PH_LEAVE && leaveT > 12)
+            R(0, 0, 320, 240, 0, 0, 0, 255 * (leaveT - 12) / (LEAVE_LEN - 12));
+        return;
+    }
+
     // title UI
     int pulse = (int)(127 + 127 * sinf(idleT * 0.09f));
     bool flash = phase == PH_LEAVE && (leaveT / 3) % 2 == 0 && leaveT < 14;
@@ -763,4 +1213,104 @@ void titleDrawFadeIn(int w) {
     if (phase != PH_DONE || fadeIn <= 0) return;
     R(0, 0, w, 240, 0, 0, 0, 255 * fadeIn / FADEIN_LEN);
     if (w == 400) fadeIn--;        // the top screen is drawn first each frame: count once
+}
+
+
+// ===================================================================
+//  Title menu (co-op thread): Play / Co-op / Settings / Quit.
+//  Sits between "Press A" and the save slot picker. The title/logo
+//  thread may restyle titleDrawMenu(); keep the logic and the names.
+// ===================================================================
+static const char* const MENU_LABELS[TM_COUNT] = { "Play", "Co-op", "Settings", "Quit" };
+#define MENU_X   70
+#define MENU_W   180
+#define MENU_H   30
+#define MENU_Y0  56
+#define MENU_GAP 38
+
+void titleEnableMenu(bool on) { menuOn = on; }
+
+int titleMenuChoice(void) {             // TM_* once, then TM_NONE
+    int c = menuPick;
+    menuPick = TM_NONE;
+    return c;
+}
+
+void titleMenuInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
+    if (phase != PH_MENU || keys == 0) return;
+    int tapped = -1;
+    if (keys & TK_TOUCH)
+        for (int i = 0; i < TM_COUNT; i++)
+            if (inBox(tx, ty, MENU_X, MENU_Y0 + i * MENU_GAP, MENU_W, MENU_H)) tapped = i;
+    int pick = -1;
+    if (keys & TK_UP)        { menuSel = (menuSel + TM_COUNT - 1) % TM_COUNT; if (play) play(SFX_CURSOR); }
+    else if (keys & TK_DOWN) { menuSel = (menuSel + 1) % TM_COUNT; if (play) play(SFX_CURSOR); }
+    else if (keys & TK_B)    { phase = PH_IDLE; if (play) play(SFX_CURSOR); }
+    else if (tapped >= 0)    { menuSel = tapped; pick = tapped; }
+    else if (keys & TK_A)    pick = menuSel;
+    if (pick < 0) return;
+    inputEaten = true;
+    if (pick == TM_PLAY) {
+        if (nSlots > 0) { phase = PH_SLOTS; slotMode = SS_PICK; slotT = 0; if (play) play(SFX_TAB); }
+        else titleLeave(play);
+    } else if (pick == TM_COOP) {
+        phase = PH_COOP;                  // main.c shows the co-op lobby on the bottom screen
+        if (play) play(SFX_TAB);
+    } else {
+        if (play) play(pick == TM_QUIT ? SFX_CURSOR : SFX_TAB);
+    }
+    menuPick = pick;
+}
+
+bool titleInCoop(void) { return phase == PH_COOP; }
+void titleEnterCoop(void) {           // back from a co-op game: straight to the co-op lobby
+    endIntro();
+    phase = PH_COOP;
+    menuSel = TM_COOP;
+    menuT = 0;
+}
+void titleBackToMenu(void) { if (phase == PH_COOP) { phase = PH_MENU; menuT = 0; } }
+
+void titleLeave(void (*play)(int sfx)) {   // into the game (main.c already loaded the save)
+    if (phase == PH_LEAVE || phase == PH_DONE) return;
+    phase = PH_LEAVE;
+    leaveT = 0;
+    if (play) play(SFX_TITLE_START);
+}
+
+void titleDrawMenu(void) {
+    for (int i = 0; i < TM_COUNT; i++) {
+        float y = MENU_Y0 + i * MENU_GAP;
+        int d = menuT - i * 4;                     // buttons slide in one after another
+        float slide = d >= 12 ? 0 : (d <= 0 ? 320 : (12 - d) * (12 - d) * 2.2f);
+        float x = MENU_X + slide;
+        bool sel = i == menuSel;
+        float bob = sel ? 1.2f * sinf(idleT * 0.12f) : 0;
+        // wood plank with brass trim, like the Shop panels, extruded into a block like the 3D logo
+        int dep = sel ? 5 : 3;
+        R(x - 1 + dep + 1, y + 1 + dep + 1 + bob, MENU_W + 2, MENU_H + 2, SHADOW, 160);
+        for (int k = dep; k >= 1; k--) {
+            R(x - 2 + k, y - 2 + k + bob, MENU_W + 4, MENU_H + 4, 46, 29, 18, 255);
+            int sh = k * 3 / (dep + 1);
+            R(x + k, y + k + bob, MENU_W, MENU_H, sel ? 120 - sh * 18 : 84 - sh * 12, sel ? 76 - sh * 12 : 54 - sh * 8, sel ? 40 - sh * 6 : 30 - sh * 4, 255);
+        }
+        R(x - 2, y - 2 + bob, MENU_W + 4, MENU_H + 4, 46, 29, 18, 255);
+        if (sel) R(x - 2, y - 2 + bob, MENU_W + 4, MENU_H + 4, 217, 164, 65, 255);
+        R(x, y + bob, MENU_W, MENU_H, sel ? 150 : 110, sel ? 100 : 72, sel ? 52 : 40, 255);
+        R(x, y + bob, MENU_W, 3, sel ? 240 : 140, sel ? 200 : 98, sel ? 110 : 60, 255);
+        R(x + 4, y + 4 + bob, 3, 3, 217, 164, 65, 255);
+        R(x + MENU_W - 7, y + 4 + bob, 3, 3, 217, 164, 65, 255);
+        float w = fontWidth(MENU_LABELS[i], 0.55f);
+        fontDraw(MENU_LABELS[i], x + MENU_W / 2 - w / 2, y + 7 + bob, 0.55f,
+                 sel ? C2D_Color32(255, 245, 220, 255) : C2D_Color32(244, 227, 193, 255));
+        if (sel) {                                 // little pickaxe pointer
+            float px = x - 18 + 2 * sinf(idleT * 0.2f), py = y + 9 + bob;
+            R(px, py + 4, 12, 3, 130, 90, 50, 255);
+            R(px + 10, py, 3, 11, 200, 200, 210, 255);
+        }
+    }
+    if (info.version) {
+        float w = fontWidth(info.version, 0.36f);
+        fontDraw(info.version, 314 - w, 226, 0.36f, C2D_Color32(220, 210, 190, 255));
+    }
 }

@@ -34,6 +34,12 @@ enum {
     SFX_BREAK_ICE1,   SFX_BREAK_ICE2,   SFX_BREAK_ICE3,     // crisp crack + tinkle (frost cave)
     SFX_BREAK_FUNGAL1, SFX_BREAK_FUNGAL2, SFX_BREAK_FUNGAL3, // squishy pop (fungal cave)
     SFX_BREAK_COSMIC1, SFX_BREAK_COSMIC2, SFX_BREAK_COSMIC3, // shimmering burst (celestial cave)
+    SFX_INTRO_3D,                       // title intro (3D beta): the crystal "3D" zooms out of the screen and slams in
+    // Boss fights (3D beta, Dec 7): the boss clock, the knock-back and the Boss Gong
+    SFX_BOSS_START,                     // the clock starts: war drum + rising horn call
+    SFX_BOSS_TICK,                      // the last 10 seconds: a wood-block tick each second
+    SFX_BOSS_TIMEUP,                    // out of time: two heavy falling blows + rumble
+    SFX_GONG,                           // the Boss Gong rung: deep bronze crash that hums out
     NUM_SFX
 };
 

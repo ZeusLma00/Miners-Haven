@@ -55,3 +55,10 @@ const char* mineSectionName(int section);
 // each cell shows its own 16x16 piece of the section's 64x64 wall, so the
 // design flows across neighbors. seed shifts the wall per floor.
 void drawBackWall(int section, float x, float y, int cx, int cy, unsigned seed);
+
+// For the 3D view: the atlas pixels (0xRRGGBBAA, row 0 = top) and, on the
+// 3DS, the GPU texture itself (NULL before blockArtInit).
+const unsigned int* blockArtPixels(void);
+#ifndef SCENERY_PREVIEW
+C3D_Tex* blockArtTexture(void);
+#endif
