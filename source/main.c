@@ -7084,6 +7084,16 @@ static void perfDrawEnd(void) {
         perfSecStart = now;
     }
 }
+// Debug builds (DEBUG_CHEATS 1): a small reminder in the top screen's bottom-left corner
+static void drawDebugBadge(void) {
+#if DEBUG_CHEATS
+    float w = fontWidth("DEBUG MODE", 0.34f);
+    rect(2, 225, w + 9, 13, 0, 0, 0, 160);
+    rect(2, 225, 2, 13, 255, 110, 110, 255);              // red edge
+    drawTextf(AL_LEFT, 7, 226, 0.34f, C2D_Color32(255, 150, 150, 255), "DEBUG MODE");
+#endif
+}
+
 static void drawPerfMeter(void) {
     if (!gSettings.showFps) return;
     u32 c = perfFps >= 57.0f ? C2D_Color32(140, 238, 140, 255) : perfFps >= 45.0f ? C2D_Color32(255, 215, 110, 255) : C2D_Color32(255, 125, 120, 255);
@@ -7150,6 +7160,7 @@ int main(void) {
                 C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
                 C2D_SceneBegin(top);
                 settingsDrawTop();
+                drawDebugBadge();
                 C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
                 C2D_SceneBegin(bot);
                 settingsDrawBottom();
@@ -7198,10 +7209,12 @@ int main(void) {
                 C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
                 C2D_SceneBegin(top);
                 titleDrawTopEye(st3 ? -sl : 0.0f);
+                drawDebugBadge();
                 if (st3) {
                     C2D_TargetClear(topR, C2D_Color32(0, 0, 0, 255));
                     C2D_SceneBegin(topR);
                     titleDrawTopEye(sl);
+                    drawDebugBadge();
                 }
             }
             C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
@@ -7294,6 +7307,9 @@ int main(void) {
             drawPerfMeter();
             if (stereo) { C2D_SceneBegin(topR); drawPerfMeter(); }
         }
+        C2D_SceneBegin(top);            // Debug mode reminder (bottom-left, both eyes)
+        drawDebugBadge();
+        if (stereo) { C2D_SceneBegin(topR); drawDebugBadge(); }
         perfDrawEnd();
         C3D_FrameEnd(0);
     }
