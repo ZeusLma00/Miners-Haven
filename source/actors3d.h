@@ -1,0 +1,38 @@
+// The people and pets of the 3D beta, as real 3D voxel models built from
+// the 2D art's palettes: the miner in your Wardrobe look (head, body, arms,
+// legs, hat, a pickaxe held in the right hand), the co-op partner in theirs,
+// and the five pets. Walk cycles, pickaxe swings, wing flaps, tail sways.
+// Pets go to the block they are mining and work it there; with nothing to
+// mine they trot / fly after you. Plain C (vox3d.c draws into TEX_MISC).
+#pragma once
+#include <stdbool.h>
+#include "cave3d.h"
+
+// ---- from cave3d.c / main.c ----
+void actors3dSetLook(const int look[4], const int partnerLook[4]);   // Wardrobe looks (cheap: rebuilds on change)
+void actors3dBuild(const C3State* s, const C3Camera* cam);           // per frame, from c3Build: you, the partner, the pets
+
+// Pets (main.c petTickOne). slot 0 = first pet, 1 = second.
+// Pick: a block the pet can reach in 3D (false when the 3D world isn't running: use randomBlock).
+bool actors3dPetPick(int slot, int* cx, int* cy);
+// Ready: tells the 3D pet its block; true once it is standing at it (fallback2d when the 3D world isn't running).
+bool actors3dPetReady(int slot, int cx, int cy, bool fallback2d);
+void actors3dPetHit(int slot);                                       // the pet just struck its block (attack animation)
+
+// ---- for other 3D code (rooms, NPCs) ----
+typedef struct {
+    float x, y, z, yaw;        // feet, world units; yaw 0 faces -z (same as c3p.yaw)
+    float walk;                // distance walked (drives the leg cycle; keep adding while moving)
+    float stride;              // 0 = standing still .. 1 = full walk cycle (ease it, so legs settle when stopping)
+    bool  air;                 // jumping / falling pose
+    float swing;               // 0 = idle, 0..1 = pickaxe swing progress (0.55 = the hit)
+    int   look[4];             // character, hat, outfit, pickaxe skin (pick -1 = empty hands, e.g. NPCs)
+    float light[3];            // lighting multiplier (c3LightAt, or 1,1,1 for full light)
+    float headPitch;           // radians, + looks up
+    int   frame;               // for idle breathing / prism colors
+} Miner3dPose;
+void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]);
+// pet = PETS[] index (0 Mole, 1 Bat, 2 Rock Golem, 3 Baby Dragon, 4 Crystal Fox).
+// walk = distance moved (0 = idle), strike = frames left of an attack animation (0 = none, start at 14).
+void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
+                     const float light[3], const float camEye[3]);
