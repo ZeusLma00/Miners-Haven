@@ -1,0 +1,220 @@
+// Miner's Haven 3D - co-op mining for 2 to 4 players over local wireless.
+//
+// How it works
+//   - One console hosts from the title menu's Co-op, up to three others join.
+//     The host presses Start once everyone is in. The host's world and floor
+//     are the shared floor; everyone mines the same blocks.
+//   - Difficulty scales with the number of players: everything with health
+//     (ores, treasure chests, golden floors, bosses) has x(players) health,
+//     so x2 with 2 players up to x4 with 4. Each player still gets the same
+//     ore, money and quest progress per minute as playing solo. Crit splashes,
+//     which break blocks outright when solo, deal one player's share instead.
+//     If someone leaves mid-game, the rest carry on and the health scales down.
+//   - Block health is synced as a FRACTION of full health, and each console
+//     turns its own damage into that fraction using its own block health. So
+//     every player keeps their own backpack, upgrades, pickaxe, pets, money
+//     and rebirths, and each one's progress really counts.
+//   - Every block that breaks gives EVERY player its ore (each console rolls
+//     its own lucky drops, chests and perks). A full backpack still lets you
+//     hit blocks to help ("Assist"), you just don't get the ore.
+//   - Co-op extras: Tandem Strikes (hit the same block within half a second
+//     of a teammate = double damage), the shared Link meter and Haven Rush,
+//     Buddy Boost (a weaker player always chips at least 35% of what the
+//     strongest teammate does), pings + quick-chat on L + D-pad, synced bosses,
+//     and rebirths / Boss Gong rematches that need EVERYONE.
+//
+// The 3D engine calls the "engine" functions below; main.c implements the
+// "bridge" functions (they touch main.c's floor/player state).
+#ifndef COOP_H
+#define COOP_H
+
+#include <3ds.h>
+#include <stdbool.h>
+
+#define COOP 1
+
+#define COOP_COLS        14          // = COLS in main.c
+#define COOP_ROWS        15          // = ROWS in main.c
+#define COOP_FRAC_ONE    (1u << 24)  // full health as a fraction (Q24)
+#define COOP_MAX_PLAYERS 4           // local wireless: host + up to 3 others (net.c NET_MAX_PLAYERS)
+#define COOP_MATES       (COOP_MAX_PLAYERS - 1)   // teammate slots (everyone but you)
+// Co-op difficulty: health multiplier for a game with this many players.
+// One player's worth of health per player (solo = x1, 2 players = x2).
+#define COOP_SCALE_FOR(players) ((players) < 1 ? 1 : (players))
+#define COOP_HP_MULT_DEF COOP_SCALE_FOR(2)   // fallback if a message carries none
+
+// ---------------------------------------------------------------------------
+//  Engine API (called from main.c / the 3D code)
+// ---------------------------------------------------------------------------
+void coopTick(void);                       // once per frame (after hidScanInput)
+void coopExit(void);                       // at shutdown
+// Title-menu flow: the lobby runs on the title screen. When the host starts
+// the game, coopTakeStart() turns true once: main.c loads the co-op save file, then
+// calls coopBegin(). coopTakeEnded() turns true once when a co-op game ends
+// (host left, everyone else left, or you left): main.c saves and goes back to the title.
+bool coopTakeStart(void);
+void coopBegin(void);
+bool coopTakeEnded(void);
+void coopLeave(void);                      // pause menu "Leave co-op"
+
+bool coopActive(void);                     // linked and playing together
+bool coopIsHost(void);
+bool coopIsGuest(void);
+bool coopLocalReady(void);                 // you voted yes to rebirth (everyone must be in the Rebirth Room)
+bool coopPartnerReady(void);               // at least one teammate voted yes
+int  coopPlayerCount(void);                // players in this game, you included (1 when solo)
+int  coopScale(void);                      // difficulty now: health x this for ores, chests, bosses (1 when solo)
+int  coopHpMult(void);                     // old name for coopScale()
+
+// Lobby (full bottom screen while open)
+void coopOpenLobby(void);
+bool coopLobbyOpen(void);                  // true: skip your own bottom-screen input
+void coopDrawLobby(void);                  // draws the whole bottom screen (320x240)
+void coopDrawLobbyTop(void);               // optional: top-screen title card (400x240)
+
+// In-game strip (bottom screen y 196-240) and teammate info for the 3D view
+void coopDrawBottom(void);
+bool coopTouchStrip(touchPosition t);      // true if the touch was used by the strip
+void coopSetLocalPose(float x, float z, float yaw, int anim);
+void coopSetLocalAim(int cx, int cy);      // block you're aiming at (-1 = none), for pings
+void coopSetLocalScene(int scene);         // 0 town + cave, 2 Rebirth Room
+
+// Teammates, by slot 0..COOP_MATES-1. A slot keeps the same player for the
+// whole game (empty slots return false / -1), so the 3D code can keep
+// per-slot animation state.
+bool coopMateHere(int i);                  // this slot holds a teammate
+bool coopMatePose(int i, float* x, float* z, float* yaw, int* anim, int look[4]);   // false until their first position
+int  coopMateScene(int i);                 // -1 = empty slot
+bool coopMateNearby(int i);                // in the same scene as you
+bool coopMateTarget(int i, int* cx, int* cy);   // block they're aiming at
+const char* coopMateName(int i);
+bool coopMateEmote(int i, const char** text, int* age);   // speech bubble over them
+u32  coopMateColor(int i);                 // their tag color (RGBA8, C2D_Color32 order), same on the strip and in 3D
+
+// Everyone at once
+bool coopPartnerNearby(void);              // at least one teammate is in the same scene as you
+bool coopAllInScene(int scene);            // every teammate is in this scene (true when solo)
+const char* coopPartnerName(void);         // every teammate: "Bob", "Bob and Ann", "Bob, Ann and Cy"
+// Names of the teammates that match (same "A, B and C" form; "" if none)
+enum { COOP_NAMES_ALL, COOP_NAMES_OUT_OF_ROOM, COOP_NAMES_NOT_READY, COOP_NAMES_READY,
+       COOP_NAMES_NOT_GONG, COOP_NAMES_GONG, COOP_NAMES_NOT_ELIGIBLE, COOP_NAMES_RIDER, COOP_NAMES_HOST };
+const char* coopNames(int which);
+
+// The ONE Mine Cart in the 3D world (cart3d.c): it makes a trip whenever any
+// player's backpack is auto-sold. Teammates' side of it:
+//   owned: a teammate owns the Mine Cart, on: one of those has it on (Select),
+//   fill: the fullest backpack among those (0..1), trips: total teammate auto-sells (any change = a trip),
+//   rider: the slot riding it now (-1 = nobody; only teammates in your scene count)
+void coopMatesCart(bool* owned, bool* on, float* fill, int* trips, int* rider);
+// The Mine Cart byte in the status message
+#define COOP_CART_OWNED     0x01           // owns the Mine Cart upgrade
+#define COOP_CART_ON        0x02           // switched on (Select)
+#define COOP_CART_FILL(b)   (((b) >> 2) & 7)   // backpack 0-7 (7 = full)
+#define COOP_CART_TRIPS(b)  (((b) >> 5) & 7)   // counts auto-sells (wraps at 8)
+#define COOP_ANIM_RIDING    4              // pose anim bit: riding the cart
+
+#define COOP_PING_MAX 4
+enum { PING_HERE = 0, PING_HELP = 1 };
+int  coopPingCount(void);
+bool coopPingGet(int i, int* cx, int* cy, int* kind, int* age, bool* mine);
+const char* coopPingFrom(int i);           // "you" or the teammate's name
+
+// Effects the engine can show
+int  coopLinkMeter(void);                  // 0-100
+int  coopRushFrames(void);                 // > 0 while Haven Rush is on
+int  coopTandemFlash(int cx, int cy);      // frames left of a Tandem Strike spark on this cell (0 = none)
+int  coopFloorLoads(void);                 // bumps when the host's floor replaced the grid (rebuild meshes)
+
+// ---------------------------------------------------------------------------
+//  Hooks (one line each inside main.c's mining code)
+// ---------------------------------------------------------------------------
+void coopLocalHit(int cx, int cy, int* dmg, bool quiet);   // hitBlockEx: replaces hp -= dmg
+void coopLocalBossHit(long long* dmg, bool quiet);         // hitBoss: replaces bossHp -= d
+void coopOnBreak(int cx, int cy);                          // breakBlock start
+void coopOnFloorGenerated(void);                           // generateFloor end
+bool coopBlockNextFloor(void);                             // nextFloor start: true = return (guest asks host)
+void coopOnFloorCleared(void);                             // onFloorCleared
+bool coopBlockRebirth(void);                               // startRebirth start: true = return (wait for both)
+bool coopBlockCaveSwitch(void);                            // switchCave start: true = return (host picks the world)
+bool coopRushActive(void);                                 // breakBlock: Haven Rush bonus ore
+bool coopAssistMode(void);                                 // hits land even with a full backpack
+
+// ---------------------------------------------------------------------------
+//  Boss clock + rematch (Dec 7). The host runs the boss clock and sends it to
+//  everyone. When it runs out the host tells the others, then sends the floor
+//  before the boss: you're all knocked back. To fight the boss again EVERY
+//  player rings the Boss Gong (like rebirthing); the host then makes the boss
+//  floor again. A vote lasts 2 minutes.
+// ---------------------------------------------------------------------------
+bool coopBossRetryVote(void);     // you rang the gong: true = co-op takes it (waits for everyone), false = solo (retry now)
+bool coopBossVoteLocal(void);     // you rang it, waiting for the others
+bool coopBossVotePartner(void);   // at least one teammate rang it
+void coopOnBossFail(int floor);   // host: the clock ran out on this boss floor (call before making the new floor)
+void coopBossClockSync(void);     // host: send the boss clock to everyone
+void coopBossClockRequest(void);  // guest: you reached / hit the boss, ask the host to start the clock
+
+// ---------------------------------------------------------------------------
+//  Bridge (implemented in main.c, coop bridge block)
+// ---------------------------------------------------------------------------
+typedef struct {
+    u16 floorId;                 // changes every time the host makes a floor
+    u8  cave;
+    u8  golden;
+    u16 floor;
+    u8  goldenOre;
+    s8  chestX, chestY;
+    u8  chestRarity;
+    u8  bossActive;
+    u8  bossType;
+    u8  hpMult;
+    u8  pad;
+    u32 bossFrac;
+    u8  type[COOP_ROWS][COOP_COLS];
+    u32 frac[COOP_ROWS][COOP_COLS];      // health left as a fraction (COOP_FRAC_ONE = full)
+    u16 bossClockLeft;                   // the boss clock: frames left...
+    u16 bossBackFloor;                   // a boss on this floor knocked you back (0 = none): the gong is out
+    u8  bossClockOn;                     // ...and whether it runs
+    u8  bossPad[3];
+} CoopFloor;
+
+int       mhcCellType(int cx, int cy);           // -1 out of range, 0 = empty
+long long mhcCellMaxHp(int cx, int cy);          // local full health incl. the co-op multiplier
+u32       mhcCellFrac(int cx, int cy);           // hp/maxHp right now as a fraction
+u32       mhcBossFrac(void);
+void      mhcSetCellHp(int cx, int cy, u32 frac);// write hp[][] from a fraction (0 does NOT break it)
+void      mhcRemoteBreak(int cx, int cy);        // a teammate broke it: break + reward locally
+void      mhcRemoteHitFx(int cx, int cy);        // a teammate's hit landed (small shake/sound)
+void      mhcScaleFloorHp(int num, int den);     // maxHp/hp (and the boss) x num/den
+void      mhcFillFloor(CoopFloor* f);            // host: describe the current floor
+void      mhcLoadFloor(const CoopFloor* f);      // guest: replace the current floor
+bool      mhcBossActive(void);
+long long mhcBossMaxHp(void);
+void      mhcSetBossHp(u32 frac);                // write bossHp from a fraction (0 does NOT defeat it)
+void      mhcDefeatBoss(void);                   // a teammate finished the boss: payout locally
+void      mhcNextFloor(void);                    // host: go to the next floor (as if A was pressed)
+bool      mhcFloorCleared(void);
+bool      mhcRebirthEligible(char* why, int n);  // floor 100 cleared and enough money
+void      mhcStartRebirth(void);                 // run the normal rebirth (skips the co-op gate)
+void      mhcGetLook(int look[4]);
+void      mhcPack(int* used, int* cap);
+u32       mhcTapFrac(void);                      // one tap on this floor's commonest ore, as a fraction
+void      mhcSoloSave(void);                     // guest joining: remember own world + floor
+void      mhcSoloRestore(void);                  // session over: back to own world + floor
+int       mhcCave(void);
+const char* mhcCaveName(int c);
+int       mhcFloor(void);
+int       mhcRebirths(void);
+void      mhcToast(const char* text);
+void      mhcSfx(int which);                     // 0 cursor, 1 tab, 2 buy, 3 deny, 4 portal, 5 sell
+void      mhcSaveSoon(void);
+u8        mhcCartState(void);                    // your Mine Cart for the status message (COOP_CART_*)
+// boss clock + rematch
+void      mhcBossClockGet(u8* on, u16* left, u16* backFloor);   // host: for the floor message
+void      mhcBossSync(bool on, int left, int backFloor);        // guest: take the host's clock (backFloor < 0 = leave it)
+void      mhcBossClockStart(void);                // host: a teammate reached / hit the boss
+void      mhcBossFailed(int floor);               // guest: the host's clock ran out on this boss floor
+bool      mhcBossRetryReady(void);                // knocked back and still on the floor before the boss
+void      mhcBossRetry(void);                     // host: everyone rang the gong
+void      mhcBossGongRung(void);                  // a teammate rang the Boss Gong (swing + sound)
+
+#endif

@@ -1,0 +1,73 @@
+// Miner's Haven 3D - local wireless (UDS) transport for co-op (2 to 4 players).
+//
+// Up to four 3DS consoles: one hosts, up to three join, over the 3DS's own
+// local wireless (no internet, no router). The host is the hub: each guest
+// talks only to the host, and the host passes every guest's messages on to
+// the other guests (tagged with who sent them). On top of UDS this adds:
+//   - a reliable, in-order message channel per link (sequence numbers, acks, resends)
+//   - an unreliable channel for things that are sent every frame (positions)
+//   - heartbeat + timeout so a dropped player is noticed within ~4 seconds
+//
+// The game layer (coop.c) only sees typed messages: netSend(type, data, len,
+// reliable) goes to EVERY other player, and a handler callback receives each
+// message in order with the sender's player id (their UDS node id, 1 = host).
+#ifndef NET_H
+#define NET_H
+
+#include <3ds.h>
+#include <stdbool.h>
+
+#define NET_PROTO_VERSION  4         // 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players
+#define NET_MSG_MAX        1200      // biggest single message payload (a full floor is ~1,070 bytes)
+#define NET_MAX_HOSTS      8         // games shown in the Join list
+#define NET_MAX_PLAYERS    4         // host + 3 guests (= COOP_MAX_PLAYERS)
+#define NET_MAX_PEERS      (NET_MAX_PLAYERS - 1)
+#define NET_HOST_ID        1         // the host's player id (UDS_HOST_NETWORKNODEID)
+
+typedef enum {
+    NET_OFF = 0,        // wireless not started
+    NET_IDLE,           // UDS started, nothing open (ready to host or scan)
+    NET_HOSTING,        // network open, nobody has joined yet (or everyone left)
+    NET_CONNECTED,      // linked: host with 1+ guests, or a guest linked to the host
+    NET_LOST,           // the link dropped (call netStop)
+    NET_ERROR           // could not start wireless (switched off?)
+} NetState;
+
+// Shown in the Join list (the host's beacon data)
+typedef struct {
+    char name[24];      // host's 3DS user name
+    u8   cave;          // world the host is in
+    u8   rebirths;
+    u16  floor;
+    u8   hpMult;        // co-op difficulty right now: health x this (= player count)
+    u8   ver;           // co-op protocol version (must match)
+    u8   players;       // players in the game now (host included)
+    u8   maxPlayers;    // NET_MAX_PLAYERS
+    u8   open;          // 1 = still in the lobby (0 = already mining, can't join)
+    u8   pad[3];
+} NetHostInfo;
+
+typedef void (*NetHandler)(u8 from, u8 type, const void* data, u16 len);
+typedef void (*NetPeerHandler)(u8 id, bool joined);   // host only: a guest's link came up / went away
+
+bool        netStart(void);                    // udsInit; false = wireless is off / failed
+void        netStop(void);                     // leave/close everything, udsExit
+bool        netHost(const NetHostInfo* info);  // open a network for up to 3 guests
+void        netUpdateHostInfo(const NetHostInfo* info);
+void        netLockLobby(bool locked);         // host: stop (or allow) new players joining
+int         netScan(NetHostInfo* out, int max);// blocking (~0.5-1 s); returns games found
+bool        netJoin(int index);                // join the index-th game of the last scan
+void        netSetHandler(NetHandler h);
+void        netSetPeerHandler(NetPeerHandler h);
+void        netPump(void);                     // once per frame: receive, deliver, relay, resend, send
+bool        netSend(u8 type, const void* data, u16 len, bool reliable);   // to every other player
+void        netKick(u8 id);                    // host: drop this guest
+NetState    netState(void);
+bool        netIsHost(void);
+u8          netLocalId(void);                  // this console's player id (1 = host, 0 = not linked)
+int         netPeerCount(void);                // links up: host = guests linked, guest = 1 (the host)
+const char* netLocalName(void);                // this console's user name ("Miner" if unknown)
+int         netLinkQuality(void);              // 0-3 bars: the worst link (host) / the link to the host (guest)
+const char* netLastError(void);
+
+#endif
