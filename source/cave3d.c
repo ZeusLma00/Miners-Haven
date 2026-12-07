@@ -1,0 +1,1313 @@
+// The 3D town + cave of the beta. See cave3d.h for the layout.
+#include "cave3d.h"
+#include "facades.h"
+#include "tex3d.h"
+#include "places3d.h"
+#include "deco3d.h"
+#include "actors3d.h"
+#include "portals3d.h"
+#include "cart3d.h"
+#include "boss3d.h"
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979f
+#endif
+
+int mineSection(int cave, int floor);          // blockart.c: which back wall a floor uses
+#define ORE_SLOTS   41                          // = ORE_ART_COUNT (blockart.h)
+#define SLOT_CRACK  ORE_SLOTS
+#define ATLAS       256.0f
+
+C3Player c3p;
+
+// Rooms you walk into (cave3d.h C3Room): registered by their own files
+static const C3Room* rooms[NUM_ROOMS];
+void c3RegisterRoom(int room, const C3Room* def) { if (room > ROOM_NONE && room < NUM_ROOMS) rooms[room] = def; }
+static const C3Room* roomOf(const C3State* s) { return (s && s->room > ROOM_NONE && s->room < NUM_ROOMS) ? rooms[s->room] : NULL; }
+
+// ===================================================================
+//  Small helpers
+// ===================================================================
+static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+static float smooth01(float v) { v = clampf(v, 0, 1); return v * v * (3 - 2 * v); }
+static unsigned hash32(unsigned n) {
+    n = (n << 13) ^ n;
+    return (n * (n * n * 15731u + 789221u) + 1376312589u) & 0x7fffffffu;
+}
+static float hashf(unsigned n) { return (float)(hash32(n) % 10000) / 10000.0f; }
+
+static int  floorIdx(const C3State* s) { return s->floor - s->minFloor; }
+static float zTop(int k) { return -ENTRY_LEN - CHUNK_D * (float)k; }   // front plane of floor chunk k
+
+static bool inBossCell(const C3State* s, int cx, int cy) {
+    return s->bossActive && cx >= s->bossX0 && cx < s->bossX0 + s->bossCells && cy >= s->bossY0 && cy < s->bossY0 + s->bossCells;
+}
+// The boss in 3D is one clean box: its columns x the depth slices its rows reach, floor to
+// ceiling (its 2D cells leave a notch at the top front; boss3d.c draws the giant ore in it)
+static bool inBossVox(const C3State* s, int x, int z) {
+    return s->bossActive && x >= s->bossX0 && x < s->bossX0 + s->bossCells &&
+           z >= c3CellZ(s->bossY0) && z <= c3CellZ(s->bossY0 + s->bossCells - 1);
+}
+// Is voxel (x, y, z) of the current floor's chunk solid?
+static bool vox(const C3State* s, int x, int y, int z) {
+    if (x < 0 || x >= CHUNK_W || y < 0 || y >= CHUNK_H || z < 0 || z >= CHUNK_D) return false;
+    if (inBossVox(s, x, z)) return true;
+    int row = c3Row(y, z);
+    return s->grid[row * C3_COLS + x] != 0;
+}
+
+// ===================================================================
+//  Town layout
+// ===================================================================
+typedef struct {
+    int   fac;           // FAC_*
+    float x, z;          // center of the front (facade) plane
+    int   dir;           // which way it faces: 0 = +z (south), 1 = +x (east), 2 = -z (north), 3 = -x (west)
+    float bodyW, bodyH, bodyD;   // the box behind the art: fraction of art width/height, depth in units
+    int   bodyTex;
+    int   spot;
+} Placed;
+
+enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL_TROPHY, PL_WAGON, NUM_PLACED };
+static const Placed PLACED[NUM_PLACED] = {
+    { FAC_MARKET, -12.0f,  8.0f, 1, 0.90f, 0.55f, 4.0f, TEX_WALL,     SPOT_MARKET },
+    { FAC_SHOP,   -12.0f, 17.0f, 1, 0.90f, 0.62f, 4.5f, TEX_WALL,     SPOT_SHOP },
+    { FAC_ALCH,   -12.0f, 26.0f, 1, 0.85f, 0.55f, 4.0f, TEX_WALL,     SPOT_ALCH },
+    { FAC_PORTAL,  12.0f,  8.0f, 3, 0.90f, 0.75f, 1.4f, TEX_STONE,    SPOT_PORTAL },
+    { FAC_TEMPLE,  12.0f, 17.0f, 3, 0.95f, 0.95f, 1.2f, TEX_STONE,    SPOT_TEMPLE },
+    { FAC_QUEST,  -11.0f, 37.0f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_QUEST },
+    { FAC_STATS,    0.0f, 37.5f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_STATS },
+    { FAC_TROPHY,  10.5f, 37.0f, 2, 0.92f, 0.62f, 4.0f, TEX_STONE,    SPOT_TROPHY },
+    { FAC_WAGON,   17.0f, 30.0f, 3, 0.80f, 0.45f, 2.5f, TEX_PLANK,    SPOT_MERCHANT },
+};
+// Facade sizes in world units (from the baked art; set by c3Build, used by collision)
+static float facW[NUM_FACADES] = { 6.2f, 6.4f, 5.7f, 5.3f, 3.8f, 8.1f, 8.1f, 7.4f, 9.1f, 8.7f, 5.0f };
+static float facH[NUM_FACADES];
+
+#define COOP_X  12.0f
+#define COOP_Z  25.5f
+#define RIVER_X0 21.0f
+#define RIVER_X1 34.0f
+#define WATER_Y  (-0.25f)
+#define BED_Y    (-1.5f)
+#define DOCK_X0  19.0f
+#define DOCK_X1  26.0f
+#define DOCK_Z0  13.0f
+#define DOCK_Z1  15.0f
+#define DOCK_Y   0.15f
+#define TOWN_X0 (-24.0f)
+#define TOWN_Z1  41.0f
+#define CLIFF_H  10.0f
+
+static void dirVec(int dir, float* nx, float* nz) {
+    static const float X[4] = { 0, 1, 0, -1 }, Z[4] = { 1, 0, -1, 0 };
+    *nx = X[dir & 3]; *nz = Z[dir & 3];
+}
+static bool placedShown(const C3State* s, int i) {
+    if (i == PL_PORTAL) return s->portalOpen;
+    if (i == PL_TEMPLE) return s->templeOpen;
+    return true;
+}
+// Axis-aligned footprint of a placed thing (facade plane + body), for collision
+static void placedBox(int i, float* x0, float* z0, float* x1, float* z1) {
+    const Placed* p = &PLACED[i];
+    float nx, nz;
+    dirVec(p->dir, &nx, &nz);
+    float hw = facW[p->fac] * 0.5f * (p->bodyD < 1.0f ? 1.0f : p->bodyW);
+    float d = p->bodyD < 0.6f ? 0.6f : p->bodyD;
+    float ax = p->x + 0.25f * nx, az = p->z + 0.25f * nz;          // a little in front of the art
+    float bx = p->x - d * nx,     bz = p->z - d * nz;               // back of the body
+    float rx = fabsf(nz) * hw, rz = fabsf(nx) * hw;                 // half width along the facade
+    *x0 = fminf(ax, bx) - rx; *x1 = fmaxf(ax, bx) + rx;
+    *z0 = fminf(az, bz) - rz; *z1 = fmaxf(az, bz) + rz;
+}
+
+// ===================================================================
+//  Collision
+// ===================================================================
+static bool townSolid(const C3State* s, float x, float z) {
+    if (x < TOWN_X0 || z > TOWN_Z1) return true;
+    bool onDock = x >= DOCK_X0 - 0.5f && x <= DOCK_X1 && z >= DOCK_Z0 && z <= DOCK_Z1;
+    if (x > RIVER_X0 - 0.4f && !onDock) return true;              // the river (no swimming)
+    for (int i = 0; i < NUM_PLACED; i++) {
+        if (!placedShown(s, i)) continue;
+        float x0, z0, x1, z1;
+        placedBox(i, &x0, &z0, &x1, &z1);
+        if (x >= x0 && x <= x1 && z >= z0 && z <= z1) return true;
+    }
+    if (places3dTownSolid(s, x, z)) return true;                   // Wardrobe, Pet Corner (places3d.c)
+    if (deco3dSolid(s->cave, x, z)) return true;                   // each world's bigger decorations (deco3d.c)
+    return false;
+}
+// Can the player's feet be here? (y is the feet height, for the cave cells)
+static bool pointSolid(const C3State* s, float x, float z) {
+    if (s->room) { const C3Room* rm = roomOf(s); return rm && rm->solid ? rm->solid(s, x, z) : false; }
+    if (z >= 0.0f) return townSolid(s, x, z);
+    if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.02f;    // the entrance tunnel
+    float d = -ENTRY_LEN - z;
+    int k = (int)(d / CHUNK_D);
+    if (fabsf(x) > CHUNK_W * 0.5f - 0.02f) return true;
+    int fi = floorIdx(s);
+    if (k > fi) return true;                                        // rock beyond the current floor
+    if (s->bossGong && boss3dGongSolid(s, x, z)) return true;       // the Boss Gong's frame (boss3d.c)
+    if (k < fi) return false;
+    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
+    return vox(s, x3, 0, z3) || vox(s, x3, 1, z3);                  // body height covers the 2 lower cells
+}
+static bool blocked(const C3State* s, float x, float z) {
+    const float r = 0.28f;
+    return pointSolid(s, x - r, z - r) || pointSolid(s, x + r, z - r) ||
+           pointSolid(s, x - r, z + r) || pointSolid(s, x + r, z + r);
+}
+
+// A point the camera may sit in (third person)
+static bool camSolid(const C3State* s, float x, float y, float z) {
+    if (s->room) { const C3Room* rm = roomOf(s); return rm && rm->camSolid ? rm->camSolid(s, x, y, z) : y < 0.1f; }
+    if (z >= 0.0f) {
+        if (y < 0.1f) return true;
+        if (z < 0.25f && y < CLIFF_H && fabsf(x) > ENTRY_HALF_W - 0.25f) return true;
+        if (z < 0.25f && y > 2.85f && y < CLIFF_H) return true;
+        for (int i = 0; i < NUM_PLACED; i++) {
+            if (!placedShown(s, i)) continue;
+            float x0, z0, x1, z1;
+            placedBox(i, &x0, &z0, &x1, &z1);
+            if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && y < facH[PLACED[i].fac] * PLACED[i].bodyH + 0.5f) return true;
+        }
+        return false;
+    }
+    if (y < 0.15f || y > 2.85f) return true;
+    if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.25f;
+    float d = -ENTRY_LEN - z;
+    int k = (int)(d / CHUNK_D);
+    if (fabsf(x) > CHUNK_W * 0.5f - 0.25f) return true;
+    int fi = floorIdx(s);
+    if (k > fi) return true;
+    if (k < fi) return false;
+    return vox(s, (int)floorf(x + CHUNK_W * 0.5f), (int)y, (int)(d - CHUNK_D * k));
+}
+
+// ===================================================================
+//  Player
+// ===================================================================
+void c3Init(void) { meshInit(); c3ResetPlayer(); c3p.thirdPerson = true; c3p.camDist = 3.0f; }
+void c3ResetPlayer(void) {
+    c3p.x = 0.0f; c3p.z = 22.0f; c3p.y = 0.0f; c3p.vy = 0.0f;
+    c3p.yaw = 0.0f; c3p.pitch = -0.08f; c3p.ground = true; c3p.riding = false;
+}
+void c3PlaceAtCave(void) {
+    c3p.x = 0.0f; c3p.z = 3.5f; c3p.y = 0.0f; c3p.vy = 0.0f;
+    c3p.yaw = 0.0f; c3p.pitch = -0.05f; c3p.riding = false;
+}
+bool c3InCave(void) { return c3p.z < 0.0f; }
+void c3PlaceAtDock(void) {                              // fishing: the end of the dock, facing the river
+    c3p.x = DOCK_X1 - 0.5f; c3p.z = (DOCK_Z0 + DOCK_Z1) * 0.5f; c3p.y = 0.0f; c3p.vy = 0.0f;
+    c3p.yaw = -(float)M_PI * 0.5f; c3p.pitch = -0.12f; c3p.riding = false; c3p.ground = true;
+}
+// Rooms: remember where you stood outside (saves store that, not the room's coordinates)
+static bool  inRoom;
+static int   curRoom;
+static float outX, outZ, outYaw;
+int  c3Room(void) { return inRoom ? curRoom : ROOM_NONE; }
+void c3EnterRoom(int room, float x, float z, float yaw) {
+    if (!inRoom) { outX = c3p.x; outZ = c3p.z; outYaw = c3p.yaw; inRoom = true; }
+    curRoom = room;
+    c3p.x = x; c3p.z = z; c3p.y = 0.0f; c3p.vy = 0.0f; c3p.yaw = yaw; c3p.pitch = -0.08f;
+    c3p.riding = false; c3p.ground = true; c3p.camDist = 0.0f;
+}
+void c3ExitRoom(void) {
+    if (!inRoom) return;
+    inRoom = false; curRoom = ROOM_NONE;
+    c3p.x = outX; c3p.z = outZ; c3p.y = 0.0f; c3p.vy = 0.0f; c3p.yaw = outYaw;
+    c3p.riding = false; c3p.ground = true; c3p.camDist = 0.0f;
+}
+bool c3OutsidePos(float* x, float* z, float* yaw) {
+    if (!inRoom) return false;
+    if (x) *x = outX;
+    if (z) *z = outZ;
+    if (yaw) *yaw = outYaw;
+    return true;
+}
+void c3ForgetRoom(void) { inRoom = false; curRoom = ROOM_NONE; }
+// After the floor changed under you (co-op host, new world): never stand inside rock
+void c3KeepOut(const C3State* s) {
+    for (int i = 0; i < 400 && blocked(s, c3p.x, c3p.z); i++) {
+        c3p.z += 0.25f;
+        if (c3p.z < 0.0f && fabsf(c3p.x) > ENTRY_HALF_W - 0.4f && c3p.z > -ENTRY_LEN) c3p.x *= 0.8f;
+    }
+}
+float c3FloorFrontZ(const C3State* s) { return zTop(floorIdx(s)); }
+// Knocked back by a boss: out of the (now solid) boss chunk, in front of the floor before it
+// Pause menu teleport: just in front of the floor you're digging, facing it
+void c3PlaceAtFace(const C3State* s) {
+    if (inRoom) return;
+    c3p.x = -1.2f; c3p.z = zTop(floorIdx(s)) + 1.6f; c3p.y = 0.0f; c3p.vy = 0.0f;
+    c3p.yaw = 0.0f; c3p.pitch = -0.08f;
+    c3p.riding = false; c3p.ground = true;
+    c3KeepOut(s);
+}
+void c3PlaceBeforeFloor(const C3State* s) {
+    float front = zTop(floorIdx(s));
+    if (s->room || inRoom || c3p.z > front + 0.6f) return;          // in town, a room, or already in front of it
+    c3p.x = -1.2f; c3p.z = front + 1.6f; c3p.y = 0.0f; c3p.vy = 0.0f;
+    c3p.yaw = 0.0f; c3p.pitch = -0.08f;                              // facing the floor (-z)
+    c3p.riding = false; c3p.ground = true;
+}
+// A block you can reach from open space (one of its faces touches air)
+bool c3CellExposed(const C3State* s, int cx, int cy) {
+    int x = cx, y = c3CellY(cy), z = c3CellZ(cy);
+    if (!vox(s, x, y, z)) return false;
+    if (z == 0) return true;                               // the front face of the floor
+    static const int D[6][3] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
+    for (int i = 0; i < 6; i++) {
+        int nx = x + D[i][0], ny = y + D[i][1], nz = z + D[i][2];
+        if (nx < 0 || nx >= CHUNK_W || ny < 0 || ny >= CHUNK_H || nz < 0 || nz >= CHUNK_D) continue;
+        if (!vox(s, nx, ny, nz)) return true;
+    }
+    return false;
+}
+float c3CellDist(const C3State* s, int cx, int cy) {   // from the miner's eyes to the middle of a block
+    float c[3];
+    c3CellCenter(s, cx, cy, c);
+    float dx = c[0] - c3p.x, dy = c[1] - (c3p.y + 1.35f), dz = c[2] - c3p.z;
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+int c3PlayerFloor(const C3State* s) {
+    if (c3p.z >= -ENTRY_LEN) return 0;
+    int k = (int)((-ENTRY_LEN - c3p.z) / CHUNK_D);
+    if (k > floorIdx(s)) k = floorIdx(s);
+    return s->minFloor + k;
+}
+float c3DistToTown(void) { return c3p.z < 0 ? -c3p.z : 0.0f; }
+// The Mine Cart (cart3d.c): stand on its rails, or next to where it waits at
+// the dig face. One cart, so not while your co-op partner rides it.
+bool c3CanRide(const C3State* s) {
+    if (!s->hasCart || c3p.riding || s->room != ROOM_NONE || s->partnerRiding) return false;
+    float hz = cart3dHomeZ(s);
+    bool onRails = fabsf(c3p.x - CART3D_X) < 1.0f && c3p.z > hz - 1.0f && c3p.z < CART3D_RAIL_END;
+    float dx = c3p.x - CART3D_X, dz = c3p.z - hz;
+    return onRails || dx * dx + dz * dz < 2.5f * 2.5f;
+}
+
+void c3Look(float dYaw, float dPitch) {
+    c3p.yaw += dYaw;
+    if (c3p.yaw > M_PI) c3p.yaw -= 2 * M_PI;
+    if (c3p.yaw < -M_PI) c3p.yaw += 2 * M_PI;
+    c3p.pitch = clampf(c3p.pitch + dPitch, -1.25f, 1.1f);
+}
+
+float c3Move(const C3State* s, float fwd, float strafe, bool jump, bool sprint) {
+    float moved = 0;
+    static float rideV, hopX;                           // ride speed (soft start + stop), hop out sideways
+    if (c3p.riding) {                                   // Mine Cart: glides along its rails (cart3d.c)
+        c3p.x += (CART3D_X - c3p.x) * 0.3f;
+        if (!cart3dAboard()) { rideV = 0; return 0; }   // your cart is still rolling over to you
+        float stopZ = c3p.rideDir > 0 ? CART3D_TOWN_Z : cart3dHomeZ(s);
+        float left = (stopZ - c3p.z) * c3p.rideDir;     // distance still to go
+        rideV = fminf(rideV + 0.012f, 0.30f);
+        float sp = fminf(rideV, sqrtf(fmaxf(left, 0.0f) * 0.016f) + 0.03f);
+        float nz = c3p.z + c3p.rideDir * sp;
+        if (left <= sp) {                               // there: hop out toward the middle of the tunnel
+            nz = stopZ; c3p.riding = false; rideV = 0;
+            hopX = -0.95f;
+            c3p.vy = 0.1f; c3p.ground = false;
+        }
+        moved = fabsf(nz - c3p.z);
+        c3p.z = nz;
+        return moved;
+    }
+    if (hopX != 0.0f) {
+        float d = hopX * 0.35f;
+        if (fabsf(hopX) < 0.02f) d = hopX;
+        if (!blocked(s, c3p.x + d, c3p.z)) c3p.x += d;
+        hopX -= d;
+        if (fabsf(hopX) < 0.001f) hopX = 0.0f;
+    }
+    float len = sqrtf(fwd * fwd + strafe * strafe);
+    if (len > 1.0f) { fwd /= len; strafe /= len; }
+    float mul = (s->walkMul >= 1.0f && s->walkMul <= 4.0f) ? s->walkMul : 1.0f;   // Walk Speed upgrade (main.c)
+    float sp = (sprint ? 0.13f : 0.078f) * mul;          // Walk Speed 3.0 = 0.078 blocks/frame, 8.0 = 0.208
+    float sy = sinf(c3p.yaw), cy = cosf(c3p.yaw);
+    float dx = (-sy * fwd + cy * strafe) * sp;           // forward = (-sin yaw, -cos yaw), right = (cos yaw, -sin yaw)
+    float dz = (-cy * fwd - sy * strafe) * sp;
+    float ox = c3p.x, oz = c3p.z;
+    // Fast walkers move in small steps so they can't skip past a thin wall or a block corner
+    float big = fabsf(dx) > fabsf(dz) ? fabsf(dx) : fabsf(dz);
+    int steps = big > 0.14f ? (int)ceilf(big / 0.14f) : 1;
+    dx /= steps; dz /= steps;
+    for (int i = 0; i < steps; i++) {
+        if (!blocked(s, c3p.x + dx, c3p.z)) c3p.x += dx; // slide along walls
+        if (!blocked(s, c3p.x, c3p.z + dz)) c3p.z += dz;
+    }
+    moved = sqrtf((c3p.x - ox) * (c3p.x - ox) + (c3p.z - oz) * (c3p.z - oz));
+    c3p.walk += moved;
+    // facing for the side-view sprite: which way you move across the screen
+    float across = (c3p.x - ox) * cy - (c3p.z - oz) * sy;
+    if (across < -0.01f) c3p.faceLeft = true;
+    else if (across > 0.01f) c3p.faceLeft = false;
+
+    // jump (just for fun, like the 2D town)
+    if (jump && c3p.ground) { c3p.vy = 0.16f; c3p.ground = false; }
+    if (!c3p.ground) {
+        c3p.y += c3p.vy;
+        c3p.vy -= 0.011f;
+        float ceil = c3p.z < 0 ? 3.0f - 1.6f : 99.0f;
+        if (c3p.y > ceil) { c3p.y = ceil; if (c3p.vy > 0) c3p.vy = 0; }
+        if (c3p.y <= 0) { c3p.y = 0; c3p.vy = 0; c3p.ground = true; }
+    }
+    return moved;
+}
+
+static void fwdVec(float yaw, float pitch, float f[3]) {
+    f[0] = -sinf(yaw) * cosf(pitch);
+    f[1] = sinf(pitch);
+    f[2] = -cosf(yaw) * cosf(pitch);
+}
+#define EYE_H 1.35f
+#define CAM_UP 0.75f           // third person: the camera sits this much above your head
+
+static float lastEye[3];
+bool c3Raycast(const C3State* s, int* cx, int* cy, float* dist) {
+    if (s->cleared) return false;
+    float f[3];
+    fwdVec(c3p.yaw, c3p.pitch, f);
+    // From the camera, so the block under the crosshair is the one you hit;
+    // it still has to be within reach of the miner.
+    float o[3] = { lastEye[0], lastEye[1], lastEye[2] };
+    float ex = c3p.x, ey = c3p.y + EYE_H, ez = c3p.z;
+    int fi = floorIdx(s);
+    float zt = zTop(fi);
+    float tMax = c3p.camDist + 4.4f;
+    for (float t = 0.0f; t < tMax; t += 0.04f) {
+        float x = o[0] + f[0] * t, y = o[1] + f[1] * t, z = o[2] + f[2] * t;
+        if ((x - ex) * (x - ex) + (y - ey) * (y - ey) + (z - ez) * (z - ez) > 4.6f * 4.6f && t > c3p.camDist) return false;
+        if (z < 0.0f && (y < 0.0f || y >= 3.0f)) return false;      // floor / ceiling
+        if (z > 0.0f) continue;                                     // still outside
+        if (z >= -ENTRY_LEN) { if (fabsf(x) > ENTRY_HALF_W) return false; continue; }
+        if (fabsf(x) >= CHUNK_W * 0.5f) return false;               // side wall
+        if (z > zt) continue;                                       // dug-out floors in front
+        float d = zt - z;
+        if (d >= CHUNK_D) return false;                             // the rock behind
+        int x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)y, z3 = (int)d;
+        if (vox(s, x3, y3, z3)) {
+            *cx = x3; *cy = c3Row(y3, z3);
+            if (inBossVox(s, x3, z3)) {                             // the boss box: one of its cells in this slice
+                if (*cy < s->bossY0) *cy = s->bossY0;
+                if (*cy >= s->bossY0 + s->bossCells) *cy = s->bossY0 + s->bossCells - 1;
+            }
+            if (dist) *dist = t;
+            return true;
+        }
+    }
+    return false;
+}
+
+void c3CellCenter(const C3State* s, int cx, int cy, float out[3]) {
+    out[0] = -CHUNK_W * 0.5f + cx + 0.5f;
+    out[1] = (float)c3CellY(cy) + 0.5f;
+    out[2] = zTop(floorIdx(s)) - c3CellZ(cy) - 0.5f;
+}
+
+// ---- spots ----
+static void spotPos(int spot, float* x, float* z) {
+    for (int i = 0; i < NUM_PLACED; i++)
+        if (PLACED[i].spot == spot) {
+            float nx, nz;
+            dirVec(PLACED[i].dir, &nx, &nz);
+            *x = PLACED[i].x + nx * 1.6f; *z = PLACED[i].z + nz * 1.6f;
+            return;
+        }
+    if (spot == SPOT_COOP) { *x = COOP_X - 2.0f; *z = COOP_Z; return; }
+    if (spot == SPOT_FISH) { *x = DOCK_X1 - 0.6f; *z = (DOCK_Z0 + DOCK_Z1) * 0.5f; return; }
+    *x = 9999; *z = 9999;
+}
+int c3Spot(const C3State* s) {
+    if (s->room) return places3dRoomSpot(s);              // inside the Shop: the counter, the door
+    if (c3p.z < 0.0f) return SPOT_NONE;
+    int best = SPOT_NONE;
+    float bestD = 9.0f;                                   // within 3 units
+    for (int sp = SPOT_MARKET; sp < NUM_SPOTS; sp++) {
+        if (sp == SPOT_PORTAL && !s->portalOpen) continue;
+        if (sp == SPOT_TEMPLE && !s->templeOpen) continue;
+        if (sp == SPOT_CART) continue;
+        if (sp == SPOT_COOP) continue;                     // co-op is started from the title menu now
+        float x, z;
+        spotPos(sp, &x, &z);
+        float d = (x - c3p.x) * (x - c3p.x) + (z - c3p.z) * (z - c3p.z);
+        if (sp == SPOT_FISH && d > 2.2f) continue;        // the very end of the dock
+        if (d < bestD) { bestD = d; best = sp; }
+    }
+    return places3dTownSpot(s, best, bestD);             // Wardrobe, Pet Corner when they're nearer
+}
+void c3SpotLabel(int spot, float out[3]) {
+    if (spot >= NUM_SPOTS) { places3dSpotLabel(spot, out); return; }
+    for (int i = 0; i < NUM_PLACED; i++)
+        if (PLACED[i].spot == spot) {
+            float nx, nz;
+            dirVec(PLACED[i].dir, &nx, &nz);
+            out[0] = PLACED[i].x + nx * 0.5f; out[2] = PLACED[i].z + nz * 0.5f;
+            out[1] = (facH[PLACED[i].fac] > 0 ? facH[PLACED[i].fac] : 5.0f) + 0.4f;
+            return;
+        }
+    if (spot == SPOT_COOP) { out[0] = COOP_X; out[1] = 3.4f; out[2] = COOP_Z; return; }
+    if (spot == SPOT_FISH) { out[0] = DOCK_X1; out[1] = 1.8f; out[2] = DOCK_Z0 + 1; return; }
+    out[0] = out[1] = out[2] = 0;
+}
+const char* c3SpotName(int spot) {
+    static const char* const N[NUM_SPOTS] = { "", "MARKETPLACE", "SHOP", "ALCHEMIST", "WORLDS", "REBIRTH", "CO-OP CAMP",
+                                              "QUEST BOARD", "STATS BOARD", "TROPHY HALL", "FISHING DOCK", "MERCHANT", "" };
+    if (spot >= NUM_SPOTS) return places3dSpotName(spot);
+    return (spot >= 0 && spot < NUM_SPOTS) ? N[spot] : "";
+}
+
+// ===================================================================
+//  Camera
+// ===================================================================
+static float shakeAmt;
+float c3ShakeScale = 1.0f;
+void c3Shake(float amount) { amount *= c3ShakeScale; if (amount > shakeAmt) shakeAmt = amount; }
+
+static float caveAmountAt(float z) { return smooth01((0.5f - z) / (ENTRY_LEN + 1.5f)); }
+
+void c3Camera(const C3State* s, C3Camera* cam) {
+    float f[3];
+    fwdVec(c3p.yaw, c3p.pitch, f);
+    float eye[3] = { c3p.x, c3p.y + EYE_H + cart3dLift(0), c3p.z };   // riding: up on the cart's floor
+    float want = c3p.thirdPerson ? 3.3f : 0.0f;
+    float d = 0.0f;
+    if (want > 0.0f) {                                    // back off until something is in the way
+        for (d = 0.2f; d < want; d += 0.1f) {
+            float x = eye[0] - f[0] * d, y = eye[1] - f[1] * d + CAM_UP * (d / want), z = eye[2] - f[2] * d;
+            if (camSolid(s, x, y, z)) { d -= 0.25f; break; }
+        }
+        if (d < 0.0f) d = 0.0f;
+    }
+    if (d < c3p.camDist) c3p.camDist = d;                 // snap in, ease out
+    else c3p.camDist += (d - c3p.camDist) * 0.15f;
+    float k = want > 0 ? c3p.camDist / want : 0;
+    cam->eye[0] = eye[0] - f[0] * c3p.camDist;
+    cam->eye[1] = eye[1] - f[1] * c3p.camDist + CAM_UP * k;
+    cam->eye[2] = eye[2] - f[2] * c3p.camDist;
+    if (shakeAmt > 0.001f) {
+        unsigned h = hash32((unsigned)s->frame * 7u + 1);
+        cam->eye[0] += (hashf(h) - 0.5f) * shakeAmt;
+        cam->eye[1] += (hashf(h + 3) - 0.5f) * shakeAmt;
+        shakeAmt *= 0.82f;
+    }
+    cam->yaw = c3p.yaw;
+    cam->pitch = c3p.pitch;
+    lastEye[0] = cam->eye[0]; lastEye[1] = cam->eye[1]; lastEye[2] = cam->eye[2];
+    float cave = caveAmountAt(cam->eye[2]);
+    cam->caveAmount = cave;
+    cam->inCave = cave > 0.98f;
+    float dark[3] = { 0.02f, 0.02f, 0.035f };
+    for (int i = 0; i < 3; i++) cam->fogColor[i] = s->sky[i] + (dark[i] - s->sky[i]) * cave;
+    cam->fogNear = 40.0f + (3.5f - 40.0f) * cave;
+    cam->fogFar  = 105.0f + (17.0f - 105.0f) * cave;
+    const C3Room* rm = roomOf(s);
+    if (rm) {                                             // indoors: no sky, the room's own fog
+        cam->caveAmount = 1.0f; cam->inCave = true;
+        for (int i = 0; i < 3; i++) cam->fogColor[i] = rm->fogColor[i];
+        cam->fogNear = rm->fogNear; cam->fogFar = rm->fogFar;
+    }
+}
+
+// ===================================================================
+//  Lighting (per vertex, recomputed every frame)
+// ===================================================================
+static const C3State* S;           // state of the frame being built
+static float camX, camY, camZ, camRX, camRZ;
+// Colored lights of this frame: the boss ore's glow and the Boss Gong (set in c3Build).
+// glowAt = x, y, z, x stretch (the boss is 8 wide), radius squared
+static int   nGlow;
+static float glowAt[2][5], glowRgb[2][3];
+
+static void lightAt(float x, float y, float z, float shade, float out[3]) {
+    const C3Room* rm = roomOf(S);
+    if (rm && rm->light) { rm->light(x, y, z, shade, out); return; }
+    float c = caveAmountAt(z);
+    float o[3] = { S->outside[0] * shade, S->outside[1] * shade, S->outside[2] * shade };
+    if (c <= 0.001f) { out[0] = o[0]; out[1] = o[1]; out[2] = o[2]; return; }
+    float l[3] = { 0.13f, 0.12f, 0.16f };                 // cave darkness
+    // lanterns: the cave mouth, and one pair on every floor's support beam
+    float lz[8], lx[8]; int n = 0;
+    lx[n] = -2.9f; lz[n++] = 0.4f; lx[n] = 2.9f; lz[n++] = 0.4f;
+    int k0 = (int)((-ENTRY_LEN - z) / CHUNK_D);
+    for (int k = k0 - 1; k <= k0 + 1; k++) {
+        if (k < 1 || k > floorIdx(S) + 1) continue;
+        lx[n] = -6.4f; lz[n++] = zTop(k); lx[n] = 6.4f; lz[n++] = zTop(k);
+    }
+    for (int i = 0; i < n; i++) {
+        float dx = x - lx[i], dy = y - 2.2f, dz = z - lz[i];
+        float a = 1.0f - (dx * dx + dy * dy + dz * dz) / 30.0f;
+        if (a > 0) { a *= 0.95f; l[0] += a; l[1] += a * 0.72f; l[2] += a * 0.42f; }
+    }
+    {   // your helmet lamp
+        float dx = x - c3p.x, dy = y - (c3p.y + EYE_H + 0.2f), dz = z - c3p.z;
+        float a = 1.0f - (dx * dx + dy * dy + dz * dz) / 52.0f;
+        if (a > 0) { a *= 0.95f; l[0] += a; l[1] += a * 0.93f; l[2] += a * 0.80f; }
+    }
+    for (int i = 0; i < nGlow; i++) {                     // the boss ore's glow, the Boss Gong
+        float dx = (x - glowAt[i][0]) * glowAt[i][3], dy = y - glowAt[i][1], dz = z - glowAt[i][2];
+        float a = 1.0f - (dx * dx + dy * dy + dz * dz) / glowAt[i][4];
+        if (a > 0) { l[0] += a * glowRgb[i][0]; l[1] += a * glowRgb[i][1]; l[2] += a * glowRgb[i][2]; }
+    }
+    for (int i = 0; i < 3; i++) {
+        float v = l[i] * shade;
+        if (v > 1.25f) v = 1.25f;
+        out[i] = o[i] + (v - o[i]) * c;
+    }
+}
+
+// ===================================================================
+//  Geometry helpers
+// ===================================================================
+// A face: o = top-left corner, U = right edge, V = down edge (texture space).
+static void faceOne(int tex, const float o[3], const float U[3], const float V[3],
+                    float u0, float v0, float u1, float v1, float shade, float glow);
+// Big faces with a repeating texture are cut into tiles of at most FACE_TILE
+// units. The 3DS GPU draws huge triangles (that reach behind the camera) and
+// big texture coordinates badly: the ground broke into lines at some angles.
+// Each tile's texture coordinates are shifted back near 0 (the texture repeats).
+#define FACE_TILE 4.0f
+static bool repeats(int tex) { return (tex >= TEX_GRASS && tex <= TEX_DARKWOOD) || (tex >= TEX_WALL && tex <= TEX_ROOF); }
+static void face(int tex, const float o[3], const float U[3], const float V[3],
+                 float u0, float v0, float u1, float v1, float shade, float glow) {
+    float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]), lv = sqrtf(V[0] * V[0] + V[1] * V[1] + V[2] * V[2]);
+    float tile = FACE_TILE;                        // very big faces (far hills, cliffs) get bigger tiles
+    if ((lu > lv ? lu : lv) / 12.0f > tile) tile = (lu > lv ? lu : lv) / 12.0f;
+    int nu = repeats(tex) ? (int)ceilf(lu / tile - 0.001f) : 1, nv = repeats(tex) ? (int)ceilf(lv / tile - 0.001f) : 1;
+    if (nu < 1) nu = 1;
+    if (nv < 1) nv = 1;
+    if (nu == 1 && nv == 1 && !repeats(tex)) { faceOne(tex, o, U, V, u0, v0, u1, v1, shade, glow); return; }
+    float su[3], sv[3];
+    for (int k = 0; k < 3; k++) { su[k] = U[k] / nu; sv[k] = V[k] / nv; }
+    for (int j = 0; j < nv; j++)
+        for (int i = 0; i < nu; i++) {
+            float to[3];
+            for (int k = 0; k < 3; k++) to[k] = o[k] + su[k] * i + sv[k] * j;
+            float a0 = u0 + (u1 - u0) * i / nu, a1 = u0 + (u1 - u0) * (i + 1) / nu;
+            float b0 = v0 + (v1 - v0) * j / nv, b1 = v0 + (v1 - v0) * (j + 1) / nv;
+            float du = floorf(a0 < a1 ? a0 : a1), dv = floorf(b0 < b1 ? b0 : b1);
+            faceOne(tex, to, su, sv, a0 - du, b0 - dv, a1 - du, b1 - dv, shade, glow);
+        }
+}
+static void faceOne(int tex, const float o[3], const float U[3], const float V[3],
+                    float u0, float v0, float u1, float v1, float shade, float glow) {
+    float p[4][3], uv[4][2], c[4][3];
+    for (int i = 0; i < 3; i++) {
+        p[0][i] = o[i];
+        p[1][i] = o[i] + U[i];
+        p[2][i] = o[i] + U[i] + V[i];
+        p[3][i] = o[i] + V[i];
+    }
+    uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
+    uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
+    for (int k = 0; k < 4; k++) {
+        if (glow > 0) { c[k][0] = c[k][1] = c[k][2] = glow; }
+        else lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
+    }
+    meshQuadC(tex, p, uv, c);
+}
+static void faceTint(int tex, const float o[3], const float U[3], const float V[3],
+                     float u0, float v0, float u1, float v1, float shade, const float tint[3]) {
+    float p[4][3], uv[4][2], c[4][3];
+    for (int i = 0; i < 3; i++) {
+        p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i];
+    }
+    uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
+    uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
+    for (int k = 0; k < 4; k++) {
+        lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
+        c[k][0] *= tint[0]; c[k][1] *= tint[1]; c[k][2] *= tint[2];
+    }
+    meshQuadC(tex, p, uv, c);
+}
+
+// Ore slot (or crack slot) in the blockart atlas: 15x15 pixels at a 16 px pitch
+void c3OreUV(int slot, float uv[4][2]) {
+    float px = (float)((slot % 16) * 16), py = (float)((slot / 16) * 16);
+    float u0 = (px + 0.05f) / ATLAS, u1 = (px + 14.95f) / ATLAS;
+    float v0 = 1.0f - (py + 0.05f) / ATLAS, v1 = 1.0f - (py + 14.95f) / ATLAS;
+    uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0; uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
+}
+// One 16x16 piece of a section's 64x64 back wall (a, b pick the piece so walls flow)
+static void wallUV(int section, int a, int b, float* u0, float* v0, float* u1, float* v1) {
+    int px = (section % 4) * 64 + (a & 3) * 16, py = 64 + (section / 4) * 64 + (b & 3) * 16;
+    *u0 = (px + 0.05f) / ATLAS; *u1 = (px + 15.95f) / ATLAS;
+    *v0 = 1.0f - (py + 0.05f) / ATLAS; *v1 = 1.0f - (py + 15.95f) / ATLAS;
+}
+
+// The 6 faces of a unit voxel with its min corner at (x, y, z)
+enum { F_PZ, F_NZ, F_PX, F_NX, F_PY, F_NY };
+static const float FSHADE[6] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f, 0.5f };
+static void voxFace(int f, float x, float y, float z, float s, float o[3], float U[3], float V[3]) {
+    memset(U, 0, sizeof(float) * 3); memset(V, 0, sizeof(float) * 3);
+    switch (f) {
+    case F_PZ: o[0] = x;     o[1] = y + s; o[2] = z + s; U[0] = s;  V[1] = -s; break;
+    case F_NZ: o[0] = x + s; o[1] = y + s; o[2] = z;     U[0] = -s; V[1] = -s; break;
+    case F_PX: o[0] = x + s; o[1] = y + s; o[2] = z + s; U[2] = -s; V[1] = -s; break;
+    case F_NX: o[0] = x;     o[1] = y + s; o[2] = z;     U[2] = s;  V[1] = -s; break;
+    case F_PY: o[0] = x;     o[1] = y + s; o[2] = z;     U[0] = s;  V[2] = s;  break;
+    default:   o[0] = x;     o[1] = y;     o[2] = z + s; U[0] = s;  V[2] = -s; break;
+    }
+}
+
+// A box with a repeating texture (uvScale = texture repeats per unit)
+static void box(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvScale, float glow) {
+    float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
+    struct { float o[3], U[3], V[3]; float w, h; float shade; } F[6] = {
+        { { x0, y1, z1 }, { sx, 0, 0 }, { 0, -sy, 0 }, sx, sy, FSHADE[F_PZ] },
+        { { x1, y1, z0 }, { -sx, 0, 0 }, { 0, -sy, 0 }, sx, sy, FSHADE[F_NZ] },
+        { { x1, y1, z1 }, { 0, 0, -sz }, { 0, -sy, 0 }, sz, sy, FSHADE[F_PX] },
+        { { x0, y1, z0 }, { 0, 0, sz }, { 0, -sy, 0 }, sz, sy, FSHADE[F_NX] },
+        { { x0, y1, z0 }, { sx, 0, 0 }, { 0, 0, sz }, sx, sz, FSHADE[F_PY] },
+        { { x0, y0, z1 }, { sx, 0, 0 }, { 0, 0, -sz }, sx, sz, FSHADE[F_NY] },
+    };
+    for (int i = 0; i < 6; i++)
+        face(tex, F[i].o, F[i].U, F[i].V, 0, F[i].h * uvScale, F[i].w * uvScale, 0, F[i].shade, glow);
+}
+
+// Camera-facing (around y) sprite from the facade atlas. foot = ground point.
+static void billboard(int tex, const FacRect* r, float x, float y, float z, float scale, bool flip, float glow, const float* tint) {
+    if (!r || r->w <= 0) return;
+    float w = r->w * PX_TO_UNIT * scale, h = r->h * PX_TO_UNIT * scale;
+    float below = (r->h - r->foot) * PX_TO_UNIT * scale;
+    float cxOff = (r->cx - r->w * 0.5f) * PX_TO_UNIT * scale;     // keep the anchor (feet) on the point
+    if (flip) cxOff = -cxOff;
+    float bx = x - camRX * cxOff, bz = z - camRZ * cxOff;
+    float o[3] = { bx - camRX * w * 0.5f, y + h - below, bz - camRZ * w * 0.5f };
+    float U[3] = { camRX * w, 0, camRZ * w }, V[3] = { 0, -h, 0 };
+    float u0 = (r->x + 0.02f) / FACADE_ATLAS_W, u1 = (r->x + r->w - 0.02f) / FACADE_ATLAS_W;
+    float v0 = 1.0f - (r->y + 0.02f) / FACADE_ATLAS_H, v1 = 1.0f - (r->y + r->h - 0.02f) / FACADE_ATLAS_H;
+    if (flip) { float t = u0; u0 = u1; u1 = t; }
+    if (tint) faceTint(tex, o, U, V, u0, v0, u1, v1, 1.0f, tint);
+    else face(tex, o, U, V, u0, v0, u1, v1, 1.0f, glow);
+}
+// Misc-atlas sprite facing the camera fully (particles)
+static void spriteMisc(int tile, float x, float y, float z, float size, const float col[3]) {
+    float u0, v0, u1, v1;
+    tex3dMiscUV(tile, &u0, &v0, &u1, &v1);
+    // camera right = (camRX, 0, camRZ); camera up ~ world up (good enough for small particles)
+    float h = size * 0.5f;
+    float p[4][3] = {
+        { x - camRX * h, y + h, z - camRZ * h }, { x + camRX * h, y + h, z + camRZ * h },
+        { x + camRX * h, y - h, z + camRZ * h }, { x - camRX * h, y - h, z - camRZ * h } };
+    float uv[4][2] = { { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 } };
+    meshQuad(TEX_MISC, p, uv, col);
+}
+
+// ===================================================================
+//  Effects
+// ===================================================================
+#define MAX_DEBRIS 72
+typedef struct { float x, y, z, vx, vy, vz; int life, slot; float size; bool spark; float r, g, b; } Debris;
+static Debris deb[MAX_DEBRIS];
+static int debNext;
+
+static void addDebris(float x, float y, float z, float vx, float vy, float vz, int life, int slot, float size, bool spark,
+                      float r, float g, float b) {
+    Debris* d = &deb[debNext];
+    debNext = (debNext + 1) % MAX_DEBRIS;
+    d->x = x; d->y = y; d->z = z; d->vx = vx; d->vy = vy; d->vz = vz;
+    d->life = life; d->slot = slot; d->size = size; d->spark = spark; d->r = r; d->g = g; d->b = b;
+}
+void c3BreakFx(const C3State* s, int cx, int cy, int ore, int count) {
+    float c[3];
+    c3CellCenter(s, cx, cy, c);
+    unsigned seed = (unsigned)(s->frame * 131 + cx * 17 + cy * 3);
+    for (int i = 0; i < count; i++) {
+        float a = hashf(seed + i * 3) * 6.283f, up = 0.05f + hashf(seed + i * 3 + 1) * 0.09f;
+        float sp = 0.03f + hashf(seed + i * 3 + 2) * 0.05f;
+        addDebris(c[0] + (hashf(seed + i) - 0.5f) * 0.6f, c[1] + (hashf(seed + i + 9) - 0.5f) * 0.6f, c[2] + 0.3f,
+                  cosf(a) * sp, up, sinf(a) * sp + 0.02f, 50 + (int)(hashf(seed + i + 5) * 30), ore, 0.16f + hashf(seed + i + 7) * 0.12f,
+                  false, 1, 1, 1);
+    }
+}
+void c3HitFx(const C3State* s, int cx, int cy, bool crit) {
+    float c[3];
+    c3CellCenter(s, cx, cy, c);
+    // pull the chips to the face you're looking at
+    float f[3];
+    fwdVec(c3p.yaw, c3p.pitch, f);
+    float px = c[0] - f[0] * 0.55f, py = c[1] - f[1] * 0.55f, pz = c[2] - f[2] * 0.55f;
+    unsigned seed = (unsigned)(s->frame * 977 + cx * 31 + cy * 7);
+    int n = crit ? 10 : 3;
+    for (int i = 0; i < n; i++) {
+        float a = hashf(seed + i) * 6.283f;
+        addDebris(px, py, pz, cosf(a) * 0.04f - f[0] * 0.03f, 0.03f + hashf(seed + i + 1) * 0.05f, sinf(a) * 0.04f - f[2] * 0.03f,
+                  crit ? 26 : 16, 0, crit ? 0.35f : 0.18f, true, 1.0f, crit ? 0.85f : 0.95f, crit ? 0.3f : 0.7f);
+    }
+    if (crit) c3Shake(0.18f);
+    else c3Shake(0.035f);
+}
+void c3Tick(const C3State* s) {
+    (void)s;
+    for (int i = 0; i < MAX_DEBRIS; i++) {
+        Debris* d = &deb[i];
+        if (d->life <= 0) continue;
+        d->life--;
+        d->x += d->vx; d->y += d->vy; d->z += d->vz;
+        d->vy -= d->spark ? 0.004f : 0.009f;
+        if (d->y < d->size * 0.5f) { d->y = d->size * 0.5f; d->vy = -d->vy * 0.35f; d->vx *= 0.7f; d->vz *= 0.7f; }
+    }
+    if (c3p.swing > 0) c3p.swing--;
+    cart3dTick(s);                                 // the Mine Cart's trips and rides (cart3d.c)
+}
+
+// The Mine Cart's track (cart3d.c), z0 < z1: down the right-hand side of the tunnel
+static void railRun(float z0, float z1) {
+    float tu0, tv0, tu1, tv1;
+    tex3dMiscUV(MT_RAIL, &tu0, &tv0, &tu1, &tv1);
+    const float x0 = CART3D_X - 0.5f, x1 = CART3D_X + 0.5f;
+    for (float z = z0; z < z1 - 0.01f; z += 1.0f) {
+        float ze = z + 1.0f > z1 ? z1 : z + 1.0f;
+        float p[4][3] = { { x0, 0.02f, z }, { x1, 0.02f, z }, { x1, 0.02f, ze }, { x0, 0.02f, ze } };
+        float uv[4][2] = { { tu0, tv0 }, { tu1, tv0 }, { tu1, tv0 + (tv1 - tv0) * (ze - z) }, { tu0, tv0 + (tv1 - tv0) * (ze - z) } };
+        float c[3];
+        lightAt(CART3D_X, 0, (z + ze) * 0.5f, 0.9f, c);
+        meshQuad(TEX_MISC, p, uv, c);
+    }
+}
+
+// ===================================================================
+//  Building the frame
+// ===================================================================
+static const FacRect* FR;          // facade rects of this frame
+
+static void buildChunkShell(int k, bool current) {
+    const C3State* s = S;
+    int f = s->minFloor + k;
+    int sec = mineSection(s->cave, f), secNext = mineSection(s->cave, f + 1 > s->maxFloor ? f : f + 1);
+    float z0 = zTop(k);
+    float u0, v0, u1, v1, o[3], U[3], V[3];
+    for (int z3 = 0; z3 < CHUNK_D; z3++) {
+        float wz = z0 - z3 - 1;                                    // min z of this slice
+        int bz = (int)floorf(-wz);
+        for (int x3 = 0; x3 < CHUNK_W; x3++) {
+            float wx = -CHUNK_W * 0.5f + x3;
+            bool bossHere = current && inBossVox(s, x3, z3);       // the boss ore is beveled: show the floor + ceiling round it
+            if (!current || !vox(s, x3, 0, z3) || bossHere) {      // floor
+                wallUV(sec, x3, bz, &u0, &v0, &u1, &v1);
+                voxFace(F_PY, wx, -1, wz, 1, o, U, V);
+                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.62f, 0);
+            }
+            if (!current || !vox(s, x3, 2, z3) || bossHere) {      // ceiling
+                wallUV(sec, x3 + 2, bz + 1, &u0, &v0, &u1, &v1);
+                voxFace(F_NY, wx, CHUNK_H, wz, 1, o, U, V);
+                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.45f, 0);
+            }
+        }
+        for (int y3 = 0; y3 < CHUNK_H; y3++) {                     // side walls
+            if (!current || !vox(s, 0, y3, z3)) {
+                wallUV(sec, bz, y3, &u0, &v0, &u1, &v1);
+                voxFace(F_PX, -CHUNK_W * 0.5f - 1, (float)y3, wz, 1, o, U, V);
+                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.8f, 0);
+            }
+            if (!current || !vox(s, CHUNK_W - 1, y3, z3)) {
+                wallUV(sec, bz + 1, y3, &u0, &v0, &u1, &v1);
+                voxFace(F_NX, CHUNK_W * 0.5f, (float)y3, wz, 1, o, U, V);
+                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.75f, 0);
+            }
+        }
+    }
+    if (current) {                                                 // the rock at the far end
+        for (int y3 = 0; y3 < CHUNK_H; y3++)
+            for (int x3 = 0; x3 < CHUNK_W; x3++) {
+                if (vox(s, x3, y3, CHUNK_D - 1)) continue;
+                wallUV(secNext, x3, y3, &u0, &v0, &u1, &v1);
+                voxFace(F_PZ, -CHUNK_W * 0.5f + x3, (float)y3, z0 - CHUNK_D - 1, 1, o, U, V);
+                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.68f, 0);
+            }
+    }
+    if (k >= 1) {                                                  // support beam + lanterns between floors
+        box(TEX_DARKWOOD, -7.0f, 0.0f, z0 - 0.15f, -6.72f, 3.0f, z0 + 0.15f, 0.5f, 0);
+        box(TEX_DARKWOOD, 6.72f, 0.0f, z0 - 0.15f, 7.0f, 3.0f, z0 + 0.15f, 0.5f, 0);
+        box(TEX_DARKWOOD, -7.0f, 2.74f, z0 - 0.16f, 7.0f, 3.0f, z0 + 0.16f, 0.5f, 0);
+        float lc[3] = { 1.3f, 1.2f, 1.0f };
+        spriteMisc(MT_LANTERN, -6.45f, 2.15f, z0, 0.42f, lc);
+        spriteMisc(MT_LANTERN, 6.45f, 2.15f, z0, 0.42f, lc);
+    }
+    if (cart3dShown(s) && !current) railRun(z0 - CHUNK_D, z0);     // the Mine Cart's rails (cart3d.c)
+}
+
+static void buildCurrentOres(void) {
+    const C3State* s = S;
+    int k = floorIdx(s);
+    float z0 = zTop(k);
+    float pulse = 1.18f + 0.18f * sinf(s->frame * 0.25f);
+    float o[3], U[3], V[3], uv[4][2];
+    for (int z3 = 0; z3 < CHUNK_D; z3++)
+        for (int y3 = 0; y3 < CHUNK_H; y3++)
+            for (int x3 = 0; x3 < CHUNK_W; x3++) {
+                if (!vox(s, x3, y3, z3)) continue;
+                if (inBossVox(s, x3, z3)) continue;                 // the boss is one giant ore (boss3d.c)
+                int row = c3Row(y3, z3), idx = row * C3_COLS + x3;
+                bool boss = inBossCell(s, x3, row);
+                int ore = boss ? s->bossType : s->grid[idx];
+                bool chest = !boss && x3 == s->chestX && row == s->chestY;
+                bool open[6] = {
+                    z3 == 0 || !vox(s, x3, y3, z3 - 1),
+                    z3 < CHUNK_D - 1 && !vox(s, x3, y3, z3 + 1),
+                    x3 < CHUNK_W - 1 && !vox(s, x3 + 1, y3, z3),
+                    x3 > 0 && !vox(s, x3 - 1, y3, z3),
+                    y3 < CHUNK_H - 1 && !vox(s, x3, y3 + 1, z3),
+                    y3 > 0 && !vox(s, x3, y3 - 1, z3),
+                };
+                if (!open[0] && !open[1] && !open[2] && !open[3] && !open[4] && !open[5]) continue;
+                float tint[3] = { 1, 1, 1 };
+                int crack = 0;
+                int mh = s->maxHp[idx], h = s->hp[idx];
+                if (!boss && mh > 0 && h < mh) {                           // damaged: darker + cracks (like 2D)
+                    int left = (int)(100LL * h / mh);
+                    float f = (55 + 45 * left / 100) / 100.0f;
+                    tint[0] = tint[1] = tint[2] = f;
+                    crack = left > 75 ? 1 : left > 40 ? 2 : 3;
+                }
+                if (boss && s->bossFlash > 0) { tint[0] = 1.6f; tint[1] = tint[2] = 0.8f; }
+                bool target = x3 == s->targetCx && row == s->targetCy;
+                bool mate = false;                                         // a co-op teammate aims at it
+                for (int m = 0; m < C3_MATES && !mate; m++) mate = s->mate[m].on && x3 == s->mate[m].cx && row == s->mate[m].cy;
+                if (target) { tint[0] *= pulse; tint[1] *= pulse; tint[2] *= pulse; }
+                else if (mate) { tint[0] *= 0.9f; tint[1] *= 1.1f; tint[2] *= 1.35f; }
+                float wx = -CHUNK_W * 0.5f + x3, wy = (float)y3, wz = z0 - z3 - 1;
+                for (int fc = 0; fc < 6; fc++) {
+                    if (!open[fc]) continue;
+                    voxFace(fc, wx, wy, wz, 1, o, U, V);
+                    if (chest) {
+                        float u0, v0, u1, v1;
+                        int r = s->chestRarity < 0 ? 0 : s->chestRarity > 4 ? 4 : s->chestRarity;
+                        tex3dMiscUV(((fc == F_PZ) ? MT_CHEST_FRONT : MT_CHEST_SIDE) + r, &u0, &v0, &u1, &v1);
+                        faceTint(TEX_MISC, o, U, V, u0, v0, u1, v1, FSHADE[fc], tint);
+                    } else {
+                        c3OreUV(ore, uv);
+                        faceTint(TEX_ORES, o, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], FSHADE[fc], tint);
+                    }
+                    if (crack > 0) {                                        // crack overlay just in front
+                        float n[3] = { 0, 0, 0 };
+                        static const int AX[6] = { 2, 2, 0, 0, 1, 1 };
+                        static const float SG[6] = { 1, -1, 1, -1, 1, -1 };
+                        n[AX[fc]] = SG[fc] * 0.012f;
+                        float oo[3] = { o[0] + n[0], o[1] + n[1], o[2] + n[2] };
+                        c3OreUV(SLOT_CRACK + crack - 1, uv);
+                        face(TEX_ORES, oo, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], FSHADE[fc], 0);
+                    }
+                }
+            }
+    // golden floor: sparkles on the gold
+    if (s->golden && !s->cleared) {
+        for (int i = 0; i < 10; i++) {
+            unsigned h = hash32((unsigned)(i * 7919 + (s->frame / 9) * 104729));
+            int x3 = h % CHUNK_W, y3 = (h >> 8) % CHUNK_H, z3 = (h >> 12) % CHUNK_D;
+            if (!vox(s, x3, y3, z3) || (z3 > 0 && vox(s, x3, y3, z3 - 1))) continue;
+            float col[3] = { 1.4f, 1.25f, 0.8f };
+            float sz = 0.12f + 0.2f * fabsf(sinf(s->frame * 0.2f + i));
+            spriteMisc(MT_SPARK, -CHUNK_W * 0.5f + x3 + 0.2f + hashf(h) * 0.6f, y3 + 0.2f + hashf(h + 1) * 0.6f, z0 - z3 + 0.03f, sz, col);
+        }
+    }
+}
+
+static void buildEntrance(void) {
+    const C3State* s = S;
+    int sec = mineSection(s->cave, s->minFloor);
+    float u0, v0, u1, v1, o[3], U[3], V[3];
+    for (int z = 0; z < (int)ENTRY_LEN; z++) {
+        float wz = -1.0f - z;
+        for (int x = -2; x < 2; x++) {
+            wallUV(sec, x, z, &u0, &v0, &u1, &v1);
+            voxFace(F_PY, (float)x, -1, wz, 1, o, U, V); face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.62f, 0);
+            wallUV(sec, x + 1, z + 2, &u0, &v0, &u1, &v1);
+            voxFace(F_NY, (float)x, 3, wz, 1, o, U, V);  face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.45f, 0);
+        }
+        for (int y = 0; y < 3; y++) {
+            wallUV(sec, z, y, &u0, &v0, &u1, &v1);
+            voxFace(F_PX, -3.0f, (float)y, wz, 1, o, U, V); face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.8f, 0);
+            voxFace(F_NX, 2.0f, (float)y, wz, 1, o, U, V);  face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.75f, 0);
+        }
+    }
+    // the first floor chunk's front wall around the opening
+    for (int y = 0; y < 3; y++)
+        for (int x = -7; x < 7; x++) {
+            if (x >= -2 && x < 2) continue;
+            wallUV(sec, x, y, &u0, &v0, &u1, &v1);
+            voxFace(F_PZ, (float)x, (float)y, -ENTRY_LEN - 1, 1, o, U, V);
+            face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.68f, 0);
+        }
+    // timber frame at the cave mouth + lanterns
+    box(TEX_DARKWOOD, -2.45f, 0.0f, -0.25f, -2.0f, 3.3f, 0.3f, 0.5f, 0);
+    box(TEX_DARKWOOD, 2.0f, 0.0f, -0.25f, 2.45f, 3.3f, 0.3f, 0.5f, 0);
+    box(TEX_DARKWOOD, -2.8f, 3.0f, -0.25f, 2.8f, 3.55f, 0.35f, 0.5f, 0);
+    float lc[3] = { 1.3f, 1.2f, 1.0f };
+    spriteMisc(MT_LANTERN, -2.85f, 2.45f, 0.45f, 0.48f, lc);
+    spriteMisc(MT_LANTERN, 2.85f, 2.45f, 0.45f, 0.48f, lc);
+    // sign board over the mouth (blank plank)
+    {
+        float su0, sv0, su1, sv1;
+        tex3dMiscUV(MT_SIGN, &su0, &sv0, &su1, &sv1);
+        float so[3] = { -1.6f, 4.9f, 0.4f }, sU[3] = { 3.2f, 0, 0 }, sV[3] = { 0, -1.6f, 0 };
+        face(TEX_MISC, so, sU, sV, su0, sv0, su1, sv1, 0.9f, 0);
+    }
+    if (cart3dShown(s)) {                                          // the Mine Cart's rails out of the mine + a buffer stop
+        railRun(-ENTRY_LEN, CART3D_RAIL_END);
+        box(TEX_DARKWOOD, CART3D_X - 0.6f, 0.0f, CART3D_RAIL_END, CART3D_X + 0.6f, 0.45f, CART3D_RAIL_END + 0.35f, 0.5f, 0);
+        box(TEX_DARKWOOD, CART3D_X - 0.5f, 0.45f, CART3D_RAIL_END + 0.05f, CART3D_X - 0.3f, 0.75f, CART3D_RAIL_END + 0.3f, 0.5f, 0);
+        box(TEX_DARKWOOD, CART3D_X + 0.3f, 0.45f, CART3D_RAIL_END + 0.05f, CART3D_X + 0.5f, 0.75f, CART3D_RAIL_END + 0.3f, 0.5f, 0);
+    }
+}
+
+// A pitched roof on a house body (x0..x1, z0..z1, walls bh high). The ridge runs
+// front to back (away from the facade art) and never rises above the art's top.
+// alongX: the facade faces +-x, so the ridge runs along x.
+static void gableRoof(float x0, float z0, float x1, float z1, float bh, float maxTop, bool alongX) {
+    const float eave = 0.3f;
+    float w0 = alongX ? z0 : x0, w1 = alongX ? z1 : x1, d0 = alongX ? x0 : z0, d1 = alongX ? x1 : z1;
+    float half = (w1 - w0) * 0.5f + eave, wm = (w0 + w1) * 0.5f;
+    float top = bh + half * 0.75f;
+    if (top > maxTop) top = maxTop;
+    if (top < bh + 0.4f) top = bh + 0.4f;
+    float ey = bh - 0.12f;                                         // eaves hang a little below the wall top
+#define RP(o, d, w, y) do { if (alongX) { (o)[0] = (d); (o)[2] = (w); } else { (o)[0] = (w); (o)[2] = (d); } (o)[1] = (y); } while (0)
+    for (int side = 0; side < 2; side++) {                         // the two slopes
+        float we = side ? wm + half : wm - half;
+        float o[3], a[3], b[3], U[3], V[3];
+        RP(o, d0 - eave, wm, top);
+        RP(a, d1 + eave, wm, top);
+        RP(b, d0 - eave, we, ey);
+        for (int k = 0; k < 3; k++) { U[k] = a[k] - o[k]; V[k] = b[k] - o[k]; }
+        float lu = (d1 - d0) + 2 * eave, lv = sqrtf(half * half + (top - ey) * (top - ey));
+        face(TEX_ROOF, o, U, V, 0, lv * 0.5f, lu * 0.5f, 0, side ? 0.72f : 0.95f, 0);
+    }
+    for (int end = 0; end < 2; end++) {                            // gable ends: plaster triangles
+        float d = end ? d1 : d0;
+        float p[4][3], uv[4][2] = { { 0.5f, 1 }, { 0.5f, 1 }, { 1, 0.6f }, { 0, 0.6f } }, c[4][3];
+        RP(p[0], d, wm, top); RP(p[1], d, wm, top);
+        RP(p[2], d, w1, bh); RP(p[3], d, w0, bh);
+        for (int k = 0; k < 4; k++) lightAt(p[k][0], p[k][1], p[k][2], 0.8f, c[k]);
+        meshQuadC(TEX_WALL, p, uv, c);
+    }
+#undef RP
+}
+
+static void buildPlaced(void) {
+    const C3State* s = S;
+    for (int i = 0; i < NUM_PLACED; i++) {
+        if (!placedShown(s, i)) continue;
+        const Placed* p = &PLACED[i];
+        int fac = p->fac;
+        if (i == PL_QUEST && s->questReady) fac = FAC_QUEST_READY;
+        if (i == PL_WAGON && !s->merchantHere) fac = FAC_CAMP;
+        const FacRect* r = &FR[fac];
+        if (r->w <= 0) continue;
+        float w = r->w * PX_TO_UNIT, h = r->h * PX_TO_UNIT, below = (r->h - r->foot) * PX_TO_UNIT;
+        facW[p->fac] = w; facH[p->fac] = h - below;
+        if ((i == PL_PORTAL || i == PL_TEMPLE) && portals3dBuild(i == PL_PORTAL ? 0 : 1, p->x, p->z, p->dir, S)) continue;   // animated 3D portals (portals3d.c)
+        float nx, nz;
+        dirVec(p->dir, &nx, &nz);
+        float rx = nz, rz = -nx;                                   // "right" as seen by someone facing the art
+        float o[3] = { p->x - rx * w * 0.5f, h - below, p->z - rz * w * 0.5f };
+        float U[3] = { rx * w, 0, rz * w }, V[3] = { 0, -h, 0 };
+        float u0 = (r->x + 0.02f) / FACADE_ATLAS_W, u1 = (r->x + r->w - 0.02f) / FACADE_ATLAS_W;
+        float v0 = 1.0f - (r->y + 0.02f) / FACADE_ATLAS_H, v1 = 1.0f - (r->y + r->h - 0.02f) / FACADE_ATLAS_H;
+        face(TEX_FACADE, o, U, V, u0, v0, u1, v1, 1.0f, 0);
+        // the body behind the art
+        float bw = w * (p->bodyD < 1.0f ? 0.9f : p->bodyW), bh = (h - below) * p->bodyH, bd = p->bodyD;
+        float ax = p->x - nx * 0.06f, az = p->z - nz * 0.06f;
+        float bx = p->x - nx * bd, bz = p->z - nz * bd;
+        float x0 = fminf(ax, bx) - fabsf(rx) * bw * 0.5f, x1 = fmaxf(ax, bx) + fabsf(rx) * bw * 0.5f;
+        float z0 = fminf(az, bz) - fabsf(rz) * bw * 0.5f, z1 = fmaxf(az, bz) + fabsf(rz) * bw * 0.5f;
+        box(p->bodyTex, x0, 0.0f, z0, x1, bh, z1, 0.5f, 0);
+        if (p->bodyD >= 1.0f && p->bodyTex == TEX_WALL)            // a slate gable roof on the houses
+            gableRoof(x0, z0, x1, z1, bh, h - below - 0.05f, fabsf(nx) > 0.5f);
+        if (p->bodyD < 1.0f) {                                     // boards: two posts holding them up
+            float px0 = p->x - rx * w * 0.42f, pz0 = p->z - rz * w * 0.42f;
+            float px1 = p->x + rx * w * 0.42f, pz1 = p->z + rz * w * 0.42f;
+            box(TEX_DARKWOOD, px0 - 0.12f - nx * 0.4f, 0, pz0 - 0.12f - nz * 0.4f, px0 + 0.12f - nx * 0.15f, h - below - 0.5f, pz0 + 0.12f - nz * 0.15f, 0.5f, 0);
+            box(TEX_DARKWOOD, px1 - 0.12f - nx * 0.4f, 0, pz1 - 0.12f - nz * 0.4f, px1 + 0.12f - nx * 0.15f, h - below - 0.5f, pz1 + 0.12f - nz * 0.15f, 0.5f, 0);
+        }
+    }
+    // (the co-op camp tent is gone: co-op is started from the title menu)
+}
+
+static void buildTown(void) {
+    const C3State* s = S;
+    // ground
+    for (int gx = 0; gx < 4; gx++)                                 // split so the lighting has enough vertices
+        for (int gz = 0; gz < 4; gz++) {
+            float oo[3] = { -60 + gx * (RIVER_X0 + 60) / 4, 0, gz * 15.0f };
+            float UU[3] = { (RIVER_X0 + 60) / 4, 0, 0 }, VV[3] = { 0, 0, 15 };
+            face(TEX_GRASS, oo, UU, VV, oo[0] / 4, oo[2] / 4, (oo[0] + UU[0]) / 4, (oo[2] + 15) / 4, 1.0f, 0);
+        }
+    {   // grass beyond the river
+        float oo[3] = { RIVER_X1, 0, 0 }, UU[3] = { 30, 0, 0 }, VV[3] = { 0, 0, 60 };
+        face(TEX_GRASS, oo, UU, VV, oo[0] / 4, 0, (oo[0] + 30) / 4, 15, 1.0f, 0);
+    }
+    // cobblestone plaza + paths
+    struct { float x0, z0, x1, z1; } P[] = {
+        { -9, 3, 9, 33 }, { -2, 0, 2, 3 }, { -12.5f, 6.5f, -9, 9.5f }, { -12.5f, 15.5f, -9, 18.5f }, { -12.5f, 24.5f, -9, 27.5f },
+        { 9, 6.5f, 12.5f, 9.5f }, { 9, 15.5f, 12.5f, 18.5f }, { 9, 24, 12.5f, 27 }, { 9, 13, RIVER_X0, 15 },
+        { -12, 33, 12, 36 }, { 9, 29, 16, 31 },
+    };
+    for (unsigned i = 0; i < sizeof P / sizeof P[0]; i++) {
+        float oo[3] = { P[i].x0, 0.025f, P[i].z0 }, UU[3] = { P[i].x1 - P[i].x0, 0, 0 }, VV[3] = { 0, 0, P[i].z1 - P[i].z0 };
+        face(TEX_PATH, oo, UU, VV, oo[0] / 3, oo[2] / 3, P[i].x1 / 3, P[i].z1 / 3, 1.0f, 0);
+    }
+    // the cliff with the cave mouth
+    {
+        float oo[3], UU[3] = { 0 }, VV[3] = { 0, -CLIFF_H, 0 };
+        oo[0] = -60; oo[1] = CLIFF_H; oo[2] = 0; UU[0] = 60 - ENTRY_HALF_W;
+        face(TEX_ROCK, oo, UU, VV, oo[0] / 4, CLIFF_H / 4, -ENTRY_HALF_W / 4, 0, 0.78f, 0);
+        oo[0] = ENTRY_HALF_W; UU[0] = 60 - ENTRY_HALF_W;
+        face(TEX_ROCK, oo, UU, VV, ENTRY_HALF_W / 4, CLIFF_H / 4, 60 / 4.0f, 0, 0.78f, 0);
+        oo[0] = -ENTRY_HALF_W; UU[0] = ENTRY_HALF_W * 2; VV[1] = -(CLIFF_H - 3);
+        face(TEX_ROCK, oo, UU, VV, -ENTRY_HALF_W / 4, CLIFF_H / 4, ENTRY_HALF_W / 4, 3 / 4.0f, 0.78f, 0);
+        // hilltop and a second, higher ridge
+        float to[3] = { -60, CLIFF_H, -30 }, tU[3] = { 120, 0, 0 }, tV[3] = { 0, 0, 30 };
+        face(TEX_GRASS, to, tU, tV, -15, -7.5f, 15, 0, 1.0f, 0);
+        float ro[3] = { -60, CLIFF_H + 6, -30 }, rU[3] = { 120, 0, 0 }, rV[3] = { 0, -6, 0 };
+        face(TEX_ROCK, ro, rU, rV, -15, 4, 15, 2.5f, 0.7f, 0);
+        float r2[3] = { -60, CLIFF_H + 6, -60 }, r2U[3] = { 120, 0, 0 }, r2V[3] = { 0, 0, 30 };
+        face(TEX_GRASS, r2, r2U, r2V, -15, -15, 15, -7.5f, 1.0f, 0);
+    }
+    // river: bed, banks, dock (the water itself is drawn last, see-through)
+    {
+        float bo[3] = { RIVER_X0, BED_Y, 0 }, bU[3] = { RIVER_X1 - RIVER_X0, 0, 0 }, bV[3] = { 0, 0, 60 };
+        face(TEX_PATH, bo, bU, bV, RIVER_X0 / 3, 0, RIVER_X1 / 3, 20, 0.55f, 0);
+        float k0[3] = { RIVER_X0, 0, 0 }, kU[3] = { 0, 0, 60 }, kV[3] = { 0, BED_Y, 0 };
+        face(TEX_ROCK, k0, kU, kV, 0, 0.6f, 15, 0, 0.7f, 0);
+        float k1[3] = { RIVER_X1, 0, 60 }, k1U[3] = { 0, 0, -60 };
+        face(TEX_ROCK, k1, k1U, kV, 0, 0.6f, 15, 0, 0.7f, 0);
+        box(TEX_PLANK, DOCK_X0, DOCK_Y - 0.2f, DOCK_Z0, DOCK_X1, DOCK_Y, DOCK_Z1, 0.5f, 0);
+        for (int i = 0; i < 4; i++) {
+            float px = DOCK_X0 + 2.0f + i * 1.6f;
+            box(TEX_DARKWOOD, px, BED_Y, DOCK_Z0 - 0.15f, px + 0.25f, DOCK_Y + 0.35f, DOCK_Z0 + 0.1f, 0.5f, 0);
+            box(TEX_DARKWOOD, px, BED_Y, DOCK_Z1 - 0.1f, px + 0.25f, DOCK_Y + 0.35f, DOCK_Z1 + 0.15f, 0.5f, 0);
+        }
+        float wo[3] = { RIVER_X0, WATER_Y, 0 }, wU[3] = { RIVER_X1 - RIVER_X0, 0, 0 }, wV[3] = { 0, 0, 60 };
+        float flow = (S->frame % 600) / 600.0f * 3.0f;
+        face(TEX_WATER, wo, wU, wV, 0, flow, (RIVER_X1 - RIVER_X0) / 4, 15 + flow, 1.0f, 0);
+    }
+    // fence around the west and south edge
+    for (int i = 0; i < 15; i++) {
+        float z = i * 3.0f;
+        box(TEX_PLANK, TOWN_X0 - 0.15f, 0, z - 0.15f, TOWN_X0 + 0.15f, 1.1f, z + 0.15f, 0.5f, 0);
+        if (i < 14) box(TEX_PLANK, TOWN_X0 - 0.07f, 0.65f, z, TOWN_X0 + 0.07f, 0.85f, z + 3, 0.5f, 0);
+    }
+    for (int i = 0; i < 16; i++) {
+        float x = TOWN_X0 + i * 3.0f;
+        if (x > RIVER_X0 - 1) break;
+        box(TEX_PLANK, x - 0.15f, 0, TOWN_Z1 - 0.15f, x + 0.15f, 1.1f, TOWN_Z1 + 0.15f, 0.5f, 0);
+        if (x + 3 < RIVER_X0) box(TEX_PLANK, x, 0.65f, TOWN_Z1 - 0.07f, x + 3, 0.85f, TOWN_Z1 + 0.07f, 0.5f, 0);
+    }
+    buildPlaced();
+    places3dBuildTown(s);                                         // board writing, Wardrobe, Pet Corner (places3d.c)
+    deco3dBuild(s, camRX, camRZ);                                 // each world's extra decorations + plaza medallion (deco3d.c)
+    // lamps (the lit version at night, glowing)
+    static const float LAMP[8][2] = { { -9.5f, 4 }, { 9.5f, 4 }, { -9.5f, 32 }, { 9.5f, 32 }, { -3, 1.5f }, { 3, 1.5f }, { -9.5f, 18 }, { 9.5f, 12.2f } };
+    for (int i = 0; i < 8; i++) {
+        float fl[3] = { 1, 1, 1 };
+        const float* tint = NULL;
+        if (!s->night) { lightAt(LAMP[i][0], 1, LAMP[i][1], 1.0f, fl); tint = NULL; }
+        billboard(TEX_FACADE, &FR[s->night ? FAC_LAMP_LIT : FAC_LAMP], LAMP[i][0], 0, LAMP[i][1], 1.4f, false, s->night ? 1.05f : 0, tint);
+    }
+    // trees and bushes from the 2D art, around the edges and on the hill
+    for (int i = 0; i < 44; i++) {
+        unsigned h = hash32((unsigned)i * 2654435761u + 17);
+        float x, z, y = 0;
+        int kind = FAC_TREE;
+        float scale = 1.6f + hashf(h + 3) * 0.6f;
+        if (i < 12)      { x = TOWN_X0 - 3 - hashf(h) * 14; z = hashf(h + 1) * 44; kind = i % 3 == 0 ? FAC_TREE_BIG : FAC_TREE; }
+        else if (i < 22) { x = -20 + hashf(h) * 38; z = TOWN_Z1 + 3 + hashf(h + 1) * 10; kind = i % 4 == 0 ? FAC_TREE_BIG : FAC_TREE_SMALL; }
+        else if (i < 34) { x = -40 + hashf(h) * 80; z = -2.5f - hashf(h + 1) * 24; y = CLIFF_H; kind = i % 3 == 0 ? FAC_TREE_BIG : FAC_TREE; if (z < -30) y = CLIFF_H + 6; }
+        else if (i < 40) { x = RIVER_X1 + 2 + hashf(h) * 14; z = hashf(h + 1) * 44; kind = i % 2 ? FAC_TREE : FAC_TREE_BIG; }
+        else             { x = -20 + hashf(h) * 8; z = 2 + hashf(h + 1) * 30; kind = FAC_BUSH; scale = 1.2f; }
+        if (kind == FAC_TREE_BIG) scale *= 0.85f;
+        if (y == CLIFF_H && fabsf(x) < 4 && z > -4) continue;       // keep the cave mouth clear
+        if (y == 0 && places3dKeepClear(x, z)) continue;            // and the Pet Corner / Wardrobe
+        billboard(TEX_FACADE, &FR[kind], x, y, z, scale, (h & 1) != 0, 0, NULL);
+    }
+    // the mountain skyline (the 2D background art), all the way around
+    {
+        const FacRect* r = &FR[FAC_PANORAMA];
+        if (r->w > 0) {
+            const int SEG = 48, REP = 4;
+            const float R = 95.0f, cx = 0.0f, cz = 15.0f;
+            float scale = (2.0f * M_PI * R / REP) / r->w;
+            float h = r->h * scale, below = (r->h - r->foot) * scale;
+            float u0 = (r->x + 0.5f) / FACADE_ATLAS_W, u1 = (r->x + r->w - 0.5f) / FACADE_ATLAS_W;
+            float vt = 1.0f - (r->y + 0.5f) / FACADE_ATLAS_H, vb = 1.0f - (r->y + r->h - 0.5f) / FACADE_ATLAS_H;
+            for (int i = 0; i < SEG; i++) {
+                float a0 = (float)i / SEG * 2 * M_PI, a1 = (float)(i + 1) / SEG * 2 * M_PI;
+                int rep = i / (SEG / REP);
+                float t0 = (float)(i % (SEG / REP)) / (SEG / REP), t1 = (float)(i % (SEG / REP) + 1) / (SEG / REP);
+                if (rep & 1) { t0 = 1 - t0; t1 = 1 - t1; }                // mirror every other copy: no seams
+                float x0 = cx + sinf(a0) * R, z0 = cz - cosf(a0) * R, x1 = cx + sinf(a1) * R, z1 = cz - cosf(a1) * R;
+                float p[4][3] = { { x0, h - below - 3, z0 }, { x1, h - below - 3, z1 }, { x1, -below - 3, z1 }, { x0, -below - 3, z0 } };
+                float uv[4][2] = { { u0 + (u1 - u0) * t0, vt }, { u0 + (u1 - u0) * t1, vt }, { u0 + (u1 - u0) * t1, vb }, { u0 + (u1 - u0) * t0, vb } };
+                float c[3] = { s->outside[0], s->outside[1], s->outside[2] };
+                meshQuad(TEX_SKYLINE, p, uv, c);
+            }
+        }
+    }
+}
+
+static void buildWeather(const C3Camera* cam) {
+    const C3State* s = S;
+    if (cam->caveAmount < 0.6f && s->weatherKind > 0) {             // world weather drifting past you
+        float col[3] = { s->weatherRgb[0] / 255.0f * 1.2f, s->weatherRgb[1] / 255.0f * 1.2f, s->weatherRgb[2] / 255.0f * 1.2f };
+        int kind = (int)s->weatherKind;
+        for (int i = 0; i < 48; i++) {
+            float bx = hashf(i * 3 + 1) * 24, by = hashf(i * 3 + 2) * 10, bz = hashf(i * 3 + 3) * 24;
+            float t = s->frame * (kind == 2 ? 0.02f : kind == 1 ? 0.025f : 0.01f);
+            if (kind == 2) by -= t * (0.6f + hashf(i) * 0.6f) * 10;            // snow falls
+            else if (kind == 1) by += t * 8;                                   // embers rise
+            else { bx += sinf(t * 3 + i) * 1.5f; by += sinf(t * 2 + i * 0.7f); }
+            bx = fmodf(bx - cam->eye[0] + 1200.0f, 24.0f) - 12 + cam->eye[0];
+            by = fmodf(by + 1000.0f, 10.0f) + 0.2f;
+            bz = fmodf(bz - cam->eye[2] + 1200.0f, 24.0f) - 12 + cam->eye[2];
+            if (bz < 0.5f) continue;
+            spriteMisc(kind == 4 ? MT_SPARK : MT_DOT, bx, by, bz, kind == 2 ? 0.1f : 0.07f, col);
+        }
+    }
+    if (cam->caveAmount > 0.4f) {                                  // dust motes in the lamp light
+        float col[3] = { 1.0f, 0.9f, 0.7f };
+        for (int i = 0; i < 16; i++) {
+            float t = s->frame * 0.004f;
+            float x = c3p.x + sinf(t * 3 + i * 2.1f) * 3 + (hashf(i) - 0.5f) * 4;
+            float y = 0.4f + fmodf(hashf(i + 50) * 2.5f + t * (0.2f + hashf(i + 9) * 0.3f), 2.4f);
+            float z = c3p.z + cosf(t * 2 + i) * 3 + (hashf(i + 20) - 0.5f) * 4;
+            spriteMisc(MT_DOT, x, y, z, 0.04f, col);
+        }
+    }
+}
+
+static const C3Camera* CAMB;       // camera of the frame being built (actors3d.c)
+static void buildEntities(void) {
+    const C3State* s = S;
+    // you, the co-op partner and the pets: 3D voxel models (actors3d.c)
+    if (CAMB) actors3dBuild(s, CAMB);
+    if (CAMB) cart3dBuild(s, CAMB);                                  // the Mine Cart (cart3d.c)
+    // debris and sparks
+    float uv[4][2], o[3], U[3], V[3];
+    for (int i = 0; i < MAX_DEBRIS; i++) {
+        Debris* d = &deb[i];
+        if (d->life <= 0) continue;
+        if (d->spark) {
+            float col[3] = { d->r * 1.3f, d->g * 1.3f, d->b * 1.3f };
+            spriteMisc(MT_SPARK, d->x, d->y, d->z, d->size * (d->life / 26.0f + 0.3f), col);
+            continue;
+        }
+        float h = d->size * 0.5f;
+        c3OreUV(d->slot, uv);
+        for (int fc = 0; fc < 6; fc++) {                            // a tiny cube of the ore
+            voxFace(fc, d->x - h, d->y - h, d->z - h, d->size, o, U, V);
+            face(TEX_ORES, o, U, V, uv[0][0] + 0.01f, uv[0][1] - 0.01f, uv[0][0] + 0.03f, uv[0][1] - 0.03f, FSHADE[fc], 0);
+        }
+    }
+}
+
+void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
+    S = s;
+    CAMB = cam;
+    FR = (const FacRect*)facRects;
+    camX = cam->eye[0]; camY = cam->eye[1]; camZ = cam->eye[2];
+    camRX = cosf(cam->yaw); camRZ = -sinf(cam->yaw);
+    meshReset();
+
+    const C3Room* rm = roomOf(s);
+    if (rm) {                                              // inside a room: just the room, then the people
+        if (rm->build) rm->build(s, cam);
+        buildEntities();
+        return;
+    }
+
+    // Town (skip it when you're deep in the tunnel: it's lost in the dark anyway)
+    if (cam->eye[2] > -26.0f) buildTown();
+
+    // Cave: from a couple of floors behind you to the floor you're digging
+    int fi = floorIdx(s);
+    int here = cam->eye[2] < -ENTRY_LEN ? (int)((-ENTRY_LEN - cam->eye[2]) / CHUNK_D) : 0;
+    if (here > fi) here = fi;
+    int k0 = here - 2, k1 = here + 4;
+    if (k0 < 0) k0 = 0;
+    if (k1 > fi) k1 = fi;
+    if (cam->eye[2] > -ENTRY_LEN - 10) buildEntrance();
+    // boss floors: the boss ore lights the tunnel in its own color (pulsing like the 2D aura),
+    // the Boss Gong glows warm while it waits to be rung
+    nGlow = 0;
+    if (s->bossActive && k1 == fi) {
+        float p = 0.5f + 0.5f * sinf(s->frame * 0.07f), a = 0.5f + 0.18f * p;
+        float* g = glowAt[nGlow];
+        g[0] = -CHUNK_W * 0.5f + s->bossX0 + s->bossCells * 0.5f; g[1] = 1.3f;
+        g[2] = zTop(fi) - 1.0f - (c3CellZ(s->bossY0 + s->bossCells - 1) - c3CellZ(s->bossY0) + 1) * 0.5f;
+        g[3] = 0.45f; g[4] = 30.0f;
+        for (int i = 0; i < 3; i++) glowRgb[nGlow][i] = s->bossRgb[i] / 255.0f * a;
+        nGlow++;
+    }
+    if (s->bossGong && k1 >= fi - 1) {
+        float gx, gz;
+        if (boss3dGongPos(s, &gx, &gz)) {
+            float p = 0.5f + 0.5f * sinf(s->frame * 0.09f), a = s->bossGongVoted ? 0.5f : 0.22f + 0.2f * p;
+            float* g = glowAt[nGlow];
+            g[0] = gx + 0.4f; g[1] = 1.3f; g[2] = gz; g[3] = 1.0f; g[4] = 9.0f;
+            glowRgb[nGlow][0] = a; glowRgb[nGlow][1] = a * 0.5f; glowRgb[nGlow][2] = a * 0.22f;
+            nGlow++;
+        }
+    }
+    for (int k = k0; k <= k1; k++) buildChunkShell(k, k == fi);
+    if (k1 == fi) buildCurrentOres();
+    if (k1 == fi && s->bossActive) boss3dBuild(s);                    // the giant boss ore (boss3d.c)
+    if (k1 >= fi - 1 && s->bossGong) boss3dBuildGong(s);              // the gong you ring to retry a boss
+
+    buildWeather(cam);
+    buildEntities();
+}
+
+// ===================================================================
+//  Builders for other files (c3parts.h): rooms, places3d.c
+// ===================================================================
+void c3pFace(int tex, const float o[3], const float U[3], const float V[3],
+             float u0, float v0, float u1, float v1, float shade, float glow) {
+    face(tex, o, U, V, u0, v0, u1, v1, shade, glow);
+}
+void c3pFaceTint(int tex, const float o[3], const float U[3], const float V[3],
+                 float u0, float v0, float u1, float v1, float shade, const float tint[3]) {
+    faceTint(tex, o, U, V, u0, v0, u1, v1, shade, tint);
+}
+void c3pBox(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvScale, float glow) {
+    box(tex, x0, y0, z0, x1, y1, z1, uvScale, glow);
+}
+void c3pQuadTint(int tex, const float p[4][3], const float uv[4][2], float shade, const float tint[3], float glow) {
+    float c[4][3];
+    for (int k = 0; k < 4; k++) {
+        if (glow > 0) { c[k][0] = c[k][1] = c[k][2] = glow; }
+        else lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
+        if (tint) { c[k][0] *= tint[0]; c[k][1] *= tint[1]; c[k][2] *= tint[2]; }
+    }
+    meshQuadC(tex, p, uv, c);
+}
+void c3pBillboard(int fac, float x, float y, float z, float scale, bool flip, float glow) {
+    if (!FR || fac < 0 || fac >= NUM_FACADES) return;
+    billboard(TEX_FACADE, &FR[fac], x, y, z, scale, flip, glow, NULL);
+}
+void c3pSprite(int tile, float x, float y, float z, float size, const float col[3]) { spriteMisc(tile, x, y, z, size, col); }
+void c3pLight(float x, float y, float z, float shade, float out[3]) { lightAt(x, y, z, shade, out); }
+const FacRect* c3pFacRect(int fac) { return (FR && fac >= 0 && fac < NUM_FACADES) ? &FR[fac] : NULL; }
+void c3pCamera(float eye[3], float* rightX, float* rightZ) {
+    if (eye) { eye[0] = camX; eye[1] = camY; eye[2] = camZ; }
+    if (rightX) *rightX = camRX;
+    if (rightZ) *rightZ = camRZ;
+}
+// Where a PLACED facade stands: center of its front at ground level, facing dir (0 +z, 1 +x, 2 -z, 3 -x)
+bool c3pPlaced(int fac, float* x, float* z, int* dir) {
+    for (int i = 0; i < NUM_PLACED; i++)
+        if (PLACED[i].fac == fac) {
+            if (x) *x = PLACED[i].x;
+            if (z) *z = PLACED[i].z;
+            if (dir) *dir = PLACED[i].dir;
+            return true;
+        }
+    return false;
+}

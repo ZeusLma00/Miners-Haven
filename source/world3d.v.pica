@@ -1,0 +1,58 @@
+; Miner's Haven 3D: vertex shader for the town and cave (gfx3d.c)
+;   v0 = position, v1 = texcoord, v2 = light color (r, g, b), up to 2.0
+;   out color rgb = light / 2 (the texenv doubles it back, so lamps can over-brighten)
+;   out color a   = how much of the surface survives the fog (1 = none, 0 = all fog)
+
+; Uniforms
+.fvec projection[4], modelView[4]
+.fvec fogParam            ; x = fog start distance, y = -1 / (end - start)  (y = 0: no fog)
+
+; Constants
+.constf myconst(0.0, 1.0, 0.5, 0.0)
+.alias  zeros myconst.xxxx
+.alias  ones  myconst.yyyy
+.alias  halfs myconst.zzzz
+
+; Outputs
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+; Inputs
+.alias inpos v0
+.alias intex v1
+.alias inclr v2
+
+.proc main
+	; r0 = (inpos, 1)
+	mov r0.xyz, inpos
+	mov r0.w,   ones
+
+	; r1 = modelView * r0
+	dp4 r1.x, modelView[0], r0
+	dp4 r1.y, modelView[1], r0
+	dp4 r1.z, modelView[2], r0
+	dp4 r1.w, modelView[3], r0
+
+	; outpos = projection * r1
+	dp4 outpos.x, projection[0], r1
+	dp4 outpos.y, projection[1], r1
+	dp4 outpos.z, projection[2], r1
+	dp4 outpos.w, projection[3], r1
+
+	mov outtc0, intex
+
+	; fog: t = clamp((dist - start) / (end - start)), dist = -r1.z
+	add r2.x, fogParam.xxxx, r1.zzzz
+	mul r2.x, fogParam.yyyy, r2.xxxx
+	max r2.x, zeros, r2.xxxx
+	min r2.x, ones, r2.xxxx
+	add r3.x, ones, -r2.xxxx
+
+	; color = light / 2, alpha = 1 - fog
+	mul r4.xyz, halfs, inclr
+	mov r4.w, r3.xxxx
+	mov outclr, r4
+
+	end
+.end
