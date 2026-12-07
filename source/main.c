@@ -4352,7 +4352,7 @@ static void doTeleport(void);
 #define TP_PLAZA_Y 38
 #define TP_FLOOR_Y 70
 static bool tpPlazaOk(void) { return teleportOk() && c3InCave(); }
-static bool tpFloorOk(void) { return teleportOk(); }
+static bool tpFloorOk(void) { return teleportOk() && !atDigFace3(); }   // greyed out once you're at that floor
 // true if the touch was on a teleport button
 static bool homeTeleportTouch(touchPosition t) {
     bool plaza = inRect(t, TP_BTN_X, TP_PLAZA_Y, TP_BTN_W, TP_BTN_H);
@@ -6661,7 +6661,8 @@ static void drawHomePage(void) {
         rect(TP_BTN_X, by, TP_BTN_W, 2, ok ? 120 : 90, ok ? 210 : 80, ok ? 130 : 70, 255);
         rect(TP_BTN_X, by + TP_BTN_H - 2, TP_BTN_W, 2, 14, 10, 8, 255);
         u32 tc = ok ? white() : grey();
-        const char* sub = !teleportOk() ? "not from here" : (i == 0 && !c3InCave()) ? "you're in town" : NULL;
+        const char* sub = !teleportOk() ? "not from here" : (i == 0 && !c3InCave()) ? "you're in town"
+                        : (i == 1 && atDigFace3()) ? "you're here" : NULL;
         float ty = sub ? by + 2 : by + 7;
         if (i == 0) drawTextf(AL_CENTER, TP_BTN_X + TP_BTN_W / 2, ty, 0.4f, tc, "Teleport to Plaza");
         else        drawTextf(AL_CENTER, TP_BTN_X + TP_BTN_W / 2, ty, 0.4f, tc, "Teleport to Floor %d", floorNum);
