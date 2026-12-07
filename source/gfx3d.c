@@ -28,9 +28,10 @@ static C3D_Tex  decoTex;                 // TEX_DECO: deco3d.c's per-world decor
 static FacRect  rects[NUM_FACADES];
 
 static u16*  ibo;
-static Vtx3* vbo[2][NUM_TEX3];
+static Vtx3* vbo[2][NUM_TEX3];           // mesh3d.c builds into these directly, a set per frame
 static int   vcount[NUM_TEX3];
-static int   cur;                        // which vbo set this frame uses
+static Vtx3* vdraw[NUM_TEX3];            // the set drawn this frame
+static unsigned flushedId;               // last mesh build pushed out of the CPU cache
 
 static Gfx3dLook lastLook;
 static bool      haveLook;
@@ -68,6 +69,7 @@ void gfx3dInit(void) {
     }
     for (int s = 0; s < 2; s++)
         for (int t = 0; t < NUM_TEX3; t++) vbo[s][t] = (Vtx3*)linearAlloc(sizeof(Vtx3) * 4 * MESH_CAP[t]);
+    meshSetBuffers(vbo[0], vbo[1]);              // cave3d.c builds each frame right into GPU memory
 
     C3D_TexInit(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, GPU_RGBA8);
     C3D_TexSetFilter(&facTex, GPU_NEAREST, GPU_NEAREST);
@@ -163,11 +165,13 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
 // ---- per frame ----
 void gfx3dUpload(void) {
     if (!ready) return;
-    cur ^= 1;
+    bool fresh = meshBuildId() != flushedId;
+    flushedId = meshBuildId();
     for (int t = 0; t < NUM_TEX3; t++) {
         Batch3* b = meshBatch(t);
-        vcount[t] = b->n;
-        if (b->n > 0) memcpy(vbo[cur][t], b->v, sizeof(Vtx3) * b->n);
+        vcount[t] = b->v ? b->n : 0;
+        vdraw[t] = b->v;
+        if (fresh && vcount[t] > 0) GSPGPU_FlushDataCache(b->v, sizeof(Vtx3) * b->n);   // the GPU reads memory, not the CPU cache
     }
     if (boardPix) {                                  // new board writing: safe now, the last frame is done
         if (!boardTexReady && C3D_TexInit(&boardTex, boardW, boardH, GPU_RGBA8)) {
@@ -288,7 +292,7 @@ static void drawBatch(int t) {
     C3D_TexBind(0, texFor[t]);
     C3D_BufInfo* bi = C3D_GetBufInfo();
     BufInfo_Init(bi);
-    BufInfo_Add(bi, vbo[cur][t], sizeof(Vtx3), 3, 0x210);
+    BufInfo_Add(bi, vdraw[t], sizeof(Vtx3), 3, 0x210);
     C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, ibo);
 }
 

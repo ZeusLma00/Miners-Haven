@@ -26,7 +26,11 @@ extern const int MESH_CAP[NUM_TEX3];  // quads each batch can hold
 typedef struct { Vtx3* v; int n; } Batch3;
 
 void    meshInit(void);              // allocates the CPU-side arrays
+// gfx3d.c's two GPU vertex buffer sets: meshReset then switches sets every frame and the
+// batches are built right where the GPU reads them (meshBatch = the last built set).
+void    meshSetBuffers(Vtx3* const a[NUM_TEX3], Vtx3* const b[NUM_TEX3]);
 void    meshReset(void);             // empty every batch (start of a frame)
+unsigned meshBuildId(void);          // goes up by one at every meshReset
 // View culling: after meshSetView, quads wholly outside the camera's view are dropped
 // (meshQuad/meshQuadC skip them; builders can ask meshHidden before lighting a quad).
 void    meshSetView(const float eye[3], float yaw, float pitch, float fovyDeg, float aspect);

@@ -12,15 +12,31 @@ const int MESH_CAP[NUM_TEX3] = {
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
     384,    // TEX_DECO
 };
-static Vtx3* arr[NUM_TEX3];
+static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];
 static Batch3 bat[NUM_TEX3];
+// Two sets when gfx3d.c hands over its GPU vertex buffers: each frame is built
+// straight into the set the GPU isn't drawing (no copy). One set otherwise (PC preview).
+static Vtx3* sets[2][NUM_TEX3];
+static int   nSets, curSet;
+static unsigned buildId;
 
 void meshInit(void) {
+    if (nSets == 2) return;
     for (int t = 0; t < NUM_TEX3; t++)
-        if (!arr[t]) arr[t] = (Vtx3*)malloc(sizeof(Vtx3) * 4 * MESH_CAP[t]);
+        if (!sets[0][t]) sets[0][t] = (Vtx3*)malloc(sizeof(Vtx3) * 4 * MESH_CAP[t]);
+    nSets = 1;
 }
-void meshReset(void) { for (int t = 0; t < NUM_TEX3; t++) cnt[t] = 0; }
+void meshSetBuffers(Vtx3* const a[NUM_TEX3], Vtx3* const b[NUM_TEX3]) {
+    for (int t = 0; t < NUM_TEX3; t++) { sets[0][t] = a[t]; sets[1][t] = b[t]; }
+    nSets = 2;
+}
+void meshReset(void) {
+    if (nSets == 2) curSet ^= 1;
+    for (int t = 0; t < NUM_TEX3; t++) { arr[t] = sets[curSet][t]; cnt[t] = 0; }
+    buildId++;
+}
+unsigned meshBuildId(void) { return buildId; }
 Batch3* meshBatch(int tex) { bat[tex].v = arr[tex]; bat[tex].n = cnt[tex]; return &bat[tex]; }
 int meshQuadCount(int tex) { return cnt[tex] / 4; }
 
