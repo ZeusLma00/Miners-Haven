@@ -60,19 +60,58 @@ static int outside(const float p[3]) {
     float hx = d * vTx + VIEW_MARGIN, hy = d * vTy + VIEW_MARGIN;
     return (d < 0.05f) | (x1 > hx) << 1 | (x1 < -hx) << 2 | (y2 > hy) << 3 | (y2 < -hy) << 4;
 }
+// Portal: seen from outside the cave, the floors are only visible through the hole at the
+// inner end of the entrance tunnel. Points beyond it (z < pZ) are projected from the eye onto
+// that plane: anything whose projection misses the hole can't be seen.
+static bool  pOn;
+static float pZ, pX0, pX1, pY0, pY1;
+void meshSetPortal(float z, float x0, float x1, float y0, float y1) {
+    if (!vOn || vEye[2] <= z + 0.05f) { pOn = false; return; }     // eye not in front of the hole
+    pZ = z; pX0 = x0; pX1 = x1; pY0 = y0; pY1 = y1; pOn = true;
+}
+void meshNoPortal(void) { pOn = false; }
+static int throughPortal(const float p[3]) {
+    if (p[2] >= pZ) return 0;                                      // this side of the hole
+    float t = (vEye[2] - pZ) / (vEye[2] - p[2]);
+    float x = vEye[0] + (p[0] - vEye[0]) * t, y = vEye[1] + (p[1] - vEye[1]) * t;
+    return (x < pX0) << 5 | (x > pX1) << 6 | (y < pY0) << 7 | (y > pY1) << 8;
+}
+static int codeOf(const float p[3]) { return outside(p) | (pOn ? throughPortal(p) : 0); }
+
 // True if the whole quad is outside one side of the view (so it can't be seen)
 bool meshHidden(const float p[4][3]) {
     if (!vOn) return false;
-    int c = outside(p[0]);
+    int c = codeOf(p[0]);
     if (!c) return false;
-    c &= outside(p[1]); if (!c) return false;
-    c &= outside(p[2]); if (!c) return false;
-    return (c & outside(p[3])) != 0;
+    c &= codeOf(p[1]); if (!c) return false;
+    c &= codeOf(p[2]); if (!c) return false;
+    return (c & codeOf(p[3])) != 0;
+}
+
+// A whole box of geometry at once: 0 = all off screen, 1 = all on screen, 2 = partly
+int meshBoxView(float x0, float y0, float z0, float x1, float y1, float z1) {
+    if (!vOn) return 1;
+    int all = ~0, any = 0;
+    for (int i = 0; i < 8; i++) {
+        float p[3] = { i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0 };
+        int c = codeOf(p);
+        all &= c; any |= c;
+    }
+    return all ? 0 : any ? 2 : 1;
+}
+// Turn the per-quad test off while building something meshBoxView said is all on screen
+static bool vSaved;
+void meshViewSkip(bool skip) {
+    if (skip) { vSaved = vOn; vOn = false; }
+    else vOn = vSaved;
 }
 
 void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
-    if (tex < 0 || tex >= NUM_TEX3 || !arr[tex] || cnt[tex] + 4 > 4 * MESH_CAP[tex]) return;
     if (meshHidden(p)) return;
+    meshQuadSeen(tex, p, uv, c);
+}
+void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
+    if (tex < 0 || tex >= NUM_TEX3 || !arr[tex] || cnt[tex] + 4 > 4 * MESH_CAP[tex]) return;
     Vtx3* v = &arr[tex][cnt[tex]];
     for (int i = 0; i < 4; i++) {
         v[i].x = p[i][0]; v[i].y = p[i][1]; v[i].z = p[i][2];

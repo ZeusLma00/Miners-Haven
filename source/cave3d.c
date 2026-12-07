@@ -525,38 +525,63 @@ static float camX, camY, camZ, camRX, camRZ;
 static int   nGlow;
 static float glowAt[2][5], glowRgb[2][3];
 
+// Light at a point before the face's shade: l = lamp light (cave darkness + lanterns + helmet
+// + glows), c = how far into the cave (0 = outside light only).
+static void lightRaw(float x, float y, float z, float c, float l[3]) {
+    l[0] = 0.13f; l[1] = 0.12f; l[2] = 0.16f;            // cave darkness
+    // lanterns: the cave mouth, and one pair on every floor's support beam
+    float lz[8], lx[8]; int n = 0;
+    lx[n] = -2.9f; lz[n++] = 0.4f; lx[n] = 2.9f; lz[n++] = 0.4f;
+    int k0 = (int)((-ENTRY_LEN - z) / CHUNK_D);
+    int fi1 = floorIdx(S) + 1;
+    for (int k = k0 - 1; k <= k0 + 1; k++) {
+        if (k < 1 || k > fi1) continue;
+        lx[n] = -6.4f; lz[n++] = zTop(k); lx[n] = 6.4f; lz[n++] = zTop(k);
+    }
+    float dy = y - 2.2f, dy2 = dy * dy;
+    for (int i = 0; i < n; i++) {
+        float dz = z - lz[i];
+        float r2 = dz * dz + dy2;
+        if (r2 >= 30.0f) continue;                        // out of this lantern's reach
+        float dx = x - lx[i];
+        float a = 1.0f - (dx * dx + r2) / 30.0f;
+        if (a > 0) { a *= 0.95f; l[0] += a; l[1] += a * 0.72f; l[2] += a * 0.42f; }
+    }
+    {   // your helmet lamp
+        float dx = x - c3p.x, hy = y - (c3p.y + EYE_H + 0.2f), dz = z - c3p.z;
+        float a = 1.0f - (dx * dx + hy * hy + dz * dz) / 52.0f;
+        if (a > 0) { a *= 0.95f; l[0] += a; l[1] += a * 0.93f; l[2] += a * 0.80f; }
+    }
+    for (int i = 0; i < nGlow; i++) {                     // the boss ore's glow, the Boss Gong
+        float dx = (x - glowAt[i][0]) * glowAt[i][3], gy = y - glowAt[i][1], dz = z - glowAt[i][2];
+        float a = 1.0f - (dx * dx + gy * gy + dz * dz) / glowAt[i][4];
+        if (a > 0) { l[0] += a * glowRgb[i][0]; l[1] += a * glowRgb[i][1]; l[2] += a * glowRgb[i][2]; }
+    }
+    (void)c;
+}
+
+// Neighbouring faces share corners, so each frame's cave lighting is remembered by
+// position (most cave corners are lit 3-4 times otherwise). Cleared every c3Build.
+#define LCACHE 2048                                        // power of two
+typedef struct { int x, y, z; unsigned stamp; float l[3]; } LightSlot;
+static LightSlot lcache[LCACHE];
+static unsigned  lstamp = 1;
+
 static void lightAt(float x, float y, float z, float shade, float out[3]) {
     const C3Room* rm = roomOf(S);
     if (rm && rm->light) { rm->light(x, y, z, shade, out); return; }
     float c = caveAmountAt(z);
     float o[3] = { S->outside[0] * shade, S->outside[1] * shade, S->outside[2] * shade };
     if (c <= 0.001f) { out[0] = o[0]; out[1] = o[1]; out[2] = o[2]; return; }
-    float l[3] = { 0.13f, 0.12f, 0.16f };                 // cave darkness
-    // lanterns: the cave mouth, and one pair on every floor's support beam
-    float lz[8], lx[8]; int n = 0;
-    lx[n] = -2.9f; lz[n++] = 0.4f; lx[n] = 2.9f; lz[n++] = 0.4f;
-    int k0 = (int)((-ENTRY_LEN - z) / CHUNK_D);
-    for (int k = k0 - 1; k <= k0 + 1; k++) {
-        if (k < 1 || k > floorIdx(S) + 1) continue;
-        lx[n] = -6.4f; lz[n++] = zTop(k); lx[n] = 6.4f; lz[n++] = zTop(k);
-    }
-    for (int i = 0; i < n; i++) {
-        float dx = x - lx[i], dy = y - 2.2f, dz = z - lz[i];
-        float a = 1.0f - (dx * dx + dy * dy + dz * dz) / 30.0f;
-        if (a > 0) { a *= 0.95f; l[0] += a; l[1] += a * 0.72f; l[2] += a * 0.42f; }
-    }
-    {   // your helmet lamp
-        float dx = x - c3p.x, dy = y - (c3p.y + EYE_H + 0.2f), dz = z - c3p.z;
-        float a = 1.0f - (dx * dx + dy * dy + dz * dz) / 52.0f;
-        if (a > 0) { a *= 0.95f; l[0] += a; l[1] += a * 0.93f; l[2] += a * 0.80f; }
-    }
-    for (int i = 0; i < nGlow; i++) {                     // the boss ore's glow, the Boss Gong
-        float dx = (x - glowAt[i][0]) * glowAt[i][3], dy = y - glowAt[i][1], dz = z - glowAt[i][2];
-        float a = 1.0f - (dx * dx + dy * dy + dz * dz) / glowAt[i][4];
-        if (a > 0) { l[0] += a * glowRgb[i][0]; l[1] += a * glowRgb[i][1]; l[2] += a * glowRgb[i][2]; }
+    int ix = (int)(x * 64.0f + 262144.5f), iy = (int)(y * 64.0f + 262144.5f), iz = (int)(z * 64.0f + 262144.5f);   // (offset: positive, so the cast rounds)
+    unsigned h = ((unsigned)ix * 73856093u) ^ ((unsigned)iy * 19349663u) ^ ((unsigned)iz * 83492791u);
+    LightSlot* e = &lcache[(h ^ (h >> 13)) & (LCACHE - 1)];
+    if (e->stamp != lstamp || e->x != ix || e->y != iy || e->z != iz) {
+        lightRaw(x, y, z, c, e->l);
+        e->x = ix; e->y = iy; e->z = iz; e->stamp = lstamp;
     }
     for (int i = 0; i < 3; i++) {
-        float v = l[i] * shade;
+        float v = e->l[i] * shade;
         if (v > 1.25f) v = 1.25f;
         out[i] = o[i] + (v - o[i]) * c;
     }
@@ -576,6 +601,7 @@ static void faceOne(int tex, const float o[3], const float U[3], const float V[3
 static bool repeats(int tex) { return (tex >= TEX_GRASS && tex <= TEX_DARKWOOD) || (tex >= TEX_WALL && tex <= TEX_ROOF); }
 static void face(int tex, const float o[3], const float U[3], const float V[3],
                  float u0, float v0, float u1, float v1, float shade, float glow) {
+    if (!repeats(tex)) { faceOne(tex, o, U, V, u0, v0, u1, v1, shade, glow); return; }   // one quad: faceOne checks it
     {   // the whole face off screen: nothing to cut up or light
         float q[4][3];
         for (int k = 0; k < 3; k++) { q[0][k] = o[k]; q[1][k] = o[k] + U[k]; q[2][k] = o[k] + U[k] + V[k]; q[3][k] = o[k] + V[k]; }
@@ -616,7 +642,7 @@ static void faceOne(int tex, const float o[3], const float U[3], const float V[3
         if (glow > 0) { c[k][0] = c[k][1] = c[k][2] = glow; }
         else lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
     }
-    meshQuadC(tex, p, uv, c);
+    meshQuadSeen(tex, p, uv, c);
 }
 static void faceTint(int tex, const float o[3], const float U[3], const float V[3],
                      float u0, float v0, float u1, float v1, float shade, const float tint[3]) {
@@ -631,7 +657,7 @@ static void faceTint(int tex, const float o[3], const float U[3], const float V[
         lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
         c[k][0] *= tint[0]; c[k][1] *= tint[1]; c[k][2] *= tint[2];
     }
-    meshQuadC(tex, p, uv, c);
+    meshQuadSeen(tex, p, uv, c);
 }
 
 // Ore slot (or crack slot) in the blockart atlas: 15x15 pixels at a 16 px pitch
@@ -994,7 +1020,7 @@ static void gableRoof(float x0, float z0, float x1, float z1, float bh, float ma
         RP(p[2], d, w1, bh); RP(p[3], d, w0, bh);
         if (meshHidden(p)) continue;
         for (int k = 0; k < 4; k++) lightAt(p[k][0], p[k][1], p[k][2], 0.8f, c[k]);
-        meshQuadC(TEX_WALL, p, uv, c);
+        meshQuadSeen(TEX_WALL, p, uv, c);
     }
 #undef RP
 }
@@ -1224,6 +1250,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     camRX = cosf(cam->yaw); camRZ = -sinf(cam->yaw);
     meshReset();
     meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
+    if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }          // forget last frame's lighting
 
     const C3Room* rm = roomOf(s);
     if (rm) {                                              // inside a room: just the room, then the people
@@ -1232,9 +1259,6 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
         return;
     }
 
-    // Town (skip it when you're deep in the tunnel: it's lost in the dark anyway)
-    if (cam->eye[2] > -26.0f) buildTown();
-
     // Cave: from a couple of floors behind you to the floor you're digging
     int fi = floorIdx(s);
     int here = cam->eye[2] < -ENTRY_LEN ? (int)((-ENTRY_LEN - cam->eye[2]) / CHUNK_D) : 0;
@@ -1242,7 +1266,6 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     int k0 = here - 2, k1 = here + 4;
     if (k0 < 0) k0 = 0;
     if (k1 > fi) k1 = fi;
-    if (cam->eye[2] > -ENTRY_LEN - 10) buildEntrance();
     // boss floors: the boss ore lights the tunnel in its own color (pulsing like the 2D aura),
     // the Boss Gong glows warm while it waits to be rung
     nGlow = 0;
@@ -1265,13 +1288,27 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
             nGlow++;
         }
     }
-    for (int k = k0; k <= k1; k++) buildChunkShell(k, k == fi);
+    // Town (skip it when you're deep in the tunnel: it's lost in the dark anyway)
+    if (cam->eye[2] > -26.0f) buildTown();
+    if (cam->eye[2] > -ENTRY_LEN - 10) buildEntrance();
+    // From town (or the entrance tunnel) the floors are only seen through the 4 x 3 hole at the
+    // tunnel's inner end: everything that hole hides is dropped before it's lit.
+    meshSetPortal(-ENTRY_LEN, -ENTRY_HALF_W - 0.25f, ENTRY_HALF_W + 0.25f, -0.25f, 3.25f);
+    for (int k = k0; k <= k1; k++) {                               // whole floors off screen are skipped,
+        float zt = zTop(k);                                        // whole floors on screen skip the per-quad test
+        int vis = meshBoxView(-CHUNK_W * 0.5f - 1, -1, zt - CHUNK_D - 1, CHUNK_W * 0.5f + 1, CHUNK_H + 0.2f, zt + 0.35f);
+        if (vis == 0) continue;
+        if (vis == 1) meshViewSkip(true);
+        buildChunkShell(k, k == fi);
+        if (vis == 1) meshViewSkip(false);
+    }
     if (k1 == fi) buildCurrentOres();
     if (k1 == fi && s->bossActive) boss3dBuild(s);                    // the giant boss ore (boss3d.c)
     if (k1 >= fi - 1 && s->bossGong) boss3dBuildGong(s);              // the gong you ring to retry a boss
 
     buildWeather(cam);
-    buildEntities();
+    buildEntities();                // (still through the hole: pets and the cart down the tunnel)
+    meshNoPortal();
 }
 
 // ===================================================================
@@ -1296,7 +1333,7 @@ void c3pQuadTint(int tex, const float p[4][3], const float uv[4][2], float shade
         else lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
         if (tint) { c[k][0] *= tint[0]; c[k][1] *= tint[1]; c[k][2] *= tint[2]; }
     }
-    meshQuadC(tex, p, uv, c);
+    meshQuadSeen(tex, p, uv, c);
 }
 void c3pBillboard(int fac, float x, float y, float z, float scale, bool flip, float glow) {
     if (!FR || fac < 0 || fac >= NUM_FACADES) return;

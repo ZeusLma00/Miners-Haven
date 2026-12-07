@@ -36,6 +36,12 @@ unsigned meshBuildId(void);          // goes up by one at every meshReset
 void    meshSetView(const float eye[3], float yaw, float pitch, float fovyDeg, float aspect);
 void    meshNoView(void);
 bool    meshHidden(const float p[4][3]);
+int     meshBoxView(float x0, float y0, float z0, float x1, float y1, float z1);  // 0 off, 1 all on, 2 partly
+void    meshViewSkip(bool skip);
+// From outside the cave: also drop what can't be seen through the hole x0..x1, y0..y1 at depth z
+// (only while set; call after meshSetView, and meshNoPortal when done)
+void    meshSetPortal(float z, float x0, float x1, float y0, float y1);
+void    meshNoPortal(void);     // true: stop testing quads (box was all on screen); false: test again
 Batch3* meshBatch(int tex);
 int     meshQuadCount(int tex);
 
@@ -43,3 +49,4 @@ int     meshQuadCount(int tex);
 // one color for all corners or per-corner colors.
 void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[3]);
 void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);
+void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);   // already passed meshHidden
