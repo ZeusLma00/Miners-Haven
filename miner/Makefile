@@ -40,7 +40,7 @@ GRAPHICS	:=	gfx
 GFXBUILD	:=	$(BUILD)
 APP_TITLE   :=  Miner's Haven
 APP_DESCRIPTION := Welcome to Miner's Haven! v.6
-APP_AUTHOR  := Chase Belmont
+APP_AUTHOR  := CB Games Studio
 #ROMFS		:=	romfs
 #GFXBUILD	:=	$(ROMFS)/gfx
 

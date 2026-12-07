@@ -40,7 +40,7 @@ GRAPHICS	:=	gfx
 GFXBUILD	:=	$(BUILD)
 APP_TITLE   :=  Miner's Haven
 APP_DESCRIPTION := Welcome to Miner's Haven! v1.0.2
-APP_AUTHOR  := Chase Belmont
+APP_AUTHOR  := CB Games Studio
 ICON        := assets/icon.png
 # CIA only (used by "make cia"): HOME Menu banner image and its jingle
 BANNER_IMAGE := assets/banner.png
