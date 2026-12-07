@@ -1,0 +1,36 @@
+// Physical places in the 3D town (chase's Dec 6 playtest, points 3, 7, 9):
+//  - the Stats Board and Quest Board show their writing on the boards (boards3d.c paints it)
+//  - the Shop is a room you walk into (ROOM_SHOP) with Barnaby the shopkeeper behind the counter
+//  - the Wardrobe: a dressing corner with a coat stand, cabinet and mirror (where the Co-op Camp was)
+//  - the Pet Corner behind the Shop: Willow sits on a crate selling pets, the pets play in a pen
+// Plain C, no 3DS headers (the PC preview builds it too).
+#pragma once
+#include <stdbool.h>
+#include "cave3d.h"
+
+enum { NPC_BARNABY, NPC_WILLOW, NUM_NPCS };
+
+// ---- hooks called by cave3d.c ----
+bool  places3dTownSolid(const C3State* s, float x, float z);   // Wardrobe + Pet Corner collision
+int   places3dTownSpot(const C3State* s, int best, float bestD2);  // a nearer SPOT_WARDROBE / SPOT_PETS wins
+int   places3dRoomSpot(const C3State* s);                       // in the Shop: SPOT_SHOPKEEP / SPOT_SHOPDOOR
+void  places3dSpotLabel(int spot, float out[3]);
+const char* places3dSpotName(int spot);
+void  places3dBuildTown(const C3State* s);                      // board writing, Wardrobe, Pet Corner
+bool  places3dKeepClear(float x, float z);                      // no bushes here
+
+// ---- called by main.c ----
+void  places3dInit(void);                     // registers the Shop room
+void  places3dEnterShop(void);                // inside, just past the door, facing the counter
+void  places3dLeaveShop(void);                // back in the plaza, in front of the Shop door
+void  places3dTick(const C3State* s);         // NPCs turn to you, wave, pets play (every frame)
+void  places3dSetTalking(int npc, bool talking);
+// Shop shelves: the pickaxe tiers on the display rack (rgb per tier, how many you've crafted)
+void  places3dSetShopInfo(int numPicks, const unsigned char (*pickRgb)[3], int pickTier);
+// A speech bubble over an NPC's head: false if they're quiet. pos = world point above the head.
+bool  places3dBubble(int npc, float pos[3], const char** text, int* age);
+void  places3dSay(int npc, const char* text);  // pop a bubble now
+// The NPC's 8 x 8 face (dialogue portrait): rows of palette letters, palette lookup
+const char* const* places3dFace(int npc);
+bool  places3dFaceColor(int npc, char c, unsigned char rgb[3]);
+const char* places3dNpcName(int npc);
