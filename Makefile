@@ -42,7 +42,13 @@ INCLUDES	:=	include
 GRAPHICS	:=	gfx
 GFXBUILD	:=	$(BUILD)
 APP_TITLE   :=  Miner's Haven 3D
-APP_DESCRIPTION := 3D version of Miner's Haven, a game where cave out floors inside a cave and sell ores for money. V1.0.7
+# APP_VERSION is the ONE place to bump the version: it feeds the app
+# description, the title-screen corner text and the CIA version.
+APP_VER_MAJOR := 1
+APP_VER_MINOR := 0
+APP_VER_MICRO := 7
+APP_VERSION := V$(APP_VER_MAJOR).$(APP_VER_MINOR).$(APP_VER_MICRO)
+APP_DESCRIPTION := 3D version of Miner's Haven, a game where cave out floors inside a cave and sell ores for money. $(APP_VERSION)
 APP_AUTHOR  := CB Games Studio
 ICON        := assets/icon.png
 # CIA only (used by "make cia"): HOME Menu banner image and its jingle
@@ -61,7 +67,7 @@ CFLAGS	:=	-g -Wall -O2 -mword-relocations \
 			-ffunction-sections \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION_STR=\"$(APP_VERSION)\"
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
@@ -202,7 +208,7 @@ cia: all
 	@test -f $(RSF) || { echo "make cia: $(RSF) is missing (see assets/README.md, step 2b)"; exit 1; }
 	@bannertool makebanner -i $(BANNER_IMAGE) -a $(BANNER_AUDIO) -o $(BUILD)/banner.bnr
 	@bannertool makesmdh -s "$(APP_TITLE)" -l "$(APP_TITLE)" -p "$(APP_AUTHOR)" -i $(ICON) -o $(BUILD)/icon.icn
-	@makerom -f cia -o $(TARGET).cia -target t -exefslogo -elf $(TARGET).elf -rsf $(RSF) -icon $(BUILD)/icon.icn -banner $(BUILD)/banner.bnr
+	@makerom -f cia -o $(TARGET).cia -target t -exefslogo -elf $(TARGET).elf -rsf $(RSF) -icon $(BUILD)/icon.icn -banner $(BUILD)/banner.bnr -major $(APP_VER_MAJOR) -minor $(APP_VER_MINOR) -micro $(APP_VER_MICRO)
 	@echo built ... $(TARGET).cia
 
 #---------------------------------------------------------------------------------
@@ -222,6 +228,9 @@ $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 $(OFILES_SOURCES) : $(HFILES)
 
 $(OUTPUT).elf	:	$(OFILES)
+
+# A version bump in this Makefile rebuilds the title text and the app description
+main.o $(OUTPUT).smdh : $(TOPDIR)/Makefile
 
 #---------------------------------------------------------------------------------
 # you need a rule like this for each extension you use as binary data

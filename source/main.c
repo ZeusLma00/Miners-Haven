@@ -2,6 +2,9 @@
 // Top screen: town (Marketplace, Shop, Alchemist, caves, Rebirth Room) and HUD.
 // Bottom screen: the cave you mine with the stylus (or the Rebirth Room).
 
+#ifndef APP_VERSION_STR
+#define APP_VERSION_STR "V1.0.7"   // fallback; the Makefile passes the real one
+#endif
 #include <3ds.h>
 #include <citro2d.h>
 #include <math.h>
@@ -2042,7 +2045,7 @@ static void openTitle(bool coopLobby) {
     } else {
         snprintf(ti.line, sizeof ti.line, "%d save slots", SAVE_SLOTS);
     }
-    ti.version = "v1.0.2";
+    ti.version = APP_VERSION_STR;   // set in the Makefile (APP_VERSION)
     titleStart(&ti);
     titleSetSlots(ts, SAVE_SLOTS, last);
     titleEnableMenu(true);
