@@ -4343,7 +4343,7 @@ static bool infoRailTouch(touchPosition t) {
     return true;
 }
 
-// Home page teleport buttons (where the floor map used to be); same rules as the pause menu
+// Home page teleport buttons (where the floor map used to be; the only teleport now)
 static bool teleportOk(void);
 static void doTeleport(void);
 #define TP_BTN_X 143
@@ -6985,8 +6985,8 @@ static void drawFx(float cx, float cy) {
 // ===================================================================
 static bool paused;
 static int  pauseSel;
-enum { PA_NONE, PA_RESUME, PA_TELEPORT, PA_SETTINGS, PA_TITLE, PA_QUIT, NUM_PAUSE };
-// Teleport: in the cave -> the plaza; in town -> in front of the floor you're digging.
+enum { PA_NONE, PA_RESUME, PA_SETTINGS, PA_TITLE, PA_QUIT, NUM_PAUSE };
+// Teleport (Home tab buttons): in the cave -> the plaza; in town -> in front of the floor you're digging.
 // Not from a room (Shop, Rebirth Room), the Mine Cart, or while fishing.
 static bool teleportOk(void) {
     return scene == SCENE_TOWN && gfx3dReady() && c3Room() == ROOM_NONE && !c3p.riding && !fishView3
@@ -6999,14 +6999,8 @@ static void doTeleport(void) {
     saveDirty = true;
 }
 static const char* pauseLabel(int item) {
-    static char tp[48];
     switch (item) {
     case PA_RESUME:   return "Resume";
-    case PA_TELEPORT:
-        if (!teleportOk()) return "Teleport (not from here)";
-        if (c3InCave()) return "Teleport to the plaza";
-        snprintf(tp, sizeof tp, "Teleport to floor %d", floorNum);
-        return tp;
     case PA_SETTINGS: return "Settings";
     case PA_TITLE:    return coopActive() ? "Leave co-op" : "Save & quit to title";
     default:          return "Save & quit game";
@@ -7029,10 +7023,6 @@ static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
         for (int i = 0; i < NUM_PAUSE - 1; i++)
             if (inRect(touch, PAUSE_BTN_X, PAUSE_BTN_Y + i * PAUSE_BTN_GAP, PAUSE_BTN_W, PAUSE_BTN_H)) { pauseSel = i; pick = PA_RESUME + i; }
     if (pick == PA_RESUME)   { paused = false; playSfx(SFX_CURSOR); }
-    if (pick == PA_TELEPORT) {
-        if (teleportOk()) { doTeleport(); paused = false; playSfx(SFX_PORTAL); }
-        else playSfx(SFX_DENY);
-    }
     if (pick == PA_SETTINGS) { settingsOpen(); playSfx(SFX_TAB); }
     if (pick == PA_TITLE || pick == PA_QUIT) { playSfx(SFX_TAB); return pick; }
     return PA_NONE;
