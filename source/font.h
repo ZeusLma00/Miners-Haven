@@ -12,5 +12,9 @@ void  fontExit(void);
 // is drawn at 1:1 so it stays sharp. Returns the width in pixels.
 float fontDraw(const char* s, float x, float y, float scale, u32 color);
 float fontWidth(const char* s, float scale);
+// Plain "ink" letters with no outline or shadow, for dark text on light panels
+// (the NPC dialogue parchment). Same scale numbers as fontDraw.
+float fontDrawInk(const char* s, float x, float y, float scale, u32 color);
+float fontWidthInk(const char* s, float scale);
 
 #endif

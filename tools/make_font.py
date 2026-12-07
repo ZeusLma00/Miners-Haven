@@ -9,17 +9,37 @@
 # 1:1 scale, so text is crisp instead of a shrunken, blocky system font, and an
 # outlined letter costs 1 draw instead of 5.
 #
+# Two styles are baked into the same atlas:
+#   FONT_GLYPHS     - outlined: white fill, thin dark outline, drop shadow. For
+#                     text over the 3D world, HUD and dark panels (tinted).
+#   FONT_GLYPHS_INK - ink: plain letters, no outline or shadow. For dark text on
+#                     light panels (the NPC dialogue parchment), where an outline
+#                     would smear the letters together (fontDrawInk in font.c).
+# Dec 7 2026 readability pass: small sizes use a lighter weight so the outlines
+# of neighbouring letters no longer glue together, and the shine is softer.
+#
 # Font: Nunito (SIL Open Font License 1.1, see tools/fonts/OFL.txt).
 import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-WEIGHT = 850                     # Nunito's weight axis: 800 ExtraBold .. 1000 Black
+INK_WEIGHT = 750                 # Nunito's weight axis: 200 ExtraLight .. 1000 Black
 SIZES = [9, 10, 11, 12, 13, 14, 15, 16, 18, 22]   # em sizes in pixels (see fontPick in font.c)
 FIRST, LAST = 32, 126            # printable ASCII
-ATLAS_W, ATLAS_H = 512, 512
+ATLAS_W, ATLAS_H = 512, 1024     # 2 styles x 10 sizes; 1 MB LA8 texture
 BASELINE = 0.95                  # baseline sits this many ems below the draw y
 SHADOW_ALPHA = 0.55
+SHINE = 0.12                     # how much darker the fill gets toward the baseline
+
+
+def outline_weight(px):
+    # Lighter strokes at small sizes keep the counters (a, e, o) open and leave
+    # a gap between letters once the outline is added. Width stays about the same.
+    if px <= 14:
+        return 650
+    if px <= 16:
+        return 720
+    return 800
 
 
 def outline_radius(px):
@@ -48,8 +68,8 @@ def shift(a, dx, dy):
     return out
 
 
-def render_glyph(font, ch, px):
-    r = outline_radius(px)
+def render_glyph(font, ch, px, ink=False):
+    r = 0 if ink else outline_radius(px)
     pad = r + 3
     base = round(px * BASELINE)
     adv = font.getlength(ch)
@@ -58,6 +78,10 @@ def render_glyph(font, ch, px):
     img = Image.new("L", (W, H), 0)
     ImageDraw.Draw(img).text((pad, pad + base), ch, font=font, fill=255, anchor="ls")
     fill = np.asarray(img, dtype=np.float32) / 255.0
+    if ink:                       # plain letter: white, so the tint is the ink color
+        a = fill
+        L = np.ones_like(fill)
+        return crop(L, a, pad, adv)
     outl = dilate(fill, r)
     shad = shift(outl, 1, 1) * SHADOW_ALPHA
 
@@ -65,7 +89,7 @@ def render_glyph(font, ch, px):
     cap_top = pad + base - px * 0.72
     rows = np.arange(H, dtype=np.float32)[:, None]
     t = np.clip((rows - cap_top) / (px * 0.72), 0, 1)
-    shine = 1.0 - 0.22 * t
+    shine = 1.0 - SHINE * t
 
     # composite (premultiplied): shadow, then black outline, then the fill
     a = shad
@@ -75,7 +99,10 @@ def render_glyph(font, ch, px):
     c = fill * shine + c * (1 - fill)
     a = fill + a * (1 - fill)
     L = np.where(a > 0.001, c / np.maximum(a, 1e-6), 0)
+    return crop(L, a, pad, adv)
 
+
+def crop(L, a, pad, adv):
     ys, xs = np.nonzero(a > 0.004)
     if len(xs) == 0:
         return None, round(adv)
@@ -88,19 +115,18 @@ def render_glyph(font, ch, px):
 def main():
     ttf, out_c = sys.argv[1], sys.argv[2]
     atlas = np.zeros((ATLAS_H, ATLAS_W, 2), np.uint8)
-    glyphs = []          # per size: list of (x, y, w, h, xoff, yoff, adv)
-    line_h = []
+    glyphs = []          # per size: list of (x, y, w, h, xoff, yoff, adv); outlined sizes, then ink sizes
+    line_h = [round(px * 1.30) for px in SIZES]
     cx = cy = shelf = 0
-    for px in SIZES:
+    for ink, px in [(False, p) for p in SIZES] + [(True, p) for p in SIZES]:
         font = ImageFont.truetype(ttf, px)
         try:
-            font.set_variation_by_axes([WEIGHT])
+            font.set_variation_by_axes([INK_WEIGHT if ink else outline_weight(px)])
         except Exception:
             pass
-        line_h.append(round(px * 1.30))
         row = []
         for code in range(FIRST, LAST + 1):
-            g, adv = render_glyph(font, chr(code), px)
+            g, adv = render_glyph(font, chr(code), px, ink)
             if g is None:
                 row.append((0, 0, 0, 0, 0, 0, adv))
                 continue
@@ -124,13 +150,15 @@ def main():
         f.write('#include "font_data.h"\n\n')
         f.write("const unsigned char FONT_PX[FONT_NUM_SIZES] = { %s };\n" % ", ".join(map(str, SIZES)))
         f.write("const unsigned char FONT_LINE_H[FONT_NUM_SIZES] = { %s };\n\n" % ", ".join(map(str, line_h)))
-        f.write("const FontGlyph FONT_GLYPHS[FONT_NUM_SIZES][FONT_NUM_GLYPHS] = {\n")
-        for row in glyphs:
-            f.write("  {\n")
-            for i in range(0, len(row), 4):
-                f.write("    " + " ".join("{%d,%d,%d,%d,%d,%d,%d}," % g for g in row[i:i + 4]) + "\n")
-            f.write("  },\n")
-        f.write("};\n\n")
+        n = len(SIZES)
+        for name, rows in (("FONT_GLYPHS", glyphs[:n]), ("FONT_GLYPHS_INK", glyphs[n:])):
+            f.write("const FontGlyph %s[FONT_NUM_SIZES][FONT_NUM_GLYPHS] = {\n" % name)
+            for row in rows:
+                f.write("  {\n")
+                for i in range(0, len(row), 4):
+                    f.write("    " + " ".join("{%d,%d,%d,%d,%d,%d,%d}," % g for g in row[i:i + 4]) + "\n")
+                f.write("  },\n")
+            f.write("};\n\n")
         flat = atlas.reshape(-1)
         f.write("// %dx%d, 2 bytes per pixel (luminance, alpha), rows top to bottom\n" % (ATLAS_W, ATLAS_H))
         f.write("const unsigned char FONT_ATLAS[FONT_ATLAS_W * FONT_ATLAS_H * 2] = {\n")

@@ -6,7 +6,7 @@
 #define FONT_FIRST_CHAR  32
 #define FONT_NUM_GLYPHS  95          // ASCII 32..126
 #define FONT_ATLAS_W     512
-#define FONT_ATLAS_H     512
+#define FONT_ATLAS_H     1024         // outlined sizes on top, ink sizes below
 
 typedef struct {
     unsigned short x, y;             // top-left in the atlas
@@ -17,7 +17,8 @@ typedef struct {
 
 extern const unsigned char FONT_PX[FONT_NUM_SIZES];
 extern const unsigned char FONT_LINE_H[FONT_NUM_SIZES];
-extern const FontGlyph     FONT_GLYPHS[FONT_NUM_SIZES][FONT_NUM_GLYPHS];
+extern const FontGlyph     FONT_GLYPHS[FONT_NUM_SIZES][FONT_NUM_GLYPHS];      // outlined (HUD, over the world)
+extern const FontGlyph     FONT_GLYPHS_INK[FONT_NUM_SIZES][FONT_NUM_GLYPHS];  // plain ink (light panels)
 extern const unsigned char FONT_ATLAS[FONT_ATLAS_W * FONT_ATLAS_H * 2];
 
 #endif

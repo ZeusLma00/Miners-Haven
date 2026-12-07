@@ -9,7 +9,7 @@
 
 static C3D_Tex fontTex;
 static bool    fontReady;
-static Tex3DS_SubTexture subs[FONT_NUM_SIZES][FONT_NUM_GLYPHS];
+static Tex3DS_SubTexture subs[2][FONT_NUM_SIZES][FONT_NUM_GLYPHS];   // [0] outlined, [1] ink
 
 void fontInit(void) {
     if (!C3D_TexInit(&fontTex, FONT_ATLAS_W, FONT_ATLAS_H, GPU_LA8)) return;
@@ -27,10 +27,11 @@ void fontInit(void) {
     C3D_TexSetFilter(&fontTex, GPU_LINEAR, GPU_LINEAR);         // drawn 1:1, so this stays crisp
     C3D_TexSetWrap(&fontTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
 
+    for (int st = 0; st < 2; st++)
     for (int s = 0; s < FONT_NUM_SIZES; s++)
         for (int i = 0; i < FONT_NUM_GLYPHS; i++) {
-            const FontGlyph* g = &FONT_GLYPHS[s][i];
-            Tex3DS_SubTexture* t = &subs[s][i];
+            const FontGlyph* g = st ? &FONT_GLYPHS_INK[s][i] : &FONT_GLYPHS[s][i];
+            Tex3DS_SubTexture* t = &subs[st][s][i];
             t->width  = g->w;
             t->height = g->h;
             t->left   = (float)g->x / FONT_ATLAS_W;
@@ -56,19 +57,20 @@ static int fontPick(float scale) {
     return best;
 }
 
-float fontWidth(const char* s, float scale) {
+static float widthOf(const FontGlyph (*G)[FONT_NUM_GLYPHS], const char* s, float scale) {
     int sz = fontPick(scale);
     float w = 0;
     for (; *s; s++) {
         int c = (unsigned char)*s - FONT_FIRST_CHAR;
         if (c < 0 || c >= FONT_NUM_GLYPHS) c = '?' - FONT_FIRST_CHAR;
-        w += FONT_GLYPHS[sz][c].adv;
+        w += G[sz][c].adv;
     }
     return w;
 }
 
-float fontDraw(const char* s, float x, float y, float scale, u32 color) {
+static float drawWith(int st, const char* s, float x, float y, float scale, u32 color) {
     if (!fontReady) return 0;
+    const FontGlyph (*G)[FONT_NUM_GLYPHS] = st ? FONT_GLYPHS_INK : FONT_GLYPHS;
     int sz = fontPick(scale);
     float px = floorf(x + 0.5f), py = floorf(y + 0.5f);     // whole pixels keep the letters sharp
     float start = px;
@@ -77,12 +79,17 @@ float fontDraw(const char* s, float x, float y, float scale, u32 color) {
     for (; *s; s++) {
         int c = (unsigned char)*s - FONT_FIRST_CHAR;
         if (c < 0 || c >= FONT_NUM_GLYPHS) c = '?' - FONT_FIRST_CHAR;
-        const FontGlyph* g = &FONT_GLYPHS[sz][c];
+        const FontGlyph* g = &G[sz][c];
         if (g->w) {
-            C2D_Image img = { &fontTex, &subs[sz][c] };
+            C2D_Image img = { &fontTex, &subs[st][sz][c] };
             C2D_DrawImageAt(img, px + g->xoff, py + g->yoff, 0.0f, &tint, 1.0f, 1.0f);
         }
         px += g->adv;
     }
     return px - start;
 }
+
+float fontWidth(const char* s, float scale)    { return widthOf(FONT_GLYPHS, s, scale); }
+float fontWidthInk(const char* s, float scale) { return widthOf(FONT_GLYPHS_INK, s, scale); }
+float fontDraw(const char* s, float x, float y, float scale, u32 color)    { return drawWith(0, s, x, y, scale, color); }
+float fontDrawInk(const char* s, float x, float y, float scale, u32 color) { return drawWith(1, s, x, y, scale, color); }
