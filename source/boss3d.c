@@ -146,6 +146,7 @@ static const float DNRM[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -
 
 // One quad, lit per corner (glow > 0: lights itself), whitened by flash (0..1)
 static void litQuad(const float p[4][3], const float col[3], float shade, float glow, float flash) {
+    if (meshHidden(p)) return;                    // off screen: don't light it
     float c[4][3];
     for (int k = 0; k < 4; k++) {
         float L[3];

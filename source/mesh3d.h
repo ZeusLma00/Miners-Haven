@@ -27,6 +27,11 @@ typedef struct { Vtx3* v; int n; } Batch3;
 
 void    meshInit(void);              // allocates the CPU-side arrays
 void    meshReset(void);             // empty every batch (start of a frame)
+// View culling: after meshSetView, quads wholly outside the camera's view are dropped
+// (meshQuad/meshQuadC skip them; builders can ask meshHidden before lighting a quad).
+void    meshSetView(const float eye[3], float yaw, float pitch, float fovyDeg, float aspect);
+void    meshNoView(void);
+bool    meshHidden(const float p[4][3]);
 Batch3* meshBatch(int tex);
 int     meshQuadCount(int tex);
 

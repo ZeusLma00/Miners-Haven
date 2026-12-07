@@ -1,5 +1,6 @@
 #include "mesh3d.h"
 #include <stdlib.h>
+#include <math.h>
 
 const int MESH_CAP[NUM_TEX3] = {
     4096,   // TEX_ORES: ore faces, cracks, cave walls/floor/ceiling, debris
@@ -23,8 +24,39 @@ void meshReset(void) { for (int t = 0; t < NUM_TEX3; t++) cnt[t] = 0; }
 Batch3* meshBatch(int tex) { bat[tex].v = arr[tex]; bat[tex].n = cnt[tex]; return &bat[tex]; }
 int meshQuadCount(int tex) { return cnt[tex] / 4; }
 
+// ---- view culling: quads that can't be on screen are never stored ----
+static bool  vOn;
+static float vEye[3], vCy, vSy, vCp, vSp, vTx, vTy;
+#define VIEW_MARGIN 0.6f            // world units of slack: stereo eye offset, the 3D skew, rounding
+void meshSetView(const float eye[3], float yaw, float pitch, float fovyDeg, float aspect) {
+    vEye[0] = eye[0]; vEye[1] = eye[1]; vEye[2] = eye[2];
+    vCy = cosf(-yaw); vSy = sinf(-yaw); vCp = cosf(-pitch); vSp = sinf(-pitch);
+    vTy = tanf(fovyDeg * 3.14159265f / 360.0f) * 1.15f;     // 15% wider than the real view
+    vTx = vTy * aspect;
+    vOn = true;
+}
+void meshNoView(void) { vOn = false; }
+// Which sides of the view a point is outside of (bit per side; 0 = maybe visible)
+static int outside(const float p[3]) {
+    float dx = p[0] - vEye[0], dy = p[1] - vEye[1], dz = p[2] - vEye[2];
+    float x1 = vCy * dx + vSy * dz, z1 = -vSy * dx + vCy * dz;   // same turn as gfx3d.c's view matrix
+    float y2 = vCp * dy - vSp * z1, d = -(vSp * dy + vCp * z1);  // d = distance in front of the camera
+    float hx = d * vTx + VIEW_MARGIN, hy = d * vTy + VIEW_MARGIN;
+    return (d < 0.05f) | (x1 > hx) << 1 | (x1 < -hx) << 2 | (y2 > hy) << 3 | (y2 < -hy) << 4;
+}
+// True if the whole quad is outside one side of the view (so it can't be seen)
+bool meshHidden(const float p[4][3]) {
+    if (!vOn) return false;
+    int c = outside(p[0]);
+    if (!c) return false;
+    c &= outside(p[1]); if (!c) return false;
+    c &= outside(p[2]); if (!c) return false;
+    return (c & outside(p[3])) != 0;
+}
+
 void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
     if (tex < 0 || tex >= NUM_TEX3 || !arr[tex] || cnt[tex] + 4 > 4 * MESH_CAP[tex]) return;
+    if (meshHidden(p)) return;
     Vtx3* v = &arr[tex][cnt[tex]];
     for (int i = 0; i < 4; i++) {
         v[i].x = p[i][0]; v[i].y = p[i][1]; v[i].z = p[i][2];

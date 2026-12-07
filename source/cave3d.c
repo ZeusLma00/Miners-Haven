@@ -576,6 +576,11 @@ static void faceOne(int tex, const float o[3], const float U[3], const float V[3
 static bool repeats(int tex) { return (tex >= TEX_GRASS && tex <= TEX_DARKWOOD) || (tex >= TEX_WALL && tex <= TEX_ROOF); }
 static void face(int tex, const float o[3], const float U[3], const float V[3],
                  float u0, float v0, float u1, float v1, float shade, float glow) {
+    {   // the whole face off screen: nothing to cut up or light
+        float q[4][3];
+        for (int k = 0; k < 3; k++) { q[0][k] = o[k]; q[1][k] = o[k] + U[k]; q[2][k] = o[k] + U[k] + V[k]; q[3][k] = o[k] + V[k]; }
+        if (meshHidden(q)) return;
+    }
     float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]), lv = sqrtf(V[0] * V[0] + V[1] * V[1] + V[2] * V[2]);
     float tile = FACE_TILE;                        // very big faces (far hills, cliffs) get bigger tiles
     if ((lu > lv ? lu : lv) / 12.0f > tile) tile = (lu > lv ? lu : lv) / 12.0f;
@@ -604,6 +609,7 @@ static void faceOne(int tex, const float o[3], const float U[3], const float V[3
         p[2][i] = o[i] + U[i] + V[i];
         p[3][i] = o[i] + V[i];
     }
+    if (meshHidden(p)) return;                     // off screen: don't light it
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
     uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
     for (int k = 0; k < 4; k++) {
@@ -618,6 +624,7 @@ static void faceTint(int tex, const float o[3], const float U[3], const float V[
     for (int i = 0; i < 3; i++) {
         p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i];
     }
+    if (meshHidden(p)) return;
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
     uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
     for (int k = 0; k < 4; k++) {
@@ -985,6 +992,7 @@ static void gableRoof(float x0, float z0, float x1, float z1, float bh, float ma
         float p[4][3], uv[4][2] = { { 0.5f, 1 }, { 0.5f, 1 }, { 1, 0.6f }, { 0, 0.6f } }, c[4][3];
         RP(p[0], d, wm, top); RP(p[1], d, wm, top);
         RP(p[2], d, w1, bh); RP(p[3], d, w0, bh);
+        if (meshHidden(p)) continue;
         for (int k = 0; k < 4; k++) lightAt(p[k][0], p[k][1], p[k][2], 0.8f, c[k]);
         meshQuadC(TEX_WALL, p, uv, c);
     }
@@ -1215,6 +1223,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     camX = cam->eye[0]; camY = cam->eye[1]; camZ = cam->eye[2];
     camRX = cosf(cam->yaw); camRZ = -sinf(cam->yaw);
     meshReset();
+    meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
 
     const C3Room* rm = roomOf(s);
     if (rm) {                                              // inside a room: just the room, then the people
@@ -1280,6 +1289,7 @@ void c3pBox(int tex, float x0, float y0, float z0, float x1, float y1, float z1,
     box(tex, x0, y0, z0, x1, y1, z1, uvScale, glow);
 }
 void c3pQuadTint(int tex, const float p[4][3], const float uv[4][2], float shade, const float tint[3], float glow) {
+    if (meshHidden(p)) return;
     float c[4][3];
     for (int k = 0; k < 4; k++) {
         if (glow > 0) { c[k][0] = c[k][1] = c[k][2] = glow; }
