@@ -43,7 +43,7 @@ GRAPHICS	:=	gfx
 GFXBUILD	:=	$(BUILD)
 APP_TITLE   :=  Miner's Haven 3D
 APP_DESCRIPTION := 3D walkaround v0.1
-APP_AUTHOR  := Chase Belmont
+APP_AUTHOR  := CB Games Studio
 ICON        := assets/icon.png
 # CIA only (used by "make cia"): HOME Menu banner image and its jingle
 BANNER_IMAGE := assets/banner.png
