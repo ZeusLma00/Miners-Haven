@@ -1,0 +1,111 @@
+// Scenery: pixel-art backgrounds, buildings, the player sprite and the
+// day/night cycle. Everything is drawn with plain citro2d rectangles, so
+// no image files or extra build steps are needed.
+#pragma once
+
+#ifdef SCENERY_PREVIEW
+#include "preview_shim.h"      // tools/scenery_preview.c renders this on a PC
+#else
+#include <3ds.h>
+#include <citro2d.h>
+#endif
+#include <stdbool.h>
+
+// ---- Day / night ----
+// One full day is DAY_CYCLE_SECS long: half day, half night, with a
+// gradual sunset and sunrise around each switch. It runs on the 3DS clock,
+// so it keeps going while the game is closed.
+#define DAY_CYCLE_SECS   1200     // 20 minutes: 10 min day, then 10 min night
+#define DAY_FADE_SECS    150      // sunset/sunrise lasts this long on each side of the switch
+
+void  sceneryUpdate(void);             // call once per frame
+void  sceneryAddTime(int secs);        // debug: fast-forward the clock
+float sceneryDaylight(void);           // 1.0 = full day, 0.0 = full night
+bool  sceneryIsNight(void);
+int   scenerySecsToSwitch(void);       // seconds until the next sunset/sunrise
+int   sceneryDayNumber(void);          // counts up by 1 every full day/night cycle (night N belongs to day N)
+void  sceneryAmbient(int* r, int* g, int* b);   // current outdoor light, 256 = full (for art in other files)
+
+// ---- Outside (top screen town) ----
+void scenerySetWorld(int world);                  // 0 Haven, 1 Crimson, 2 Frost, 3 Fungal, 4 Celestial (= curCave)
+void drawOutsideBack(int frame);                   // sky, sun/moon, stars, mountains, trees, ground
+void drawOutsideFront(int frame);                  // lamps, fireflies (in front of the buildings)
+void drawOutsideParticles(int frame);              // just the world weather + fireflies (no lamps)
+void drawSellerStall(float x0);
+void drawShopHouse(float x0);
+void drawAlchemistHut(float x0, int frame);
+void drawCavePortal(float x0, int frame);
+void drawRebirthTemple(float x0, int frame);
+void drawPlayerSprite(float x, float feetY, int frame);
+
+// ---- Miner looks (Wardrobe) ----
+// Art lives in scenery.c; names and unlocks are in main.c (same order).
+#define NUM_CHARACTERS  7       // Max, Ruby, Brokk, Yuki, Spore, Bolt, Nova
+#define NUM_HATS       10       // Miner Helmet, No Hat, Cowboy, Beanie, Viking, Wizard, Fox Ears, Top Hat, Crown, Halo
+#define NUM_OUTFITS    10       // Classic, Ranger, Fisher, Diamond, Ninja, Dragon, Speedrunner, Golden, Royal, Starweave
+#define NUM_PICKSKINS   9       // Iron, Golden, Candy Cane, Crystal, Flame, Bone, Eternium, Starfall, Prism
+void scenerySetLook(int character, int hat, int outfit, int pickSkin);   // what the miner wears everywhere
+void drawMinerPreview(float x, float feetY, int scale, int frame, int character, int hat, int outfit, int pickSkin);
+void drawPickSkinIcon(float x, float y, int scale, int pickSkin, int frame);   // 10x10 * scale, unlit
+
+// ---- Mine (bottom screen) ----
+// Theme changes with the cave and how deep you are.
+enum { THEME_TOPSOIL, THEME_STONE, THEME_CRYSTAL, THEME_MAGMA, THEME_CRIMSON, THEME_VOID,
+       THEME_FROST, THEME_FUNGAL, THEME_CELESTIAL, NUM_THEMES };   // last 3: Rebirth Caves 2-4
+int  mineTheme(int cave, int floor);
+void drawMineSides(int theme, int fieldX, int fieldW, int frame);
+u32  mineEmptyColor(int theme);                     // back wall behind mined-out cells
+void drawMineFrame(int theme, int fieldX, int fieldW);
+
+// ---- Rebirth Room ----
+void drawRebirthRoomBackdrop(int frame);            // banners, light shafts, carpet, mist (part of drawRebirthRoomTop)
+void drawRebirthRoomTop(int frame);                 // whole top screen room: wall, floor, pillars, torches, rune circle
+void drawRebirthRoomBottom(int frame);              // bottom screen: floor, walls, torches, dais, carpet, the guide
+void drawRoomPlayer(float x, float y, int frame);   // the miner on the room's bottom screen (x, y = center)
+
+// ---- Pets ----
+// 16 x 14 pixel sprites; pet ids match PETS[] in main.c
+#define PET_SPRITE_W     16
+#define PET_SPRITE_H     14
+#define NUM_PET_SPRITES   5
+// anim: 0/1 animation frame. lit: true = shaded by day/night (town)
+void drawPetSprite(int pet, float cx, float cy, int anim, bool faceLeft, bool lit);
+
+// ---- Hall of Fame (walk off the left edge of town) ----
+// x ranges of what stands there (ground at y = 190)
+#define HALL_PLOT_X0     14     // empty plot saved for a future building
+#define HALL_PLOT_X1    124
+#define HALL_BOARD_X0   140     // Stats Board
+#define HALL_BOARD_X1   240
+#define HALL_TROPHY_X0  256     // Trophy Hall
+#define HALL_TROPHY_X1  376
+void drawHallBack(int frame);                      // sky, mountains, garden wall, plaza
+void drawHallFront(int frame);                     // lamps, fireflies
+void drawEmptyPlot(float x0);
+void drawQuestBoard(float x0, int frame, bool ready);   // stands on the plot (HALL_PLOT_X0)
+void drawStatsBoard(float x0, int frame);
+void drawTrophyHall(float x0, int frame, const bool* done, int n);
+
+// ---- Depth view: the top screen follows you down while you mine ----
+// A cross-section of the world: sky and headframe near the surface, then
+// rock layers that change with each floor's theme. Your chamber is at
+// the bottom of a shaft dug from the surface (16 px per floor).
+#define DEPTH_FLOOR_PX    16
+#define DEPTH_CART_TRIP   150     // frames: the mine cart rides up, unloads, comes back
+#define DEPTH_BOSS_EVERY  25      // tick marks on the depth gauge (= BOSS_EVERY in main.c)
+typedef struct {
+    int   cave, floor;            // = curCave, floorNum
+    int   minFloor, maxFloor;     // the world's floor range (depth gauge)
+    float scroll;                 // floor the camera centers on (eases toward floor)
+    bool  golden;                 // golden floor: the chamber glitters
+    u8    goldRgb[3];             // ...in this ore's color
+    bool  boss;                   // boss floor: a giant ore glows in the chamber
+    u8    bossRgb[3];
+    bool  mining;                 // pickaxe swings
+    bool  hasCart, cartOn;        // Mine Cart upgrade: rails + cart (stop sign when off)
+    int   cartTimer;              // frames into a cart trip (0 = parked)
+    bool  (*oreColorAt)(int floor, unsigned pick, u8 rgb[3]);   // an ore found on that floor (false = none)
+} DepthView;
+void        drawDepthView(const DepthView* v, int frame);
+float       depthFloorScreenY(const DepthView* v, int floor);   // screen y of that floor's ground
+const char* depthLayerName(int cave, int floor);                // "Crystal Caverns", ...
