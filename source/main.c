@@ -4337,6 +4337,32 @@ static bool infoRailTouch(touchPosition t) {
     return true;
 }
 
+// Home page teleport buttons (where the floor map used to be); same rules as the pause menu
+static bool teleportOk(void);
+static void doTeleport(void);
+#define TP_BTN_X 143
+#define TP_BTN_W 122
+#define TP_BTN_H 28
+#define TP_PLAZA_Y 38
+#define TP_FLOOR_Y 70
+static bool tpPlazaOk(void) { return teleportOk() && c3InCave(); }
+static bool tpFloorOk(void) { return teleportOk(); }
+// true if the touch was on a teleport button
+static bool homeTeleportTouch(touchPosition t) {
+    bool plaza = inRect(t, TP_BTN_X, TP_PLAZA_Y, TP_BTN_W, TP_BTN_H);
+    bool toFloor = inRect(t, TP_BTN_X, TP_FLOOR_Y, TP_BTN_W, TP_BTN_H);
+    if (!plaza && !toFloor) return false;
+    if (plaza ? !tpPlazaOk() : !tpFloorOk()) { playSfx(SFX_DENY); return true; }
+    if (plaza) doTeleport();                           // in the cave: doTeleport goes to the plaza
+    else {
+        menu = MENU_NONE; invOpen = false;
+        c3PlaceAtFace(&g3); setToast("Teleported to floor %d", floorNum);
+        saveDirty = true;
+    }
+    playSfx(SFX_PORTAL);
+    return true;
+}
+
 // ---- The Shop is a room you walk into (places3d.c builds it) ----
 static const char* const SHOP_INTRO[] = {
     "Well hello there, a new face! Welcome to Haven Outfitters. I'm Barnaby, and I've kept this shop since the first miner came to town.",
@@ -4485,6 +4511,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
                  inRect(touch, RETRY_BTN_X, RETRY_BTN_Y, RETRY_BTN_W, RETRY_BTN_H)) ringGong();   // = ringing the Boss Gong
         return;
     }
+    if (infoTab == TAB_HOME && (kDown & KEY_TOUCH) && homeTeleportTouch(touch)) return;   // Home page teleport buttons
     if (infoTab != TAB_FLOOR) return;                  // mining taps only on the Floor page
     if (kDown & KEY_TOUCH) {
         if (touchCell(touch, &cx, &cy) && cx < COLS && cy < ROWS) {
@@ -6621,38 +6648,31 @@ static void drawHomePage(void) {
     if (n == 0) drawTextf(AL_CENTER, 68, 70, 0.38f, grey(), "Empty");
     drawTextf(AL_LEFT, 7, 114, 0.34f, green(), "Worth $%s", moneyStr(sellTotal()));
 
-    // this floor: a small map of the chunk
-    infoPanel(138, 24, 132, 104, "THIS FLOOR");
-    const int cs = 6;
-    float mx = 143, my = 37;
-    for (int y = 0; y < ROWS; y++)
-        for (int x = 0; x < COLS; x++) {
-            int t = grid[y][x];
-            if (t == EMPTY) { rect(mx + x * cs, my + y * cs, cs, cs, 40, 32, 30, 255); continue; }
-            int r = BLOCKS[t].r, g = BLOCKS[t].g, b = BLOCKS[t].b;
-            caveTint(&r, &g, &b);
-            if (x == chestX && y == chestY) { r = 255; g = 200; b = 70; }
-            rect(mx + x * cs, my + y * cs, cs - 1, cs - 1, r, g, b, 255);
-        }
-    for (int r = 3; r < ROWS; r += 3) rect(mx, my + r * cs - 1, COLS * cs, 1, 0, 0, 0, 255);
-    if (aim3Cx >= 0) {
-        int p = 170 + (int)(85 * sinf(frameCount * 0.2f));
-        rect(mx + aim3Cx * cs - 1, my + aim3Cy * cs - 1, cs + 1, cs + 1, 255, p, 80, 255);
+    // teleport: to the plaza / to the floor you're digging (replaces the old floor map)
+    infoPanel(138, 24, 132, 104, "TELEPORT");
+    for (int i = 0; i < 2; i++) {
+        bool ok = i == 0 ? tpPlazaOk() : tpFloorOk();
+        float by = i == 0 ? TP_PLAZA_Y : TP_FLOOR_Y;
+        rect(TP_BTN_X, by, TP_BTN_W, TP_BTN_H, ok ? 40 : 52, ok ? 120 : 46, ok ? 64 : 42, 255);
+        rect(TP_BTN_X, by, TP_BTN_W, 2, ok ? 120 : 90, ok ? 210 : 80, ok ? 130 : 70, 255);
+        rect(TP_BTN_X, by + TP_BTN_H - 2, TP_BTN_W, 2, 14, 10, 8, 255);
+        u32 tc = ok ? white() : grey();
+        const char* sub = !teleportOk() ? "not from here" : (i == 0 && !c3InCave()) ? "you're in town" : NULL;
+        float ty = sub ? by + 2 : by + 7;
+        if (i == 0) drawTextf(AL_CENTER, TP_BTN_X + TP_BTN_W / 2, ty, 0.4f, tc, "Teleport to Plaza");
+        else        drawTextf(AL_CENTER, TP_BTN_X + TP_BTN_W / 2, ty, 0.4f, tc, "Teleport to Floor %d", floorNum);
+        if (sub) drawTextf(AL_CENTER, TP_BTN_X + TP_BTN_W / 2, by + 15, 0.26f, grey(), "%s", sub);
     }
-    float sx = mx + COLS * cs + 4;
+    // one line about this floor under the buttons
     if (bossActive) {
-        drawTextf(AL_LEFT, sx, 38, 0.34f, C2D_Color32(255, 150, 120, 255), "BOSS");
-        drawTextf(AL_LEFT, sx, 50, 0.42f, white(), "%d%%", (int)((bossHp * 100 + bossMaxHp - 1) / (bossMaxHp > 0 ? bossMaxHp : 1)));
         int secs = (bossClock + 59) / 60;
-        drawTextf(AL_LEFT, sx, 66, 0.34f, !bossClockOn ? grey() : secs <= BOSS_WARN_SECS ? red() : white(), "%d:%02d", secs / 60, secs % 60);
-    } else {
-        drawTextf(AL_LEFT, sx, 38, 0.5f, white(), "%d", targetsLeft);
-        drawTextf(AL_LEFT, sx, 54, 0.3f, grey(), "blocks");
-        drawTextf(AL_LEFT, sx, 63, 0.3f, grey(), "left");
-    }
-    if (goldenFloor && !floorCleared) drawTextf(AL_LEFT, sx, 80, 0.32f, gold(), "GOLDEN");
-    else if (chestX >= 0)            drawTextf(AL_LEFT, sx, 80, 0.32f, gold(), "Chest!");
-    if (rebirths > 0) drawTextf(AL_LEFT, sx, 100, 0.3f, purple(), "Reb. %d", rebirths);
+        drawTextf(AL_LEFT, 143, 108, 0.3f, C2D_Color32(255, 150, 120, 255), "Boss %d%%",
+                  (int)((bossHp * 100 + bossMaxHp - 1) / (bossMaxHp > 0 ? bossMaxHp : 1)));
+        if (bossClockOn) drawTextf(AL_LEFT, 196, 108, 0.3f, secs <= BOSS_WARN_SECS ? red() : white(), "%d:%02d", secs / 60, secs % 60);
+    } else if (goldenFloor && !floorCleared) drawTextf(AL_LEFT, 143, 108, 0.3f, gold(), "GOLDEN  %d left", targetsLeft);
+    else if (chestX >= 0)                    drawTextf(AL_LEFT, 143, 108, 0.3f, gold(), "Chest!  %d left", targetsLeft);
+    else                                     drawTextf(AL_LEFT, 143, 108, 0.3f, grey(), "%d blocks left", targetsLeft);
+    if (rebirths > 0) drawTextf(AL_RIGHT, 265, 108, 0.3f, purple(), "Reb. %d", rebirths);
 
     // pet, potions + combo, quest
     float h = bottom - 132;
