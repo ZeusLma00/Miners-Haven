@@ -6036,7 +6036,12 @@ static void drawTownHud(void) {
         drawTextf(AL_CENTER, 200, 218, 0.42f, purple(), "Rebirthing has been unlocked! Walk to the right and press X.");
 
     // HUD
-    drawTextf(AL_LEFT,   8,   4, 0.6f, white(), "Floor %d/%d", floorNum, maxFloor());
+    // Floor and world name live on the bottom screen; the top-left corner holds weather events
+    if (wxFrames > 0) {
+        int secs = wxFrames / 60;
+        if (wxKind == TOWNWX_GOLDRUSH) drawTextf(AL_LEFT, 8, 6, 0.45f, C2D_Color32(255, 220, 90, 255), "GOLD RUSH +50%%  %d:%02d", secs / 60, secs % 60);
+        else                           drawTextf(AL_LEFT, 8, 6, 0.45f, C2D_Color32(255, 170, 120, 255), "METEOR SHOWER x2  %d:%02d", secs / 60, secs % 60);
+    }
     drawTextf(AL_CENTER, 200, 4, 0.6f, green(), "$%s", moneyStr(money));
     drawTextf(AL_RIGHT,  392, 4, 0.6f, full ? C2D_Color32(255, 160, 60, 255) : white(), "Backpack %d/%d", backpackCount(), backpackCap());
 
@@ -6044,12 +6049,11 @@ static void drawTownHud(void) {
     rect(300, 26, 92.0f * backpackCount() / backpackCap(), 6,
          full ? 255 : 120, full ? 160 : 200, full ? 60 : 255, 255);
 
-    // Blocks left and rebirths are shown on the bottom screen, beside the mine (drawMineStats)
-    drawTextf(AL_LEFT, 8, 26, 0.45f, curCave > 0 ? C2D_Color32(255, 130, 110, 255) : C2D_Color32(195, 195, 220, 255),
-              "%s", cave()->name);
+    if (menu == MENU_NONE && !invOpen)                 // right under the backpack bar
+        drawTextf(AL_RIGHT, 392, 34, 0.36f, C2D_Color32(180, 180, 205, 255), "R: backpack");
 
     if (upgradeLevel[UP_CART] > 0)
-        drawTextf(AL_RIGHT, 392, 34, 0.34f, cartOn ? C2D_Color32(150, 220, 150, 255) : C2D_Color32(200, 150, 150, 255),
+        drawTextf(AL_RIGHT, 392, 46, 0.34f, cartOn ? C2D_Color32(150, 220, 150, 255) : C2D_Color32(200, 150, 150, 255),
                   cartOn ? "Mine cart ON (Select)" : "Mine cart OFF (Select)");
     drawBossHud3();                                    // boss floors: name, health bar, the clock
     if (full)
@@ -6063,17 +6067,8 @@ static void drawTownHud(void) {
         drawTextf(AL_LEFT, 8, 58 + line * 12, 0.38f, gold(), "%s x%d  %d:%02d", KIND_LABELS[k], potMult[k], secs / 60, secs % 60);
         line++;
     }
-    if (wxFrames > 0) {
-        int secs = wxFrames / 60;
-        if (wxKind == TOWNWX_GOLDRUSH) drawTextf(AL_LEFT, 8, 58 + line * 12, 0.38f, C2D_Color32(255, 220, 90, 255), "GOLD RUSH: ore +50%%  %d:%02d", secs / 60, secs % 60);
-        else                           drawTextf(AL_LEFT, 8, 58 + line * 12, 0.38f, C2D_Color32(255, 170, 120, 255), "METEOR SHOWER: ore x2  %d:%02d", secs / 60, secs % 60);
-        line++;
-    }
 
-    if (menu == MENU_NONE) {
-        if (invOpen) drawInventoryPopup();
-        else drawTextf(AL_RIGHT, 392, 56, 0.36f, C2D_Color32(180, 180, 205, 255), "R: backpack");
-    }
+    if (menu == MENU_NONE && invOpen) drawInventoryPopup();
 
     if (menu == MENU_SHOP)   drawShop();
     if (menu == MENU_WARDROBE) drawWardrobeMenu();
