@@ -699,7 +699,7 @@ static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Starweave",         UL_ACH,    "ore_celestium", 0, "Mine 25 Celestium" },
 };
 static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
-    { "Iron Pick",      UL_FREE,   0, 0, "" },
+    { "Crafted Pickaxe", UL_FREE,  0, 0, "" },        // you hold the pickaxe you crafted; the skins below need a rebirth too
     { "Golden Pick",    UL_ACH,    "pick_1", 0, "Craft your first pickaxe" },
     { "Candy Cane",     UL_ACH,    "pet_1", 0, "Adopt a pet" },
     { "Crystal Pick",   UL_ACH,    "floor_100", 0, "Reach floor 100" },
@@ -2847,7 +2847,9 @@ bool mhcRebirthEligible(char* why, int n) {
     return true;
 }
 void mhcStartRebirth(void) { startRebirth(); }
-void mhcGetLook(int look[4]) { for (int i = 0; i < 4; i++) look[i] = i < NUM_LOOK_SLOTS ? lookSel[i] : 0; }
+// look[3] as the 3D models and co-op read it: a skin (1..), or -(2 + tier) = the crafted pickaxe you hold
+static int lookPickCode(void) { return lookSel[LOOK_PICK] > 0 ? lookSel[LOOK_PICK] : -(2 + pickTier); }
+void mhcGetLook(int look[4]) { for (int i = 0; i < 4; i++) look[i] = i < NUM_LOOK_SLOTS ? lookSel[i] : 0; look[LOOK_PICK] = lookPickCode(); }
 void mhcPack(int* used, int* cap) { *used = backpackCount(); *cap = backpackCap(); }
 u32 mhcTapFrac(void) {
     if (poolN <= 0) return 0;
@@ -3324,6 +3326,7 @@ static bool lookUnlocked(int slot, int i) {
     if (slot < 0 || slot >= NUM_LOOK_SLOTS || i < 0 || i >= LOOK_N[slot]) return false;
     const LookInfo* L = &LOOKS[slot][i];
     if (L->kind == UL_FREE || looksCheat) return true;
+    if (slot == LOOK_PICK && rebirths < 1) return false;         // pickaxe skins open up after your first rebirth
     switch (L->kind) {
         case UL_ACH:
             for (int a = 0; a < NUM_ACH; a++) if (strcmp(ACHS[a].id, L->ach) == 0) return achDone[a];
@@ -4221,7 +4224,7 @@ static void look3d(void) {
     memset(&lk, 0, sizeof lk);
     lk.world = curCave;
     lk.look[0] = lookSel[LOOK_CHAR]; lk.look[1] = lookSel[LOOK_HAT];
-    lk.look[2] = lookSel[LOOK_OUTFIT]; lk.look[3] = lookSel[LOOK_PICK];
+    lk.look[2] = lookSel[LOOK_OUTFIT]; lk.look[3] = lookPickCode();
     static int partnerLook[4];               // the first teammate's look (the 3D voxel teammates use their own, in C3Mate)
     if (coopActive()) {
         float x, z, yaw; int anim, look[4];
@@ -5486,6 +5489,7 @@ static void drawWardrobeTab(void) {
         drawTextf(AL_RIGHT, 370, y, 0.34f, C2D_Color32(200, 180, 150, 255), "%d / %d", id + 1, LOOK_N[s]);
         drawTextf(AL_LEFT, 152, y + 9, 0.46f, open ? white() : grey(), sel ? "< %s >" : "%s", LOOKS[s][id].name);
         if (open) drawTextf(AL_LEFT, 152, y + 21, 0.34f, green(), "Wearing");
+        else if (s == LOOK_PICK && rebirths < 1) drawTextf(AL_LEFT, 152, y + 21, 0.34f, red(), "Locked: Rebirth once to use skins");
         else      drawTextf(AL_LEFT, 152, y + 21, 0.34f, red(), "Locked: %s", LOOKS[s][id].how);
         if (s == LOOK_PICK) drawPickSkinIcon(354, y + 13, 2, id, frameCount);
     }

@@ -10,6 +10,7 @@
 #include "mesh3d.h"
 #include "c3parts.h"
 #include "cart3d.h"
+#include "wardrobe3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -60,358 +61,32 @@ static void drawPart(const VoxMesh* m, const Part* p, const VoxXf* xf, const Vox
 static void atPivot(VoxXf* out, const VoxXf* parent, const Part* p) { *out = *parent; voxXfTrans(out, p->pv[0], p->pv[1], p->pv[2]); }
 
 // ===================================================================
-//  The miner's palettes (copied from scenery.c)
+//  The miner: Wardrobe models are built by wardrobe3d.c (1 voxel = 1/28
+//  block), cached here per look and animated part by part.
 // ===================================================================
-#define N_CHARS 7
-#define N_HATS 11
-#define N_OUTFITS 10
-#define N_PICKS 9
-enum { CH_MAX, CH_RUBY, CH_BROKK, CH_YUKI, CH_SPORE, CH_BOLT, CH_NOVA };
-typedef unsigned char C3[3];
-typedef struct { C3 hair, hair2, skin, eye, x1, x2; bool eyeGlow, x1Glow; } CharCol;
-static const CharCol CHAR3[N_CHARS] = {
-    { { 120, 72, 36 },  { 90, 52, 26 },   { 240, 190, 150 }, { 40, 30, 30 },   { 0, 0, 0 },       { 0, 0, 0 },     false, false },  // Max
-    { { 215, 80, 40 },  { 170, 55, 30 },  { 245, 200, 165 }, { 40, 30, 30 },   { 205, 130, 95 },  { 0, 0, 0 },     false, false },  // Ruby
-    { { 190, 100, 40 }, { 150, 75, 30 },  { 235, 180, 140 }, { 40, 30, 30 },   { 215, 120, 45 },  { 170, 90, 35 }, false, false },  // Brokk
-    { { 240, 245, 250 }, { 200, 210, 225 }, { 150, 190, 230 }, { 30, 40, 70 }, { 60, 70, 110 },   { 0, 0, 0 },     false, false },  // Yuki
-    { { 210, 55, 55 },  { 160, 40, 45 },  { 240, 225, 190 }, { 50, 35, 30 },   { 250, 245, 235 }, { 0, 0, 0 },     false, false },  // Spore
-    { { 175, 180, 195 }, { 120, 125, 140 }, { 175, 180, 195 }, { 90, 235, 255 }, { 255, 70, 60 }, { 0, 0, 0 },     true,  true },   // Bolt
-    { { 46, 36, 100 },  { 34, 26, 76 },   { 110, 90, 190 },  { 255, 230, 120 }, { 255, 240, 170 }, { 0, 0, 0 },    true,  true },   // Nova
-};
-static const unsigned char OUTFIT3[N_OUTFITS][5][3] = {      // shirt, shirt shade, overalls, overalls shade, boots
-    { { 70, 120, 200 }, { 50, 90, 160 },  { 150, 95, 55 },  { 110, 70, 40 },  { 60, 45, 40 } },
-    { { 70, 140, 70 },  { 50, 105, 50 },  { 160, 140, 95 }, { 125, 108, 70 }, { 80, 60, 40 } },
-    { { 235, 205, 60 }, { 200, 165, 40 }, { 70, 115, 85 },  { 50, 88, 64 },   { 45, 70, 55 } },
-    { { 150, 235, 245 }, { 100, 200, 220 }, { 230, 250, 255 }, { 180, 215, 230 }, { 90, 160, 190 } },
-    { { 55, 55, 66 },   { 38, 38, 46 },   { 32, 32, 40 },   { 22, 22, 28 },   { 170, 35, 45 } },
-    { { 205, 45, 40 },  { 150, 28, 30 },  { 80, 32, 30 },   { 56, 22, 20 },   { 235, 185, 60 } },
-    { { 255, 140, 40 }, { 215, 100, 25 }, { 240, 240, 245 }, { 190, 190, 200 }, { 40, 40, 50 } },
-    { { 250, 212, 70 }, { 210, 165, 40 }, { 240, 196, 60 }, { 190, 150, 40 }, { 140, 100, 30 } },
-    { { 125, 55, 175 }, { 92, 38, 135 },  { 232, 192, 64 }, { 182, 142, 42 }, { 92, 38, 135 } },
-    { { 42, 42, 115 },  { 30, 30, 84 },   { 64, 44, 136 },  { 46, 32, 104 },  { 245, 225, 125 } },
-};
-typedef struct { C3 c[4]; unsigned char glow; } HatCol;      // glow: bit per color
-static const HatCol HAT3[N_HATS] = {
-    { { { 240, 200, 60 }, { 190, 150, 40 }, { 255, 250, 200 }, { 90, 80, 60 } }, 4 },     // Miner Helmet
-    { { { 0, 0, 0 } }, 0 },                                                               // No Hat
-    { { { 160, 105, 52 }, { 120, 76, 36 }, { 64, 42, 30 } }, 0 },                         // Cowboy
-    { { { 205, 55, 65 }, { 160, 38, 50 }, { 245, 245, 245 } }, 0 },                       // Beanie
-    { { { 170, 176, 192 }, { 238, 228, 200 }, { 220, 178, 60 }, { 235, 240, 250 } }, 0 }, // Viking
-    { { { 72, 62, 172 }, { 52, 42, 132 }, { 255, 230, 110 } }, 4 },                       // Wizard
-    { { { 235, 130, 45 }, { 255, 190, 190 } }, 0 },                                       // Fox Ears
-    { { { 38, 38, 48 }, { 26, 26, 34 }, { 185, 32, 44 } }, 0 },                           // Top Hat
-    { { { 245, 200, 60 }, { 80, 230, 120 }, { 255, 70, 80 }, { 90, 170, 255 } }, 14 },    // Crown
-    { { { 255, 240, 150 } }, 1 },                                                         // Halo
-    { { { 34, 30, 44 }, { 245, 200, 60 }, { 170, 240, 255 } }, 4 },                       // Drip Cap
-};
-typedef struct { C3 h, hs, m, ms, g; bool glow; } PickCol;
-static const PickCol PICK3C[N_PICKS] = {
-    { { 150, 100, 56 }, { 110, 70, 40 },  { 190, 196, 210 }, { 130, 135, 150 }, { 240, 245, 255 }, false },
-    { { 120, 72, 40 },  { 90, 52, 30 },   { 250, 210, 70 },  { 200, 150, 40 },  { 255, 250, 200 }, false },
-    { { 245, 245, 245 }, { 220, 50, 55 }, { 230, 45, 55 },   { 250, 250, 250 }, { 255, 210, 210 }, false },
-    { { 110, 90, 140 }, { 80, 64, 104 },  { 120, 235, 255 }, { 70, 170, 230 },  { 230, 255, 255 }, true },
-    { { 230, 140, 40 }, { 170, 70, 30 },  { 255, 170, 40 },  { 255, 90, 30 },   { 255, 245, 160 }, true },
-    { { 228, 220, 200 }, { 188, 178, 158 }, { 242, 236, 220 }, { 196, 188, 168 }, { 255, 255, 255 }, false },
-    { { 70, 60, 90 },   { 50, 42, 66 },   { 215, 160, 255 }, { 160, 100, 230 }, { 255, 255, 255 }, true },
-    { { 56, 56, 120 },  { 38, 38, 90 },   { 255, 225, 120 }, { 230, 180, 70 },  { 255, 255, 230 }, true },
-    { { 240, 240, 250 }, { 190, 190, 205 }, { 255, 0, 0 },   { 0, 0, 255 },     { 255, 255, 255 }, true },
-};
-#define PICK_PRISM (N_PICKS - 1)
-
-enum { K_NONE, K_SKIN, K_SKIN2, K_MOUTH, K_HAIR, K_HAIR2, K_EYE, K_X1, K_X2,
-       K_SHIRT, K_SHIRT2, K_OVER, K_OVER2, K_BOOT, K_BOOT2, K_HAND,
-       K_HAT1, K_HAT2, K_HAT3, K_HAT4, K_PH, K_PH2, K_PM, K_PM2, K_PG, NUM_K };
-
-// ===================================================================
-//  Miner model
-// ===================================================================
-enum { MP_TORSO, MP_HEAD, MP_HAT, MP_ARM_L, MP_ARM_R, MP_PICK, MP_LEG_L, MP_LEG_R, NUM_MP };
-#define MINER_QUADS 1100
-typedef struct {
-    int look[4];
-    bool used;
-    unsigned stamp;
-    VoxQuad quads[MINER_QUADS];
-    VoxMesh mesh;
-    Part part[NUM_MP];
-    VoxCol pal[NUM_K];
-} MinerModel;
-#define MINER_CACHE 6
-static MinerModel minerCache[MINER_CACHE];
-static unsigned cacheClock;
-
-static void setCol(VoxCol* c, const unsigned char rgb[3], bool glow) { c->r = rgb[0]; c->g = rgb[1]; c->b = rgb[2]; c->glow = glow; }
-static void scaleCol(VoxCol* c, const unsigned char rgb[3], int pct) {
-    c->r = (unsigned char)(rgb[0] * pct / 100); c->g = (unsigned char)(rgb[1] * pct / 100); c->b = (unsigned char)(rgb[2] * pct / 100); c->glow = 0;
-}
-
-// Head: an 8x8x8 cube; hx 0..7 (x -4..4), hy 0..7 (y 13..21), hz 0 = the face
-static int headCol(int ch, int hx, int hy, int hz) {
-    int r = 7 - hy;
-    bool front = hz == 0, back = hz == 7, side = hx == 0 || hx == 7, top = hy == 7;
-    unsigned h = hsh((unsigned)(hx * 73 + hy * 151 + hz * 37 + ch * 997));
-    if (ch == CH_YUKI) {
-        if (front && r >= 2 && r <= 6 && hx >= 1 && hx <= 6) {
-            if ((r == 3 || r == 4) && (hx == 2 || hx == 5)) return K_EYE;
-            if (r == 6 && (hx == 3 || hx == 4)) return K_X1;
-            return K_SKIN;
-        }
-        return h % 5 == 0 ? K_HAIR2 : K_HAIR;
-    }
-    if (ch == CH_SPORE) {
-        if (r <= 2) return h % 5 == 0 ? K_X1 : K_HAIR;
-        if (front) {
-            if ((r == 4 || r == 5) && (hx == 2 || hx == 5)) return K_EYE;
-            if (r == 6 && (hx == 3 || hx == 4)) return K_MOUTH;
-        }
-        return K_SKIN;
-    }
-    if (ch == CH_BOLT) {
-        int edges = (hx == 0 || hx == 7) + (hy == 0 || hy == 7) + (hz == 0 || hz == 7);
-        if (front) {
-            if ((r == 3 || r == 4) && hx >= 1 && hx <= 6) return K_EYE;
-            if (r == 6 && hx >= 2 && hx <= 5) return (hx & 1) ? K_HAIR2 : K_SKIN;
-        }
-        if (side && r == 4 && (hz == 3 || hz == 4)) return K_HAIR2;
-        return edges >= 2 ? K_HAIR2 : K_SKIN;
-    }
-    // people: Max, Ruby, Brokk, Nova
-    int hair = (ch == CH_NOVA && h % 6 == 0) ? K_X1 : ((hx * 3 + hz * 5 + hy) % 7 == 0 ? K_HAIR2 : K_HAIR);
-    int backRows = ch == CH_RUBY ? 6 : 5;
-    if (top || r <= 1) return hair;
-    if (front) {
-        if (r == 2) return (hx <= 1 || hx >= 6) ? hair : (hx == 5 ? K_HAIR2 : K_SKIN);
-        if (ch == CH_BROKK) {
-            if (r == 3 && (hx == 1 || hx == 2 || hx == 5 || hx == 6)) return K_HAIR2;
-            if (r == 4 && (hx == 2 || hx == 5)) return K_EYE;
-            if (r == 5) return (hx >= 1 && hx <= 6) ? K_X1 : K_SKIN;
-            if (r >= 6) return (hx == 2 || hx == 5) ? K_X2 : K_X1;
-            return K_SKIN;
-        }
-        if ((r == 4 || r == 5) && (hx == 2 || hx == 5)) return K_EYE;
-        if (ch == CH_RUBY && r == 6 && (hx == 1 || hx == 6)) return K_X1;
-        if (r == 6 && (hx == 3 || hx == 4)) return K_MOUTH;
-        return K_SKIN;
-    }
-    if (back) return r <= backRows ? hair : K_SKIN2;
-    if (side) {
-        if (r <= 2) return hair;
-        if (hz >= 4 && r <= backRows) return hair;
-        if (ch == CH_BROKK && r >= 5 && hz <= 3) return K_X1;
-        if (hz == 3 && r == 4) return K_SKIN2;
-        return K_SKIN;
-    }
-    return K_SKIN;
-}
-
-static void hatDome(int y0, int y1, int rad, int col) {           // rounded square layers, x/z -rad..rad
+static void hatDome(int y0, int y1, int rad, int col) {           // rounded square layers, x/z -rad..rad (the Mole's helmet)
     for (int y = y0; y < y1; y++)
         for (int z = -rad; z < rad; z++)
             for (int x = -rad; x < rad; x++)
                 if (!((x == -rad || x == rad - 1) && (z == -rad || z == rad - 1))) V(x, y, z, col);
 }
-static void hatDisc(int y, float rad, int col) {
-    for (int z = -8; z < 8; z++)
-        for (int x = -8; x < 8; x++)
-            if ((x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f) <= rad * rad) V(x, y, z, col);
-}
-static void hatRing(int y, float r0, float r1, int col) {
-    for (int z = -8; z < 8; z++)
-        for (int x = -8; x < 8; x++) {
-            float d = (x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f);
-            if (d >= r0 * r0 && d <= r1 * r1) V(x, y, z, col);
-        }
-}
 
-static void buildHat(int hat) {
-    switch (hat) {
-    case 0:   // Miner Helmet
-        hatDome(19, 22, 5, K_HAT1); hatDome(22, 23, 4, K_HAT1); B(-2, 23, -2, 2, 24, 2, K_HAT1);
-        B(-5, 19, -6, 5, 20, 5, K_HAT2);
-        B(-2, 20, -6, 2, 23, -5, K_HAT4); B(-1, 21, -7, 1, 23, -6, K_HAT3);
-        break;
-    case 2:   // Cowboy
-        hatDisc(19, 7.2f, K_HAT1); hatRing(19, 6.2f, 7.2f, K_HAT2);
-        for (int z = -3; z < 3; z++) { V(-7, 20, z, K_HAT2); V(6, 20, z, K_HAT2); }
-        hatDome(20, 25, 4, K_HAT1); hatDome(20, 21, 4, K_HAT3);
-        B(-1, 24, -3, 1, 25, 3, 0);
-        break;
-    case 3:   // Beanie
-        hatDome(19, 23, 5, K_HAT1); hatDome(23, 24, 4, K_HAT1);
-        for (int y = 20; y < 24; y++) for (int z = -5; z < 5; z++) for (int x = -5; x < 5; x++)
-            if (Gt(x, y, z) && ((x + 5) % 3 == 0 || (z + 5) % 3 == 0) && (x == -5 || x == 4 || z == -5 || z == 4)) V(x, y, z, K_HAT2);
-        hatDome(19, 20, 5, K_HAT3); B(-1, 24, -1, 1, 26, 1, K_HAT3);
-        break;
-    case 4:   // Viking
-        hatDome(20, 23, 5, K_HAT1); hatDome(23, 24, 4, K_HAT1);
-        V(-3, 23, -3, K_HAT4); V(-4, 22, -4, K_HAT4); V(-2, 23, -4, K_HAT4);
-        hatDome(19, 20, 5, K_HAT3); B(-1, 16, -6, 1, 19, -5, K_HAT3);
-        B(5, 21, -1, 7, 23, 1, K_HAT2); B(6, 23, -1, 8, 25, 1, K_HAT2); B(7, 25, -1, 8, 27, 0, K_HAT2);
-        B(-7, 21, -1, -5, 23, 1, K_HAT2); B(-8, 23, -1, -6, 25, 1, K_HAT2); B(-8, 25, -1, -7, 27, 0, K_HAT2);
-        break;
-    case 5:   // Wizard
-        hatDisc(19, 6.6f, K_HAT2);
-        hatDome(20, 22, 4, K_HAT1); hatDome(22, 24, 3, K_HAT1);
-        B(-2, 24, -1, 2, 26, 3, K_HAT1); B(-1, 26, 1, 1, 28, 3, K_HAT1);
-        B(0, 22, -4, 1, 23, -3, K_HAT3);
-        break;
-    case 6:   // Fox Ears
-        B(-4, 21, -1, -1, 22, 1, K_HAT1); B(-4, 22, -1, -2, 23, 1, K_HAT1); B(-4, 23, -1, -3, 24, 1, K_HAT1); V(-3, 21, -1, K_HAT2);
-        B(1, 21, -1, 4, 22, 1, K_HAT1); B(2, 22, -1, 4, 23, 1, K_HAT1); B(3, 23, -1, 4, 24, 1, K_HAT1); V(2, 21, -1, K_HAT2);
-        break;
-    case 7:   // Top Hat
-        hatDisc(19, 6.6f, K_HAT2); hatDome(20, 28, 4, K_HAT1); hatDome(20, 21, 4, K_HAT3);
-        break;
-    case 8:   // Crown
-        for (int y = 20; y < 22; y++) for (int z = -5; z < 5; z++) for (int x = -5; x < 5; x++)
-            if (x == -5 || x == 4 || z == -5 || z == 4) V(x, y, z, K_HAT1);
-        for (int z = -5; z < 5; z++) for (int x = -5; x < 5; x++)
-            if ((x == -5 || x == 4 || z == -5 || z == 4) && ((x + z) & 1) == 0) {
-                V(x, 22, z, K_HAT1);
-                if ((x == -5 || x == 4) && (z == -5 || z == 4)) V(x, 23, z, K_HAT1);
-            }
-        V(-3, 21, -5, K_HAT2); V(-1, 21, -5, K_HAT3); V(0, 21, -5, K_HAT3); V(2, 21, -5, K_HAT4);
-        break;
-    case 9:   // Halo
-        hatRing(24, 3.0f, 5.0f, K_HAT1);
-        break;
-    case 10:  // Drip Cap
-        hatDome(19, 23, 5, K_HAT1); hatDome(23, 24, 4, K_HAT1);
-        B(-4, 19, -9, 4, 20, -5, K_HAT2); B(1, 21, -6, 3, 22, -5, K_HAT3);
-        break;
-    default: break;
-    }
-}
+typedef struct {
+    int look[4];
+    bool used;
+    unsigned stamp;
+    VoxQuad quads[W3_MAX_QUADS];
+    VoxMesh mesh;
+    W3Model w;
+} MinerModel;
+#define MINER_CACHE 6
+static MinerModel minerCache[MINER_CACHE];
+static unsigned cacheClock;
 
 static void buildMiner(MinerModel* M, const int look[4]) {
-    int ch = look[0] < 0 || look[0] >= N_CHARS ? 0 : look[0];
-    int hat = look[1] < 0 || look[1] >= N_HATS ? 0 : look[1];
-    int out = look[2] < 0 || look[2] >= N_OUTFITS ? 0 : look[2];
-    int pk = look[3] >= N_PICKS ? 0 : look[3];
     memcpy(M->look, look, sizeof M->look);
-    M->mesh.q = M->quads; M->mesh.n = 0; M->mesh.cap = MINER_QUADS;
-    // palette
-    const CharCol* cc = &CHAR3[ch];
-    memset(M->pal, 0, sizeof M->pal);
-    setCol(&M->pal[K_SKIN], cc->skin, false);
-    scaleCol(&M->pal[K_SKIN2], cc->skin, 84);
-    scaleCol(&M->pal[K_MOUTH], cc->skin, 62);
-    setCol(&M->pal[K_HAIR], cc->hair, false);
-    setCol(&M->pal[K_HAIR2], cc->hair2, false);
-    setCol(&M->pal[K_EYE], cc->eye, cc->eyeGlow);
-    setCol(&M->pal[K_X1], cc->x1, cc->x1Glow);
-    setCol(&M->pal[K_X2], cc->x2, false);
-    setCol(&M->pal[K_SHIRT], OUTFIT3[out][0], false);
-    setCol(&M->pal[K_SHIRT2], OUTFIT3[out][1], false);
-    setCol(&M->pal[K_OVER], OUTFIT3[out][2], false);
-    setCol(&M->pal[K_OVER2], OUTFIT3[out][3], false);
-    setCol(&M->pal[K_BOOT], OUTFIT3[out][4], false);
-    scaleCol(&M->pal[K_BOOT2], OUTFIT3[out][4], 70);
-    setCol(&M->pal[K_HAND], (ch == CH_YUKI || ch == CH_BOLT) ? cc->hair2 : cc->skin, false);
-    for (int i = 0; i < 4; i++) setCol(&M->pal[K_HAT1 + i], HAT3[hat].c[i], (HAT3[hat].glow >> i) & 1);
-    if (pk >= 0) {
-        const PickCol* p = &PICK3C[pk];
-        setCol(&M->pal[K_PH], p->h, false); setCol(&M->pal[K_PH2], p->hs, false);
-        setCol(&M->pal[K_PM], p->m, p->glow); setCol(&M->pal[K_PM2], p->ms, p->glow);
-        setCol(&M->pal[K_PG], p->g, true);
-    }
-
-    // head (+ hair extras) — pivot at the neck
-    partBegin(-6, 10, -6, 6, 24, 6);
-    for (int hy = 0; hy < 8; hy++) for (int hz = 0; hz < 8; hz++) for (int hx = 0; hx < 8; hx++)
-        V(-4 + hx, 13 + hy, -4 + hz, headCol(ch, hx, hy, hz));
-    switch (ch) {
-    case CH_RUBY:  B(-1, 17, 4, 1, 20, 5, K_HAIR2); B(-1, 13, 5, 1, 19, 6, K_HAIR); break;            // ponytail
-    case CH_BROKK: B(-3, 11, -5, 3, 13, -2, K_X1); B(-2, 10, -5, 2, 11, -3, K_X1);                    // beard below the chin
-                   B(-2, 10, -5, -1, 13, -4, K_X2); B(1, 10, -5, 2, 13, -4, K_X2); break;
-    case CH_YUKI:  V(-2, 21, -1, K_HAIR); V(1, 21, 0, K_HAIR); V(-1, 21, 1, K_HAIR2); V(2, 21, -2, K_HAIR);
-                   B(-5, 15, -2, -4, 18, 1, K_HAIR2); B(4, 15, -2, 5, 18, 1, K_HAIR2); break;
-    case CH_SPORE:
-        for (int z = -6; z < 6; z++) for (int x = -6; x < 6; x++)
-            if (!((x == -6 || x == 5) && (z == -6 || z == 5))) V(x, 18, z, K_HAIR2);
-        B(-5, 19, -5, 5, 20, 5, K_HAIR); B(-3, 21, -3, 3, 22, 3, K_HAIR);
-        for (int y = 19; y < 22; y++) for (int z = -6; z < 6; z++) for (int x = -6; x < 6; x++)
-            if (Gt(x, y, z) == K_HAIR && hsh((unsigned)(x * 31 + y * 7 + z * 131)) % 5 == 0) V(x, y, z, K_X1);
-        break;
-    case CH_BOLT:  B(0, 21, 0, 1, 23, 1, K_HAIR2); V(0, 23, 0, K_X1); break;
-    default: break;
-    }
-    partEnd(&M->mesh, &M->part[MP_HEAD], 0, 13, 0, 0);
-
-    // hat (moves with the head)
-    partBegin(-8, 16, -10, 8, 28, 10);
-    buildHat(hat);
-    partEnd(&M->mesh, &M->part[MP_HAT], 0, 13, 0, 0);
-
-    // torso — pivot at the hips
-    partBegin(-3, 7, -2, 3, 13, 2);
-    for (int ty = 0; ty < 6; ty++) for (int tz = 0; tz < 4; tz++) for (int tx = 0; tx < 6; tx++) {
-        int r = 5 - ty, c = K_SHIRT;
-        bool side = tx == 0 || tx == 5;
-        if (tz == 0) {                       // front: straps, then the bib
-            if (r == 1 || r == 2) c = (tx == 1 || tx == 4) ? K_OVER : (side && r == 2 ? K_SHIRT2 : K_SHIRT);
-            else if (r == 3) c = (tx >= 1 && tx <= 4) ? K_OVER : K_SHIRT2;
-            else if (r >= 4) c = (r == 4 && (tx == 2 || tx == 3)) ? K_OVER2 : K_OVER;
-        } else if (tz == 3) {                // back: crossed straps
-            if (r == 1) c = (tx == 1 || tx == 4) ? K_OVER : K_SHIRT;
-            else if (r == 2) c = (tx == 2 || tx == 3) ? K_OVER : K_SHIRT;
-            else if (r >= 3) c = K_OVER;
-        } else {
-            c = r <= 2 ? K_SHIRT : (r == 3 ? K_SHIRT2 : K_OVER2);
-        }
-        if (ch == CH_YUKI && side && r <= 3) c = K_HAIR;
-        V(-3 + tx, 7 + ty, -2 + tz, c);
-    }
-    partEnd(&M->mesh, &M->part[MP_TORSO], 0, 7, 0, 0);
-
-    // arms — pivot at the shoulders
-    for (int s = 0; s < 2; s++) {
-        int x0 = s ? 3 : -5;
-        partBegin(x0, 7, -1, x0 + 2, 13, 1);
-        for (int ay = 0; ay < 6; ay++) {
-            int c = ay <= 1 ? K_HAND : (ay == 2 ? K_SHIRT2 : K_SHIRT);
-            if (ch == CH_YUKI && ay >= 2) c = ay == 2 ? K_HAIR2 : K_HAIR;
-            B(x0, 7 + ay, -1, x0 + 2, 8 + ay, 1, c);
-        }
-        partEnd(&M->mesh, &M->part[s ? MP_ARM_R : MP_ARM_L], s ? 4.0f : -4.0f, 12.5f, 0, 0);
-    }
-
-    // legs — pivot at the hips; boots have a toe
-    for (int s = 0; s < 2; s++) {
-        int x0 = s ? 0 : -3;
-        partBegin(x0, 0, -2, x0 + 3, 7, 2);
-        B(x0, 0, -2, x0 + 3, 2, 2, K_BOOT); B(x0, 0, -2, x0 + 3, 1, 2, K_BOOT2);
-        B(x0, 2, -1, x0 + 3, 7, 2, K_OVER);
-        B(s ? x0 : x0 + 2, 2, -1, s ? x0 + 1 : x0 + 3, 6, 2, K_OVER2);    // inner shade
-        B(x0, 6, -1, x0 + 3, 7, 2, K_OVER2);                                // belt
-        partEnd(&M->mesh, &M->part[s ? MP_LEG_R : MP_LEG_L], s ? 1.5f : -1.5f, 7, 0.5f, 0);
-    }
-
-    // pickaxe in the right hand (shares the arm's pivot). Side view, front tip on the left.
-    M->part[MP_PICK].q0 = M->part[MP_PICK].q1 = M->mesh.n;
-    if (pk >= 0) {
-        static const char* const PK[9] = {
-            "..G.........", ".Mm.........", ".M..........", "MM..........", "MMhHHHHHHHHh",
-            "MM..........", ".M..........", ".Mm.........", "..m.........",
-        };
-        int q0 = M->mesh.n;
-        for (int pass = 0; pass < 2; pass++) {          // 0: handle (1 wide), 1: head (2 wide)
-            partBegin(3, 3, -11, 5, 12, 1);
-            for (int r = 0; r < 9; r++) for (int c = 0; c < 12; c++) {
-                char ch2 = PK[r][c];
-                int col = ch2 == 'H' ? K_PH : ch2 == 'h' ? K_PH2 : ch2 == 'M' ? K_PM : ch2 == 'm' ? K_PM2 : ch2 == 'G' ? K_PG : 0;
-                bool handle = col == K_PH || col == K_PH2;
-                if (!col || handle != (pass == 0)) continue;
-                int y = 7 + (4 - r), z = -11 + c;
-                V(3, y, z, col);
-                if (!handle) V(4, y, z, col);
-            }
-            Part tmp;
-            partEnd(&M->mesh, &tmp, 4.0f, 12.5f, 0, pass == 0 ? 0.5f : 0.0f);
-        }
-        M->part[MP_PICK].q0 = q0; M->part[MP_PICK].q1 = M->mesh.n;
-        M->part[MP_PICK].pv[0] = 4.0f; M->part[MP_PICK].pv[1] = 12.5f; M->part[MP_PICK].pv[2] = 0;
-    }
+    M->mesh.q = M->quads; M->mesh.n = 0; M->mesh.cap = W3_MAX_QUADS;
+    wardrobe3dBuild(&M->mesh, &M->w, look);
     M->used = true;
 }
 
@@ -435,22 +110,29 @@ static float swingArm(float sw, float rest, float pitch) {
     return lerpf(hit, rest, smooth01((sw - 0.55f) / 0.45f));
 }
 
-
 static void hueRgb(float h, VoxCol* c) {
     float r = clampf(fabsf(fmodf(h, 6) - 3) - 1, 0, 1), g = clampf(2 - fabsf(fmodf(h + 4, 6) - 3), 0, 1), b = clampf(2 - fabsf(fmodf(h + 2, 6) - 3), 0, 1);
     c->r = (unsigned char)(80 + r * 175); c->g = (unsigned char)(80 + g * 175); c->b = (unsigned char)(80 + b * 175); c->glow = 1;
 }
 
+static void minerPart(MinerModel* M, int part, const VoxXf* xf, const float L[3]) {
+    const W3Part* p = &M->w.part[part];
+    voxDraw(&M->mesh, p->q0, p->q1, xf, M->w.pal, L);
+}
+static void minerAt(VoxXf* out, const VoxXf* parent, const MinerModel* M, int part) {
+    *out = *parent; voxXfTrans(out, M->w.part[part].pv[0], M->w.part[part].pv[1], M->w.part[part].pv[2]);
+}
+
 // One figure. armOnly: just the right arm + pickaxe (first-person view), with base = camera space
 static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bool armOnly) {
-    if (M->look[3] == PICK_PRISM) { hueRgb(p->frame * 0.05f, &M->pal[K_PM]); hueRgb(p->frame * 0.05f + 2.0f, &M->pal[K_PM2]); }
+    for (int i = 0; i < 3; i++) if (M->w.prismKeys[i]) hueRgb(p->frame * 0.05f + i * 2.0f, &M->w.pal[M->w.prismKeys[i]]);
     float st = clampf(p->stride, 0, 1);
     float ph = p->walk * 6.9f;
     float legA = sinf(ph) * 0.65f * st;
-    bool hasPick = M->look[3] >= 0;
+    bool hasPick = M->look[3] != -1;
     float restR = hasPick ? 0.55f : 0.0f;
     float armR = restR + legA * 0.35f, armL = -legA * 0.8f, spreadL = -0.08f, spreadR = 0.08f;
-    float bob = fabsf(sinf(ph)) * 0.7f * st + sinf(p->frame * 0.05f) * 0.25f * (1 - st);
+    float bob = 2.0f * (fabsf(sinf(ph)) * 0.7f * st + sinf(p->frame * 0.05f) * 0.25f * (1 - st));
     float twist = 0, lean = 0;
     float legL = legA, legR = -legA;
     if (p->air) { legL = 0.55f; legR = -0.35f; armL = 0.9f; armR = restR + 0.6f; spreadL = -0.35f; spreadR = 0.35f; }
@@ -465,27 +147,59 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     const float* L = p->light;
     VoxXf xf, upper;
     if (armOnly) {
-        atPivot(&xf, base, &M->part[MP_ARM_R]);
+        minerAt(&xf, base, M, MP_ARM_R);
         voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
-        drawPart(&M->mesh, &M->part[MP_ARM_R], &xf, M->pal, L);
-        drawPart(&M->mesh, &M->part[MP_PICK], &xf, M->pal, L);
+        minerPart(M, MP_ARM_R, &xf, L);
+        minerPart(M, MP_PICK, &xf, L);
         return;
     }
     // legs
-    atPivot(&xf, base, &M->part[MP_LEG_L]); voxXfRotX(&xf, legL); drawPart(&M->mesh, &M->part[MP_LEG_L], &xf, M->pal, L);
-    atPivot(&xf, base, &M->part[MP_LEG_R]); voxXfRotX(&xf, legR); drawPart(&M->mesh, &M->part[MP_LEG_R], &xf, M->pal, L);
+    minerAt(&xf, base, M, MP_LEG_L); voxXfRotX(&xf, legL); minerPart(M, MP_LEG_L, &xf, L);
+    minerAt(&xf, base, M, MP_LEG_R); voxXfRotX(&xf, legR); minerPart(M, MP_LEG_R, &xf, L);
     // upper body: bob, twist and lean around the hips
+    float hip = M->w.hipY;
     upper = *base;
-    voxXfTrans(&upper, 0, 7 + bob, 0); voxXfRotY(&upper, twist); voxXfRotX(&upper, -lean); voxXfTrans(&upper, 0, -7, 0);
-    atPivot(&xf, &upper, &M->part[MP_TORSO]); drawPart(&M->mesh, &M->part[MP_TORSO], &xf, M->pal, L);
-    atPivot(&xf, &upper, &M->part[MP_HEAD]); voxXfRotX(&xf, clampf(p->headPitch, -0.45f, 0.45f));
-    drawPart(&M->mesh, &M->part[MP_HEAD], &xf, M->pal, L);
-    drawPart(&M->mesh, &M->part[MP_HAT], &xf, M->pal, L);
-    atPivot(&xf, &upper, &M->part[MP_ARM_L]); voxXfRotX(&xf, armL); voxXfRotZ(&xf, spreadL);
-    drawPart(&M->mesh, &M->part[MP_ARM_L], &xf, M->pal, L);
-    atPivot(&xf, &upper, &M->part[MP_ARM_R]); voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
-    drawPart(&M->mesh, &M->part[MP_ARM_R], &xf, M->pal, L);
-    drawPart(&M->mesh, &M->part[MP_PICK], &xf, M->pal, L);
+    voxXfTrans(&upper, 0, hip + bob, 0); voxXfRotY(&upper, twist); voxXfRotX(&upper, -lean); voxXfTrans(&upper, 0, -hip, 0);
+    minerAt(&xf, &upper, M, MP_TORSO); minerPart(M, MP_TORSO, &xf, L);
+    // cape / cloak / scarf / tail
+    if (M->w.back != W3_BACK_NONE) {
+        minerAt(&xf, &upper, M, MP_BACK);
+        float t = p->frame * 0.1f;
+        if (M->w.back == W3_BACK_TAIL) { voxXfRotY(&xf, sinf(t * 0.6f + ph * 0.5f) * (0.25f + 0.2f * st)); voxXfRotX(&xf, -0.05f * sinf(t * 0.4f)); }
+        else if (M->w.back == W3_BACK_SCARF) voxXfRotX(&xf, -(0.1f + 0.45f * st) + sinf(t * 3.0f) * 0.08f * (0.3f + st));
+        else voxXfRotX(&xf, -(0.04f + 0.3f * st + (p->air ? 0.35f : 0)) - sinf(t * 0.8f + ph) * 0.03f * (0.5f + st));
+        minerPart(M, MP_BACK, &xf, L);
+    }
+    minerAt(&xf, &upper, M, MP_HEAD); voxXfRotX(&xf, clampf(p->headPitch, -0.45f, 0.45f));
+    minerPart(M, MP_HEAD, &xf, L);
+    if (M->w.hatFloats) {                                        // the Halo bobs and turns
+        VoxXf hx = xf;
+        voxXfTrans(&hx, 0, sinf(p->frame * 0.06f) * 1.2f, 0); voxXfRotY(&hx, p->frame * 0.02f);
+        minerPart(M, MP_HAT, &hx, L);
+    } else minerPart(M, MP_HAT, &xf, L);
+    minerAt(&xf, &upper, M, MP_ARM_L); voxXfRotX(&xf, armL); voxXfRotZ(&xf, spreadL);
+    minerPart(M, MP_ARM_L, &xf, L);
+    minerAt(&xf, &upper, M, MP_ARM_R); voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
+    minerPart(M, MP_ARM_R, &xf, L);
+    minerPart(M, MP_PICK, &xf, L);
+}
+
+// First person: the right arm and pickaxe in the corner of the screen (bob = up/down sway while walking)
+void actors3dDrawArm(const Miner3dPose* p, const float eye[3], float yaw, float pitch, float bob) {
+    voxFrame(eye);
+    MinerModel* M = minerFor(p->look);
+    VoxXf base; voxXfIdent(&base);
+    voxXfTrans(&base, eye[0], eye[1], eye[2]);
+    voxXfRotY(&base, yaw); voxXfRotX(&base, pitch);
+    voxXfTrans(&base, 0.36f, -0.31f, -0.46f);
+    voxXfRotY(&base, 0.85f);
+    voxXfScale(&base, W3_PX * 0.72f);
+    voxXfTrans(&base, -M->w.part[MP_ARM_R].pv[0], -M->w.part[MP_ARM_R].pv[1], -M->w.part[MP_ARM_R].pv[2]);
+    Miner3dPose vp = *p;
+    vp.stride = 0;
+    vp.headPitch = 0;
+    base.t[1] += bob;
+    minerDraw(M, &vp, &base, true);
 }
 
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]) {
@@ -493,10 +207,9 @@ void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]) {
     voxFrame(camEye);
     MinerModel* M = minerFor(p->look);
     VoxXf base; voxXfIdent(&base);
-    voxXfTrans(&base, p->x, p->y, p->z); voxXfRotY(&base, p->yaw); voxXfScale(&base, PX);
+    voxXfTrans(&base, p->x, p->y, p->z); voxXfRotY(&base, p->yaw); voxXfScale(&base, W3_PX);
     minerDraw(M, p, &base, false);
 }
-
 // ===================================================================
 //  Pet models (palettes from scenery.c's PET_* sprites)
 // ===================================================================
@@ -964,22 +677,9 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     // the whole miner when the camera is behind you, or somewhere else entirely
     // (fishing in first person moves the camera over your shoulder: you must still show)
     if ((c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) actors3dDrawMiner(&pose, cam->eye);
-    else if (!c3p.thirdPerson && camAtYou && !c3p.riding && lookYou[3] >= 0) {
+    else if (!c3p.thirdPerson && camAtYou && !c3p.riding && lookYou[3] != -1) {
         // first person: your right arm and pickaxe in the corner of the screen
-        MinerModel* M = minerFor(lookYou);
-        VoxXf base; voxXfIdent(&base);
-        voxXfTrans(&base, cam->eye[0], cam->eye[1], cam->eye[2]);
-        voxXfRotY(&base, cam->yaw); voxXfRotX(&base, cam->pitch);
-        voxXfTrans(&base, 0.30f, -0.34f, -0.42f);
-        voxXfRotY(&base, 0.25f);
-        voxXfScale(&base, PX * 0.6f);
-        voxXfTrans(&base, -4.0f, -12.5f, 0);
-        Miner3dPose vp = pose;
-        vp.stride = 0;
-        vp.headPitch = 0;
-        float bobv = sinf(c3p.walk * 6.9f) * 0.012f * you.stride;
-        base.t[1] += bobv;
-        minerDraw(M, &vp, &base, true);
+        actors3dDrawArm(&pose, cam->eye, cam->yaw, cam->pitch, sinf(c3p.walk * 6.9f) * 0.012f * you.stride);
     }
 
     // co-op teammates (up to 3), each in their own Wardrobe look
