@@ -1,7 +1,7 @@
 // PC preview of the 3D Rebirth Room (room3d.c): renders the room's batches and
 // cave3d.c's (player, partner, pets) with world3d_preview's software rasterizer.
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/room3d_preview.c $S/room3d.c $S/room3d_tex.c 
-//     $S/cave3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c 
+//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c 
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c (+ the 3D part files) -lm -o room3d_preview
 //   ./room3d_preview outdir
 #include "room3d.h"

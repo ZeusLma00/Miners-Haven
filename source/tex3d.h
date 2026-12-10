@@ -18,6 +18,8 @@ enum {
     MT_CHEST_SIDE = 6,        // + rarity (5)
     MT_LANTERN = 11, MT_RAIL = 12, MT_SPARK = 13, MT_DOT = 14, MT_SIGN = 15,
     MT_TENT = 16, MT_FLAG = 17, MT_CART = 18, MT_ROPE = 19, MT_GLOW = 20,
+    // ambient particles (amb3d.c): white/grey shapes, tinted by the vertex color
+    MT_LEAF = 21, MT_FLAKE = 22, MT_WING = 23, MT_FLUFF = 24, MT_ORB = 25, MT_PETAL = 26,
 };
 
 typedef struct {

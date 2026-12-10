@@ -318,6 +318,63 @@ static void misc(uint32_t* o, const Tex3dPalette* p) {
             int d = dx * dx + dy * dy;
             if (d < 225) mp(MT_GLOW, x, y, rgba(255, 255, 255, 255 - d));
         }
+    // ---- ambient particle shapes (amb3d.c), drawn in greys so the vertex color tints them ----
+    for (int y = 0; y < 16; y++)          // leaf: a pointed oval with a center vein
+        for (int x = 0; x < 16; x++) {
+            float u = (x - 7.5f) / 4.6f, v = (y - 7.5f) / 7.5f;
+            float wv = 1.0f - v * v;                       // narrows to points top and bottom
+            if (u * u < wv * wv && y > 0 && y < 15) {
+                int g = (x == 7 || x == 8) ? 170 : (x < 7 ? 255 : 215);
+                if (y > 11 && (x == 7 || x == 8)) g = 140;
+                mp(MT_LEAF, x, y, rgba(g, g, g, 255));
+            }
+            if (y == 15 && x == 8) mp(MT_LEAF, x, y, rgba(120, 120, 120, 255));   // stalk
+        }
+    for (int arm = 0; arm < 6; arm++) {   // snowflake: 6 arms, each with a little V branch
+        float an = arm * 1.0472f, ca = cosf(an), sa = sinf(an);
+        for (int r = 0; r <= 7; r++) {
+            int x = (int)floorf(7.5f + ca * r + 0.5f), y = (int)floorf(7.5f + sa * r + 0.5f);
+            if (x >= 0 && x < 16 && y >= 0 && y < 16) mp(MT_FLAKE, x, y, rgba(255, 255, 255, 255));
+        }
+        for (int sd = -1; sd <= 1; sd += 2)
+            for (int r = 1; r <= 2; r++) {
+                float bn = an + sd * 0.9f;
+                int x = (int)floorf(7.5f + ca * 4.5f + cosf(bn) * r + 0.5f), y = (int)floorf(7.5f + sa * 4.5f + sinf(bn) * r + 0.5f);
+                if (x >= 0 && x < 16 && y >= 0 && y < 16) mp(MT_FLAKE, x, y, rgba(225, 235, 255, 255));
+            }
+    }
+    for (int y = 6; y < 10; y++) for (int x = 6; x < 10; x++) mp(MT_FLAKE, x, y, rgba(255, 255, 255, 255));
+    for (int y = 0; y < 16; y++)          // butterfly: two pairs of wings and a dark body
+        for (int x = 0; x < 16; x++) {
+            float ux = fabsf(x - 7.5f);
+            bool up = y < 9, in = false;
+            if (up) { float a = (ux - 4.5f) / 3.6f, b = (y - 4.5f) / 4.2f; in = a * a + b * b < 1.0f; }
+            else    { float a = (ux - 3.5f) / 2.8f, b = (y - 11.0f) / 3.4f; in = a * a + b * b < 1.0f; }
+            if (in) {
+                int g = up ? 255 : 220;
+                if (up && ux > 6.5f && y > 2 && y < 6) g = 120;            // wing spots
+                mp(MT_WING, x, y, rgba(g, g, g, 255));
+            }
+            if ((x == 7 || x == 8) && y > 2 && y < 14) mp(MT_WING, x, y, rgba(60, 50, 50, 255));
+        }
+    for (int y = 0; y < 16; y++)          // fluff: a dandelion seed (a tuft of fine hairs on a stem)
+        for (int x = 0; x < 16; x++) {
+            float dx = x - 7.5f, dy = y - 6.0f;
+            float d = sqrtf(dx * dx + dy * dy);
+            if (d < 5.5f && ((x + y) % 2 == 0 || d < 2.2f)) mp(MT_FLUFF, x, y, rgba(255, 255, 255, 255));
+            if ((x == 7 || x == 8) && y >= 11 && y <= 14) mp(MT_FLUFF, x, y, rgba(190, 180, 160, 255));
+        }
+    for (int y = 0; y < 16; y++)          // orb: a bright core in a paler shell
+        for (int x = 0; x < 16; x++) {
+            int dx = 2 * x - 15, dy = 2 * y - 15, d = dx * dx + dy * dy;
+            if (d < 15 * 15) mp(MT_ORB, x, y, d < 6 * 6 ? rgba(255, 255, 255, 255) : d < 11 * 11 ? rgba(220, 220, 230, 255) : rgba(160, 160, 175, 255));
+        }
+    for (int y = 0; y < 16; y++)          // petal: a rounded teardrop
+        for (int x = 0; x < 16; x++) {
+            float u = (x - 7.5f) / 5.0f, v = (y - 9.0f) / 6.0f;
+            float wv = 1.0f - (v < 0 ? v * v * 0.9f : v * v);
+            if (u * u < wv && y > 2) mp(MT_PETAL, x, y, rgba(x < 7 ? 255 : 225, x < 7 ? 255 : 225, x < 7 ? 255 : 225, 255));
+        }
 }
 
 void tex3dBuild(int id, uint32_t* out, const Tex3dPalette* p) {

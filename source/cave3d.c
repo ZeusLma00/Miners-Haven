@@ -10,6 +10,7 @@
 #include "boss3d.h"
 #include "boards3d.h"
 #include "wall3d.h"
+#include "amb3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -773,6 +774,22 @@ static void spriteMisc(int tile, float x, float y, float z, float size, const fl
     meshQuad(TEX_MISC, p, uv, col);
 }
 
+// Misc-atlas sprite facing the camera, w x h, turned by rot in the view plane (ambient particles)
+static void spriteMiscEx(int tile, float x, float y, float z, float w, float h, float rot, const float col[3]) {
+    float u0, v0, u1, v1;
+    tex3dMiscUV(tile, &u0, &v0, &u1, &v1);
+    float cr = cosf(rot), sr = sinf(rot), hw = w * 0.5f, hh = h * 0.5f;
+    static const float K[4][2] = { { -1, 1 }, { 1, 1 }, { 1, -1 }, { -1, -1 } };
+    float p[4][3];
+    for (int i = 0; i < 4; i++) {
+        float a = K[i][0] * hw, b = K[i][1] * hh;
+        float rx = a * cr - b * sr, uy = a * sr + b * cr;      // along camera right / world up
+        p[i][0] = x + camRX * rx; p[i][1] = y + uy; p[i][2] = z + camRZ * rx;
+    }
+    float uv[4][2] = { { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 } };
+    meshQuad(TEX_MISC, p, uv, col);
+}
+
 // ===================================================================
 //  Effects
 // ===================================================================
@@ -1255,21 +1272,12 @@ static void buildTown(void) {
 
 static void buildWeather(const C3Camera* cam) {
     const C3State* s = S;
-    if (cam->caveAmount < 0.6f && s->weatherKind > 0) {             // world weather drifting past you
-        float col[3] = { s->weatherRgb[0] / 255.0f * 1.2f, s->weatherRgb[1] / 255.0f * 1.2f, s->weatherRgb[2] / 255.0f * 1.2f };
-        int kind = (int)s->weatherKind;
-        for (int i = 0; i < 48; i++) {
-            float bx = hashf(i * 3 + 1) * 24, by = hashf(i * 3 + 2) * 10, bz = hashf(i * 3 + 3) * 24;
-            float t = s->frame * (kind == 2 ? 0.02f : kind == 1 ? 0.025f : 0.01f);
-            if (kind == 2) by -= t * (0.6f + hashf(i) * 0.6f) * 10;            // snow falls
-            else if (kind == 1) by += t * 8;                                   // embers rise
-            else { bx += sinf(t * 3 + i) * 1.5f; by += sinf(t * 2 + i * 0.7f); }
-            bx = fmodf(bx - cam->eye[0] + 1200.0f, 24.0f) - 12 + cam->eye[0];
-            by = fmodf(by + 1000.0f, 10.0f) + 0.2f;
-            bz = fmodf(bz - cam->eye[2] + 1200.0f, 24.0f) - 12 + cam->eye[2];
-            if (bz < 0.5f) continue;
-            spriteMisc(kind == 4 ? MT_SPARK : MT_DOT, bx, by, bz, kind == 2 ? 0.1f : 0.07f, col);
-        }
+    if (cam->caveAmount < 0.6f) {                                  // the world's ambient particles (amb3d.c)
+        float day = (s->outside[1] * 256.0f - 105.0f) / 151.0f;   // daylight back out of the outdoor light
+        day = day < 0 ? 0 : day > 1 ? 1 : day;
+        AmbMote m[AMB3D_MAX];
+        int n = amb3dMotes(s->cave, s->frame, day, s->outside, cam->eye, -sinf(cam->yaw), -cosf(cam->yaw), 0.8f, m);
+        for (int i = 0; i < n; i++) spriteMiscEx(m[i].tile, m[i].x, m[i].y, m[i].z, m[i].w, m[i].h, m[i].rot, m[i].col);
     }
     if (cam->caveAmount > 0.4f) {                                  // dust motes in the lamp light
         float col[3] = { 1.0f, 0.9f, 0.7f };

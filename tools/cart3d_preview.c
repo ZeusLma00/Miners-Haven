@@ -1,7 +1,7 @@
 // PC preview of the 3D Mine Cart (source/cart3d.c). Reuses world3d_preview.c's
 // software rasterizer. Build (from the "3D MinersHaven" folder):
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/cart3d_preview.c \
-//     $S/cave3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
+//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/vox3d.c $S/actors3d.c \
 //     $S/portals3d.c $S/places3d.c $S/deco3d.c $S/boards3d.c $S/font_data.c -lm -o cart3d_preview
 //   ./cart3d_preview outdir      (writes .ppm files)

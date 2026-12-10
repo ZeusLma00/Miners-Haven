@@ -2963,7 +2963,7 @@ static bool skyAt(float azDeg, float elDeg, float* sx, float* sy) {
 // a wavy ribbon all the way round (aurora / nebula): samples every 2 degrees across the view
 static void skyRibbon(float baseEl, float amp, float phase, float speed, int frame, int thick,
                       int r, int g, int b, int a0, int band) {
-    float yawDeg = s3Yaw * 180.0f / (float)M_PI;
+    float yawDeg = -s3Yaw * 180.0f / (float)M_PI;      // azimuth you face (skyAt: az = -yaw)
     for (int k = -30; k <= 30; k++) {
         float az = floorf(yawDeg / 2.0f) * 2.0f + k * 2.0f;
         float wave = sinf(az * 0.05f + phase + frame * speed) * amp + sinf(az * 0.13f - frame * speed * 1.7f + band) * amp * 0.4f;
@@ -2975,68 +2975,269 @@ static void skyRibbon(float baseEl, float amp, float phase, float speed, int fra
     }
 }
 
+// ---- sky pieces added in V1.1.1 (richer skyboxes) ----
+// a faint soft blob: five stacked translucent rects (cheaper than glow() for wide haze)
+static void haze(float cx, float cy, float w, float h, int r, int g, int b, int a) {
+    static const float K[5][2] = { { 1.0f, 0.3f }, { 0.86f, 0.6f }, { 0.66f, 0.82f }, { 0.44f, 0.95f }, { 0.22f, 1.0f } };
+    for (int i = 0; i < 5; i++)
+        E(cx - w * K[i][0] * 0.5f, cy - h * K[i][1] * 0.5f, w * K[i][0], h * K[i][1], r, g, b, a * 3 / 5);
+}
+
+// the Milky Way: a dusty band of light with crowded tiny stars, tilted across the night sky
+static void skyGalaxyBand(int a0, int r, int g, int b) {
+    if (a0 <= 4) return;
+    float sx, sy;
+    float yawDeg = -s3Yaw * 180.0f / (float)M_PI;      // azimuth you face (skyAt: az = -yaw)
+    for (int k = -11; k <= 11; k++) {
+        float az = floorf(yawDeg / 5.0f) * 5.0f + k * 5.0f;
+        float el = 48.0f + 30.0f * sinf(az * (float)M_PI / 180.0f + 0.6f);
+        if (!skyAt(az, el, &sx, &sy)) continue;
+        u32 h = hash32((u32)((int)az + 720) * 977u);
+        float w = 50 + (h % 16), hh = 24 + ((h >> 5) % 10);
+        int a = a0 * 17 / 255;
+        E(sx - w * 0.5f, sy - hh * 0.3f, w, hh * 0.6f, r, g, b, a);                 // dust
+        E(sx - w * 0.3f, sy - hh * 0.5f, w * 0.6f, hh, r, g, b, a);
+        E(sx - w * 0.2f, sy - 2, w * 0.4f, 4, 255, 250, 255, a0 * 14 / 255);         // brighter core streak
+        for (int j = 0; j < 3; j++) {                                               // crowded little stars
+            u32 q = hash32(h + j * 31u);
+            E(sx - w * 0.5f + (q % (u32)w), sy - hh * 0.5f + ((q >> 8) % (u32)hh), 1, 1, 255, 250, 240, a0 * (120 + (q >> 20) % 120) / 255);
+        }
+    }
+}
+
+// a shooting star with a glowing head and a fading tail; slot = which of the 2 lanes
+static void skyShootingStar(int frame, int period, int slot, int a0) {
+    int life = 44;
+    int p = (frame + slot * 271) % period;
+    if (p >= life || a0 <= 0) return;
+    int k = (frame + slot * 271) / period;
+    u32 h = hash32(k * 13 + slot * 7 + 1);
+    float az = (float)(h % 360), el = 30 + (h >> 9) % 30;
+    float dir = (h & 0x100) ? 1.0f : -1.0f;
+    float sx, sy;
+    if (!skyAt(az + dir * p * 1.1f, el - p * 0.55f, &sx, &sy)) return;
+    float fade = p < 6 ? p / 6.0f : (life - p) / (float)(life - 6);
+    int a = (int)(a0 * fade);
+    for (int j = 0; j < 14; j++) {                                    // tail: thinner and dimmer behind the head
+        int ta = a * (14 - j) / 14;
+        E(sx - dir * j * 3.0f - (dir > 0 ? 3 : 0), sy - j * 1.5f, 3, j < 5 ? 2 : 1, 255, 240 - j * 4, 220 + j * 2, ta);
+    }
+    discE(sx, sy, 3, 255, 255, 255, a);
+    E(sx - 5, sy, 10, 1, 200, 220, 255, a / 2);
+}
+
+// thin high cirrus streaks (tinted by the sunset)
+static void skyCirrus(int frame, int r, int g, int b, int a) {
+    float sx, sy;
+    for (int i = 0; i < 9; i++) {
+        u32 h = hash32(i * 53 + 11);
+        float az = i * 40.0f + (h % 25) + frame * 0.0025f;
+        float el = 38 + (h >> 7) % 22;
+        if (!skyAt(az, el, &sx, &sy)) continue;
+        int len = 40 + (h >> 12) % 50;
+        for (int s = 0; s < 3; s++)
+            E(sx - len * 0.5f + s * 9 - 9, sy + s * 3, len - s * 12, 2, r, g, b, a - s * a / 4);
+    }
+}
+
+// Haven: a little hot-air balloon drifting far away by day
+static void drawBalloonAt(float x, float y, int frame) {
+    y += 2.0f * sinf(frame * 0.02f);
+    static const u8 st[4][3] = { { 230, 80, 70 }, { 250, 220, 120 }, { 230, 80, 70 }, { 250, 220, 120 } };
+    for (int dy = -9; dy < 9; dy += 2) {                              // envelope: stripes
+        int hw = (int)sqrtf(81.0f - (dy + 1.0f) * (dy + 1.0f));
+        if (dy > 2) hw = hw * (9 - dy + 4) / 11;
+        for (int s = 0; s < 4; s++) {
+            float x0 = x - hw + s * hw * 0.5f;
+            R(x0, y + dy, hw * 0.5f + 1, 2, C3(st[s]));
+        }
+    }
+    R(x - 5, y - 9, 4, 8, 255, 255, 255);                            // sheen
+    R(x - 3, y + 9, 1, 4, 90, 70, 50); R(x + 2, y + 9, 1, 4, 90, 70, 50);   // ropes
+    R(x - 3, y + 13, 6, 4, 140, 96, 56);                              // basket
+}
+
+// Fungal: a giant mushroom far away on the horizon (glowing spots at night)
+static void drawGiantShroomAt(float x, float y, int sc, int frame, int seed) {
+    static const u8 caps[3][3] = { { 170, 70, 150 }, { 70, 150, 160 }, { 200, 110, 70 } };
+    const u8* c = caps[seed % 3];
+    float n = night();
+    R(x - 3 * sc, y, 6 * sc, 40 * sc, 200, 186, 170);                 // stem
+    R(x - 3 * sc, y, 2 * sc, 40 * sc, 226, 214, 200);
+    R(x - 6 * sc, y + 8 * sc, 12 * sc, 2 * sc, 180, 166, 150);        // ring
+    for (int dy = -12 * sc; dy < 2 * sc; dy += 2) {                   // dome cap
+        float t = (dy + 12.0f * sc) / (14.0f * sc);
+        int hw = (int)(18 * sc * sqrtf(t > 1 ? 1 : t));
+        R(x - hw, y + dy, hw * 2, 2, c[0] - (int)(t * 40), c[1] - (int)(t * 30), c[2] - (int)(t * 30));
+    }
+    R(x - 18 * sc, y + 2 * sc - 2, 36 * sc, 2, 120, 90, 110);          // gills
+    for (int i = 0; i < 5; i++) {
+        u32 h = hash32(seed * 17 + i);
+        float px = x - 12 * sc + (h % (24 * sc)), py = y - 9 * sc + (h >> 8) % (8 * sc);
+        int a = (int)(120 + 135 * n * (0.6f + 0.4f * sinf(frame * 0.05f + i)));
+        E(px, py, 2 * sc, 2 * sc, 255, 250, 210, a);
+        if (n > 0.3f) E(px - sc, py - sc, 4 * sc, 4 * sc, 200, 255, 220, (int)(50 * n));
+    }
+}
+
+// Celestial: a slowly turning spiral galaxy
+static void drawSpiralAt(float x, float y, int frame) {
+    float rot = frame * 0.0008f;
+    glow(x, y, 16, 255, 220, 250, 60);
+    discE(x, y, 3, 255, 250, 240, 255);
+    for (int arm = 0; arm < 2; arm++)
+        for (int i = 0; i < 18; i++) {
+            float t = i / 18.0f, an = rot + arm * (float)M_PI + t * 4.2f, r = 3 + t * 22;
+            float px = x + cosf(an) * r, py = y + sinf(an) * r * 0.45f;
+            int a = (int)(220 * (1 - t));
+            E(px, py, 2, 2, arm ? 180 : 255, arm ? 200 : 190, 255, a);
+            if (i % 3 == 0) E(px - 3, py - 1, 6, 3, 220, 170, 255, a / 6);
+        }
+}
+
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
     s3Yaw = yaw; s3Pitch = pitch; s3Dx = eyeDX;
     s3F = 1.0f / tanf(62.0f * (float)M_PI / 360.0f);           // C3_FOVY_DEG
     s3Fx = s3F / (400.0f / 240.0f);
     float n = night();
+    float sx, sy;
 
-    // gradient (the 2D sky's colours), horizon where a level gaze meets the sky
+    // gradient (the 2D sky's colours) in fine 5-pixel bands, horizon where a level gaze meets the sky
     float horizon = 120.0f + tanf(pitch) * s3F * 120.0f;
-    for (int i = 0; i < 24; i++) {
-        float y0 = 240.0f * i / 24, y1 = 240.0f * (i + 1) / 24;
+    for (int i = 0; i < 48; i++) {
+        float y0 = 5.0f * i, y1 = y0 + 5.0f;
         float v = ((y0 + y1) * 0.5f - (horizon - 170.0f)) / 170.0f;
         int r, g, b;
         skyColor(v < 0 ? 0 : v > 1 ? 1 : v, &r, &g, &b);
-        E(0, y0, 400, y1 - y0 + 1, r, g, b, 255);
+        E(0, y0, 400, 6, r, g, b, 255);
     }
 
-    // stars + a shooting star now and then
+    // sun / moon position (used by the glows below and drawn later)
+    float sunP, moonP; int w;
+    sceneryCelestial(&sunP, &moonP, &w);
+    float sunAz = -90.0f + 180.0f * sunP;                    // roughly east -> west
+
+    // warm horizon glow at sunrise / sunset, strongest toward the sun
+    if (gWarm > 0.05f) {
+        static const u8 warm[5][3] = { { 255, 150, 90 }, { 255, 90, 60 }, { 255, 170, 200 }, { 255, 140, 200 }, { 255, 150, 230 } };
+        const u8* wc = warm[worldIdx];
+        for (int k = -3; k <= 3; k++)
+            if (skyAt(sunAz + k * 30.0f, 6, &sx, &sy)) {
+                int a = (int)(gWarm * (70 - (k < 0 ? -k : k) * 16));
+                if (a > 0) haze(sx, sy, 110, 46, C3(wc), a);
+            }
+    }
+    // Crimson: red haze on the horizon all round, pulsing gently
+    if (worldIdx == W_CRIMSON) {
+        E(0, horizon - 70, 400, 70, 255, 60, 40, 22 + (int)(10 * sinf(frame * 0.03f)));
+        E(0, horizon - 34, 400, 34, 255, 90, 40, 26 + (int)(10 * sinf(frame * 0.03f + 1)));
+    }
+
+    // stars: more of them, tinted, some big ones with a cross flare
     int a0 = (int)(255 * smooth((n - 0.25f) / 0.6f));
-    if (worldIdx == W_CELESTIAL && a0 < 110) a0 = 110;
+    if (worldIdx == W_CELESTIAL && a0 < 130) a0 = 130;
     if (a0 > 0) {
-        for (int i = 0; i < 110; i++) {
+        static const u8 galC[5][3] = { { 200, 190, 255 }, { 255, 140, 130 }, { 170, 220, 255 }, { 170, 255, 210 }, { 255, 170, 240 } };
+        skyGalaxyBand(worldIdx == W_CRIMSON ? a0 / 2 : a0, C3(galC[worldIdx]));
+        static const u8 starC[4][3] = { { 230, 235, 255 }, { 255, 240, 210 }, { 200, 215, 255 }, { 255, 215, 200 } };
+        for (int i = 0; i < 160; i++) {
             u32 h = hash32(i * 7 + 3);
-            float sx, sy;
-            if (!skyAt((h % 3600) / 10.0f, 6 + ((h >> 13) % 700) / 10.0f, &sx, &sy)) continue;
-            int tw = 150 + (int)(105 * sinf(frame * 0.05f + i * 1.7f));
+            if (!skyAt((h % 3600) / 10.0f, 6 + ((h >> 13) % 780) / 10.0f, &sx, &sy)) continue;
+            int tw = 150 + (int)(105 * sinf(frame * (0.03f + (i % 5) * 0.012f) + i * 1.7f));
             int a = a0 * tw / 255;
-            if (i % 9 == 0) { E(sx - 1, sy, 3, 1, 255, 255, 230, a); E(sx, sy - 1, 1, 3, 255, 255, 230, a); }
-            else E(sx, sy, (i % 4 == 0) ? 2 : 1, (i % 4 == 0) ? 2 : 1, 230, 235, 255, a);
+            const u8* c = starC[(h >> 22) & 3];
+            if (i % 11 == 0) {                               // bright star with a flare
+                E(sx - 2, sy, 5, 1, C3(c), a); E(sx, sy - 2, 1, 5, C3(c), a);
+                E(sx - 1, sy - 1, 3, 3, 255, 255, 255, a);
+            } else if (i % 4 == 0) E(sx, sy, 2, 2, C3(c), a);
+            else E(sx, sy, 1, 1, C3(c), a);
         }
-        int p = frame % 540;
-        if (p < 36) {
-            int k = frame / 540;
-            float sx, sy;
-            if (skyAt((hash32(k) % 360) + p * 1.2f, 40 - p * 0.5f, &sx, &sy))
-                for (int j = 0; j < 8; j++) E(sx - j * 5, sy - j * 2, 3, 2, 255, 255, 255, a0 * (8 - j) / 8 * (36 - p) / 36);
-        }
+        // shooting stars: two lanes (Celestial: a meteor shower, four lanes)
+        int lanes = worldIdx == W_CELESTIAL ? 4 : 2;
+        for (int l = 0; l < lanes; l++) skyShootingStar(frame, (worldIdx == W_CELESTIAL ? 260 : 480) + l * 97, l, a0);
     }
 
     // world extras far away
-    float sx, sy;
     if (worldIdx == W_CELESTIAL) {
+        // nebula clouds: big soft blobs in pink, blue and violet
+        static const u8 neb[4][3] = { { 255, 110, 210 }, { 110, 160, 255 }, { 180, 110, 255 }, { 110, 230, 255 } };
+        for (int i = 0; i < 6; i++) {
+            u32 h = hash32(i * 101 + 5);
+            if (skyAt(i * 60.0f + (h % 20) + frame * 0.001f, 30 + (h >> 8) % 30, &sx, &sy)) {
+                const u8* c = neb[i % 4];
+                int a = (int)((26 + 10 * sinf(frame * 0.01f + i)) * (0.6f + 0.5f * n));
+                haze(sx, sy, 150 + (h >> 4) % 60, 70 + (h >> 12) % 30, C3(c), a);
+                haze(sx + 20, sy + 6, 80, 40, C3(neb[(i + 1) % 4]), a);
+            }
+        }
         static const u8 cols[3][3] = { { 255, 120, 220 }, { 120, 170, 255 }, { 190, 130, 255 } };
         for (int band = 0; band < 3; band++)
             skyRibbon(22 + band * 9, 4, band * 2.0f, 0.002f, frame, 26, C3(cols[band]), (int)(30 * (0.5f + 0.5f * n)), band);
+        if (skyAt(-95, 52, &sx, &sy)) drawSpiralAt(sx, sy, frame);
         if (skyAt(140, 20, &sx, &sy)) drawPlanetAt(sx, sy);
+        if (skyAt(20, 44, &sx, &sy)) {                         // a small second moon
+            glow(sx, sy, 9, 200, 230, 255, 60);
+            discE(sx, sy, 4, 200, 225, 255, 255);
+            E(sx - 2, sy - 2, 2, 2, 240, 250, 255, 255);
+        }
         if (skyAt(55, 24, &sx, &sy)) drawFloatIsland(sx - 24, sy, 48, frame, 1);
         if (skyAt(-150, 30, &sx, &sy)) drawFloatIsland(sx - 16, sy, 32, frame, 2);
         if (skyAt(-40, 34, &sx, &sy)) drawFloatIsland(sx - 20, sy, 40, frame, 3);
+        if (skyAt(-110, 18, &sx, &sy)) drawFloatIsland(sx - 12, sy, 24, frame, 4);
     }
     if (worldIdx == W_CRIMSON) {
         if (skyAt(105, 17, &sx, &sy)) drawVolcanoAt(sx, sy, frame);
-        E(0, horizon - 56, 400, 56, 255, 60, 40, 30 + (int)(12 * sinf(frame * 0.03f)));   // red haze on the horizon
+        if (skyAt(-62, 12, &sx, &sy)) drawVolcanoAt(sx, sy, frame + 140);
+        // embers drifting high across the sky
+        for (int i = 0; i < 18; i++) {
+            u32 h = hash32(i * 29 + 3);
+            float t = fmodf(frame * (0.03f + (h % 10) * 0.004f) + (h >> 6) % 40, 40.0f);
+            if (!skyAt((h % 360) + t * 0.6f, 8 + t, &sx, &sy)) continue;
+            int a = (int)(220 * (1 - t / 40.0f));
+            E(sx, sy, 2, 2, 255, 150 + (h >> 16) % 80, 50, a);
+        }
     }
-    if (WL->weather == WX_SNOW && n > 0.3f) {                       // Frost: aurora at night
-        int a = (int)(90 * (n - 0.3f) / 0.7f);
-        skyRibbon(30, 5, 0, 0.012f, frame, 30, 80, 255, 170, a, 0);
-        skyRibbon(24, 5, 0.5f, 0.012f, frame, 16, 120, 140, 255, a / 2, 1);
+    if (worldIdx == W_FUNGAL) {
+        static const float SAZ[5] = { -130, -55, 25, 95, 160 };
+        for (int i = 0; i < 5; i++)
+            if (skyAt(SAZ[i], 12 + (i % 2) * 3, &sx, &sy)) drawGiantShroomAt(sx, sy, (i % 2) ? 1 : 2, frame, i);
+        // floating spore lights rising into the sky
+        for (int i = 0; i < 16; i++) {
+            u32 h = hash32(i * 41 + 9);
+            float t = fmodf(frame * (0.02f + (h % 8) * 0.003f) + (h >> 6) % 50, 50.0f);
+            if (!skyAt((h % 360) + 4 * sinf(t * 0.2f + i), 6 + t, &sx, &sy)) continue;
+            int a = (int)((110 + 140 * n) * (1 - t / 50.0f));
+            E(sx, sy, 2, 2, i % 2 ? 150 : 255, 255, i % 2 ? 140 : 220, a);
+            if (n > 0.4f) E(sx - 1, sy - 1, 4, 4, 150, 255, 200, a / 5);
+        }
+    }
+    if (worldIdx == W_FROST) {
+        // aurora: brighter, with hanging curtain rays; a faint one already at dusk
+        float an = smooth((n - 0.2f) / 0.6f);
+        if (an > 0.02f) {
+            int a = (int)(100 * an);
+            skyRibbon(30, 5, 0, 0.012f, frame, 30, 80, 255, 170, a, 0);
+            skyRibbon(24, 5, 0.5f, 0.012f, frame, 16, 120, 140, 255, a / 2, 1);
+            skyRibbon(38, 4, 1.7f, 0.009f, frame, 14, 200, 120, 255, a / 3, 2);
+            float yawDeg = -s3Yaw * 180.0f / (float)M_PI;      // azimuth you face (skyAt: az = -yaw)
+            for (int k = -15; k <= 15; k++) {
+                float az = floorf(yawDeg / 4.0f) * 4.0f + k * 4.0f;
+                float wave = sinf(az * 0.05f + frame * 0.012f) * 5 + sinf(az * 0.13f - frame * 0.012f * 1.7f) * 2;
+                if (!skyAt(az, 30 + wave, &sx, &sy)) continue;
+                int ra = (int)(a * 0.5f * (0.5f + 0.5f * sinf(az * 0.4f + frame * 0.05f)));
+                for (int s = 0; s < 3; s++) E(sx, sy + 8 + s * 9, 2, 9, 90, 255, 180, ra * (3 - s) / 3);
+            }
+        }
+    }
+
+    // high cirrus by day and at sunset (not in Crimson's ash or Celestial's space)
+    if (worldIdx != W_CRIMSON && worldIdx != W_CELESTIAL && n < 0.85f) {
+        int cr = lerpi(WL->cloud[0], 255, gWarm), cg = lerpi(WL->cloud[1], 160, gWarm), cb = lerpi(WL->cloud[2], 170, gWarm);
+        cr = cr * ambR >> 8; cg = cg * ambG >> 8; cb = cb * ambB >> 8;
+        skyCirrus(frame, cr > 255 ? 255 : cr, cg > 255 ? 255 : cg, cb > 255 ? 255 : cb, (int)(70 * (1 - n)));
     }
 
     // sun and moon on the same east-to-west path as before
-    float sunP, moonP; int w;
-    sceneryCelestial(&sunP, &moonP, &w);
     for (int k = 0; k < 2; k++) {
         float pp = k == 0 ? sunP : moonP;
         if (pp <= 0.0f || pp >= 1.0f) continue;
@@ -3046,37 +3247,70 @@ void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
         d[0] /= l; d[1] /= l; d[2] /= l;
         if (!skyDir(d, &sx, &sy)) continue;
         if (k == 0) {
+            haze(sx, sy, 150, 130, 255, lerpi(240, 160, gWarm), lerpi(170, 80, gWarm), 40);   // wide soft halo
             glow(sx, sy, 34, 255, lerpi(235, 150, gWarm), lerpi(120, 60, gWarm), 110);
-            if (worldIdx == W_FROST)
+            for (int q = 0; q < 8; q++) {                                                    // faint rays
+                float an = q * 0.7854f + frame * 0.002f;
+                int len = (q % 2) ? 40 : 58;
+                for (int s = 1; s < 4; s++)
+                    E(sx + cosf(an) * (14 + s * len / 4) - 1, sy + sinf(an) * (14 + s * len / 4) - 1, 3, 3,
+                      255, lerpi(245, 190, gWarm), lerpi(190, 110, gWarm), 44 - s * 10);
+            }
+            if (worldIdx == W_FROST) {
                 for (int q = 0; q < 24; q++) { float an = q * 0.2618f; E(sx + cosf(an) * 30 - 1, sy + sinf(an) * 30 - 1, 3, 3, 230, 240, 255, 70); }
+                for (int sd = -1; sd <= 1; sd += 2) {                                       // sun dogs
+                    discE(sx + sd * 30, sy, 3, 255, 250, 230, 150);
+                    E(sx + sd * 30 - 1, sy - 6, 2, 12, 255, 220, 200, 70);
+                }
+                E(sx - 2, sy - 50, 4, 100, 255, 245, 220, 40);                               // sun pillar
+            }
             discE(sx, sy, 15, 255, lerpi(245, 190, gWarm), lerpi(170, 90, gWarm), 255);
             discE(sx - 3, sy - 3, 9, 255, 255, lerpi(225, 170, gWarm), 255);
         } else {
             static const u8 moonC[5][3] = { { 235, 238, 225 }, { 236, 96, 80 }, { 220, 236, 255 }, { 200, 250, 190 }, { 250, 230, 255 } };
             static const u8 glowC[5][3] = { { 190, 210, 255 }, { 255, 80, 60 }, { 170, 220, 255 }, { 140, 255, 140 }, { 230, 170, 255 } };
             const u8* mc = moonC[worldIdx];
+            haze(sx, sy, 120, 110, C3(glowC[worldIdx]), worldIdx == W_CRIMSON ? 50 : 30);    // wide moonlit halo
             glow(sx, sy, worldIdx == W_CRIMSON ? 32 : 26, C3(glowC[worldIdx]), worldIdx == W_CRIMSON ? 110 : 70);
+            if (worldIdx == W_CRIMSON || worldIdx == W_FROST)                              // a halo ring
+                for (int q = 0; q < 28; q++) { float an = q * 0.2244f; E(sx + cosf(an) * 22 - 1, sy + sinf(an) * 22 - 1, 2, 2, C3(glowC[worldIdx]), 80); }
             discE(sx, sy, 11, C3(mc), 255);
             E(sx - 5, sy - 4, 4, 4, mc[0] * 85 / 100, mc[1] * 85 / 100, mc[2] * 85 / 100, 255);
             E(sx + 2, sy + 1, 5, 4, mc[0] * 87 / 100, mc[1] * 87 / 100, mc[2] * 87 / 100, 255);
             E(sx - 2, sy + 5, 3, 2, mc[0] * 85 / 100, mc[1] * 85 / 100, mc[2] * 85 / 100, 255);
+            E(sx + 4, sy - 6, 2, 2, mc[0] * 80 / 100, mc[1] * 80 / 100, mc[2] * 80 / 100, 255);
+            E(sx - 7, sy + 1, 2, 3, 255, 255, 255, 90);                                     // lit rim
         }
     }
 
-    // clouds drifting round the whole horizon (the world's own kind)
+    // clouds drifting round the whole horizon (the world's own kind), tinted by the sunset
     if (worldIdx != W_CELESTIAL)
-        for (int i = 0; i < 14; i++) {
+        for (int i = 0; i < 16; i++) {
             u32 h = hash32(i * 31 + 7);
-            float az = i * (360.0f / 14) + (h % 20) + frame * (0.004f + (i % 3) * 0.0015f);
-            float el = 12 + (h >> 8) % 20;
+            float az = i * (360.0f / 16) + (h % 20) + frame * (0.004f + (i % 3) * 0.0015f);
+            float el = 12 + (h >> 8) % 22;
             if (!skyAt(az, el, &sx, &sy)) continue;
-            int sc = (i % 2) ? 1 : 2;
+            int sc = (i % 3 == 0) ? 3 : (i % 2) ? 1 : 2;
             switch (worldIdx) {
-            case W_CRIMSON: drawAshCloud(sx - 24 * sc, sy, sc); break;
+            case W_CRIMSON: {
+                drawAshCloud(sx - 24 * sc, sy, sc);
+                // lightning flickering inside the ash now and then
+                int p = (frame + i * 173) % 900;
+                if (p < 10 && (p % 4) < 2) {
+                    glow(sx, sy + 6 * sc, 22 * sc, 255, 200, 180, 120);
+                    for (int z = 0; z < 5; z++) E(sx + ((hash32(i + z) % 7) - 3) * 2, sy + 12 * sc + z * 5, 2, 6, 255, 240, 230, 220);
+                }
+                break;
+            }
             case W_FROST:   drawSnowCloud(sx - 22 * sc, sy, sc); break;
             case W_FUNGAL:  drawSporeCloud(sx - 17 * sc, sy, sc, frame, i); break;
-            default:        drawCloud(sx - 13 * sc, sy, sc); break;
+            default:
+                drawCloud(sx - 13 * sc, sy, sc);
+                E(sx - 7 * sc, sy, 10 * sc, sc, 255, 255, 255, (int)(110 * gLight));         // sunlit top edge
+                break;
             }
+            if (gWarm > 0.1f && worldIdx != W_CRIMSON)                                       // pink/orange underside at sunset
+                E(sx - 12 * sc, sy + 8 * sc, 24 * sc, 3 * sc, 255, 140, 120, (int)(90 * gWarm));
         }
 
     // flyers
@@ -3112,6 +3346,8 @@ void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
             for (int i = 0; i < 9; i++)
                 if (skyAt((i / 3) * 120.0f + (i % 3) * 2.5f + frame * 0.08f, 18 + (i % 3) * 2 + sinf(frame * 0.03f + i), &sx, &sy))
                     drawBird(sx, sy, frame, i);
+        if (gLight >= 0.4f && skyAt(-35.0f + frame * 0.003f, 26 + 2 * sinf(frame * 0.004f), &sx, &sy))
+            drawBalloonAt(sx, sy, frame);
         break;
     }
 }

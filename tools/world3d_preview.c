@@ -4,7 +4,7 @@
 // screenshots without a 3DS.
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/world3d_preview.c (continued)
-//     $S/cave3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
+//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c -lm -o world3d_preview
 //   ./world3d_preview outdir       (writes .ppm files)
 #include "cave3d.h"
@@ -26,8 +26,10 @@ uint64_t osGetTime(void) { return fakeMs; }
 #define H 240
 static unsigned char fb[W * H * 3];
 // the real scenery.c draws the 3D skybox (drawSky3D) through this: blend into the frame
+static int skyRects;                // 2D rects drawn this frame (sky cost check)
 bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, uint32_t c) {
     (void)z;
+    skyRects++;
     int x0 = (int)floorf(x), y0 = (int)floorf(y), x1 = (int)floorf(x + w), y1 = (int)floorf(y + h);
     int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = (int)(c >> 24);
     for (int yy = y0 < 0 ? 0 : y0; yy < y1 && yy < H; yy++)
@@ -180,6 +182,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     for (int i = 0; i < 40; i++) c3Camera(s, &cam);      // let the third-person camera settle
     setCamera(&cam);
     // sky: the same animated skybox as the 3DS (scenery.c drawSky3D)
+    skyRects = 0;
     if (cam.inCave) memset(fb, 6, sizeof fb);
     else drawSky3D(cam.yaw, cam.pitch, 0.0f, s->frame);
     for (int i = 0; i < W * H; i++) zbuf[i] = 1e30f;
@@ -200,7 +203,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     fclose(f);
     int q = 0;
     for (int t = 0; t < NUM_TEX3; t++) q += meshQuadCount(t);
-    printf("%-28s quads %d (ores %d, misc %d, facade %d)\n", name, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE));
+    printf("%-28s sky rects %d, quads %d (ores %d, misc %d, facade %d)\n", name, skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE));
     for (int t = 0; t < NUM_TEX3; t++) if (meshQuadCount(t) >= MESH_CAP[t]) printf("   !! batch %d full (%d)\n", t, MESH_CAP[t]);
 }
 
