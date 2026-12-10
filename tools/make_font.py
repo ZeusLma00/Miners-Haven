@@ -17,6 +17,11 @@
 #                     would smear the letters together (fontDrawInk in font.c).
 # Dec 7 2026 readability pass: small sizes use a lighter weight so the outlines
 # of neighbouring letters no longer glue together, and the shine is softer.
+# Dec 10 2026 (chase): ALL text now uses the letters of Barnaby's dialogue (the
+# ink style): same weight, same smooth un-hinted shapes, flat fill, no shine.
+# The outlined style is just those letters with a thin dark edge so they stay
+# readable over the 3D world. Sizes up to SMALL get a soft halo + solid drop
+# shadow instead of a solid outline (the heavier letters sit close together).
 #
 # Font: Nunito (SIL Open Font License 1.1, see tools/fonts/OFL.txt).
 import sys
@@ -29,8 +34,9 @@ FIRST, LAST = 32, 126            # printable ASCII
 ATLAS_W, ATLAS_H = 512, 1024     # 2 styles x 10 sizes; 1 MB LA8 texture
 BASELINE = 0.95                  # baseline sits this many ems below the draw y
 SHADOW_ALPHA = 0.55
-SHINE = 0.12
-SMALL = 12                       # outlined sizes up to this get the small-text treatment                     # how much darker the fill gets toward the baseline
+SHINE = 0.0                      # flat fill like Barnaby's ink letters (was 0.12)
+HALO_ALPHA = 0.6                 # outline strength at sizes <= SMALL
+SMALL = 12                       # outlined sizes up to this get the small-text treatment
 
 
 def spacing(px, ch, ink):
@@ -47,19 +53,13 @@ def spacing(px, ch, ink):
 
 
 def outline_weight(px):
-    # Lighter strokes at small sizes keep the counters (a, e, o) open and leave
-    # a gap between letters once the outline is added. Width stays about the same.
-    if px <= SMALL:
-        return 600
-    if px <= 14:
-        return 650
-    if px <= 16:
-        return 720
-    return 800
+    # Dec 10: the same weight as Barnaby's dialogue letters at every size
+    # (was 600..800 by size), so all game text is one font.
+    return INK_WEIGHT
 
 
 def outline_radius(px):
-    return 1 if px < 15 else 2
+    return 1 if px < 18 else 2
 
 
 def dilate(a, r):
@@ -100,6 +100,12 @@ def render_glyph(font, ch, px, ink=False):
         return crop(L, a, pad, adv)
     outl = dilate(fill, r)
     shad = shift(outl, 1, 1) * SHADOW_ALPHA
+    if px <= SMALL:
+        # Barnaby's letters leave only ~1 px between neighbours at small sizes,
+        # so a solid outline would glue them together. A soft halo plus a solid
+        # drop shadow (down-right) keeps the gaps light and the edges dark.
+        shad = np.maximum(shift(fill, 1, 1) * 0.95, shad * 0.6)
+        outl = outl * HALO_ALPHA
 
     # light shine: white at cap top, a little darker at the baseline
     cap_top = pad + base - px * 0.72
@@ -135,10 +141,9 @@ def main():
     line_h = [round(px * 1.30) for px in SIZES]
     cx = cy = shelf = 0
     for ink, px in [(False, p) for p in SIZES] + [(True, p) for p in SIZES]:
-        # Small outlined text uses FreeType's hinted layout (BASIC): whole-pixel
-        # advances and stems on the pixel grid, so letter gaps come out even.
-        small = not ink and px <= SMALL
-        font = ImageFont.truetype(ttf, px, layout_engine=ImageFont.Layout.BASIC if small else ImageFont.Layout.RAQM)
+        # Every style and size uses the smooth (un-hinted) RAQM layout of
+        # Barnaby's dialogue (small outlined text used hinted BASIC until Dec 10).
+        font = ImageFont.truetype(ttf, px, layout_engine=ImageFont.Layout.RAQM)
         try:
             font.set_variation_by_axes([INK_WEIGHT if ink else outline_weight(px)])
         except Exception:

@@ -1339,7 +1339,7 @@ static u32 rgba(int r, int g, int b, int a) { return C2D_Color32(r, g, b, a); }
 static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(x, y, 0.0f, w, h, c); }
 
 static void text(const char* s, float x, float y, float sc, u32 c) { fontDraw(s, x, y, sc, c); }
-static void textC(const char* s, float cx, float y, float sc, u32 c) { fontDraw(s, cx - fontWidth(s, sc) / 2, y, sc, c); }
+static void textC(const char* s, float cx, float y, float sc, u32 c) { fontDraw(s, cx - fontWidthC(s, sc, c) / 2, y, sc, c); }
 
 // wood + brass panels, same look as the Shop menu
 #define WOOD_DARK  rgb(46, 29, 18)

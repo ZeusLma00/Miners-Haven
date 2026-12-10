@@ -4974,7 +4974,7 @@ static float drawTextf(int align, float x, float y, float scale, u32 color, cons
     va_end(ap);
 
     // Smooth baked font (font.c): outline, shadow and shine are in the letters, 1 draw each
-    float w = fontWidth(buf, scale);
+    float w = fontWidthC(buf, scale, color);
     if (align == AL_CENTER)     x -= w / 2.0f;
     else if (align == AL_RIGHT) x -= w;
     fontDraw(buf, x, y, scale, color);
@@ -6244,7 +6244,7 @@ static void drawWorldOverlay3(float iod) {
         float sx, sy;
         if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
         int a = age < 150 ? 235 : 235 - (age - 150) * 7;
-        float w = fontWidth(text, 0.42f) + 14;
+        float w = fontWidthInk(text, 0.42f) + 14;
         rect(sx - w / 2 - 1, sy - 25, w + 2, 22, 60, 40, 24, a);
         rect(sx - w / 2, sy - 24, w, 20, 252, 246, 228, a);
         rect(sx - 3, sy - 4, 6, 3, 252, 246, 228, a);
@@ -6274,7 +6274,7 @@ static void drawWorldOverlay3(float iod) {
             drawTextf(AL_CENTER, sx, sy - 10, 0.38f, coopMateColor(m), "%s", coopMateName(m));
             const char* text; int age;
             if (coopMateEmote(m, &text, &age) && age < 150) {
-                float w = fontWidth(text, 0.45f) + 12;
+                float w = fontWidthInk(text, 0.45f) + 12;
                 rect(sx - w / 2, sy - 34, w, 20, 250, 248, 235, 235);
                 rect(sx - 3, sy - 14, 6, 4, 250, 248, 235, 235);
                 drawTextf(AL_CENTER, sx, sy - 32, 0.45f, C2D_Color32(40, 30, 20, 255), "%s", text);
