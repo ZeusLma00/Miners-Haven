@@ -1,6 +1,6 @@
 // Miner's Haven - smooth game font.
-// Each letter is one textured quad from a pre-baked atlas (outline, shadow and
-// shine already in the pixels), tinted with C2D_TintMult so white fill takes
+// Each letter is one textured quad from a pre-baked atlas (outline and shadow
+// already in the pixels; all text uses the letters of Barnaby's dialogue), tinted with C2D_TintMult so white fill takes
 // the text color and the dark outline stays dark.
 #include <citro2d.h>
 #include <math.h>
@@ -89,7 +89,17 @@ static float drawWith(int st, const char* s, float x, float y, float scale, u32 
     return px - start;
 }
 
+// Dark text has no business wearing a dark outline: it sits on a light panel
+// (speech bubbles, parchment), so it gets Barnaby's plain ink letters.
+bool fontIsInk(u32 color) {
+    int r = color & 0xFF, g = (color >> 8) & 0xFF, b = (color >> 16) & 0xFF;   // C2D_Color32 is 0xAABBGGRR
+    return r * 299 + g * 587 + b * 114 < 90 * 1000;
+}
+
 float fontWidth(const char* s, float scale)    { return widthOf(FONT_GLYPHS, s, scale); }
 float fontWidthInk(const char* s, float scale) { return widthOf(FONT_GLYPHS_INK, s, scale); }
-float fontDraw(const char* s, float x, float y, float scale, u32 color)    { return drawWith(0, s, x, y, scale, color); }
+float fontWidthC(const char* s, float scale, u32 color) {
+    return fontIsInk(color) ? fontWidthInk(s, scale) : fontWidth(s, scale);
+}
+float fontDraw(const char* s, float x, float y, float scale, u32 color)    { return drawWith(fontIsInk(color) ? 1 : 0, s, x, y, scale, color); }
 float fontDrawInk(const char* s, float x, float y, float scale, u32 color) { return drawWith(1, s, x, y, scale, color); }

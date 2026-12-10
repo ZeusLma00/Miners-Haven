@@ -146,7 +146,7 @@ void settingsInput(u32 kDown, u32 kHeld, touchPosition t, void (*sfx)(int)) {
 // ---- drawing ----
 static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(x, y, 0, w, h, c); }
 static void text(float x, float y, float scale, u32 c, const char* s, int align) {
-    float w = fontWidth(s, scale);
+    float w = fontWidthC(s, scale, c);
     if (align == 1) x -= w / 2; else if (align == 2) x -= w;
     fontDraw(s, x, y, scale, c);
 }

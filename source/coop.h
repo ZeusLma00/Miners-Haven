@@ -89,6 +89,7 @@ bool coopMateNearby(int i);                // in the same scene as you
 bool coopMateTarget(int i, int* cx, int* cy);   // block they're aiming at
 const char* coopMateName(int i);
 bool coopMateEmote(int i, const char** text, int* age);   // speech bubble over them
+u32  coopMyColor(void);                   // your own tag color (host blue; joiners red / green / purple, host-assigned)
 u32  coopMateColor(int i);                 // their tag color (RGBA8, C2D_Color32 order), same on the strip and in 3D
 
 // Everyone at once

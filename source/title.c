@@ -25,6 +25,7 @@
 #ifdef SCENERY_PREVIEW
 float fontDraw(const char* s, float x, float y, float scale, u32 color);
 float fontWidth(const char* s, float scale);
+float fontWidthC(const char* s, float scale, u32 color);
 #else
 #include "font.h"
 #endif
@@ -1027,7 +1028,7 @@ static void goldFrame(float x, float y, float w, float h, int a) {
 }
 
 static void textC(const char* s, float cx, float y, float sc, u32 col) {
-    fontDraw(s, cx - fontWidth(s, sc) / 2, y, sc, col);
+    fontDraw(s, cx - fontWidthC(s, sc, col) / 2, y, sc, col);
 }
 
 static void drawCard(int i, float x, float y) {

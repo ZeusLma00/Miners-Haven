@@ -42,6 +42,7 @@ float fontWidth(const char* s, float scale) {
     for (; *s; s++) { int c = (unsigned char)*s - FONT_FIRST_CHAR; if (c < 0 || c >= FONT_NUM_GLYPHS) c = '?' - FONT_FIRST_CHAR; w += FONT_GLYPHS[sz][c].adv; }
     return w;
 }
+float fontWidthC(const char* s, float scale, u32 color) { (void)color; return fontWidth(s, scale); }   // title colors are all light
 float fontDraw(const char* s, float x, float y, float scale, u32 color) {
     int sz = fontPick(scale); int px = (int)floorf(x + shiftX + 0.5f), py = (int)floorf(y + 0.5f), start = px;
     int cr = color & 255, cg = (color >> 8) & 255, cb = (color >> 16) & 255;

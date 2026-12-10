@@ -34,7 +34,8 @@ enum {
     M_HELLO = 1, M_START, M_FLOOR, M_REQFLOOR, M_HITS, M_NEXT, M_POSE, M_STATUS,
     M_PING, M_EMOTE, M_RUSH, M_REBIRTH_GO, M_BYE,
     M_BOSS_CLOCK, M_BOSS_FAIL, M_BOSS_VOTE,
-    M_LEFT                                   // host -> everyone: this player's link is gone
+    M_LEFT,                                  // host -> everyone: this player's link is gone
+    M_COLORS                                 // host -> everyone: each player's tag color (fixed per player, same on every 3DS)
 };
 
 typedef struct {
@@ -46,6 +47,7 @@ typedef struct {
 
 typedef struct { u8 hpMult, players; } MsgStart;
 typedef struct { u8 id; } MsgLeft;
+typedef struct { u8 n, pad[3]; u8 id[COOP_MAX_PLAYERS]; u8 col[COOP_MAX_PLAYERS]; } MsgColors;
 
 #define HIT_BOSS     255
 #define HF_QUIET     1
@@ -125,6 +127,7 @@ typedef struct {
     bool  cartTripsInit;
     bool  eligible, ready, bossVote;
     int   emoteId, emoteAge;
+    u8    color;                           // PCOL_*: host blue, joiners red / green / purple (the host decides)
 } Mate;
 static Mate   mates[COOP_MATES];
 static int    mateTrips;                   // every teammate auto-sell added up (the shared cart's trips)
@@ -151,8 +154,14 @@ typedef struct { int cx, cy, kind, age; int who; bool used; } Ping;   // who: -1
 static Ping   pings[COOP_PING_MAX];
 
 static const char* const EMOTES[] = { "Over here!", "Nice!", "Thanks!", "Sell run!" };
-// tag colors per mate slot (strip, name tags, maps): red, green, purple. You are blue.
-static const u8 MATE_RGB[COOP_MATES][3] = { { 235, 110, 90 }, { 120, 220, 120 }, { 200, 140, 255 } };
+// Player tag colors (lobby squares, strip, name tags, maps). Fixed per player and
+// identical on every 3DS: the host is ALWAYS blue; joiners get red, green, purple
+// in the order they joined (the host hands them out and sends M_COLORS).
+enum { PCOL_BLUE, PCOL_RED, PCOL_GREEN, PCOL_PURPLE, NUM_PCOL };
+static const u8 PCOL_RGB[NUM_PCOL][3] = { { 80, 140, 235 }, { 235, 95, 85 }, { 110, 215, 110 }, { 190, 130, 255 } };
+static u8 myColor;                         // your own color (host: blue)
+static u8 colTabId[COOP_MAX_PLAYERS], colTabCol[COOP_MAX_PLAYERS];   // guest: the host's last M_COLORS
+static int colTabN;
 
 // ---------------------------------------------------------------------------
 //  Helpers
@@ -205,6 +214,18 @@ static Mate* addMate(u8 id) {
             m->scene = -1;
             m->emoteId = -1;
             m->look[0] = 2; m->look[1] = 3; m->look[2] = 4; m->look[3] = 1;
+            int known = -1;
+            for (int k = 0; k < colTabN; k++) if (colTabId[k] == id) known = colTabCol[k];
+            if (id == NET_HOST_ID) m->color = PCOL_BLUE;
+            else if (known >= 0) m->color = (u8)known;    // the host already told us
+            else {                                   // first free joiner color (the host's pick wins, see M_COLORS)
+                for (int c = PCOL_RED; c < NUM_PCOL; c++) {
+                    bool taken = c == myColor;
+                    for (int k = 0; k < COOP_MATES; k++)
+                        if (k != i && mates[k].used && mates[k].color == c) taken = true;
+                    if (!taken) { m->color = (u8)c; break; }
+                }
+            }
             return m;
         }
     return NULL;
@@ -258,6 +279,17 @@ static void sendHello(void) {
     for (int i = 0; i < 4; i++) h.look[i] = (s8)look[i];
     snprintf(h.name, sizeof(h.name), "%.23s", netLocalName());
     netSend(M_HELLO, &h, sizeof(h), true);
+}
+
+// host: everyone's color, so every 3DS shows the same ones
+static void sendColors(void) {
+    if (!host) return;
+    MsgColors c;
+    memset(&c, 0, sizeof(c));
+    c.id[c.n] = NET_HOST_ID; c.col[c.n++] = PCOL_BLUE;
+    for (int i = 0; i < COOP_MATES && c.n < COOP_MAX_PLAYERS; i++)
+        if (mates[i].used) { c.id[c.n] = mates[i].id; c.col[c.n++] = mates[i].color; }
+    netSend(M_COLORS, &c, sizeof(c), true);
 }
 
 static void sendStatus(void) {
@@ -360,6 +392,7 @@ static void resetShared(void) {
     floorValid = false;
     outHits.n = 0;
     myBossVote = false;
+    myColor = 0; colTabN = 0;                  // host: blue; a guest learns its color from the host (M_COLORS)
 }
 
 static void beginPlaying(void) {
@@ -564,6 +597,7 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
             sendHello();                                         // so they know us too (they may have joined after us)
             if (phase == CP_READY || phase == CP_HOSTING || phase == CP_HANDSHAKE) mhcSfx(2);
         }
+        if (host) sendColors();
         if (host && phase == CP_HOSTING) { phase = CP_READY; sel = 0; }
         if (!host && phase == CP_HANDSHAKE && findMate(NET_HOST_ID)) { phase = CP_READY; sel = 0; }
         if (host) hostBeacon();
@@ -574,6 +608,19 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         const MsgStart* s = data;
         hpMult = s->hpMult ? s->hpMult : COOP_HP_MULT_DEF;
         if (phase == CP_READY) { phase = CP_STARTING; startTaken = false; }   // main.c loads the co-op save, then coopBegin()
+        break;
+    }
+    case M_COLORS: {
+        if (host || !fromHost || len < sizeof(MsgColors)) return;
+        const MsgColors* c = data;
+        u8 me = netLocalId();
+        colTabN = 0;
+        for (int k = 0; k < c->n && k < COOP_MAX_PLAYERS; k++) {
+            u8 col = c->col[k] < NUM_PCOL ? c->col[k] : PCOL_RED;
+            colTabId[colTabN] = c->id[k]; colTabCol[colTabN++] = col;
+            if (c->id[k] == me) myColor = col;
+            else { Mate* mm = findMate(c->id[k]); if (mm) mm->color = col; }
+        }
         break;
     }
     case M_LEFT: {
@@ -781,10 +828,15 @@ bool coopMateEmote(int i, const char** text, int* age) {
     *age = m->emoteAge;
     return true;
 }
-u32 coopMateColor(int i) {
-    if (i < 0 || i >= COOP_MATES) i = 0;
-    return C2D_Color32(MATE_RGB[i][0], MATE_RGB[i][1], MATE_RGB[i][2], 255);
+static u32 pcolU32(int c) {
+    if (c < 0 || c >= NUM_PCOL) c = PCOL_RED;
+    return C2D_Color32(PCOL_RGB[c][0], PCOL_RGB[c][1], PCOL_RGB[c][2], 255);
 }
+u32 coopMateColor(int i) {
+    if (i < 0 || i >= COOP_MATES) return pcolU32(PCOL_RED);
+    return pcolU32(mates[i].color);
+}
+u32 coopMyColor(void) { return pcolU32(host ? PCOL_BLUE : myColor); }
 
 // everyone
 bool coopPartnerNearby(void) {
@@ -1339,7 +1391,7 @@ static u32 rgba(int r, int g, int b, int a) { return C2D_Color32(r, g, b, a); }
 static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(x, y, 0.0f, w, h, c); }
 
 static void text(const char* s, float x, float y, float sc, u32 c) { fontDraw(s, x, y, sc, c); }
-static void textC(const char* s, float cx, float y, float sc, u32 c) { fontDraw(s, cx - fontWidth(s, sc) / 2, y, sc, c); }
+static void textC(const char* s, float cx, float y, float sc, u32 c) { fontDraw(s, cx - fontWidthC(s, sc, c) / 2, y, sc, c); }
 
 // wood + brass panels, same look as the Shop menu
 #define WOOD_DARK  rgb(46, 29, 18)
@@ -1384,13 +1436,13 @@ static void dots(char* out, const char* base) {
 }
 
 // One line of the lobby's player list (name NULL = an open slot)
-static void rosterRow(int row, const char* name, bool isHost, u32 color, int rebirths) {
+static void rosterRow(int row, const char* name, const char* tag, u32 color, int rebirths) {
     float y = 64 + row * 20;
     rect(36, y, 248, 18, name ? WOOD_DARK : rgba(46, 29, 18, 120));
     if (!name) { textC("- open -", 160, y + 3, 0.34f, rgba(190, 165, 130, 140)); return; }
     rect(42, y + 5, 8, 8, color);
     char buf[48];
-    snprintf(buf, sizeof(buf), "%.20s%s", name, isHost ? "  (host)" : "");
+    snprintf(buf, sizeof(buf), "%.20s%s", name, tag ? tag : "");
     text(buf, 56, y + 2, 0.4f, CREAM);
     snprintf(buf, sizeof(buf), "Rebirths %d", rebirths);
     text(buf, 278 - fontWidth(buf, 0.34f), y + 3, 0.34f, DIM);
@@ -1400,10 +1452,10 @@ void coopDrawLobby(void) {
     rect(0, 0, 320, 240, rgb(24, 16, 10));
     panel(6, 6, 308, 228);
     // header
-    miniMiner(98, 14, rgb(70, 120, 200));                 // you (blue) + up to three teammates
-    miniMiner(118, 14, coopMateColor(0));
-    miniMiner(192, 14, coopMateColor(1));
-    miniMiner(212, 14, coopMateColor(2));
+    miniMiner(98, 14, pcolU32(PCOL_BLUE));                // the four player colors: blue (host), red, green, purple
+    miniMiner(118, 14, pcolU32(PCOL_RED));
+    miniMiner(192, 14, pcolU32(PCOL_GREEN));
+    miniMiner(212, 14, pcolU32(PCOL_PURPLE));
     float bob = sinf(frame * 0.15f) * 2.0f;
     rect(150, 18 + bob, 20, 2, rgb(200, 200, 210));       // a little swinging pickaxe between them
     rect(158, 14 + bob, 4, 10, rgb(130, 90, 50));
@@ -1472,10 +1524,15 @@ void coopDrawLobby(void) {
         snprintf(buf, sizeof(buf), "Players %d/%d   -   x%d health", players, COOP_MAX_PLAYERS, COOP_SCALE_FOR(players));
         textC(buf, 160, 50, 0.45f, GREEN);
         int row = 0;
-        rosterRow(row++, "You", host, rgb(70, 120, 200), mhcRebirths());
-        for (int i = 0; i < COOP_MATES; i++)
-            if (mates[i].used) rosterRow(row++, mates[i].name, mates[i].id == NET_HOST_ID, coopMateColor(i), mates[i].rebirths);
-        for (; row < COOP_MAX_PLAYERS; row++) rosterRow(row, NULL, false, 0, 0);
+        // real names in color order (host first): the host's gets " (host)", your own " (You)"
+        for (int c = 0; c < NUM_PCOL; c++) {
+            if ((host ? PCOL_BLUE : myColor) == c)
+                rosterRow(row++, netLocalName(), host ? " (host)" : " (You)", coopMyColor(), mhcRebirths());
+            for (int i = 0; i < COOP_MATES; i++)
+                if (mates[i].used && mates[i].color == c)
+                    rosterRow(row++, mates[i].name, mates[i].id == NET_HOST_ID ? " (host)" : "", coopMateColor(i), mates[i].rebirths);
+        }
+        for (; row < COOP_MAX_PLAYERS; row++) rosterRow(row, NULL, NULL, 0, 0);
         if (host) {
             if (linkedNotIntroduced() > 0) { dots(buf, "Someone is connecting"); textC(buf, 160, 146, 0.38f, BRASS); }
             else if (players < COOP_MAX_PLAYERS) textC("More can join until you press Start", 160, 146, 0.36f, DIM);
