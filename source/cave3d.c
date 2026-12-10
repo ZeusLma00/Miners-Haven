@@ -8,6 +8,7 @@
 #include "portals3d.h"
 #include "cart3d.h"
 #include "boss3d.h"
+#include "boards3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -976,12 +977,12 @@ static void buildEntrance(void) {
     float lc[3] = { 1.3f, 1.2f, 1.0f };
     spriteMisc(MT_LANTERN, -2.85f, 2.45f, 0.45f, 0.48f, lc);
     spriteMisc(MT_LANTERN, 2.85f, 2.45f, 0.45f, 0.48f, lc);
-    // sign board over the mouth (blank plank)
+    // sign board over the mouth: "<WORLD>" / "CAVE", painted into the board texture (boards3d.c)
     {
         float su0, sv0, su1, sv1;
-        tex3dMiscUV(MT_SIGN, &su0, &sv0, &su1, &sv1);
+        boardsUV(SIGN_CAVE, &su0, &sv0, &su1, &sv1);
         float so[3] = { -1.6f, 4.9f, 0.4f }, sU[3] = { 3.2f, 0, 0 }, sV[3] = { 0, -1.6f, 0 };
-        face(TEX_MISC, so, sU, sV, su0, sv0, su1, sv1, 0.9f, 0);
+        face(TEX_BOARD, so, sU, sV, su0, sv0, su1, sv1, 0.9f, 0);
     }
     if (cart3dShown(s)) {                                          // the Mine Cart's rails out of the mine + a buffer stop
         railRun(-ENTRY_LEN, CART3D_RAIL_END);

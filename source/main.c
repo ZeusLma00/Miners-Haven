@@ -7,6 +7,7 @@
 #endif
 #include <3ds.h>
 #include <citro2d.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -85,7 +86,7 @@
 #define UPGRADE_COST_PCT        400  // every upgrade price x4.00 (100 = table prices)
 
 #define POTION_FRAMES         (60 * 60 * 15)   // potion lasts 15 minutes
-#define ORE_VALUE_PCT         85     // every ore sells for this % of its table price (100 = full price)
+#define ORE_VALUE_PCT         85     // every ore except Stone sells for this % of its table price (100 = full price); Stone stays $1
 #define LUCKY_BASE_PERMILLE   50              // base chance a broken block drops a pricier ore (5%)
 
 #define GOLDEN_FLOOR_PERMILLE 40     // chance a normal floor is a GOLDEN FLOOR (4%): every block is one valuable ore
@@ -774,9 +775,13 @@ static int weatherValuePct(void) {
 // Chest cash, boss payouts, quest goals/rewards and merchant prices use baseValuePermille(),
 // so a potion never doubles prices, rewards or anything else.
 static long long sellBoostPct(void) { return (long long)potionMultOf(PK_MONEY) * weatherValuePct(); }
+// An ore's table price x100 after the global ORE_VALUE_PCT tuning. Stone is left out of the
+// tuning so a base Stone is worth exactly $1 (40 Stone used to show "Worth $34").
+static long long orePriceX100(int t) {
+    return t == STONE ? (long long)BLOCKS[t].value * 100 : (long long)BLOCKS[t].value * ORE_VALUE_PCT;
+}
 static long long baseValuePermille(void) { // permanent multipliers on ore value, x1000 (no potion/weather)
     long long v = valueAt(upgradeLevel[UP_VALUE]);
-    v = v * ORE_VALUE_PCT / 100;       // global ore price tuning
     v = v * moneyPct() / 100;
     v = v * cave()->valuePct / 100;
     if (fishRewards & 4) v = v * (100 + ANGLER_VALUE_PCT) / 100;   // Master Angler
@@ -788,11 +793,11 @@ static long long valuePermille(void) { // what ore SELLS for, x1000: base x Mone
     return baseValuePermille() * sellBoostPct() / 100;
 }
 static long long worthOf(int type, int count) {       // sell price (potion + weather included)
-    double v = (double)count * BLOCKS[type].value * (double)valuePermille() / 1000.0;
+    double v = (double)count * orePriceX100(type) / 100.0 * (double)valuePermille() / 1000.0;
     return v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
 }
 static long long baseWorthOf(int type, int count) {   // for cash rewards: no potion or weather
-    double v = (double)count * BLOCKS[type].value * (double)baseValuePermille() / 1000.0;
+    double v = (double)count * orePriceX100(type) / 100.0 * (double)baseValuePermille() / 1000.0;
     return v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
 }
 static long long saleBoostExtra;       // what potions/weather added to sales (not saved), kept out of incomePerMinute()
@@ -802,7 +807,7 @@ static void noteSale(long long total) {
 }
 static long long sellTotal(void) {
     double sum = 0;
-    for (int t = STONE; t < NUM_TYPES; t++) sum += (double)inventory[t] * BLOCKS[t].value;
+    for (int t = STONE; t < NUM_TYPES; t++) sum += (double)inventory[t] * orePriceX100(t) / 100.0;
     double v = sum * (double)valuePermille() / 1000.0;
     return v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
 }
@@ -1162,7 +1167,7 @@ static void placeChest(bool force) {
     maxHp[chestY][chestX] = hp[chestY][chestX] = (int)h;
 }
 
-// ---- Boss floors, daily quests and cave hazards (the code is further down, above breakBlock) ----
+// ---- Boss floors and daily quests (the code is further down, above breakBlock) ----
 #define BOSS_EVERY        25    // every 25th floor is a boss floor: one giant ore with a health bar
 #define BOSS_CELLS        8     // the boss covers 8 x 8 cells in the middle of the field
 #define BOSS_X0           3
@@ -2409,8 +2414,8 @@ static long long floorWeightTotal(void) {
 static long long floorWorth(void) {
     long long tw = floorWeightTotal(), v = 0;
     for (int i = 0; i < poolN; i++)
-        v += (long long)BLOCKS[pool[i]].weight * orePct(pool[i], floorNum) * BLOCKS[pool[i]].value;
-    v = v * (COLS * ROWS - OPEN_CELLS) / tw;
+        v += (long long)BLOCKS[pool[i]].weight * orePct(pool[i], floorNum) * orePriceX100(pool[i]);
+    v = v * (COLS * ROWS - OPEN_CELLS) / tw / 100;
     return v * baseValuePermille() / 1000;      // no potion/weather: sets quest goals, rewards and prices
 }
 static long long niceRound(long long v) {   // 1234 -> 1250, 87 -> 85
@@ -2547,26 +2552,25 @@ static void claimQuest(int i) {
     saveDirty = true;
 }
 
-// ===================================================================
-//  Cave hazards: decoration only (gas pockets, lava, cave-ins) on deep
-//  floors. They never hurt you or slow mining. Art is in cavefx.c.
-// ===================================================================
-#define HAZ_GAS_FLOOR    41
-#define HAZ_CAVEIN_FLOOR 51
-#define HAZ_LAVA_FLOOR   76
-static int hazardMask(void) {
-    int m = 0, d = depthOf(curCave, floorNum);   // deep worlds have hazards from floor 1
-    if (d >= HAZ_GAS_FLOOR)    m |= HAZ_GAS;
-    if (d >= HAZ_CAVEIN_FLOOR) m |= HAZ_CAVEIN;
-    if (d >= HAZ_LAVA_FLOOR && mineTheme(curCave, floorNum) != THEME_FROST) m |= HAZ_LAVA;   // no lava in the ice cave
-    return m;
-}
+// Co-op: true while a block a teammate broke is removed on our side. Only the player who
+// breaks a block gets its ore (or chest loot); everyone else just sees it go.
+static bool breakForMate;
+static bool mateBrokeCell[ROWS][COLS];        // fx3d: no "+ore" pop over a teammate's break
 
 static void breakBlock(int cx, int cy) {
     if (inBoss(cx, cy)) return;               // the boss only takes damage through hitBoss()
     coopOnBreak(cx, cy);                      // co-op: tell the partner (no-op when solo)
     int t = grid[cy][cx];
     int drop = t;
+    if (breakForMate) {                       // a teammate broke it: the ore is theirs
+        if (cx == chestX && cy == chestY) chestX = chestY = -1;
+        mateBrokeCell[cy][cx] = true;
+        grid[cy][cx] = EMPTY;
+        hp[cy][cx] = 0;
+        targetsLeft--;
+        if (targetsLeft <= 0) onFloorCleared();
+        return;
+    }
     petGainXp(petActive, PET_XP_BLOCK);
     petGainXp(petActive2, PET_XP_BLOCK);
 
@@ -2733,7 +2737,9 @@ void mhcSetCellHp(int cx, int cy, u32 frac) {
 void mhcRemoteBreak(int cx, int cy) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY || inBoss(cx, cy)) return;
     int bt = grid[cy][cx];
-    breakBlock(cx, cy);                       // the ore, lucky drops, chest loot are all rolled here, for you
+    breakForMate = true;                      // only the teammate who broke it gets the ore
+    breakBlock(cx, cy);
+    breakForMate = false;
     if (coopPartnerNearby()) playBreak(bt);          // only when you're in the same place
 }
 void mhcRemoteHitFx(int cx, int cy) {
@@ -2976,7 +2982,7 @@ static void cartTick(void) {
         potionsToo = pass == 0;                     // 2nd try: only keep the pickaxe ores
         for (int t = STONE; t < NUM_TYPES; t++) {
             int sell = inventory[t] - cartKeep(t, potionsToo);
-            if (sell > 0) { sum += (double)sell * BLOCKS[t].value; n += sell; }
+            if (sell > 0) { sum += (double)sell * orePriceX100(t) / 100.0; n += sell; }
         }
     }
     if (n == 0) {                                   // nothing but pickaxe ores: leave them
@@ -4264,6 +4270,7 @@ static void bossClockTick(void) {
     if (bossClock <= 0 && !coopIsGuest()) bossTimeUp();               // co-op: the host's message knocks you back
 }
 
+#define AUTO_NEXT_FRAMES 30                    // a cleared floor waits half a second, then the next one starts
 static void goNextFloor(void) {
     if (floorNum < maxFloor()) nextFloor();
     else {
@@ -4286,7 +4293,7 @@ static void fx3d(void) {
                 int was = prev3Grid[y][x];
                 if (was != EMPTY && grid[y][x] == EMPTY && !(bossActive && inBoss(x, y))) {
                     c3BreakFx(&g3, x, y, was, crit ? 18 : 10);
-                    if (c3CellDist(&g3, x, y) < 9.0f) {        // "+1 Coal" over the hole
+                    if (!mateBrokeCell[y][x] && c3CellDist(&g3, x, y) < 9.0f) {   // "+1 Coal" over the hole (not a teammate's break)
                         int slot = 0;
                         for (int i = 1; i < POP3_MAX; i++) if (pop3[i].age > pop3[slot].age) slot = i;
                         c3CellCenter(&g3, x, y, pop3[slot].p);
@@ -4307,6 +4314,7 @@ static void fx3d(void) {
     }
     memcpy(prev3Grid, grid, sizeof grid);
     memcpy(prev3Hp, hp, sizeof hp);
+    memset(mateBrokeCell, 0, sizeof mateBrokeCell);
     prev3Boss = bossActive ? bossHp : 0;
     prev3Key = key;
     for (int i = 0; i < POP3_MAX; i++) if (pop3[i].age < 999) pop3[i].age++;
@@ -4377,7 +4385,7 @@ static bool homeTeleportTouch(touchPosition t) {
 
 // ---- The Shop is a room you walk into (places3d.c builds it) ----
 static const char* const SHOP_INTRO[] = {
-    "Well hello there, a new face! Welcome to Haven Outfitters. I'm Barnaby, and I've kept this shop since the first miner came to town.",
+    "Well hello there, a new face! Welcome to The Shop. I'm Barnaby, and I've kept this shop since the first miner came to town.",
     "Here's how the Haven works. Walk into the cave past the plaza and swing your pickaxe at the rock. Every block you break drops ore in your backpack.",
     "When your backpack is full, carry it to the Marketplace and sell it. The deeper you dig, the richer the ore. Watch out: every 25th floor a boss block waits.",
     "That's where I come in! Spend your coins here on UPGRADES: harder hits, a bigger backpack, faster clicks and more. Bring me ore and I'll forge you a better PICKAXE.",
@@ -4569,6 +4577,13 @@ static void boards3dFeed(void) {
         places3dSetShopInfo(NUM_PICKS, (const unsigned char (*)[3])rgb, pickTier);
         pickInfoTier = pickTier;
     }
+    {   // the sign over the cave mouth names the current world: "FUNGAL" / "CAVE"
+        char wn[24]; int k = 0;
+        for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
+        wn[k] = 0;
+        int y0, y1;
+        if (boardsSetCaveSign(wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+    }
     static bool first = true;
     if (c3Room() || (!first && frameCount % 30 != 7)) return;
     // The Hall of Fame boards stand around z 40. Their writing is painted on the CPU and
@@ -4667,6 +4682,14 @@ static void update3dWorld(void) {
         floor3Shown = pf;
     }
     if (banner3Timer > 0) banner3Timer--;
+
+    // A cleared floor starts the next one by itself after a short beat (no "Next floor" prompt).
+    // A boss knock-back still stops here: dig this floor again or ring the Boss Gong.
+    // Co-op: the host moves everyone down (guests would only ask the host).
+    static int autoNext3;
+    if (floorCleared && scene == SCENE_TOWN && !c3Room() && !bossRetryReady() && (!coopActive() || coopIsHost())) {
+        if (++autoNext3 >= AUTO_NEXT_FRAMES) { autoNext3 = 0; goNextFloor(); }
+    } else autoNext3 = 0;
 
     c3ShakeScale = gSettings.shake ? 1.0f : 0.0f;     // Settings: screen shake
     fx3d();
@@ -6076,8 +6099,8 @@ static void drawTownHud(void) {
         drawTextf(AL_RIGHT, 392, 46, 0.34f, cartOn ? C2D_Color32(150, 220, 150, 255) : C2D_Color32(200, 150, 150, 255),
                   cartOn ? "Mine cart ON (Select)" : "Mine cart OFF (Select)");
     drawBossHud3();                                    // boss floors: name, health bar, the clock
-    if (full)
-        drawTextf(AL_CENTER, 200, bossHudShown() ? 100 : 56, 0.5f, C2D_Color32(255, 160, 60, 255), "Backpack full! Visit the Marketplace.");
+    if (full)                                          // just under the money row (under the boss bar + clock on boss floors)
+        drawTextf(AL_CENTER, 200, bossHudShown() ? 70 : 26, 0.46f, C2D_Color32(255, 160, 60, 255), "Backpack full! Visit the Marketplace.");
 
     // Active potions
     int line = 0;
@@ -6176,7 +6199,7 @@ static void hint3d(char* out, size_t n, u32* col) {
             *col = C2D_Color32(255, 180, 100, 255);
         }
         else if (floorCleared && bossRetryReady()) { snprintf(out, n, "A: Dig floor %d again    Ready? Ring the Boss Gong", floorNum); *col = gold(); }
-        else if (floorCleared)   { snprintf(out, n, "A: Dig down to the next floor"); *col = gold(); }
+        else if (floorCleared)   { snprintf(out, n, "Floor cleared! Digging down..."); *col = gold(); }
         else if (bossActive && !bossClockOn && !atDigFace3()) { snprintf(out, n, "BOSS FLOOR! The clock starts when you reach the boss"); *col = C2D_Color32(255, 150, 120, 255); }
         else if (aim3Cx >= 0)    { snprintf(out, n, holdInterval() > 0 ? "A: Mine (hold to mine fast)    %d m deep" : "A: Mine    %d m deep", deep); *col = white(); }
         else if (!atDigFace3())  snprintf(out, n, "Floor %d is %d m further in%s", floorNum, (int)(face - c3DistToTown()), c3CanRide(&g3) ? "    X: Ride the cart" : "");
@@ -6715,21 +6738,22 @@ static void drawHomePage(void) {
 
     infoPanel(92, 132, 88, h, "BOOSTS");
     int line = 0;
-    for (int k = 0; k < NUM_PKINDS && 146 + line * 12 < bottom - 22; k++) {
+    for (int k = 0; k < NUM_PKINDS && 146 + line * 12 < bottom - 30; k++) {
         if (potFrames[k] <= 0) continue;
         int secs = potFrames[k] / 60;
         drawTextf(AL_LEFT, 97, 146 + line * 12, 0.3f, gold(), "%s x%d", KIND_LABELS[k], potMult[k]);
         drawTextf(AL_RIGHT, 176, 146 + line * 12, 0.3f, white(), "%d:%02d", secs / 60, secs % 60);
         line++;
     }
-    if (wxFrames > 0 && 146 + line * 12 < bottom - 22) {
+    if (wxFrames > 0 && 146 + line * 12 < bottom - 30) {
         drawTextf(AL_LEFT, 97, 146 + line * 12, 0.3f, C2D_Color32(255, 220, 90, 255), wxKind == TOWNWX_GOLDRUSH ? "Gold Rush" : "Meteors");
         line++;
     }
     if (line == 0) drawTextf(AL_LEFT, 97, 146, 0.3f, grey(), "No potions");
     int tier = comboTier();
-    drawTextf(AL_LEFT, 97, bottom - 18, 0.3f, tier ? gold() : grey(), "Combo x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
-    infoBar(152, bottom - 15, 24, 5, comboMeter / COMBO_MAX, 255, 215, 80);
+    // combo label on its own line, the meter under it across the panel (it used to overlap the label)
+    drawTextf(AL_LEFT, 97, bottom - 26, 0.3f, tier ? gold() : grey(), "Combo x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
+    infoBar(97, bottom - 11, 78, 4, comboMeter / COMBO_MAX, 255, 215, 80);
 
     infoPanel(184, 132, 86, h, "QUEST");
     int qi = -1;
@@ -6741,8 +6765,12 @@ static void drawHomePage(void) {
         drawTextf(AL_LEFT, 189, 146, 0.28f, white(), "%.18s", d);
         if (strlen(d) > 18) drawTextf(AL_LEFT, 189, 157, 0.28f, white(), "%.18s", d + 18);
         infoBar(189, 171, 76, 4, q->goal > 0 ? (float)q->prog / (float)q->goal : 0, 120, 220, 110);
-        if (questReady(qi)) drawTextf(AL_LEFT, 189, 179, 0.3f, gold(), "Ready! Quest Board");
-        else drawTextf(AL_LEFT, 189, 179, 0.3f, grey(), "%s / %s", moneyStr(q->prog), moneyStr(q->goal));
+        char st[48];                                    // shrinks to fit the panel (76 px)
+        if (questReady(qi)) snprintf(st, sizeof st, "Ready! Claim it");
+        else snprintf(st, sizeof st, "%s / %s", moneyStr(q->prog), moneyStr(q->goal));
+        float sc = 0.3f;
+        while (sc > 0.22f && fontWidth(st, sc) > 76.0f) sc -= 0.01f;
+        drawTextf(AL_LEFT, 189, 179, sc, questReady(qi) ? gold() : grey(), "%s", st);
     } else drawTextf(AL_LEFT, 189, 146, 0.3f, grey(), "All done today");
 }
 
@@ -6892,7 +6920,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     }
     if (infoTab != TAB_FLOOR) {                            // info pages (Home, Bag, Quests, Pets)
         drawInfoPage();
-        if (floorCleared) drawClearedOverlay();
+        if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
         drawInfoRail();
         if (coopActive()) coopDrawBottom();
         return;
@@ -6938,15 +6966,6 @@ static void drawBottom(C3D_RenderTarget* bot) {
             rect(sx, sy - 1, 1, 3, 255, 250, 210, 230);
         }
 
-    // Gas pockets, lava and cave-ins on deep floors (just for looks)
-    int hz = hazardMask();
-    if (hz) {
-        static unsigned char emptyCells[ROWS * COLS];
-        for (int y = 0; y < ROWS; y++)
-            for (int x = 0; x < COLS; x++) emptyCells[y * COLS + x] = grid[y][x] == EMPTY;
-        drawCaveHazards(hz, emptyCells, COLS, ROWS, FIELD_X, BLOCK, (unsigned)(curCave * 1000 + floorNum), frameCount);
-    }
-
     // Boss: one giant ore with a health bar
     if (bossActive) {
         int r = BLOCKS[bossType].r, g = BLOCKS[bossType].g, b = BLOCKS[bossType].b;
@@ -6965,7 +6984,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     drawMap3d();                                           // 3D: reach, aim, depth slices, co-op marks
     drawMineStats();
 
-    if (floorCleared) drawClearedOverlay();
+    if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
     drawInfoRail();                                        // page tabs on the right
     if (coopActive()) coopDrawBottom();                   // co-op strip (y 196-240)
 }

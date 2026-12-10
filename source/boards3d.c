@@ -17,6 +17,7 @@ static const Area AREA[NUM_BOARD_AREAS] = {
     { 384,  80, 128,  32 },     // SIGN_UPGRADES: shelf label in the Shop
     { 384, 112, 128,  32 },     // SIGN_PICKAXES: pickaxe rack label in the Shop
     { 384, 144, 128,  32 },     // SIGN_EXIT: over the Shop door (inside)
+    { 384, 176, 128,  64 },     // SIGN_CAVE: over the cave mouth ("HAVEN CAVE"), see boardsSetCaveSign
 };
 
 void boardsArea(int a, int* x, int* y, int* w, int* h) {
@@ -314,7 +315,7 @@ static void paintSigns(void) {
     const Area* A;
     A = &AREA[SIGN_SHOP]; clip = *A;
     woodSign(A, 0);
-    textC(A->x + A->w / 2, A->y + 7, SZ22, 252, 214, 96, 0, "HAVEN OUTFITTERS");
+    textC(A->x + A->w / 2, A->y + 7, SZ22, 252, 214, 96, 0, "THE SHOP");
     textC(A->x + A->w / 2, A->y + 38, SZ12, 236, 220, 190, 0, "Upgrades  -  Pickaxes  -  Est. Floor 1");
 
     A = &AREA[SIGN_PETS]; clip = *A;
@@ -348,6 +349,17 @@ static void paintSigns(void) {
     textC(A->x + A->w / 2, A->y + 6, SZ15, 140, 236, 140, 0, "EXIT");
 }
 
+// The plank over the cave mouth: "<WORLD>" over "CAVE", repainted when the world changes
+static char caveSignName[24] = "HAVEN";
+static void paintCaveSign(void) {
+    const Area* A = &AREA[SIGN_CAVE]; clip = *A;
+    woodSign(A, 0);
+    int sz = SZ18;                                    // shrink long names (CELESTIAL) to fit the plank
+    while (sz > SZ12 && textW(sz, caveSignName) > A->w - 20) sz--;
+    textC(A->x + A->w / 2, A->y + 6, sz, 252, 214, 96, 0, caveSignName);
+    textC(A->x + A->w / 2, A->y + 34, SZ16, 236, 220, 190, 0, "CAVE");
+}
+
 // ===================================================================
 //  Updates
 // ===================================================================
@@ -377,6 +389,7 @@ void boardsInit(void) {
     paintStats(&empty);
     paintQuests(&empty);
     paintSigns();
+    paintCaveSign();
     last = empty;
     painted = true;
 }
@@ -391,5 +404,15 @@ bool boardsUpdate(const BoardsInput* in, int* y0, int* y1) {
     last = *in;
     if (y0) *y0 = a;
     if (y1) *y1 = b;
+    return true;
+}
+
+bool boardsSetCaveSign(const char* world, int* y0, int* y1) {
+    if (!painted) boardsInit();
+    if (!strcmp(world, caveSignName)) return false;
+    copyStr(caveSignName, sizeof caveSignName, world);
+    paintCaveSign();
+    if (y0) *y0 = AREA[SIGN_CAVE].y;
+    if (y1) *y1 = AREA[SIGN_CAVE].y + AREA[SIGN_CAVE].h;
     return true;
 }

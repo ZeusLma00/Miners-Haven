@@ -1008,8 +1008,29 @@ static void lobbyInput(void) {
     int n = lobbyButtons(b);
     if (n == 0) return;
     if (sel >= n) sel = n - 1;
-    if (down & KEY_DUP)   { sel = (sel + n - 1) % n; mhcSfx(0); }
-    if (down & KEY_DDOWN) { sel = (sel + 1) % n; mhcSfx(0); }
+    // Up/Down move between rows, Left/Right between buttons that sit side by side
+    // (e.g. Refresh | Back on the empty join list)
+    if (down & (KEY_DUP | KEY_DDOWN)) {
+        int step = (down & KEY_DUP) ? n - 1 : 1, i = sel;
+        for (int k = 1; k < n; k++) {
+            int j = (sel + step * k) % n;
+            if (b[j].y != b[sel].y) { i = j; break; }
+        }
+        if (i != sel) {
+            while (i > 0 && b[i - 1].y == b[i].y) i--;    // land on the row's first button
+            sel = i; mhcSfx(0);
+        }
+    }
+    if (down & (KEY_DLEFT | KEY_DRIGHT)) {
+        bool right = (down & KEY_DRIGHT) != 0;
+        int best = -1;
+        for (int i = 0; i < n; i++) {
+            if (i == sel || b[i].y != b[sel].y) continue;
+            if (right ? b[i].x <= b[sel].x : b[i].x >= b[sel].x) continue;
+            if (best < 0 || (right ? b[i].x < b[best].x : b[i].x > b[best].x)) best = i;
+        }
+        if (best >= 0) { sel = best; mhcSfx(0); }
+    }
     if (down & KEY_A) { lobbyPress(sel); return; }
     if (down & KEY_B) {
         if (phase == CP_PLAYING) { lobbyOpen = false; return; }

@@ -529,12 +529,19 @@ static void buildWardrobe(const C3State* s) {
     }
     // the cabinet: dark wood, two doors, the left one open with clothes inside
     float cx0 = x + 0.65f, cx1 = x + 1.6f, cz0 = z - 0.85f, cz1 = z + 0.85f, ch = 2.45f;
-    tbox(TEX_DARKWOOD, cx0 + 0.08f, 0.05f, cz0, cx1, ch, cz1, 0.6f);
+    // The body: the closed half is solid, the open half is hollow (back panel deep inside) so its
+    // clothes show. It used to be one solid box that hid the open side: it looked like the back.
+    const float back = cx0 + 0.62f;                                                             // open half's back panel
+    tbox(TEX_DARKWOOD, cx0 + 0.08f, 0.05f, z, cx1, ch, cz1, 0.6f);                              // closed half
+    tbox(TEX_DARKWOOD, back, 0.05f, cz0, cx1, ch, z, 0.6f);                                     // behind the open half
+    tbox(TEX_DARKWOOD, cx0 + 0.08f, 0.05f, cz0, back, ch, cz0 + 0.06f, 0.6f);                   // its outer side wall
+    tbox(TEX_DARKWOOD, cx0 + 0.08f, ch - 0.12f, cz0, back, ch, z, 0.6f);                        // its top
+    cbox(cx0 + 0.08f, 0.05f, cz0, back, 0.3f, z, 70, 46, 30);                                   // its floor
     tbox(TEX_DARKWOOD, cx0 - 0.04f, ch, cz0 - 0.1f, cx1 + 0.08f, ch + 0.18f, cz1 + 0.1f, 0.6f);   // crown
     tbox(TEX_DARKWOOD, cx0 + 0.02f, ch + 0.18f, z - 0.35f, cx0 + 0.12f, ch + 0.3f, z + 0.35f, 0.6f);
     cbox(cx0, 0.05f, cz0 + 0.05f, cx0 + 0.1f, 0.25f, cz1 - 0.05f, 70, 46, 30);                  // plinth
     {   // inside of the open half: back panel, rail, hanging clothes
-        float o[3] = { cx0 + 0.1f, ch - 0.1f, z }, U[3] = { 0, 0, -0.78f }, V[3] = { 0, -2.1f, 0 };
+        float o[3] = { back - 0.01f, ch - 0.12f, z }, U[3] = { 0, 0, -0.79f }, V[3] = { 0, -(ch - 0.42f), 0 };
         crect(o, U, V, 52, 36, 26, 0.6f);
         cbox(cx0 + 0.3f, 2.05f, z - 0.78f, cx0 + 0.36f, 2.1f, z - 0.02f, 200, 170, 80);
         static const unsigned char CL[4][3] = { { 200, 60, 60 }, { 70, 110, 200 }, { 90, 160, 90 }, { 230, 200, 90 } };
@@ -564,7 +571,7 @@ static void buildWardrobe(const C3State* s) {
     }
     {   // WARDROBE sign standing on the crown
         float o[3] = { cx0 - 0.01f, ch + 0.78f, z + 0.85f }, U[3] = { 0, 0, -1.7f }, V[3] = { 0, -0.55f, 0 };
-        boardFace(SIGN_WARD, o, U, V, 0.45f, false);
+        boardFace(SIGN_WARD, o, U, V, 0.45f, true);    // seen from the plaza (west): the text runs +z, so flip it (it read mirrored)
     }
     // coat stand with hats and a scarf
     {
