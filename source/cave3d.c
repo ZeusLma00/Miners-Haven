@@ -9,6 +9,7 @@
 #include "cart3d.h"
 #include "boss3d.h"
 #include "boards3d.h"
+#include "wall3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -681,6 +682,24 @@ static void faceTint(int tex, const float o[3], const float U[3], const float V[
     meshQuadSeen(tex, p, uv, c);
 }
 
+// A piece of a mine section's back wall: lit like faceOne, then the section's
+// living-wall glow on top (wall3d.c: flowing magma, shimmering ice, ...)
+static void wallFace(int sec, const float o[3], const float U[3], const float V[3],
+                     float u0, float v0, float u1, float v1, float shade) {
+    float p[4][3], uv[4][2], c[4][3];
+    for (int i = 0; i < 3; i++) {
+        p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i];
+    }
+    if (meshHidden(p)) return;
+    uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
+    uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
+    for (int k = 0; k < 4; k++) {
+        lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
+        wall3dTint(sec, p[k][0], p[k][1], p[k][2], S->frame, c[k]);
+    }
+    meshQuadSeen(TEX_ORES, p, uv, c);
+}
+
 // Ore slot (or crack slot) in the blockart atlas: 15x15 pixels at a 16 px pitch
 void c3OreUV(int slot, float uv[4][2]) {
     float px = (float)((slot % 16) * 16), py = (float)((slot / 16) * 16);
@@ -847,24 +866,24 @@ static void buildChunkShell(int k, bool current) {
             if (!current || !vox(s, x3, 0, z3) || bossHere) {      // floor
                 wallUV(sec, x3, bz, &u0, &v0, &u1, &v1);
                 voxFace(F_PY, wx, -1, wz, 1, o, U, V);
-                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.62f, 0);
+                wallFace(sec, o, U, V, u0, v0, u1, v1, 0.62f);
             }
             if (!current || !vox(s, x3, 2, z3) || bossHere) {      // ceiling
                 wallUV(sec, x3 + 2, bz + 1, &u0, &v0, &u1, &v1);
                 voxFace(F_NY, wx, CHUNK_H, wz, 1, o, U, V);
-                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.45f, 0);
+                wallFace(sec, o, U, V, u0, v0, u1, v1, 0.45f);
             }
         }
         for (int y3 = 0; y3 < CHUNK_H; y3++) {                     // side walls
             if (!current || !vox(s, 0, y3, z3)) {
                 wallUV(sec, bz, y3, &u0, &v0, &u1, &v1);
                 voxFace(F_PX, -CHUNK_W * 0.5f - 1, (float)y3, wz, 1, o, U, V);
-                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.8f, 0);
+                wallFace(sec, o, U, V, u0, v0, u1, v1, 0.8f);
             }
             if (!current || !vox(s, CHUNK_W - 1, y3, z3)) {
                 wallUV(sec, bz + 1, y3, &u0, &v0, &u1, &v1);
                 voxFace(F_NX, CHUNK_W * 0.5f, (float)y3, wz, 1, o, U, V);
-                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.75f, 0);
+                wallFace(sec, o, U, V, u0, v0, u1, v1, 0.75f);
             }
         }
     }
@@ -874,7 +893,7 @@ static void buildChunkShell(int k, bool current) {
                 if (vox(s, x3, y3, CHUNK_D - 1)) continue;
                 wallUV(secNext, x3, y3, &u0, &v0, &u1, &v1);
                 voxFace(F_PZ, -CHUNK_W * 0.5f + x3, (float)y3, z0 - CHUNK_D - 1, 1, o, U, V);
-                face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.68f, 0);
+                wallFace(secNext, o, U, V, u0, v0, u1, v1, 0.68f);
             }
     }
     if (k >= 1) {                                                  // support beam + lanterns between floors
@@ -964,6 +983,32 @@ static void buildCurrentOres(void) {
     }
 }
 
+// ---- Living walls: glints and floating motes near the camera (wall3d.c) ----
+static int wallSecAt(float z, float* halfW) {             // the section of the open cave at z
+    const C3State* s = S;
+    if (z > -0.2f) return -1;
+    if (z > -ENTRY_LEN) { *halfW = ENTRY_HALF_W; return mineSection(s->cave, s->minFloor); }
+    int k = (int)((-ENTRY_LEN - z) / CHUNK_D);
+    if (k > floorIdx(s)) return -1;
+    *halfW = CHUNK_W * 0.5f;
+    return mineSection(s->cave, s->minFloor + k);
+}
+static bool wallAir(float x, float y, float z) {          // nothing solid at this point (ore blocks, the boss)
+    const C3State* s = S;
+    if (z > -ENTRY_LEN) return true;
+    int k = (int)((-ENTRY_LEN - z) / CHUNK_D), fi = floorIdx(s);
+    if (k < fi) return true;
+    if (k > fi) return false;
+    int z3 = (int)(zTop(k) - z), x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)floorf(y);
+    if (z3 < 0 || z3 >= CHUNK_D || x3 < 0 || x3 >= CHUNK_W || y3 < 0 || y3 >= CHUNK_H) return true;
+    return !vox(s, x3, y3, z3);
+}
+static void buildWallMotes(const C3Camera* cam) {
+    WallMote m[WALL3D_MAX_MOTES];
+    int n = wall3dMotes(S->frame, cam->eye, -sinf(cam->yaw), -cosf(cam->yaw), wallSecAt, wallAir, m);
+    for (int i = 0; i < n; i++) spriteMisc(m[i].tile, m[i].x, m[i].y, m[i].z, m[i].size, m[i].col);
+}
+
 static void buildEntrance(void) {
     const C3State* s = S;
     int sec = mineSection(s->cave, s->minFloor);
@@ -972,14 +1017,14 @@ static void buildEntrance(void) {
         float wz = -1.0f - z;
         for (int x = -2; x < 2; x++) {
             wallUV(sec, x, z, &u0, &v0, &u1, &v1);
-            voxFace(F_PY, (float)x, -1, wz, 1, o, U, V); face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.62f, 0);
+            voxFace(F_PY, (float)x, -1, wz, 1, o, U, V); wallFace(sec, o, U, V, u0, v0, u1, v1, 0.62f);
             wallUV(sec, x + 1, z + 2, &u0, &v0, &u1, &v1);
-            voxFace(F_NY, (float)x, 3, wz, 1, o, U, V);  face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.45f, 0);
+            voxFace(F_NY, (float)x, 3, wz, 1, o, U, V);  wallFace(sec, o, U, V, u0, v0, u1, v1, 0.45f);
         }
         for (int y = 0; y < 3; y++) {
             wallUV(sec, z, y, &u0, &v0, &u1, &v1);
-            voxFace(F_PX, -3.0f, (float)y, wz, 1, o, U, V); face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.8f, 0);
-            voxFace(F_NX, 2.0f, (float)y, wz, 1, o, U, V);  face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.75f, 0);
+            voxFace(F_PX, -3.0f, (float)y, wz, 1, o, U, V); wallFace(sec, o, U, V, u0, v0, u1, v1, 0.8f);
+            voxFace(F_NX, 2.0f, (float)y, wz, 1, o, U, V);  wallFace(sec, o, U, V, u0, v0, u1, v1, 0.75f);
         }
     }
     // the first floor chunk's front wall around the opening
@@ -988,7 +1033,7 @@ static void buildEntrance(void) {
             if (x >= -2 && x < 2) continue;
             wallUV(sec, x, y, &u0, &v0, &u1, &v1);
             voxFace(F_PZ, (float)x, (float)y, -ENTRY_LEN - 1, 1, o, U, V);
-            face(TEX_ORES, o, U, V, u0, v0, u1, v1, 0.68f, 0);
+            wallFace(sec, o, U, V, u0, v0, u1, v1, 0.68f);
         }
     // timber frame at the cave mouth + lanterns
     box(TEX_DARKWOOD, -2.45f, 0.0f, -0.25f, -2.0f, 3.3f, 0.3f, 0.5f, 0);
@@ -1327,6 +1372,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     if (k1 == fi && s->bossActive) boss3dBuild(s);                    // the giant boss ore (boss3d.c)
     if (k1 >= fi - 1 && s->bossGong) boss3dBuildGong(s);              // the gong you ring to retry a boss
 
+    if (cam->eye[2] < 0.5f) buildWallMotes(cam);                   // living walls: glints, embers, spores... (wall3d.c)
     buildWeather(cam);
     buildEntities();                // (still through the hole: pets and the cart down the tunnel)
     meshNoPortal();

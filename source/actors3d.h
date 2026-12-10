@@ -26,12 +26,14 @@ typedef struct {
     float stride;              // 0 = standing still .. 1 = full walk cycle (ease it, so legs settle when stopping)
     bool  air;                 // jumping / falling pose
     float swing;               // 0 = idle, 0..1 = pickaxe swing progress (0.55 = the hit)
-    int   look[4];             // character, hat, outfit, pickaxe skin (pick -1 = empty hands, e.g. NPCs)
+    int   look[4];             // character, hat, outfit, pickaxe code (wardrobe3d.h: -1 = empty hands, e.g. NPCs; -(2+tier) = crafted; 1.. = skin)
     float light[3];            // lighting multiplier (c3LightAt, or 1,1,1 for full light)
     float headPitch;           // radians, + looks up
     int   frame;               // for idle breathing / prism colors
 } Miner3dPose;
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]);
+// First-person view: just the right arm + pickaxe of p->look, held in the corner of a camera at eye/yaw/pitch
+void actors3dDrawArm(const Miner3dPose* p, const float eye[3], float yaw, float pitch, float bob);
 // pet = PETS[] index (0 Mole, 1 Bat, 2 Rock Golem, 3 Baby Dragon, 4 Crystal Fox).
 // walk = distance moved (0 = idle), strike = frames left of an attack animation (0 = none, start at 14).
 void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,

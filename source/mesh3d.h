@@ -20,7 +20,7 @@ enum {
     NUM_TEX3
 };
 
-#define MESH_MAX_QUADS 4096          // biggest batch (indices are u16: 4 vertices per quad)
+#define MESH_MAX_QUADS 6144          // biggest batch (indices are u16: 4 vertices per quad, so at most 16383)
 extern const int MESH_CAP[NUM_TEX3];  // quads each batch can hold
 
 typedef struct { Vtx3* v; int n; } Batch3;

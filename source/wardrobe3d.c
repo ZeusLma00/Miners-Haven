@@ -1,0 +1,1328 @@
+// The 3D beta's Wardrobe art: characters, hats, outfits and pickaxes as
+// voxel models at twice the old resolution (1 voxel = 1/28 block). See
+// wardrobe3d.h. Every look has its own silhouette: rounded heads with real
+// faces, hair with volume, layered clothes (collars, belts, pockets, coat
+// skirts, capes, a dragon tail), hats with brims and trims, and a distinct
+// head for every pickaxe. Colors that glow (gems, stars, robot eyes) ignore
+// night and cave darkness.
+#include "wardrobe3d.h"
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
+
+// ===================================================================
+//  Voxel helpers (one part = one scratch grid, written in model voxels)
+// ===================================================================
+static int PX0, PY0, PZ0;
+static VoxMesh* MM;
+static bool full;
+static void partBegin(int x0, int y0, int z0, int x1, int y1, int z1) { PX0 = x0; PY0 = y0; PZ0 = z0; voxBegin(x1 - x0, y1 - y0, z1 - z0); }
+static void V(int x, int y, int z, int c) { voxSet(x - PX0, y - PY0, z - PZ0, c); }
+static int  Gt(int x, int y, int z) { return voxGet(x - PX0, y - PY0, z - PZ0); }
+static void B(int x0, int y0, int z0, int x1, int y1, int z1, int c) {
+    for (int y = y0; y < y1; y++) for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) V(x, y, z, c);
+}
+// recolor the solid voxels inside a box
+static void Rc(int x0, int y0, int z0, int x1, int y1, int z1, int c) {
+    for (int y = y0; y < y1; y++) for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) if (Gt(x, y, z)) V(x, y, z, c);
+}
+static void Ell(float cx, float cy, float cz, float rx, float ry, float rz, int ymin, int c) {
+    for (int y = (int)floorf(cy - ry); y <= (int)ceilf(cy + ry); y++) {
+        if (y < ymin) continue;
+        for (int z = (int)floorf(cz - rz); z <= (int)ceilf(cz + rz); z++)
+            for (int x = (int)floorf(cx - rx); x <= (int)ceilf(cx + rx); x++) {
+                float dx = (x + 0.5f - cx) / rx, dy = (y + 0.5f - cy) / ry, dz = (z + 0.5f - cz) / rz;
+                if (dx * dx + dy * dy + dz * dz <= 1.0f) V(x, y, z, c);
+            }
+    }
+}
+// a disc / ring in the x-z plane at height y (center 0,0 between voxels)
+static void Disc(int y, float r0, float r1, float cz, int c) {
+    for (int z = -18; z < 18; z++)
+        for (int x = -18; x < 18; x++) {
+            float dx = x + 0.5f, dz = z + 0.5f - cz, d = dx * dx + dz * dz;
+            if (d >= r0 * r0 && d <= r1 * r1) V(x, y, z, c);
+        }
+}
+static unsigned hsh(unsigned n) { n ^= n >> 16; n *= 0x7feb352du; n ^= n >> 15; n *= 0x846ca68bu; n ^= n >> 16; return n; }
+static void partEnd(W3Part* p, float px, float py, float pz) {
+    p->q0 = MM->n;
+    if (voxMesh(MM, (float)PX0 - px, (float)PY0 - py, (float)PZ0 - pz, 1.0f) < 0) full = true;
+    if (MM->n >= MM->cap) full = true;
+    p->q1 = MM->n;
+    p->pv[0] = px; p->pv[1] = py; p->pv[2] = pz;
+}
+
+// ===================================================================
+//  Palette keys
+// ===================================================================
+enum {
+    K_NONE,
+    K_SKIN, K_SKIN2, K_BLUSH, K_MOUTH, K_EYE, K_EYEHI, K_BROW,
+    K_HAIR, K_HAIR2, K_HAIR3,
+    K_X1, K_X2, K_X3, K_X4, K_X5,
+    K_HAND, K_HAND2,
+    K_O0,                                   // outfit: K_O0 + O_*
+    K_H0 = K_O0 + 16,                       // hat: K_H0 + 0..7
+    K_P0 = K_H0 + 8,                        // pick: K_P0 + 0..11
+    K_END = K_P0 + 12
+};
+enum { O_TOP, O_TOP2, O_TOP3, O_BOT, O_BOT2, O_BOOT, O_BOOT2, O_A1, O_A2, O_A3, O_A4, O_A5, O_GLOW, O_GLOW2, O_SLV, O_SLV2 };
+#define KO(i) (K_O0 + (i))
+#define KH(i) (K_H0 + (i))
+#define KP(i) (K_P0 + (i))
+
+static VoxCol* PAL;
+static void pc(int k, int r, int g, int b, int glow) { PAL[k].r = (unsigned char)r; PAL[k].g = (unsigned char)g; PAL[k].b = (unsigned char)b; PAL[k].glow = (unsigned char)glow; }
+static void pmix(int k, int a, int r, int g, int b, int pct) {     // PAL[a] mixed toward (r,g,b) by pct
+    pc(k, PAL[a].r + (r - PAL[a].r) * pct / 100, PAL[a].g + (g - PAL[a].g) * pct / 100, PAL[a].b + (b - PAL[a].b) * pct / 100, 0);
+}
+
+// ===================================================================
+//  Body sizes
+// ===================================================================
+enum { CH_MAX, CH_RUBY, CH_BROKK, CH_YUKI, CH_SPORE, CH_BOLT, CH_NOVA };
+static int HIP, NECK, TW, TD, LW;      // hip height, neck height, torso half width / depth, leg width
+static int CH, HAT, OUT;
+static int HY0;                         // bottom of the head (= NECK)
+static int HTOP;                        // where a hat sits (top of the head / of Spore's cap)
+
+// ===================================================================
+//  Characters
+// ===================================================================
+typedef struct { unsigned char hair[3], hair2[3], hair3[3], skin[3], eye[3], x[5][3]; unsigned char glow; } CharDef;   // glow bits: 1 eye, 2+ x1..x5
+static const CharDef CHARDEF[W3_NUM_CHARS] = {
+    { {120, 72, 36}, {88, 50, 25}, {160, 100, 52}, {240, 190, 150}, {40, 30, 30},
+      { {96, 88, 90}, {0}, {0}, {0}, {0} }, 0 },                                                               // Max: soot
+    { {215, 80, 40}, {165, 52, 28}, {245, 130, 70}, {245, 200, 165}, {40, 100, 60},
+      { {205, 130, 95}, {70, 175, 120}, {0}, {0}, {0} }, 0 },                                                  // Ruby: freckles, hair tie
+    { {175, 92, 38}, {135, 68, 28}, {205, 125, 60}, {235, 180, 140}, {40, 30, 30},
+      { {215, 120, 45}, {165, 85, 32}, {245, 200, 70}, {222, 150, 118}, {245, 230, 190} }, 0 },                // Brokk: beard, beard shade, gold, nose, ring shine
+    { {240, 245, 250}, {196, 206, 222}, {255, 255, 255}, {150, 190, 230}, {30, 40, 80},
+      { {60, 70, 110}, {225, 215, 190}, {175, 165, 145}, {255, 255, 255}, {120, 160, 205} }, 0 },              // Yuki: mouth, horns, horn tip, fangs, face shade
+    { {210, 55, 55}, {160, 40, 45}, {238, 95, 85}, {240, 225, 190}, {50, 35, 30},
+      { {252, 248, 238}, {215, 192, 155}, {180, 158, 125}, {0}, {0} }, 0 },                                     // Spore: spots, gills, gill shade
+    { {120, 125, 140}, {88, 92, 106}, {210, 215, 228}, {175, 180, 195}, {90, 235, 255},
+      { {255, 70, 60}, {28, 36, 52}, {60, 64, 76}, {215, 170, 80}, {150, 250, 255} }, 1 | 2 | 32 },            // Bolt: red light, visor, grille, brass, eye shine
+    { {46, 36, 100}, {30, 24, 70}, {96, 74, 176}, {110, 90, 190}, {255, 230, 120},
+      { {255, 240, 170}, {255, 214, 100}, {200, 120, 230}, {0}, {0} }, 1 | 2 | 4 | 8 },                         // Nova: star specks, forehead star, nebula
+};
+
+// The head: a 16-voxel rounded cube, x -8..8, y HY0..HY0+16, z -8..8 (z = -8 is the face)
+static void headShell(int col, int round) {
+    for (int y = HY0; y < HY0 + 16; y++) for (int z = -8; z < 8; z++) for (int x = -8; x < 8; x++) {
+        int ex = x + 8 < 7 - x ? x + 8 : 7 - x, ey = y - HY0 < HY0 + 15 - y ? y - HY0 : HY0 + 15 - y, ez = z + 8 < 7 - z ? z + 8 : 7 - z;
+        int zeros = (ex == 0) + (ey == 0) + (ez == 0);
+        if (round && zeros >= 2) continue;
+        if (round && ex <= 1 && ey <= 1 && ez <= 1) continue;
+        if (!round && zeros >= 3) continue;
+        V(x, y, z, col);
+    }
+}
+#define HR(r) (HY0 + (r))                                // a head row (0 = chin .. 15 = top)
+static void face(int x, int r, int c) { V(x, HR(r), -8, c); }
+static void faceRow(int x0, int x1, int r, int c) { for (int x = x0; x < x1; x++) face(x, r, c); }
+
+// eyes: 2 wide x 3 tall with a shine voxel; small = 2 x 2
+static void eyes(int r0, bool small) {
+    for (int s = 0; s < 2; s++) {
+        int x0 = s ? 2 : -4;
+        for (int r = 0; r < (small ? 2 : 3); r++) faceRow(x0, x0 + 2, r0 + r, K_EYE);
+        face(s ? x0 + 1 : x0, r0 + (small ? 1 : 2), K_EYEHI);
+    }
+}
+static void ears(int col) {
+    B(-9, HR(5), -2, -8, HR(9), 1, col); B(8, HR(5), -2, 9, HR(9), 1, col);
+    V(-9, HR(6), -1, K_SKIN2); V(8, HR(6), -1, K_SKIN2);
+}
+// hair cap for the people: top, back, sides, with an outer layer for volume
+static void hairCap(int frontRow, int backRow, int sideRow) {
+    Rc(-8, HR(frontRow), -8, 8, HR(16), -6, K_HAIR);           // the fringe line at the front
+    Rc(-8, HR(sideRow), -6, 8, HR(16), 8, K_HAIR);
+    Rc(-8, HR(backRow), 2, 8, HR(16), 8, K_HAIR);
+    // volume: one more layer over the top, the back and the sides
+    for (int z = -7; z < 8; z++) for (int x = -7; x < 7; x++) if (!((x == -7 || x == 6) && (z == -7 || z == 7))) V(x, HR(16), z, K_HAIR);
+    B(-7, HR(backRow + 1), 8, 7, HR(16), 9, K_HAIR);
+    B(-9, HR(sideRow + 1), -5, -8, HR(15), 8, K_HAIR); B(8, HR(sideRow + 1), -5, 9, HR(15), 8, K_HAIR);
+    // strands: darker every 3rd column at the back, light over the crown
+    for (int y = HR(backRow + 1); y < HR(16); y++) for (int x = -7; x < 7; x += 3) if (Gt(x, y, 8)) V(x, y, 8, K_HAIR2);
+    Rc(-5, HR(16), -6, 3, HR(17), -2, K_HAIR3);
+}
+static void blush(int r) { faceRow(-7, -5, r, K_BLUSH); faceRow(5, 7, r, K_BLUSH); }
+static void mouthSmile(int r) { faceRow(-1, 1, r, K_MOUTH); face(-2, r + 1, K_MOUTH); face(1, r + 1, K_MOUTH); }
+
+static bool hatCoversTop(void) { return HAT != 1 && HAT != 6 && HAT != 9; }
+
+static void buildHead(void) {
+    const CharDef* d = &CHARDEF[CH];
+    switch (CH) {
+    case CH_MAX:
+        headShell(K_SKIN, 1);
+        hairCap(12, 3, 8);
+        // swept fringe: falls to the left, a lock over the forehead
+        for (int x = -7; x < 3; x++) for (int r = 10; r < 12; r++) if (r >= 11 || x < -1) face(x, r, K_HAIR);
+        B(-7, HR(9), -9, -3, HR(13), -8, K_HAIR); B(-3, HR(11), -9, 1, HR(14), -8, K_HAIR); Rc(-7, HR(9), -9, -3, HR(10), -8, K_HAIR2);
+        eyes(5, false);
+        faceRow(-5, -2, 8, K_BROW); faceRow(2, 5, 9, K_BROW);
+        B(-1, HR(4), -9, 1, HR(6), -8, K_SKIN2);                                   // nose
+        mouthSmile(2);
+        blush(3);
+        face(4, 3, K_X1); face(5, 3, K_X1); face(5, 4, K_X1);                      // soot smudge
+        ears(K_SKIN);
+        if (!hatCoversTop()) {                                                     // messy tufts
+            B(-4, HR(17), -4, -1, HR(19), -1, K_HAIR); B(-3, HR(19), -3, -2, HR(20), -2, K_HAIR3);
+            B(1, HR(17), -2, 4, HR(18), 2, K_HAIR); B(2, HR(18), 0, 3, HR(19), 2, K_HAIR);
+            B(-2, HR(17), 3, 2, HR(18), 6, K_HAIR2);
+        }
+        break;
+    case CH_RUBY:
+        headShell(K_SKIN, 1);
+        hairCap(11, 3, 6);
+        faceRow(-7, -1, 10, K_HAIR); faceRow(1, 7, 10, K_HAIR); faceRow(-7, -4, 9, K_HAIR); faceRow(4, 7, 9, K_HAIR);   // parted bangs
+        B(-9, HR(1), -8, -7, HR(11), -5, K_HAIR); B(7, HR(1), -8, 9, HR(11), -5, K_HAIR);                             // locks framing the face
+        Rc(-9, HR(1), -8, -7, HR(3), -5, K_HAIR2); Rc(7, HR(1), -8, 9, HR(3), -5, K_HAIR2);
+        // high ponytail with a green tie
+        B(-3, HR(10), 8, 3, HR(15), 11, K_HAIR); B(-2, HR(11), 11, 2, HR(14), 12, K_X2);
+        B(-3, HR(-2), 11, 3, HR(12), 15, K_HAIR); B(-2, HR(-7), 11, 2, HR(-2), 14, K_HAIR); B(-1, HR(-9), 12, 1, HR(-7), 13, K_HAIR2);
+        for (int y = HR(-7); y < HR(12); y++) if (Gt(-3, y, 13)) V(-3, y, 13, K_HAIR2);
+        Rc(-1, HR(-7), 14, 1, HR(11), 15, K_HAIR3);
+        eyes(5, false);
+        faceRow(-5, -2, 8, K_BROW); faceRow(2, 5, 8, K_BROW);
+        B(-1, HR(4), -9, 1, HR(5), -8, K_SKIN2);
+        mouthSmile(2);
+        blush(3);
+        face(-6, 4, K_X1); face(-4, 4, K_X1); face(-5, 3, K_X1); face(3, 4, K_X1); face(5, 4, K_X1); face(4, 3, K_X1);   // freckles
+        ears(K_SKIN);
+        break;
+    case CH_BROKK:
+        headShell(K_SKIN, 1);
+        // bald crown with a ring of hair round the back and sides
+        Rc(-8, HR(5), 0, 8, HR(13), 8, K_HAIR); Rc(-8, HR(5), -4, -7, HR(13), 0, K_HAIR); Rc(7, HR(5), -4, 8, HR(13), 0, K_HAIR);
+        B(-9, HR(6), -4, -8, HR(12), 7, K_HAIR); B(8, HR(6), -4, 9, HR(12), 7, K_HAIR); B(-7, HR(5), 8, 7, HR(12), 9, K_HAIR);
+        Rc(-5, HR(15), -5, 2, HR(16), 0, K_SKIN2);            // shine on the bald head... (shade first)
+        Rc(-4, HR(15), -6, -1, HR(16), -3, K_X5);             // ...then the shine
+        eyes(6, true);
+        B(-6, HR(9), -9, -1, HR(11), -8, K_X1); B(1, HR(9), -9, 6, HR(11), -8, K_X1);            // bushy brows
+        B(-1, HR(4), -10, 1, HR(7), -8, K_X4); B(-2, HR(4), -9, 2, HR(5), -8, K_X4);            // big nose
+        // moustache and the great beard
+        B(-6, HR(3), -10, 6, HR(5), -8, K_X1); B(-7, HR(1), -10, -5, HR(4), -8, K_X1); B(5, HR(1), -10, 7, HR(4), -8, K_X1);
+        B(-7, HR(-7), -10, 7, HR(4), -6, K_X1);
+        B(-8, HR(-2), -9, 8, HR(6), -3, K_X1);
+        B(-6, HR(-9), -10, 6, HR(-7), -7, K_X1); B(-4, HR(-10), -10, 4, HR(-9), -8, K_X1);
+        for (int y = HR(-10); y < HR(3); y++) for (int x = -7; x < 7; x += 3) if (Gt(x, y, -10)) V(x, y, -10, K_X2);
+        Rc(-8, HR(-10), -10, 8, HR(-8), -5, K_X2);
+        // two braids with gold rings
+        for (int s = 0; s < 2; s++) {
+            int x0 = s ? 2 : -5;
+            B(x0, HR(-16), -10, x0 + 3, HR(-10), -7, K_X1);
+            Rc(x0, HR(-16), -10, x0 + 3, HR(-10), -7, ((s ? 1 : 0) & 1) ? K_X2 : K_X1);
+            for (int y = HR(-15); y < HR(-10); y += 2) Rc(x0, y, -10, x0 + 3, y + 1, -7, K_X2);
+            B(x0, HR(-13), -11, x0 + 3, HR(-11), -6, K_X3); V(x0 + 1, HR(-12), -12, K_X5);
+            B(x0, HR(-17), -9, x0 + 3, HR(-16), -8, K_X2);
+        }
+        Rc(-2, HR(2), -10, 2, HR(3), -9, K_MOUTH);
+        ears(K_SKIN);
+        break;
+    case CH_YUKI:
+        headShell(K_HAIR, 1);
+        // blue face patch
+        for (int r = 1; r < 11; r++) for (int x = -6; x < 6; x++) {
+            bool corner = (r == 1 || r == 10) && (x == -6 || x == 5);
+            if (!corner) face(x, r, K_SKIN);
+        }
+        faceRow(-6, 6, 1, K_X5);
+        // shaggy fringe hanging over the face
+        for (int x = -7; x < 7; x++) { int dip = (hsh((unsigned)(x * 31 + 7)) % 3); for (int r = 10 - dip; r < 12; r++) face(x, r, K_HAIR); }
+        B(-7, HR(10), -9, 7, HR(13), -8, K_HAIR);
+        for (int x = -7; x < 7; x += 2) V(x, HR(9 + (x & 2 ? 0 : 1)), -9, K_HAIR);
+        // fur tufts round the outline (clumps of 2, so the mesh stays light)
+        for (int y = HR(2); y < HR(16); y += 2) for (int z = -6; z < 8; z += 2) {
+            if (hsh((unsigned)(y * 13 + z * 7)) % 3 == 0) B(-9, y, z, -8, y + 2, z + 2, K_HAIR);
+            if (hsh((unsigned)(y * 17 + z * 5 + 99)) % 3 == 0) B(8, y, z, 9, y + 2, z + 2, K_HAIR);
+        }
+        for (int z = -6; z < 8; z += 2) for (int x = -7; x < 7; x += 2) if (hsh((unsigned)(x * 19 + z * 23 + 5)) % 3 == 0) B(x, HR(16), z, x + 2, HR(17), z + 2, K_HAIR);
+        for (int y = HR(1); y < HR(16); y++) for (int x = -7; x < 7; x += 3) if (Gt(x, y, 7)) V(x, y, 7, K_HAIR2);
+        for (int y = HR(2); y < HR(15); y += 3) for (int x = -6; x < 6; x += 4) B(x + (y & 2), y, 8, x + 2 + (y & 2), y + 2, 9, K_HAIR);
+        // little curled horns
+        if (!hatCoversTop()) for (int s = 0; s < 2; s++) {
+            int sx = s ? 1 : -1, bx = s ? 6 : -8;
+            B(bx, HR(15), -3, bx + 2, HR(18), 0, K_X2);
+            B(bx + sx * 2, HR(17), -3, bx + 2 + sx * 2, HR(19), -1, K_X2);
+            V(bx + sx * 3 + (s ? 0 : 1), HR(19), -2, K_X3); V(bx + sx * 4 + (s ? 0 : 1), HR(19), -2, K_X3);
+        }
+        eyes(5, false);
+        faceRow(-2, 2, 2, K_X1); face(-2, 3, K_X1); face(1, 3, K_X1);          // wide grin
+        V(-2, HR(1), -9, K_X4); V(1, HR(1), -9, K_X4);                          // fangs
+        faceRow(-6, -4, 3, K_BLUSH); faceRow(4, 6, 3, K_BLUSH);
+        break;
+    case CH_SPORE:
+        headShell(K_SKIN, 1);
+        // the big cap: a dome wider than the head, gills underneath, white spots
+        Ell(0, (float)HR(10), 0.5f, 13.5f, 9.5f, 13.0f, HR(10), K_HAIR);
+        for (int z = -14; z < 15; z++) for (int x = -14; x < 14; x++) {
+            if (!Gt(x, HR(10), z)) continue;
+            float a = atan2f(z + 0.5f, x + 0.5f), rr = sqrtf((x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f));
+            if (rr > 8.5f && rr < 12.6f) V(x, HR(10), z, ((int)floorf(a * 5.0f) & 1) ? K_X2 : K_X3);
+        }
+        static const float SP[9][3] = { { -6, 18, -8 }, { 5, 19, -7 }, { 0, 21, -2 }, { -10, 15, 1 }, { 10, 16, 2 }, { -5, 19, 7 }, { 6, 18, 8 }, { 0, 16, -12 }, { 1, 20, 4 } };
+        for (int i = 0; i < 9; i++)
+            for (int y = HR(10); y < HR(22); y++) for (int z = -14; z < 15; z++) for (int x = -14; x < 14; x++) {
+                float dx = x + 0.5f - SP[i][0], dy = y + 0.5f - HR((int)SP[i][1]), dz = z + 0.5f - SP[i][2];
+                if (dx * dx + dy * dy + dz * dz < (i < 3 ? 6.5f : 4.5f) && Gt(x, y, z) == K_HAIR) V(x, y, z, K_X1);
+            }
+        Rc(-14, HR(11), -14, 14, HR(13), 15, K_HAIR2);
+        for (int x = -14; x < 14; x++) for (int z = -14; z < 15; z++) if (Gt(x, HR(11), z) == K_X1) V(x, HR(11), z, K_HAIR2);
+        // a face under the cap: big round eyes, rosy cheeks
+        for (int s = 0; s < 2; s++) {                     // big round eyes with a shine
+            int x0 = s ? 2 : -5;
+            faceRow(x0 + 1, x0 + 2, 8, K_EYE); faceRow(x0, x0 + 3, 7, K_EYE); faceRow(x0, x0 + 3, 6, K_EYE); faceRow(x0 + 1, x0 + 2, 5, K_EYE);
+            face(x0, 7, K_EYEHI);
+        }
+        faceRow(-7, -5, 3, K_BLUSH); faceRow(-7, -5, 4, K_BLUSH); faceRow(5, 7, 3, K_BLUSH); faceRow(5, 7, 4, K_BLUSH);
+        mouthSmile(2);
+        break;
+    case CH_BOLT:
+        headShell(K_SKIN, 0);
+        // panel seams and darker edges
+        Rc(-8, HR(15), -8, 8, HR(16), 8, K_HAIR3); Rc(-8, HR(8), -8, 8, HR(9), 8, K_HAIR);
+        for (int z = -8; z < 8; z++) { V(-8, HR(8), z, K_HAIR2); V(7, HR(8), z, K_HAIR2); }
+        // visor: dark glass in a raised bezel, glowing eyes
+        B(-7, HR(4), -9, 7, HR(13), -8, K_HAIR);
+        B(-6, HR(5), -9, 6, HR(12), -8, K_X2);
+        for (int s = 0; s < 2; s++) {
+            int x0 = s ? 1 : -5;
+            B(x0, HR(7), -9, x0 + 4, HR(10), -8, K_EYE); V(x0, HR(7), -9, K_X2); V(x0 + 3, HR(7), -9, K_X2);
+            V(x0 + 1, HR(9), -9, K_X5);
+        }
+        // mouth grille
+        for (int x = -4; x < 4; x++) B(x, HR(1), -9, x + 1, HR(3), -8, (x & 1) ? K_X3 : K_HAIR2);
+        // brass bolts and ear lights
+        V(-7, HR(14), -9, K_X4); V(6, HR(14), -9, K_X4); V(-7, HR(2), -9, K_X4); V(6, HR(2), -9, K_X4);
+        for (int s = 0; s < 2; s++) {
+            int x0 = s ? 8 : -10;
+            B(x0, HR(5), -3, x0 + 2, HR(10), 2, K_HAIR); B(s ? x0 + 1 : x0, HR(6), -2, s ? x0 + 2 : x0 + 1, HR(9), 1, K_X1);
+        }
+        if (!hatCoversTop()) { B(-1, HR(16), 2, 1, HR(21), 4, K_HAIR2); B(-2, HR(21), 1, 2, HR(24), 5, K_X1); }   // antenna
+        break;
+    default:   // CH_NOVA
+        headShell(K_SKIN, 1);
+        hairCap(11, -8, 5);
+        // long nebula hair down the back
+        B(-8, HR(-10), 4, 8, HR(12), 10, K_HAIR);
+        B(-6, HR(-13), 5, 6, HR(-10), 9, K_HAIR2);
+        for (int y = HR(-13); y < HR(17); y++) for (int z = -8; z < 11; z++) for (int x = -9; x < 9; x++) {
+            int c = Gt(x, y, z);
+            if (c != K_HAIR && c != K_HAIR2) continue;
+            unsigned h = hsh((unsigned)(x * 73 + y * 151 + z * 37));
+            if (h % 23 == 0) V(x, y, z, K_X1);
+            else if (((x + 20) % 4 == 0) && z >= 9) V(x, y, z, ((y + 40) % 8 < 3) ? K_X3 : K_HAIR3);
+        }
+        faceRow(-7, -1, 10, K_HAIR); faceRow(1, 7, 10, K_HAIR); faceRow(-7, -5, 9, K_HAIR); faceRow(5, 7, 9, K_HAIR);
+        // forehead star
+        face(-1, 10, K_X2); face(0, 10, K_X2); face(-1, 11, K_X2); face(0, 11, K_X2); V(-1, HR(12), -8, K_X2); V(0, HR(9), -8, K_X2);
+        eyes(5, false);
+        faceRow(-5, -2, 8, K_BROW); faceRow(2, 5, 8, K_BROW);
+        mouthSmile(2);
+        face(-6, 4, K_X1); face(5, 4, K_X1); face(-5, 3, K_X1);                    // star freckles
+        // pointed elf ears
+        for (int s = 0; s < 2; s++) {
+            int sx = s ? 1 : -1, bx = s ? 8 : -9;
+            B(bx, HR(5), -2, bx + 1, HR(9), 1, K_SKIN);
+            B(bx + sx, HR(7), -2, bx + sx + 1, HR(11), 0, K_SKIN);
+            B(bx + sx * 2, HR(9), -2, bx + sx * 2 + 1, HR(12), -1, K_SKIN2);
+        }
+        break;
+    }
+    (void)d;
+}
+
+// ===================================================================
+//  Hats (T = HTOP: the first row above the head; head is x/z -8..8)
+// ===================================================================
+static void buildHat(void) {
+    int T = HTOP;
+    switch (HAT) {
+    case 0:   // Miner Helmet: hard hat with a ridge, brim, rivets and a lamp
+        Ell(0, (float)(T - 5), 0, 9.8f, 9.4f, 9.8f, T - 5, KH(0));
+        Disc(T - 5, 0, 10.8f, 0, KH(1));
+        B(-6, T - 5, -13, 6, T - 4, -9, KH(1));
+        for (int z = -9; z < 10; z++) for (int y = T + 6; y >= T - 4; y--) if (Gt(0, y, z) || Gt(-1, y, z)) { V(-1, y + 1, z, KH(1)); V(0, y + 1, z, KH(1)); break; }
+        for (int i = 0; i < 8; i++) { float a = i * 0.785f + 0.39f; V((int)floorf(cosf(a) * 9.6f), T - 3, (int)floorf(sinf(a) * 9.6f), KH(3)); }
+        B(-3, T - 4, -11, 3, T + 1, -9, KH(3)); B(-2, T - 3, -12, 2, T, -11, KH(2)); V(-2, T, -12, KH(3)); V(1, T, -12, KH(3));
+        break;
+    case 1: break;   // No Hat
+    case 2:   // Cowboy: wide brim curled at the sides, pinched crown, band with a silver concho
+        Disc(T - 4, 0, 13.6f, 0, KH(0));
+        for (int z = -14; z < 14; z++) for (int x = -14; x < 14; x++) {
+            if (!Gt(x, T - 4, z)) continue;
+            float ax = fabsf(x + 0.5f);
+            if (ax > 10.5f) V(x, T - 3, z, KH(1));
+            if (ax > 12.0f) V(x, T - 2, z, KH(1));
+        }
+        Disc(T - 4, 12.4f, 13.6f, 0, KH(1));
+        for (int y = T - 3; y < T + 7; y++) {
+            float r = y < T + 5 ? 8.6f : 8.6f - (y - T - 4) * 1.3f;
+            for (int z = -9; z < 9; z++) for (int x = -9; x < 9; x++) {
+                float dx = x + 0.5f, dz = (z + 0.5f) * 1.12f;
+                if (dx * dx + dz * dz <= r * r) V(x, y, z, KH(0));
+            }
+        }
+        B(-1, T + 5, -7, 1, T + 7, 7, 0);                       // the crease on top
+        B(-9, T + 3, -2, -8, T + 6, 2, 0); B(8, T + 3, -2, 9, T + 6, 2, 0);   // pinches
+        for (int y = T - 3; y < T - 1; y++) for (int z = -9; z < 9; z++) for (int x = -9; x < 9; x++) if (Gt(x, y, z) == KH(0)) V(x, y, z, KH(2));
+        B(-6, T - 3, -10, -3, T, -9, KH(3)); V(-5, T - 2, -11, KH(4));
+        break;
+    case 3:   // Wool Beanie: ribbed cuff, stripe, pom-pom
+        Ell(0, (float)(T - 4), 0, 9.6f, 10.5f, 9.6f, T - 5, KH(0));
+        for (int y = T - 5; y < T - 1; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) {
+            float d = (x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f);
+            if (d <= 10.4f * 10.4f && d >= 8.0f * 8.0f) V(x, y, z, ((int)floorf(atan2f(z + 0.5f, x + 0.5f) * 6.0f) & 1) ? KH(2) : KH(3));
+        }
+        for (int y = T + 1; y < T + 3; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) if (Gt(x, y, z) == KH(0)) V(x, y, z, KH(1));
+        Ell(0, (float)(T + 7.5f), 0, 3.6f, 3.4f, 3.6f, T + 3, KH(2));
+        for (int y = T + 4; y < T + 11; y++) for (int z = -4; z < 4; z++) for (int x = -4; x < 4; x++)
+            if (Gt(x, y, z) == KH(2) && hsh((unsigned)(x * 7 + y * 31 + z * 3)) % 4 == 0) V(x, y, z, KH(3));
+        break;
+    case 4:   // Viking Helm: steel dome, gold band and crest, nose guard, curved horns
+        Ell(0, (float)(T - 4), 0, 9.5f, 9.8f, 9.5f, T - 5, KH(0));
+        for (int y = T - 5; y < T - 2; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) if (Gt(x, y, z)) V(x, y, z, KH(2));
+        for (int i = 0; i < 10; i++) { float a = i * 0.628f; V((int)floorf(cosf(a) * 9.4f), T - 4, (int)floorf(sinf(a) * 9.4f), KH(4)); }
+        for (int z = -9; z < 10; z++) for (int y = T + 6; y >= T - 3; y--) if (Gt(0, y, z) || Gt(-1, y, z)) { B(-1, y + 1, z, 1, y + 2, z + 1, KH(2)); break; }
+        B(-1, T - 11, -11, 1, T - 4, -9, KH(2));
+        for (int s = 0; s < 2; s++) {      // horns: out, then up and forward, tapering, darker tips
+            int sx = s ? 1 : -1;
+            static const int HX[9] = { 9, 10, 11, 12, 13, 13, 13, 12, 12 }, HY[9] = { -1, 0, 1, 2, 3, 5, 7, 9, 10 }, HZ[9] = { 0, 0, 0, -1, -1, -2, -3, -4, -5 }, HS[9] = { 3, 3, 3, 3, 2, 2, 2, 1, 1 };
+            for (int i = 0; i < 9; i++) {
+                int x = s ? HX[i] - HS[i] / 2 : -HX[i] - (HS[i] + 1) / 2, y = T + HY[i] - 2, z = HZ[i] - HS[i] / 2;
+                B(x, y, z, x + HS[i], y + HS[i], z + HS[i], i >= 7 ? KH(3) : KH(1));
+            }
+            (void)sx;
+        }
+        break;
+    case 5:   // Wizard Hat: floppy brim, a cone that bends back, stars and a moon
+        Disc(T - 4, 0, 13.0f, 0, KH(1));
+        for (int z = -13; z < 13; z++) for (int x = -13; x < 13; x++) if (Gt(x, T - 4, z) && fabsf(x + 0.5f) > 10.5f) { V(x, T - 4, z, 0); V(x, T - 5, z, KH(1)); }
+        for (int y = T - 3; y < T + 16; y++) {
+            float f = (y - (T - 3)) / 19.0f;
+            float r = 8.8f * (1 - f) + 0.9f, cz = f * f * 6.5f;
+            for (int z = -10; z < 16; z++) for (int x = -10; x < 10; x++) {
+                float dx = x + 0.5f, dz = z + 0.5f - cz;
+                if (dx * dx + dz * dz <= r * r) V(x, y, z, KH(0));
+            }
+        }
+        B(-1, T + 15, 6, 1, T + 16, 9, KH(0)); B(-1, T + 14, 8, 1, T + 15, 10, KH(0));   // drooping tip
+        for (int y = T - 3; y < T - 1; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) if (Gt(x, y, z) == KH(0)) V(x, y, z, KH(1));
+        // gold stars and a crescent moon
+        { static const int ST[6][3] = { { -3, 2, -9 }, { 4, 6, -7 }, { -5, 8, -4 }, { 2, 11, -2 }, { 6, 1, 4 }, { -6, 4, 6 } };
+          for (int i = 0; i < 6; i++) for (int dz = -2; dz < 3; dz++) {
+              int x = ST[i][0], y = T + ST[i][1], z = ST[i][2] + dz;
+              if (Gt(x, y, z) == KH(0)) { V(x, y, z, KH(2)); break; }
+          } }
+        for (int dz = -10; dz < -6; dz++) {
+            if (Gt(-1, T + 3, dz) == KH(0)) { V(-1, T + 3, dz, KH(2)); V(0, T + 4, dz, KH(2)); V(0, T + 2, dz, KH(2)); }
+        }
+        Rc(-2, T - 3, -10, 2, T - 1, -8, KH(2));
+        break;
+    case 6:   // Fox Ears on a headband: orange outside, pink inside, white tufts, dark tips
+        for (int z = -2; z < 1; z++) for (int x = -8; x < 8; x++) {
+            int y = T - 1 + (fabsf(x + 0.5f) < 6.0f ? 1 : 0);
+            if (fabsf(x + 0.5f) >= 7.0f) y = T - 4;
+            V(x, y, z, KH(3));
+        }
+        for (int s = 0; s < 2; s++) {
+            int xc = s ? 4 : -5;
+            for (int h = 0; h < 9; h++) {
+                int w = 6 - (h * 6) / 9; if (w < 1) w = 1;
+                int x0 = xc - w / 2 + (s ? h / 3 : -h / 3);
+                B(x0, T + h, -2, x0 + w, T + h + 1, 1, h >= 7 ? KH(4) : KH(0));
+                if (h < 6 && w >= 3) B(x0 + 1, T + h, -3, x0 + w - 1, T + h + 1, -2, h < 2 ? KH(2) : KH(1));
+            }
+        }
+        break;
+    case 7:   // Top Hat: curled brim, tall crown with a slight flare, red band, gold buckle
+        Disc(T - 4, 0, 11.6f, 0, KH(1));
+        for (int z = -12; z < 12; z++) for (int x = -12; x < 12; x++) if (Gt(x, T - 4, z) && fabsf(x + 0.5f) > 9.5f) V(x, T - 3, z, KH(1));
+        for (int y = T - 3; y < T + 12; y++) {
+            float r = y > T + 9 ? 8.4f : 7.8f;
+            for (int z = -9; z < 9; z++) for (int x = -9; x < 9; x++) { float dx = x + 0.5f, dz = z + 0.5f; if (dx * dx + dz * dz <= r * r) V(x, y, z, KH(0)); }
+        }
+        for (int y = T - 3; y < T + 1; y++) for (int z = -9; z < 9; z++) for (int x = -9; x < 9; x++) if (Gt(x, y, z) == KH(0)) V(x, y, z, KH(2));
+        B(-2, T - 3, -9, 2, T + 1, -8, KH(3)); B(-1, T - 2, -9, 1, T, -8, KH(2));
+        Rc(-5, T + 11, -5, 4, T + 12, 4, KH(1));
+        break;
+    case 8:   // Royal Crown: velvet cap, gold band with gems, eight points with pearls, orb on top
+        Ell(0, (float)(T - 3), 0, 7.5f, 7.0f, 7.5f, T - 3, KH(4));
+        for (int y = T - 4; y < T + 1; y++) Disc(y, 7.6f, 9.4f, 0, KH(0));
+        Disc(T - 4, 8.6f, 9.6f, 0, KH(1));
+        for (int i = 0; i < 8; i++) {
+            float a = i * 0.785f;
+            int cx = (int)floorf(cosf(a) * 8.6f), cz = (int)floorf(sinf(a) * 8.6f);
+            for (int h = 0; h < 5; h++) { int w = h < 2 ? 2 : 1; B(cx - w / 2, T + 1 + h, cz - w / 2, cx - w / 2 + w, T + 2 + h, cz - w / 2 + w, KH(0)); }
+            V(cx, T + 6, cz, KH(5));
+            float a2 = a + 0.39f;
+            int gx = (int)floorf(cosf(a2) * 9.4f), gz = (int)floorf(sinf(a2) * 9.4f);
+            B(gx, T - 3, gz, gx + 1, T - 1, gz + 1, (i % 3 == 0 ? KH(2) : i % 3 == 1 ? KH(3) : KH(6)));
+        }
+        Ell(-0.0f, (float)(T + 5.5f), 0, 2.2f, 2.2f, 2.2f, T + 3, KH(0)); B(-1, T + 7, 0, 1, T + 9, 1, KH(0)); B(-2, T + 8, 0, 2, T + 9, 1, KH(0));
+        break;
+    case 9:   // Halo: a glowing ring (it floats and spins in actors3d)
+        Disc(T + 4, 5.2f, 7.6f, 0, KH(0));
+        Disc(T + 4, 6.0f, 6.9f, 0, KH(1));
+        break;
+    default:  // Drip Cap: dark cap with a flat brim, gold drips, icy gem
+        Ell(0, (float)(T - 4), 0, 9.6f, 9.2f, 9.6f, T - 4, KH(0));
+        B(-7, T - 4, -16, 7, T - 3, -8, KH(0));
+        for (int x = -7; x < 7; x++) { V(x, T - 4, -16, KH(1)); }
+        B(-6, T - 5, -15, 6, T - 4, -8, KH(1));
+        for (int i = 0; i < 24; i++) {                       // drips round the crown
+            float a = i * 0.2618f;
+            int x = (int)floorf(cosf(a) * 9.6f), z = (int)floorf(sinf(a) * 9.6f);
+            int len = 1 + (int)(hsh((unsigned)i * 7u) % 4);
+            for (int k = 0; k < len; k++) if (z > -8) V(x, T - 3 + k, z, KH(1));
+        }
+        for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++)
+            for (int y = T - 4; y < T - 2; y++) if (Gt(x, y, z) == KH(0) && z > -8) V(x, y, z, KH(1));
+        B(-1, T + 5, -1, 1, T + 6, 1, KH(1));
+        B(-2, T, -10, 2, T + 3, -9, KH(2)); V(-1, T + 3, -10, KH(1)); V(0, T - 1, -10, KH(1));
+        break;
+    }
+}
+
+// ===================================================================
+//  Outfits
+// ===================================================================
+typedef struct { unsigned char c[16][3]; unsigned short glow; } OutDef;   // O_* colors (O_SLV/O_SLV2 0 = same as top)
+static const OutDef OUTDEF[W3_NUM_OUTFITS] = {
+    { { {70, 120, 200}, {50, 90, 160}, {110, 160, 230}, {150, 95, 55}, {112, 70, 40}, {64, 46, 38}, {38, 28, 24},
+        {235, 190, 70}, {196, 140, 90}, {178, 122, 76}, {226, 210, 180}, {0}, {0}, {0}, {0}, {0} }, 0 },              // Classic Overalls
+    { { {70, 140, 70}, {50, 105, 50}, {100, 170, 95}, {160, 140, 95}, {125, 108, 70}, {84, 60, 40}, {50, 38, 26},
+        {245, 205, 80}, {205, 60, 50}, {100, 70, 40}, {205, 210, 215}, {196, 178, 138}, {0}, {0}, {0}, {0} }, 0 },   // Forest Ranger
+    { { {235, 205, 60}, {196, 160, 38}, {252, 228, 120}, {70, 115, 85}, {50, 88, 64}, {45, 70, 55}, {28, 46, 36},
+        {140, 95, 55}, {232, 222, 192}, {60, 92, 140}, {0}, {0}, {0}, {0}, {0}, {0} }, 0 },                           // Fisher's Raincoat
+    { { {228, 246, 252}, {180, 212, 228}, {255, 255, 255}, {214, 236, 246}, {170, 204, 222}, {90, 160, 190}, {60, 120, 150},
+        {140, 230, 245}, {90, 190, 215}, {210, 252, 255}, {0}, {0}, {120, 240, 255}, {0}, {0}, {0} }, 1 << O_GLOW },    // Diamond Suit
+    { { {55, 55, 66}, {38, 38, 46}, {84, 84, 100}, {34, 34, 42}, {22, 22, 28}, {170, 35, 45}, {118, 24, 32},
+        {190, 36, 46}, {128, 24, 32}, {120, 120, 134}, {196, 200, 214}, {24, 24, 30}, {0}, {0}, {0}, {0} }, 0 },        // Shadow Ninja
+    { { {205, 45, 40}, {148, 28, 30}, {238, 96, 62}, {80, 32, 30}, {56, 22, 20}, {235, 185, 60}, {178, 128, 38},
+        {238, 188, 62}, {180, 130, 40}, {242, 232, 204}, {244, 160, 84}, {0}, {255, 200, 70}, {0}, {0}, {0} }, 1 << O_GLOW },  // Dragon Scale
+    { { {255, 140, 40}, {212, 98, 24}, {248, 248, 252}, {240, 240, 245}, {188, 188, 200}, {42, 42, 52}, {236, 236, 240},
+        {255, 140, 40}, {200, 206, 216}, {255, 222, 60}, {255, 120, 30}, {0}, {0}, {0}, {0}, {0} }, 0 },              // Speedrunner
+    { { {250, 212, 70}, {206, 162, 38}, {255, 242, 160}, {240, 196, 60}, {190, 150, 40}, {64, 44, 22}, {36, 24, 12},
+        {250, 250, 245}, {30, 30, 36}, {200, 40, 52}, {255, 250, 220}, {0}, {255, 255, 220}, {0}, {0}, {0} }, 1 << O_GLOW },  // Golden Suit
+    { { {125, 55, 175}, {90, 36, 132}, {162, 94, 212}, {90, 36, 132}, {66, 26, 100}, {110, 46, 150}, {232, 192, 64},
+        {232, 192, 64}, {182, 142, 42}, {246, 246, 240}, {30, 30, 36}, {0}, {225, 40, 70}, {0}, {0}, {0} }, 1 << O_GLOW },   // Royal Robes
+    { { {42, 42, 115}, {30, 30, 84}, {70, 70, 160}, {48, 36, 112}, {34, 26, 84}, {46, 32, 104}, {30, 22, 70},
+        {245, 225, 125}, {198, 168, 80}, {64, 44, 136}, {44, 30, 100}, {0}, {255, 242, 170}, {150, 205, 255}, {0}, {0} }, (1 << O_GLOW) | (1 << O_GLOW2) },   // Starweave
+};
+
+// torso box with rounded vertical edges: x -TW..TW, z -TD..TD
+static void roundBox(int x0, int y0, int z0, int x1, int y1, int z1, int r, int c) {
+    for (int y = y0; y < y1; y++) for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) {
+        int ex = x - x0 < x1 - 1 - x ? x - x0 : x1 - 1 - x, ez = z - z0 < z1 - 1 - z ? z - z0 : z1 - 1 - z;
+        if (ex + ez < r) continue;
+        V(x, y, z, c);
+    }
+}
+static void shell(int x0, int y0, int z0, int x1, int y1, int z1, int r, int c) {   // hollow rounded box (skirts)
+    for (int y = y0; y < y1; y++) for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) {
+        int ex = x - x0 < x1 - 1 - x ? x - x0 : x1 - 1 - x, ez = z - z0 < z1 - 1 - z ? z - z0 : z1 - 1 - z;
+        if (ex + ez < r) continue;
+        if (ex > 0 && ez > 0 && ex + ez > r) continue;
+        V(x, y, z, c);
+    }
+}
+// paint the front / back of the torso (covers the chamfers too)
+static void FR(int x0, int y0, int x1, int y1, int c) { Rc(x0, y0, -TD, x1, y1, -TD + 2, c); }
+static void BK(int x0, int y0, int x1, int y1, int c) { Rc(x0, y0, TD - 2, x1, y1, TD, c); }
+static void AROUND(int y0, int y1, int c) { Rc(-TW - 1, y0, -TD - 1, TW + 1, y1, TD + 1, c); }
+static void FP(int x0, int y0, int x1, int y1, int c) { B(x0, y0, -TD - 1, x1, y1, -TD, c); }   // protruding from the front
+
+static void buildTorso(void) {
+    roundBox(-TW, HIP, -TD, TW, NECK, TD, 2, KO(O_TOP));
+    // round the shoulders
+    for (int z = -TD; z < TD; z++) { V(-TW, NECK - 1, z, 0); V(TW - 1, NECK - 1, z, 0); }
+    switch (OUT) {
+    case 0:   // Classic Overalls
+        AROUND(HIP, HIP + 5, KO(O_BOT));
+        FR(-3, HIP, 3, NECK - 4, KO(O_BOT));
+        FR(-4, NECK - 4, -2, NECK, KO(O_BOT)); FR(2, NECK - 4, 4, NECK, KO(O_BOT));
+        Rc(-4, NECK - 2, -TD, -2, NECK, TD, KO(O_BOT)); Rc(2, NECK - 2, -TD, 4, NECK, TD, KO(O_BOT));
+        BK(-4, HIP + 5, -2, NECK, KO(O_BOT)); BK(2, HIP + 5, 4, NECK, KO(O_BOT)); BK(-3, HIP + 5, 3, HIP + 7, KO(O_BOT));
+        FR(-3, NECK - 5, 3, NECK - 4, KO(O_A2));
+        FP(-2, HIP + 2, 2, HIP + 6, KO(O_BOT2)); FP(-2, HIP + 5, 2, HIP + 6, KO(O_A2));
+        V(-4, NECK - 4, -TD - 1, KO(O_A1)); V(3, NECK - 4, -TD - 1, KO(O_A1));
+        FR(-2, NECK - 1, 2, NECK, KO(O_TOP2));
+        for (int x = -TW; x < TW; x += 2) Rc(x, HIP + 4, -TD, x + 1, HIP + 5, TD, KO(O_BOT2));
+        break;
+    case 1:   // Forest Ranger
+        AROUND(HIP, HIP + 2, KO(O_BOT)); AROUND(HIP + 2, HIP + 3, KO(O_A3));
+        FP(-1, HIP + 2, 1, HIP + 3, KO(O_A4));
+        FP(-4, NECK - 7, -1, NECK - 4, KO(O_TOP2)); FP(1, NECK - 7, 4, NECK - 4, KO(O_TOP2));
+        B(-4, NECK - 5, -TD - 2, -1, NECK - 4, -TD - 1, KO(O_TOP2)); B(1, NECK - 5, -TD - 2, 4, NECK - 4, -TD - 1, KO(O_TOP2));
+        V(-3, NECK - 6, -TD - 2, KO(O_A1)); V(-2, NECK - 6, -TD - 2, KO(O_A1)); V(-3, NECK - 7, -TD - 2, KO(O_A1));
+        V(2, NECK - 6, -TD - 2, KO(O_A4));
+        FR(-1, HIP + 3, 0, NECK - 3, KO(O_TOP2));
+        // red neckerchief
+        FP(-3, NECK - 2, 3, NECK, KO(O_A2)); FP(-2, NECK - 3, 2, NECK - 2, KO(O_A2)); FP(-1, NECK - 4, 1, NECK - 3, KO(O_A2));
+        Rc(-TW, NECK - 1, -TD, TW, NECK, TD, KO(O_A2));
+        break;
+    case 2:   // Fisher's Raincoat: coat skirt to the knees, toggles, collar, hood at the back
+        shell(-TW - 1, HIP - 6, -TD - 1, TW + 1, HIP, TD + 1, 2, KO(O_TOP));
+        Rc(-TW - 1, HIP - 6, -TD - 1, TW + 1, HIP - 5, TD + 1, KO(O_TOP2));
+        B(-1, HIP - 6, -TD - 1, 0, NECK - 2, -TD + 1, KO(O_TOP2));
+        for (int i = 0; i < 4; i++) { int y = HIP - 4 + i * 4; FP(-3, y, 0, y + 1, KO(O_A1)); V(0, y, -TD - 1, KO(O_A2)); }
+        FP(-4, NECK - 3, 4, NECK, KO(O_TOP2)); V(-1, NECK - 1, -TD - 1, 0);
+        B(-4, HIP - 3, -TD - 2, -2, HIP - 2, -TD - 1, KO(O_TOP2)); B(2, HIP - 3, -TD - 2, 4, HIP - 2, -TD - 1, KO(O_TOP2));
+        B(-4, NECK - 4, TD, 4, NECK, TD + 2, KO(O_TOP)); B(-3, NECK - 3, TD + 1, 3, NECK, TD + 2, KO(O_A3));
+        Rc(-TW - 1, HIP - 2, -TD - 1, TW + 1, HIP - 1, TD + 1, KO(O_TOP3));
+        break;
+    case 3:   // Diamond Suit: faceted chest plate with a glowing core
+        AROUND(HIP, HIP + 2, KO(O_A2)); FP(-1, HIP, 1, HIP + 2, KO(O_A3));
+        B(-4, HIP + 3, -TD - 1, 4, NECK - 1, -TD, KO(O_A1));
+        for (int y = HIP + 3; y < NECK - 1; y++) for (int x = -4; x < 4; x++) {
+            int cy = (HIP + 3 + NECK - 1) / 2;
+            float d = fabsf(x + 0.5f) + fabsf(y + 0.5f - cy);
+            if (d <= 2.0f) V(x, y, -TD - 2, KO(O_GLOW));
+            else if (d <= 3.0f) V(x, y, -TD - 1, KO(O_A3));
+            else if ((x < 0) != (y < cy)) V(x, y, -TD - 1, KO(O_A2));
+        }
+        Rc(-4, HIP + 3, -TD - 1, 4, HIP + 4, -TD, KO(O_A2));
+        BK(-4, HIP + 3, 4, NECK - 1, KO(O_A1)); BK(-4, HIP + 3, 0, NECK - 1, KO(O_A2));
+        Rc(-TW, NECK - 2, -TD, TW, NECK, TD, KO(O_TOP2));
+        break;
+    case 4: {  // Shadow Ninja: crossed wrap, red sash with a knot, katana on the back
+        int top = NECK - 1;
+        for (int y = HIP + 3; y <= top; y++) {
+            int lx = -4 + (top - y) * 7 / (top - HIP - 3);
+            if (lx > 3) lx = 3;
+            Rc(lx, y, -TD, lx + 1, y + 1, -TD + 2, KO(O_A5));
+        }
+        FR(-2, NECK - 2, 1, NECK, KO(O_TOP3)); FR(-1, NECK - 3, 0, NECK - 2, KO(O_TOP3));
+        AROUND(HIP, HIP + 3, KO(O_A1)); Rc(-TW, HIP + 1, -TD, TW, HIP + 2, TD, KO(O_A2));
+        FP(-4, HIP, -1, HIP + 3, KO(O_A2));
+        B(-4, HIP - 5, -TD - 1, -3, HIP, -TD, KO(O_A1)); B(-2, HIP - 4, -TD - 1, -1, HIP, -TD, KO(O_A1));
+        // scarf round the neck (its tails are the back part)
+        Rc(-TW, NECK - 2, -TD, TW, NECK, TD, KO(O_A1)); B(-3, NECK - 2, -TD - 1, 3, NECK, -TD, KO(O_A1));
+        // katana: sheath from the left hip up past the right shoulder
+        for (int i = 0; i < 22; i++) {
+            float f = i / 21.0f;
+            int x = (int)floorf(-6 + f * 12), y = (int)floorf(HIP - 2 + f * (NECK + 5 - HIP)), c = i < 15 ? KO(O_A5) : i == 15 ? KO(O_A4) : KO(O_A3);
+            if (i < 15 && i % 5 == 2) c = KO(O_A2);
+            B(x, y, TD, x + 2, y + 2, TD + 2, c);
+        }
+        break; }
+    case 5:   // Dragon Scale: scales, a lighter segmented belly, gold collar and belt
+        for (int y = HIP; y < NECK; y++) for (int z = -TD; z < TD; z++) for (int x = -TW; x < TW; x++) {
+            if (Gt(x, y, z) != KO(O_TOP)) continue;
+            int row = (y - HIP) / 3, ry = (y - HIP) % 3, sx = (x + 20 + row * 2) % 4;
+            if ((ry == 0 && sx != 0) || (ry != 0 && sx == 0)) V(x, y, z, KO(O_TOP2));
+        }
+        FR(-2, HIP + 2, 2, NECK - 2, KO(O_A4));
+        for (int y = HIP + 3; y < NECK - 2; y += 2) FR(-2, y, 2, y + 1, KO(O_TOP3));
+        AROUND(HIP, HIP + 2, KO(O_A2)); FP(-1, HIP, 1, HIP + 2, KO(O_GLOW));
+        Rc(-TW, NECK - 1, -TD, TW, NECK, TD, KO(O_A1)); FR(-3, NECK - 2, 3, NECK - 1, KO(O_A1)); FR(-2, NECK - 3, 2, NECK - 2, KO(O_A1));
+        break;
+    case 6:   // Speedrunner: track jacket, white side stripes, zipper, race bib on the back
+        Rc(-TW, HIP, -2, -TW + 1, NECK, 2, KO(O_TOP3)); Rc(TW - 1, HIP, -2, TW, NECK, 2, KO(O_TOP3));
+        FR(-1, HIP, 0, NECK, KO(O_A2)); V(-1, NECK - 3, -TD - 1, KO(O_A2));
+        AROUND(HIP, HIP + 1, KO(O_TOP2));
+        B(-3, NECK - 1, -TD + 1, 3, NECK + 1, -TD + 2, KO(O_TOP2)); B(-TW + 1, NECK - 1, -TD + 1, -3, NECK, TD - 1, KO(O_TOP2)); B(3, NECK - 1, -TD + 1, TW - 1, NECK, TD - 1, KO(O_TOP2));
+        // lightning bolt on the chest
+        FR(2, NECK - 4, 3, NECK - 3, KO(O_A3)); FR(1, NECK - 5, 3, NECK - 4, KO(O_A3)); FR(1, NECK - 6, 2, NECK - 5, KO(O_A3)); FR(0, NECK - 7, 2, NECK - 6, KO(O_A3));
+        // race bib "1"
+        BK(-3, HIP + 3, 3, NECK - 3, KO(O_TOP3));
+        BK(-1, HIP + 4, 1, NECK - 4, KO(O_TOP)); BK(-2, NECK - 5, -1, NECK - 4, KO(O_TOP)); BK(-2, HIP + 4, 2, HIP + 5, KO(O_TOP));
+        break;
+    case 7: {  // Golden Suit: lapels, white shirt + bow tie, pocket square, coat tails
+        int vb = NECK - 7;
+        for (int y = vb; y < NECK; y++) {
+            int hw = (y - vb + 1) * 4 / 7;
+            FR(-hw, y, hw, y + 1, KO(O_A1));
+            if (hw > 0) { FR(-hw - 1, y, -hw, y + 1, KO(O_TOP2)); FR(hw, y, hw + 1, y + 1, KO(O_TOP2)); }
+        }
+        FP(-2, NECK - 2, 2, NECK - 1, KO(O_A2)); B(-3, NECK - 3, -TD - 1, -2, NECK, -TD, KO(O_A2)); B(2, NECK - 3, -TD - 1, 3, NECK, -TD, KO(O_A2));
+        V(-1, NECK - 4, -TD - 1, KO(O_A2)); V(-1, NECK - 6, -TD, KO(O_A2));
+        V(-1, HIP + 2, -TD - 1, KO(O_A4)); V(-1, HIP + 5, -TD - 1, KO(O_A4));
+        FP(-4, NECK - 6, -3, NECK - 4, KO(O_A3)); V(-3, NECK - 5, -TD - 1, KO(O_A3));
+        B(-4, HIP - 7, TD - 1, -1, HIP, TD, KO(O_TOP)); B(1, HIP - 7, TD - 1, 4, HIP, TD, KO(O_TOP));
+        B(-4, HIP - 7, TD - 1, -1, HIP - 6, TD, KO(O_TOP2)); B(1, HIP - 7, TD - 1, 4, HIP - 6, TD, KO(O_TOP2));
+        Rc(-TW, HIP, -TD, TW, HIP + 1, TD, KO(O_TOP2));
+        V(-TW + 1, NECK - 2, -TD + 1, KO(O_GLOW)); V(TW - 2, HIP + 4, TD - 1, KO(O_GLOW));
+        break; }
+    case 8:   // Royal Robes: robe to the shins, ermine mantle, gold trim and a chain medallion
+        shell(-TW - 1, HIP - 8, -TD - 1, TW + 1, HIP, TD + 1, 2, KO(O_TOP));
+        for (int y = HIP - 8; y < HIP - 4; y++) for (int z = -TD - 2; z < TD + 1; z++) for (int x = -TW - 2; x < TW + 2; x++) {
+            if (Gt(x, y, z)) continue;
+            int ex = x + TW + 2 < TW + 1 - x ? x + TW + 2 : TW + 1 - x, ez = z + TD + 2 < TD - z ? z + TD + 2 : TD - z;
+            if (y < HIP - 6 && ex + ez >= 2 && (ex == 0 || ez == 0)) V(x, y, z, KO(O_TOP));
+        }
+        Rc(-TW - 2, HIP - 8, -TD - 2, TW + 2, HIP - 7, TD + 2, KO(O_A1));
+        Rc(-2, HIP - 8, -TD - 2, 1, NECK, -TD + 1, KO(O_A1));
+        Rc(-1, HIP - 8, -TD - 2, 0, NECK, -TD + 1, KO(O_A2));
+        // ermine mantle over the shoulders
+        roundBox(-TW - 1, NECK - 4, -TD - 1, TW + 1, NECK, TD + 1, 2, KO(O_A3));
+        for (int y = NECK - 4; y < NECK; y++) for (int z = -TD - 1; z < TD + 1; z++) for (int x = -TW - 1; x < TW + 1; x++)
+            if (Gt(x, y, z) == KO(O_A3) && hsh((unsigned)(x * 31 + y * 17 + z * 7)) % 7 == 0) V(x, y, z, KO(O_A4));
+        // chain + medallion
+        for (int i = 0; i < 4; i++) { V(-3 + i / 2, NECK - 5 - i, -TD - 1, KO(O_A1)); V(2 - i / 2, NECK - 5 - i, -TD - 1, KO(O_A1)); }
+        B(-1, NECK - 10, -TD - 2, 1, NECK - 8, -TD - 1, KO(O_GLOW)); B(-2, NECK - 10, -TD - 1, 2, NECK - 7, -TD, KO(O_A1));
+        AROUND(HIP, HIP + 2, KO(O_A1));
+        break;
+    default:  // Starweave: tunic sewn with stars, gold belt, star brooch, cloak over the shoulders
+        for (int y = HIP; y < NECK; y++) for (int z = -TD; z < TD; z++) for (int x = -TW; x < TW; x++) {
+            if (Gt(x, y, z) != KO(O_TOP)) continue;
+            unsigned h = hsh((unsigned)(x * 97 + y * 13 + z * 41));
+            if (h % 17 == 0) V(x, y, z, KO(O_GLOW)); else if (h % 23 == 0) V(x, y, z, KO(O_GLOW2)); else if (h % 7 == 0) V(x, y, z, KO(O_TOP3));
+        }
+        AROUND(HIP, HIP + 2, KO(O_A1)); FP(-2, HIP - 1, 2, HIP + 3, KO(O_A2)); B(-1, HIP, -TD - 2, 1, HIP + 2, -TD - 1, KO(O_GLOW));
+        Rc(-TW, NECK - 3, -TD, -TW + 2, NECK, TD, KO(O_A3)); Rc(TW - 2, NECK - 3, -TD, TW, NECK, TD, KO(O_A3));
+        FR(-3, NECK - 1, 3, NECK, KO(O_A1));
+        B(-5, NECK - 3, -TD - 1, -3, NECK - 1, -TD, KO(O_GLOW));
+        break;
+    }
+}
+
+// one arm (side 0 = left, 1 = right): sleeve, cuff, hand, and the outfit's shoulder pieces
+static void buildArm(int s) {
+    int x0 = s ? TW : -TW - 4, x1 = x0 + 4, xo = s ? x1 : x0 - 1;    // xo: the outside column for pads
+    int top = NECK - 1, hand0 = HIP - 1, hand1 = HIP + 3;
+    B(x0, hand1, -2, x1, top, 2, KO(O_SLV));
+    B(x0, hand0, -2, x1, hand1, 2, K_HAND);
+    Rc(x0, hand0, -2, x1, hand0 + 1, 2, K_HAND2);
+    V(s ? x0 : x1 - 1, hand1 - 1, -3, K_HAND);                                      // thumb
+    if (CH == CH_YUKI) { B(x0 - 1 + s, hand0 - 1, -3, x1 + s, hand1, 3, K_HAND); Rc(x0 - 1 + s, hand0 - 1, -3, x1 + s, hand0, 3, K_HAND2); }
+    switch (OUT) {
+    case 0:   // rolled short sleeves, bare forearms
+        Rc(x0, hand1, -2, x1, HIP + 6, 2, K_SKIN); B(x0, HIP + 6, -2, x1, HIP + 7, 2, KO(O_TOP2));
+        if (CH == CH_YUKI) Rc(x0, hand1, -2, x1, HIP + 6, 2, K_HAIR); else if (CH == CH_BOLT || CH == CH_NOVA) Rc(x0, hand1, -2, x1, HIP + 6, 2, K_SKIN);
+        break;
+    case 1:   // rolled to the elbow with a fat cuff
+        Rc(x0, hand1, -2, x1, HIP + 5, 2, CH == CH_YUKI ? K_HAIR : K_SKIN);
+        B(x0 - (s ? 0 : 1), HIP + 5, -3, x1 + s, HIP + 7, 3, KO(O_TOP2));
+        break;
+    case 2:   // full sleeves with a wide cuff
+        B(x0 - (s ? 0 : 1), hand1, -3, x1 + s, hand1 + 2, 3, KO(O_TOP2));
+        for (int y = hand1 + 3; y < top; y += 4) Rc(x0, y, -2, x1, y + 1, 2, KO(O_TOP3));
+        break;
+    case 3:   // crystal pauldron with spikes, bracer
+        B(x0 - 1, top - 4, -3, x1 + 1, top + 1, 3, KO(O_A1));
+        Rc(x0 - 1, top, -3, x1 + 1, top + 1, 3, KO(O_A3));
+        B(xo - (s ? 1 : 0), top + 1, -1, xo + (s ? 0 : 1) + 1, top + 4, 1, KO(O_A3)); V(xo - (s ? 1 : 0) + (s ? 0 : 1), top + 4, 0, KO(O_A3));
+        B(s ? x0 + 1 : x0 + 1, top + 1, -2, s ? x0 + 3 : x0 + 3, top + 2, 0, KO(O_A1));
+        B(x0 - (s ? 0 : 1), hand1, -3, x1 + s, hand1 + 3, 3, KO(O_A1)); Rc(x0 - 1, hand1 + 2, -3, x1 + 1, hand1 + 3, 3, KO(O_A2));
+        B(x0, hand0, -2, x1, hand1, 2, KO(O_A2));
+        break;
+    case 4:   // wrapped forearms, dark gloves
+        for (int y = hand1; y < HIP + 8; y++) Rc(x0, y, -2, x1, y + 1, 2, (y & 1) ? KO(O_A3) : KO(O_TOP3));
+        Rc(x0, hand0, -2, x1, hand1, 2, KO(O_BOT2));
+        break;
+    case 5:   // scale sleeves, gold bracers, claws, horned shoulder
+        for (int y = hand1; y < top; y++) if (((y - HIP) % 3) == 0) Rc(x0, y, -2, x1, y + 1, 2, KO(O_TOP2));
+        B(x0 - (s ? 0 : 1), hand1, -3, x1 + s, hand1 + 3, 3, KO(O_A1)); Rc(x0 - 1, hand1 + 1, -3, x1 + 1, hand1 + 2, 3, KO(O_A2));
+        B(x0 - (s ? 0 : 1), top - 3, -3, x1 + s, top + 1, 3, KO(O_TOP2));
+        B(xo, top, -1, xo + 1, top + 2, 1, KO(O_A3)); B(s ? xo + 1 : xo - 1, top + 1, -1, s ? xo + 2 : xo, top + 3, 0, KO(O_A3));
+        Rc(x0, hand0, -2, x1, hand1, 2, KO(O_TOP2));
+        for (int z = -2; z < 2; z++) V(s ? x1 - 1 : x0, hand0, z - 1 + (z == -2 ? 1 : 0), KO(O_A3));
+        break;
+    case 6:   // stripe down the outside, sweatband
+        Rc(s ? x1 - 1 : x0, hand1, -1, s ? x1 : x0 + 1, top, 1, KO(O_TOP3));
+        B(x0 - (s ? 0 : 1), hand1, -3, x1 + s, hand1 + 2, 3, KO(O_TOP3));
+        break;
+    case 7:   // white shirt cuff with a cufflink
+        Rc(x0, hand1, -2, x1, hand1 + 1, 2, KO(O_A1)); V(xo, hand1, 0, KO(O_A4));
+        break;
+    case 8:   // wide bell sleeves with gold trim
+        B(x0 - 1, hand1, -3, x1 + 1, hand1 + 4, 3, KO(O_TOP)); Rc(x0 - 1, hand1, -3, x1 + 1, hand1 + 1, 3, KO(O_A1));
+        Rc(x0, top - 3, -2, x1, top, 2, KO(O_A3));
+        break;
+    default:  // gold cuffs, cloak over the shoulder
+        Rc(x0, hand1, -2, x1, hand1 + 1, 2, KO(O_A1));
+        B(x0 - (s ? 0 : 1), top - 4, -2, x1 + s, top + 1, 3, KO(O_A3)); Rc(x0 - 1, top - 4, -2, x1 + 1, top - 3, 3, KO(O_A1));
+        V(xo, hand1 + 4, 0, KO(O_GLOW));
+        break;
+    }
+}
+
+static void buildLeg(int s) {
+    int x0 = s ? 0 : -LW, x1 = s ? LW : 0, xo = s ? x1 - 1 : x0, xin = s ? x0 : x1 - 1;
+    B(x0, 0, -3, x1, HIP + 1, 3, KO(O_BOT));
+    Rc(xin, 4, -3, xin + 1, HIP, 3, KO(O_BOT2));
+    // boots with a toe and a sole
+    int bh = 5;
+    if (OUT == 1 || OUT == 2 || OUT == 3) bh = 7;
+    if (OUT == 6 || OUT == 4) bh = 4;
+    B(x0, 0, -4, x1, bh, 3, KO(O_BOOT)); Rc(x0, 0, -4, x1, 1, 3, KO(O_BOOT2));
+    if (CH == CH_YUKI) { B(x0 - (s ? 0 : 1), bh, -4, x1 + s, bh + 2, 4, K_HAIR); for (int z = -4; z < 4; z += 3) V(s ? x1 : x0 - 1, bh - 1, z, K_HAIR2); }   // fur cuffs
+    switch (OUT) {
+    case 0:   // knee patch, rolled cuffs, laces
+        if (!s) { Rc(x0 + 1, 6, -3, x1 - 1, 9, -2, KO(O_A3)); V(x0 + 1, 8, -3, KO(O_A2)); V(x1 - 2, 6, -3, KO(O_A2)); }
+        B(x0, bh, -3, x1, bh + 1, 3, KO(O_A2));
+        V(x0 + 1, 3, -4, KO(O_A4)); V(x0 + 3, 3, -4, KO(O_A4)); V(x0 + 2, 4, -4, KO(O_A4));
+        break;
+    case 1:   // cargo pocket on the outside, tall laced boots
+        B(s ? x1 : x0 - 1, 7, -2, s ? x1 + 1 : x0, 10, 2, KO(O_BOT2));
+        Rc(x0, bh - 1, -4, x1, bh, 3, KO(O_BOOT2));
+        for (int y = 2; y < bh - 1; y += 2) { V(x0 + 1, y, -4, KO(O_A5)); V(x1 - 2, y, -4, KO(O_A5)); }
+        break;
+    case 2:   // waders into rubber boots
+        Rc(x0, bh - 1, -4, x1, bh, 3, KO(O_BOOT2));
+        Rc(x0, 2, -4, x1, 3, -3, KO(O_BOOT2));
+        break;
+    case 3:   // crystal knee plates and toe caps
+        B(x0, 6, -4, x1, 9, -3, KO(O_A1)); V(x0 + 2, 7, -5, KO(O_A3));
+        Rc(x0, 0, -4, x1, 3, -3, KO(O_A1));
+        Rc(x0, bh - 1, -4, x1, bh, 3, KO(O_A2));
+        break;
+    case 4:   // shin wraps, split-toe tabi
+        for (int y = bh; y < bh + 5; y++) Rc(x0, y, -3, x1, y + 1, 3, (y & 1) ? KO(O_A3) : KO(O_TOP3));
+        Rc(xin + (s ? 1 : -1) * 2, 0, -4, xin + (s ? 1 : -1) * 2 + 1, 2, -3, KO(O_BOOT2));
+        break;
+    case 5:   // scale knee guard, gold boots with claws
+        B(x0, 6, -4, x1, 9, -3, KO(O_TOP)); Rc(x0, 7, -4, x1, 8, -3, KO(O_TOP2));
+        V(x0, 0, -5, KO(O_A3)); V(x1 - 1, 0, -5, KO(O_A3)); V(x0 + 2, 0, -5, KO(O_A3));
+        break;
+    case 6:   // side stripe, sneakers with a thick sole and a swoosh
+        Rc(xo, bh, -1, xo + 1, HIP, 1, KO(O_A1));
+        Rc(x0, 0, -4, x1, 2, 3, KO(O_BOOT2));
+        Rc(xo, 2, -2, xo + 1, 3, 2, KO(O_A4)); V(xo, 3, 1, KO(O_A4));
+        break;
+    case 7:   // pressed crease, shiny shoes
+        Rc(x0 + 2, bh, -3, x0 + 3, HIP, -2, KO(O_BOT2));
+        V(x0 + 1, 3, -4, KO(O_TOP3));
+        break;
+    case 8:   // gold-trimmed slippers
+        Rc(x0, bh - 1, -4, x1, bh, 3, KO(O_A1));
+        break;
+    default:  // glowing star toe caps
+        Rc(x0, 0, -4, x1, 2, -3, KO(O_A1)); V(x0 + 2, 2, -4, KO(O_GLOW));
+        break;
+    }
+}
+
+// the back piece: cape, cloak, dragon tail or scarf tails (pivot at the top of the back)
+static int buildBack(void) {
+    switch (OUT) {
+    case 4:   // scarf tails
+        for (int i = 0; i < 11; i++) {
+            int z = TD + 1 + (int)(i * 0.8f), y = NECK - 2 - (int)(i * 0.7f);
+            B(-3, y, z, -1, y + 2, z + 1, KO(O_A1));
+            if (i < 8) B(0, y - 1, z, 2, y + 1, z + 1, KO(O_A2));
+        }
+        return W3_BACK_SCARF;
+    case 5: { // dragon tail: tapers from the lower back to the ground, ridge spikes, gold tip
+        float px = 0, py = (float)(HIP + 1), pz = (float)TD;
+        for (int i = 0; i < 16; i++) {
+            float f = i / 15.0f;
+            int r = (int)(3.4f - f * 2.6f + 0.5f); if (r < 1) r = 1;
+            int y = (int)(py - f * f * (HIP - 2)), z = (int)(pz + f * 13);
+            B((int)px - r, y - r, z, (int)px + r, y + r, z + 1, KO(O_TOP));
+            Rc((int)px - r, y - r, z, (int)px + r, y - r + 1, z + 1, KO(O_A4));
+            if (i % 3 == 1 && i < 13) V(-1, y + r, z, KO(O_A3));
+        }
+        B(-2, 1, TD + 13, 2, 3, TD + 16, KO(O_A1)); V(-1, 2, TD + 16, KO(O_A1));
+        return W3_BACK_TAIL; }
+    case 8:   // royal cape: purple, gold edges, ermine at the top
+        B(-TW - 1, 1, TD + 1, TW + 1, NECK, TD + 2, KO(O_TOP2));
+        Rc(-TW - 1, 1, TD + 1, TW + 1, 2, TD + 2, KO(O_A1)); Rc(-TW - 1, 1, TD + 1, -TW, NECK, TD + 2, KO(O_A1)); Rc(TW, 1, TD + 1, TW + 1, NECK, TD + 2, KO(O_A1));
+        B(-TW - 1, NECK - 3, TD + 1, TW + 1, NECK, TD + 3, KO(O_A3));
+        for (int x = -TW; x < TW; x += 3) V(x, NECK - 2, TD + 2, KO(O_A4));
+        for (int y = 3; y < NECK - 3; y += 5) for (int x = -TW + 1; x < TW; x += 4) V(x + (y / 5) % 2, y, TD + 2, KO(O_A1));
+        return W3_BACK_CAPE;
+    case 9:   // star cloak with the hood down
+        B(-TW - 1, 2, TD + 1, TW + 1, NECK, TD + 2, KO(O_A3));
+        for (int y = 2; y < NECK; y++) for (int x = -TW - 1; x < TW + 1; x++) {
+            unsigned h = hsh((unsigned)(x * 59 + y * 101));
+            if (h % 11 == 0) V(x, y, TD + 1, KO(O_GLOW)); else if (h % 17 == 0) V(x, y, TD + 1, KO(O_GLOW2)); else if (h % 6 == 0) V(x, y, TD + 1, KO(O_A4));
+        }
+        Rc(-TW - 1, 2, TD + 1, TW + 1, 3, TD + 2, KO(O_A1));
+        B(-4, NECK - 5, TD + 2, 4, NECK, TD + 4, KO(O_A3)); B(-3, NECK - 4, TD + 3, 3, NECK - 1, TD + 4, KO(O_A4));
+        return W3_BACK_CAPE;
+    default: return W3_BACK_NONE;
+    }
+}
+
+// ===================================================================
+//  Pickaxes. Each one is a pixel-art PROFILE (side view, 19 rows x 26
+//  columns) extruded into voxels: the handle 2 voxels thick, the head 4
+//  (2 on its outline, so the edges look bevelled), accents as thick as the
+//  pick's `thick` string says (collars and gems stand out). New pickaxes,
+//  or drills for the later worlds, are just more profiles.
+//    row r -> y = 9 - r (rows 9-10 are the handle), column c -> z = c - 22
+//    (the hand grips column 22), the head's tips are on the left (the front).
+//    '.' empty, H/h handle + shade, M/m/L head, shade, light, a..g accents.
+// ===================================================================
+#define PICK_ROWS 19
+#define PICK_COLS 26
+#define PICK_HAND 22
+typedef struct {
+    const char* row[PICK_ROWS];
+    const char thick[8];            // voxels thick for accents a..g
+    unsigned char c[12][3];         // H h M m L a b c d e f g
+    unsigned short glow;            // bit per color that lights itself
+} PickDef;
+static const PickDef PICKDEF[W3_NUM_PICKS] = {
+    { // 0 Wooden
+      { ".....mLm",
+        "....mLMMm",
+        "....LMMMm",
+        "...LMMMm",
+        "...LMMm",
+        "...MMMm",
+        "...MMMm",
+        "..aaaaaa",
+        "..MMMMMm",
+        "..LMMMMmHHHhHHHHhHHHHHhHHH",
+        "..MMMMmmHhHHHHhHHHHHhHHHHh",
+        "..MMMMMm",
+        "..aaaaaa",
+        "...MMMm",
+        "...MMMm",
+        "...LMMm",
+        "...LMMMm",
+        "....mMMMm",
+        ".....mmm" },
+      "6644662", { {170,120,70}, {128,88,50}, {150,104,60}, {112,76,44}, {190,142,90}, {228,208,156}, {182,160,112}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
+    { // 1 Copper
+      { "......Lm",
+        ".....LMm",
+        ".....LMm",
+        "....LMMm",
+        "...aLMMm",
+        "...LMMm",
+        "...LMMm",
+        "..LMMMMm",
+        "..cccccc",
+        "..cLLMmcHHHhHHHHhHbHbHbHbH",
+        "..cMMmmcHhHHHHhHHHbHbHbHbh",
+        "..cccccc",
+        "..MMMMmm",
+        "...MMmm",
+        "...MMma",
+        "...MMm",
+        "....Mmm",
+        ".....Mm",
+        "......m" },
+      "4464662", { {150,100,56}, {110,72,40}, {215,120,50}, {168,84,36}, {246,172,104}, {92,182,152}, {86,54,34}, {140,70,32}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
+    { // 2 Ardite
+      { ".......Mm",
+        "......LMm",
+        ".....LMMm",
+        "...LLLMm",
+        "....LMMm",
+        "..LLLMMm",
+        "...LMMMm",
+        ".LLLMMMm",
+        "..aaaaaaa",
+        "..abbbbbaHHcHHHHcHHHHcHHHH",
+        "..abbbbbaHhcHhHHcHhHHcHhHh",
+        "..aaaaaaa",
+        ".LLLMMMm",
+        "...LMMMm",
+        "..LLLMMm",
+        "....LMMm",
+        "...LLLMm",
+        ".....LMMm",
+        "......LMm" },
+      "6644662", { {92,58,36}, {64,40,26}, {214,46,28}, {150,24,20}, {255,126,64}, {74,74,86}, {120,120,134}, {200,40,30}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
+    { // 3 Diamond
+      { ".......cb",
+        "......cbd",
+        ".....cbd",
+        ".....cd",
+        "....MMm",
+        "....LMm",
+        "...LMMm",
+        "..LMMMMm",
+        "..MddddM",
+        "..MdeedMHHHaHHHHHaHHHHHHaH",
+        "..MdeedMHhHaHhHHHaHhHHHHah",
+        "..MddddM",
+        "..MMMMmm",
+        "...MMMm",
+        "....Mmm",
+        "....cdd",
+        ".....cd",
+        ".....cbd",
+        "......cd" },
+      "4444662", { {96,62,40}, {70,44,28}, {196,202,216}, {140,146,162}, {236,240,248}, {200,205,215}, {196,250,255}, {96,226,238}, {54,168,200}, {120,240,255}, {0,0,0}, {0,0,0} }, 0x200 },
+    { // 4 Draconium
+      { ".........Ma",
+        "........MMa",
+        "......LMMm",
+        ".....LMMma",
+        "....LMMm",
+        "...LMMma",
+        "...LMMm",
+        "..LMMMmm",
+        "..MmeemM",
+        "..MeffeMHhbhHhbhHhbhHhbhHh",
+        "..MeffeMhHbHhHbHhHbHhHbHhh",
+        "..MmeemM",
+        "..LMMMmm",
+        "...LMMm",
+        "...LMMma",
+        "....LMMm",
+        ".....LMMma",
+        "......LMMm",
+        "........MMa" },
+      "2444462", { {44,34,50}, {28,20,34}, {200,40,160}, {136,24,108}, {244,116,214}, {242,232,204}, {124,42,112}, {0,0,0}, {0,0,0}, {60,20,50}, {255,214,80}, {0,0,0} }, 0x400 },
+    { // 5 Mithril
+      { "........Lm",
+        ".......LMm",
+        "......LMm",
+        ".....LMm",
+        "....LMm",
+        "....LMa",
+        "...LMam",
+        "...LaMm",
+        "..aaaaa",
+        "..aMeMaHHHaHHHHHHaHHHHHHaH",
+        "..aMeMaHhHaHhHHHHaHhHHHHah",
+        "..aaaaa",
+        "...LaMm",
+        "...LMam",
+        "....LMa",
+        "....LMm",
+        ".....LMm",
+        "......LMm",
+        ".......LMm" },
+      "4444662", { {228,228,238}, {184,184,200}, {110,170,255}, {68,118,212}, {196,228,255}, {234,192,80}, {0,0,0}, {0,0,0}, {0,0,0}, {160,228,255}, {0,0,0}, {0,0,0} }, 0x200 },
+    { // 6 Eternium
+      { ".........b",
+        "........bL",
+        ".......bLM",
+        "......bLMm",
+        ".....bLMm",
+        "....bLMm",
+        "...bLMMm",
+        "..bLMMMm",
+        "..ffffff",
+        "..feeeefHHaHHHHHaHHHHHaHHc",
+        "..feeeefHhaHhHHHaHhHHHaHHc",
+        "..ffffff",
+        "..bLMMMm",
+        "...bLMMm",
+        "....bLMm",
+        ".....bLMm",
+        "......bLMm",
+        ".......bLM",
+        "........bL" },
+      "4444662", { {236,236,246}, {188,190,210}, {242,242,255}, {186,192,220}, {255,255,255}, {234,196,90}, {150,240,255}, {90,210,255}, {0,0,0}, {90,210,255}, {176,184,214}, {0,0,0} }, 0x2c0 },
+    { // 7 Golden (skin)
+      { "......Lm",
+        ".....LMm",
+        "....LLMm",
+        "....LMMm",
+        "...LLMm",
+        "...LMMm",
+        "...LMMm",
+        "..LLMMMm",
+        "..bbbbbb",
+        "..bbeebbHHHaHHHHHaHHHHHaHH",
+        "..bbeebbHhHaHhHHHaHhHHHaHh",
+        "..bbbbbb",
+        "..MMMMmm",
+        "...MMMm",
+        "...MMmm",
+        "...MMm",
+        "....Mmm",
+        "....mMm",
+        ".....mm" },
+      "4644862", { {124,74,42}, {90,52,30}, {252,212,72}, {202,152,40}, {255,250,200}, {236,190,60}, {206,156,44}, {0,0,0}, {0,0,0}, {225,40,64}, {0,0,0}, {0,0,0} }, 0x200 },
+    { // 8 Candy Cane (skin)
+      { "....mmMM",
+        "...mm..MM",
+        "..MM....mm",
+        "..MM....mm",
+        "..mm....MM",
+        "..mm",
+        "..MM",
+        "..MM",
+        "..aaaa",
+        "..abbaHHhhHHhhHHhhHHhhHHhh",
+        "..abbahHHhhHHhhHHhhHHhhHHh",
+        "..aaaa",
+        "..mm",
+        "..MM",
+        "..mm",
+        "...MM",
+        "...mm",
+        "....M" },
+      "6644662", { {245,245,245}, {222,50,56}, {245,245,245}, {222,50,56}, {255,255,255}, {80,200,120}, {50,150,90}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
+    { // 9 Crystal (skin)
+      { ".....c",
+        "....cL.c",
+        "....cLcL",
+        "...cLMLm",
+        "..c.LMm",
+        "...LMMm",
+        "..LMMm.c",
+        "..LMMMcm",
+        "..aaaaaa",
+        "..abLLbaHHHhHHHHhHHHHhHHHH",
+        "..abLLbaHhHHhHHHHhHHHhHHHh",
+        "..aaaaaa",
+        "..mMMMcm",
+        "..mMMm.c",
+        "...mMMm",
+        "..c.mMm",
+        "...cmMLm",
+        "....cmL.c",
+        ".....c" },
+      "6624662", { {112,92,142}, {80,64,104}, {120,235,255}, {70,170,230}, {230,255,255}, {80,64,104}, {150,130,190}, {190,150,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x09c },
+    { // 10 Flame (skin)
+      { "....f..e",
+        "...fe.ef",
+        "...eLef",
+        "..feLLe",
+        "..eLLMe",
+        "...LMMe",
+        "..eLMMm",
+        "..eLMMMm",
+        "..aaaaaa",
+        "..aLLLLaHgHHHgHHHgHHHgHHHg",
+        "..aLLLLaHHgHHHgHHHgHHHgHHH",
+        "..aaaaaa",
+        "..eLMMMm",
+        "..eLMMm",
+        "...LMMe",
+        "..eLLMe",
+        "..feLLe",
+        "...fe.ef",
+        "....f..e" },
+      "6444222", { {62,42,36}, {40,28,24}, {255,170,40}, {255,90,30}, {255,246,160}, {80,50,40}, {0,0,0}, {0,0,0}, {0,0,0}, {230,60,20}, {255,200,60}, {255,120,40} }, 0xe1c },
+    { // 11 Bone (skin)
+      { "......MM",
+        ".....MMm",
+        ".....Mm",
+        "....MMm",
+        "....Mm",
+        "...MMm",
+        "...Mm",
+        "..LMMMMm",
+        ".LMaaMaaM..............MM",
+        ".LMaaMaaMHHhHHHHhHHHHhHHMm",
+        ".LMMMaMMMHhHHHHhHHHHhHHHMm",
+        "..mMbMbMm..............Mm",
+        "...mbmbm",
+        "...MMm",
+        "....Mm",
+        "....MMm",
+        ".....Mm",
+        ".....MMm",
+        "......MM" },
+      "4444662", { {228,220,200}, {188,178,158}, {242,236,220}, {196,188,168}, {255,255,248}, {56,46,46}, {250,250,240}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
+    { // 12 Eternium Edge (skin)
+      { "..L",
+        "..LM",
+        "..LMm",
+        "..LMMm",
+        "..LMMm",
+        "..LMMMm",
+        "..LMMMm",
+        "..LMMMMm",
+        "..aaaaaa",
+        "..abbbbaHHHHaHHHHHHaHHHHHH",
+        "..abbbbaHhHHaHhHHHHaHhHHHh",
+        "..aaaaaa",
+        "...LMMm",
+        "....LMm",
+        ".....LMm",
+        "......Lm" },
+      "6644662", { {70,60,90}, {50,42,66}, {120,96,160}, {84,66,120}, {215,160,255}, {40,34,52}, {160,100,230}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x050 },
+    { // 13 Starfall (skin)
+      { ".......cb",
+        "......cbb",
+        ".....cbb",
+        "....cbb",
+        "....bM",
+        "....MM",
+        "...MLLM",
+        "MMMMLLLMMM",
+        ".MMLLLLLM",
+        "..MLLLLMHHHaHHHHHaHHHHHaHH",
+        "..MLLLLMHhHaHhHHHaHhHHHaHh",
+        ".MMLMMLMM",
+        ".MM...MM",
+        "MM....cbb",
+        ".....cbb",
+        "......cb",
+        "......cbb",
+        ".......cb",
+        "........c" },
+      "4224662", { {56,56,120}, {38,38,90}, {255,225,120}, {230,180,70}, {255,255,230}, {236,196,90}, {200,220,255}, {130,160,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x0dc },
+    { // 14 Prism (skin)
+      { ".......L",
+        "......LM",
+        ".....LMm",
+        ".....LMm",
+        "....LMmm",
+        "....LMm",
+        "...LMMm",
+        "..LMMmm",
+        "..aaaaaa",
+        "..abbbbaHHHaHHHHHaHHHHHaHH",
+        "..abbbbaHhHaHhHHHaHhHHHaHh",
+        "..aaaaaa",
+        "..mMMLL",
+        "...mMML",
+        "....mML",
+        "....mmML",
+        ".....mML",
+        ".....mML",
+        "......mL" },
+      "6644662", { {240,240,250}, {190,190,205}, {255,80,80}, {80,255,80}, {80,120,255}, {200,200,215}, {255,255,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x05c },
+};
+
+static int HX, HYc;                         // the hand's middle (model voxels)
+static char pickAt(const PickDef* d, int r, int c) {
+    if (r < 0 || r >= PICK_ROWS || c < 0 || !d->row[r]) return '.';
+    for (int i = 0; i <= c; i++) if (!d->row[r][i]) return '.';
+    return d->row[r][c];
+}
+static void buildPick(int pk) {
+    const PickDef* d = &PICKDEF[pk];
+    for (int r = 0; r < PICK_ROWS; r++)
+        for (int c = 0; c < PICK_COLS; c++) {
+            char ch = pickAt(d, r, c);
+            if (ch == '.' || ch == 0 || ch == ' ') continue;
+            int idx, w;
+            switch (ch) {
+            case 'H': idx = 0; w = 2; break;
+            case 'h': idx = 1; w = 2; break;
+            case 'M': idx = 2; w = 4; break;
+            case 'm': idx = 3; w = 4; break;
+            case 'L': idx = 4; w = 4; break;
+            default:
+                if (ch < 'a' || ch > 'g') continue;
+                idx = 5 + (ch - 'a'); w = d->thick[ch - 'a'] - '0';
+                break;
+            }
+            if (idx >= 2 && idx <= 4) {                   // head: bevel the outline, Prism bands its colors
+                const int N[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+                for (int k = 0; k < 4; k++) {
+                    char n = pickAt(d, r + N[k][0], c + N[k][1]);
+                    if (n == '.' || n == 0 || n == 'H' || n == 'h') { w = 2; break; }
+                }
+                if (pk == W3_PICK_PRISM) idx = 2 + ((r / 3 + c / 2) % 3);
+            }
+            int y = HYc + 9 - r, z = c - PICK_HAND;
+            for (int x = -w / 2; x < w - w / 2; x++) V(HX + x, y, z, KP(idx));
+        }
+    if (pk == 6)                                          // Eternium: a glowing ring floats round the head
+        for (int i = 0; i < 24; i++) {
+            float a = i * 0.2618f;
+            int y = (int)floorf(cosf(a) * 6.5f), x = (int)floorf(sinf(a) * 4.5f);
+            if (abs(y) > 2 || abs(x) > 2) V(HX + x, HYc + y, -18, KP(7));
+        }
+}
+
+// ===================================================================
+//  The whole look
+// ===================================================================
+int wardrobe3dPickModel(int code) {
+    if (code == -1) return -1;
+    if (code <= -2) { int t = -code - 2; return t >= W3_PICK_TIERS ? W3_PICK_TIERS - 1 : t; }
+    if (code >= 1 && W3_SKIN0 + code < W3_NUM_PICKS) return W3_SKIN0 + code;
+    return 0;
+}
+
+bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
+    CH  = look[0] < 0 || look[0] >= W3_NUM_CHARS ? 0 : look[0];
+    HAT = look[1] < 0 || look[1] >= W3_NUM_HATS ? 0 : look[1];
+    OUT = look[2] < 0 || look[2] >= W3_NUM_OUTFITS ? 0 : look[2];
+    int pk = wardrobe3dPickModel(look[3]);
+    MM = m; full = false;
+    memset(o, 0, sizeof *o);
+    PAL = o->pal;
+
+    // ---- body sizes ----
+    HIP = 12; TW = 6; TD = 4;
+    if (CH == CH_BROKK) { HIP = 9; TW = 7; TD = 5; }
+    if (CH == CH_YUKI) { TW = 7; TD = 5; }
+    NECK = HIP + 12; LW = TW - 1; HY0 = NECK;
+    HTOP = HY0 + 16 + (CH == CH_SPORE ? 5 : 0);
+    o->hipY = (float)HIP; o->height = (float)(HTOP + 1);
+
+    // ---- palette ----
+    const CharDef* d = &CHARDEF[CH];
+    pc(K_SKIN, d->skin[0], d->skin[1], d->skin[2], 0);
+    pc(K_SKIN2, d->skin[0] * 85 / 100, d->skin[1] * 82 / 100, d->skin[2] * 82 / 100, 0);
+    pmix(K_BLUSH, K_SKIN, 236, 112, 118, 38);
+    pmix(K_MOUTH, K_SKIN, 120, 40, 44, 62);
+    pc(K_EYE, d->eye[0], d->eye[1], d->eye[2], d->glow & 1);
+    pc(K_EYEHI, 255, 255, 255, d->glow & 1);
+    if (CH == CH_BOLT) pc(K_EYEHI, d->x[4][0], d->x[4][1], d->x[4][2], 1);
+    pc(K_HAIR, d->hair[0], d->hair[1], d->hair[2], 0);
+    pc(K_HAIR2, d->hair2[0], d->hair2[1], d->hair2[2], 0);
+    pc(K_HAIR3, d->hair3[0], d->hair3[1], d->hair3[2], 0);
+    pc(K_BROW, d->hair2[0], d->hair2[1], d->hair2[2], 0);
+    for (int i = 0; i < 5; i++) pc(K_X1 + i, d->x[i][0], d->x[i][1], d->x[i][2], (d->glow >> (i + 1)) & 1);
+    if (CH == CH_YUKI) { pc(K_HAND, d->hair[0], d->hair[1], d->hair[2], 0); pc(K_HAND2, d->hair2[0], d->hair2[1], d->hair2[2], 0); }
+    else if (CH == CH_BOLT) { pc(K_HAND, d->hair[0], d->hair[1], d->hair[2], 0); pc(K_HAND2, d->hair2[0], d->hair2[1], d->hair2[2], 0); }
+    else { pc(K_HAND, d->skin[0], d->skin[1], d->skin[2], 0); pc(K_HAND2, d->skin[0] * 85 / 100, d->skin[1] * 82 / 100, d->skin[2] * 82 / 100, 0); }
+    const OutDef* od = &OUTDEF[OUT];
+    for (int i = 0; i < 16; i++) pc(KO(i), od->c[i][0], od->c[i][1], od->c[i][2], (od->glow >> i) & 1);
+    if (!(od->c[O_SLV][0] | od->c[O_SLV][1] | od->c[O_SLV][2])) PAL[KO(O_SLV)] = PAL[KO(O_TOP)];
+    if (!(od->c[O_SLV2][0] | od->c[O_SLV2][1] | od->c[O_SLV2][2])) PAL[KO(O_SLV2)] = PAL[KO(O_TOP2)];
+    static const struct { unsigned char c[6][3]; unsigned char glow; } HATDEF[W3_NUM_HATS] = {
+        { { {240, 196, 56}, {196, 150, 36}, {255, 250, 200}, {84, 78, 70} }, 4 },                       // Miner Helmet
+        { { {0} }, 0 },                                                                                 // No Hat
+        { { {160, 105, 52}, {124, 78, 38}, {66, 42, 30}, {200, 206, 216}, {120, 200, 220} }, 0 },       // Cowboy
+        { { {205, 55, 65}, {160, 38, 50}, {246, 246, 246}, {214, 214, 222} }, 0 },                     // Beanie
+        { { {172, 178, 194}, {238, 228, 200}, {222, 178, 60}, {150, 130, 100}, {240, 220, 140} }, 0 },  // Viking
+        { { {72, 62, 172}, {50, 40, 128}, {255, 230, 110} }, 4 },                                       // Wizard
+        { { {235, 130, 45}, {255, 190, 190}, {250, 250, 245}, {120, 70, 40}, {60, 40, 34} }, 0 },        // Fox Ears
+        { { {38, 38, 48}, {24, 24, 32}, {185, 32, 44}, {236, 196, 70} }, 0 },                           // Top Hat
+        { { {245, 200, 60}, {196, 150, 36}, {80, 230, 120}, {255, 70, 80}, {150, 30, 40}, {250, 246, 236} }, 4 | 8 | 32 },   // Crown (+ blue below)
+        { { {255, 240, 150}, {255, 255, 225} }, 3 },                                                    // Halo
+        { { {34, 30, 44}, {245, 200, 60}, {170, 240, 255} }, 4 },                                       // Drip Cap
+    };
+    for (int i = 0; i < 6; i++) pc(KH(i), HATDEF[HAT].c[i][0], HATDEF[HAT].c[i][1], HATDEF[HAT].c[i][2], (HATDEF[HAT].glow >> i) & 1);
+    if (HAT == 8) { pc(KH(5), 250, 246, 236, 0); pc(KH(6), 90, 170, 255, 1); }   // Crown: pearls, and a blue gem
+    if (pk >= 0) for (int i = 0; i < 12; i++) pc(KP(i), PICKDEF[pk].c[i][0], PICKDEF[pk].c[i][1], PICKDEF[pk].c[i][2], (PICKDEF[pk].glow >> i) & 1);
+    if (pk == W3_PICK_PRISM) { o->prismKeys[0] = KP(2); o->prismKeys[1] = KP(3); o->prismKeys[2] = KP(4); }
+
+    // ---- head (pivot at the neck) ----
+    partBegin(-15, HY0 - 18, -13, 15, HY0 + 25, 17);
+    buildHead();
+    if (hatCoversTop()) {               // the hat hides the top of the head: clear it so hair can't poke through
+        static const signed char CUT[W3_NUM_HATS] = { -4, 0, -3, -4, -4, -3, 0, -3, -3, 0, -3 };
+        for (int y = HTOP + CUT[HAT]; y < HY0 + 25; y++) for (int z = -13; z < 17; z++) for (int x = -15; x < 15; x++)
+            if ((x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f) <= 11.6f * 11.6f) V(x, y, z, 0);
+    }
+    partEnd(&o->part[MP_HEAD], 0, (float)NECK, 0);
+    // ---- hat ----
+    partBegin(-17, HTOP - 13, -18, 17, HTOP + 21, 18);
+    buildHat();
+    partEnd(&o->part[MP_HAT], 0, (float)NECK, 0);
+    o->hatFloats = HAT == 9;
+    // ---- torso (pivot at the hips) ----
+    partBegin(-TW - 3, HIP - 9, -TD - 3, TW + 3, NECK + 7, TD + 4);
+    buildTorso();
+    partEnd(&o->part[MP_TORSO], 0, (float)HIP, 0);
+    // ---- back piece ----
+    partBegin(-TW - 3, 0, TD - 1, TW + 3, NECK + 2, TD + 20);
+    o->back = buildBack();
+    partEnd(&o->part[MP_BACK], 0, o->back == W3_BACK_TAIL ? (float)(HIP + 1) : (float)(NECK - 1), (float)TD);
+    // ---- arms (pivot at the shoulders) + the pickaxe in the right hand ----
+    for (int s = 0; s < 2; s++) {
+        int x0 = s ? TW : -TW - 4;
+        partBegin(x0 - 3, HIP - 3, -5, x0 + 7, NECK + 6, 5);
+        buildArm(s);
+        partEnd(&o->part[s ? MP_ARM_R : MP_ARM_L], s ? TW + 2.0f : -TW - 2.0f, NECK - 2.0f, 0);
+    }
+    HX = TW + 2; HYc = HIP + 1;
+    if (pk >= 0) {
+        partBegin(HX - 5, HYc - 11, -PICK_HAND - 1, HX + 5, HYc + 11, PICK_COLS - PICK_HAND + 1);
+        buildPick(pk);
+        partEnd(&o->part[MP_PICK], TW + 2.0f, NECK - 2.0f, 0);
+    } else { o->part[MP_PICK].q0 = o->part[MP_PICK].q1 = m->n; }
+    // ---- legs (pivot at the hips) ----
+    for (int s = 0; s < 2; s++) {
+        partBegin(-LW - 2, 0, -6, LW + 2, HIP + 2, 5);
+        buildLeg(s);
+        partEnd(&o->part[s ? MP_LEG_R : MP_LEG_L], s ? LW / 2.0f : -LW / 2.0f, (float)HIP, 0);
+    }
+    return !full;
+}

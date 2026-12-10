@@ -17,7 +17,7 @@
 #include <3ds.h>
 #include <stdbool.h>
 
-#define NET_PROTO_VERSION  5         // 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors
+#define NET_PROTO_VERSION  6         // 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush)
 #define NET_MSG_MAX        1200      // biggest single message payload (a full floor is ~1,070 bytes)
 #define NET_MAX_HOSTS      8         // games shown in the Join list
 #define NET_MAX_PLAYERS    4         // host + 3 guests (= COOP_MAX_PLAYERS)
@@ -68,6 +68,7 @@ u8          netLocalId(void);                  // this console's player id (1 = 
 int         netPeerCount(void);                // links up: host = guests linked, guest = 1 (the host)
 const char* netLocalName(void);                // this console's user name ("Miner" if unknown)
 int         netLinkQuality(void);              // 0-3 bars: the worst link (host) / the link to the host (guest)
+int         netPeerQuality(u8 id);             // 0-3 bars to that player (guest: the link to the host, everything goes through it)
 const char* netLastError(void);
 
 #endif

@@ -14,12 +14,6 @@
 #define TANDEM_MULT        2       // ...and that hit does double damage
 #define TANDEM_FLASH       24      // spark frames on the cell
 #define BUDDY_MIN_PCT      35      // Buddy Boost: your taps chip at least 35% of the strongest teammate's
-#define LINK_MAX           100
-#define LINK_PER_BREAK     1       // every block anyone breaks
-#define LINK_PER_TANDEM    3       // every Tandem Strike
-#define LINK_PER_CLEAR     10      // every floor cleared together
-#define RUSH_FRAMES        (60 * 15)   // Haven Rush: 15 seconds...
-#define RUSH_DMG_MULT      2           // ...of double damage and bonus ore for everyone
 #define PING_FRAMES        (60 * 6)
 #define EMOTE_FRAMES       (60 * 3)
 #define POSE_EVERY         2       // frames between position updates
@@ -32,7 +26,7 @@
 // ---------------------------------------------------------------------------
 enum {
     M_HELLO = 1, M_START, M_FLOOR, M_REQFLOOR, M_HITS, M_NEXT, M_POSE, M_STATUS,
-    M_PING, M_EMOTE, M_RUSH, M_REBIRTH_GO, M_BYE,
+    M_PING, M_EMOTE, M_TRADE, M_REBIRTH_GO, M_BYE,   // (M_TRADE took Haven Rush's old slot)
     M_BOSS_CLOCK, M_BOSS_FAIL, M_BOSS_VOTE,
     M_LEFT,                                  // host -> everyone: this player's link is gone
     M_COLORS                                 // host -> everyone: each player's tag color (fixed per player, same on every 3DS)
@@ -63,7 +57,10 @@ typedef struct {
     u16 used, cap;
     u8  eligible, ready, rebirths, cart;   // cart: Mine Cart byte (COOP_CART_*, coop.h)
     s8  look[4];
-    u8  bossVote, pad[3];
+    u8  bossVote, petMask;                 // petMask: pets owned (bit = PETS[] index in main.c)
+    s8  petOut[2];                         // pets following (-1 = none)
+    u8  petLv[COOP_PETS];
+    long long money, worth;                // their money and what their backpack sells for (Co-op tab)
 } MsgStatus;
 
 typedef struct { s8 cx, cy; u8 kind; } MsgPing;
@@ -128,6 +125,11 @@ typedef struct {
     bool  eligible, ready, bossVote;
     int   emoteId, emoteAge;
     u8    color;                           // PCOL_*: host blue, joiners red / green / purple (the host decides)
+    int   heardAt;                         // frame of their last message (the Co-op page's signal bars)
+    long long money, worth;                // from their status: money, backpack worth
+    u8    petMask, petLv[COOP_PETS];
+    s8    petOut[2];
+    bool  statusSeen;
 } Mate;
 static Mate   mates[COOP_MATES];
 static int    mateTrips;                   // every teammate auto-sell added up (the shared cart's trips)
@@ -145,9 +147,6 @@ static void   tryBossRetry(void);
 static void   tryRebirthGo(void);
 
 // co-op extras
-static int    link;                       // 0-100
-static bool   linkAnnounced;
-static int    rushFrames;
 static bool   tandemTold;
 
 typedef struct { int cx, cy, kind, age; int who; bool used; } Ping;   // who: -1 = you, else a mate slot
@@ -209,6 +208,7 @@ static Mate* addMate(u8 id) {
             memset(m, 0, sizeof(*m));
             m->used = true;
             m->id = id;
+            m->heardAt = frame;
             strcpy(m->name, "Miner");
             m->aimX = m->aimY = -1;
             m->scene = -1;
@@ -244,17 +244,6 @@ static const char* joinNames(bool (*pass)(const Mate*)) {
         snprintf(buf + len, sizeof(buf) - len, "%s%.20s", sep, names[i]);
     }
     return buf;
-}
-
-static void addLink(int n) {
-    if (rushFrames > 0) return;               // the meter rests during a Rush
-    link += n;
-    if (link > LINK_MAX) link = LINK_MAX;
-    if (link >= LINK_MAX && !linkAnnounced) {
-        linkAnnounced = true;
-        mhcToast("LINK FULL! L + X for HAVEN RUSH");
-        mhcSfx(2);
-    }
 }
 
 static void addPing(int cx, int cy, int kind, int who) {
@@ -308,6 +297,14 @@ static void sendStatus(void) {
     int look[4];
     mhcGetLook(look);
     for (int i = 0; i < 4; i++) s.look[i] = (s8)look[i];
+    int np = mhcPetCount();
+    for (int i = 0; i < np && i < COOP_PETS; i++) {
+        if (mhcPetOwned(i)) s.petMask |= (u8)(1 << i);
+        s.petLv[i] = (u8)mhcPetLevel(i);
+    }
+    s.petOut[0] = (s8)mhcPetOut(0); s.petOut[1] = (s8)mhcPetOut(1);
+    s.money = mhcMoney();
+    s.worth = mhcBagWorth();
     netSend(M_STATUS, &s, sizeof(s), false);
 }
 
@@ -382,12 +379,188 @@ static void showMessage(const char* title, const char* text) {
     lobbyOpen = true;
 }
 
+// ---------------------------------------------------------------------------
+//  Trading ores (Co-op tab): two players each put ores from their backpack on
+//  the table; any change takes back both "Accept"s; when both have accepted
+//  the same two offers, each 3DS swaps the ores in its own backpack.
+//  An accept is sent with the revision of both offers it saw, so both sides
+//  reach the same answer without a third message.
+// ---------------------------------------------------------------------------
+#define TRADE_ORES 64                      // ore ids (main.c NUM_TYPES is 41)
+#define TRADE_LIST 16                      // most kinds of ore in one offer
+enum { TR_OPEN, TR_OFFER, TR_READY, TR_CANCEL, TR_BUSY };
+typedef struct { u8 kind, target, rev, seen, n, pets, pad[2]; u8 ore[TRADE_LIST]; u16 cnt[TRADE_LIST]; u32 petXp[COOP_PETS]; } MsgTrade;
+
+static bool trOn;                          // trading with trWith
+static bool trWindow;                      // the trade window is open on the Co-op tab
+static bool trNew;                         // they opened it and you haven't looked yet
+static u8   trWith;
+static u16  trMine[TRADE_ORES], trTheirs[TRADE_ORES];
+static u8   trMinePets, trTheirsPets;      // pets on the table (bit = pet id)
+static u32  trTheirsPetXp[COOP_PETS];      // their pets' XP (the level comes with the pet)
+static u8   trMyRev, trTheirRev;
+static bool trMyReady, trTheirReady;
+static u8   trTheirReadyRev, trTheirReadySeen;
+static int  trScroll;
+
+static void tradeReset(void) {
+    trOn = trWindow = trNew = false; trWith = 0;
+    memset(trMine, 0, sizeof trMine); memset(trTheirs, 0, sizeof trTheirs);
+    trMinePets = trTheirsPets = 0; memset(trTheirsPetXp, 0, sizeof trTheirsPetXp);
+    trMyRev = trTheirRev = 0; trMyReady = trTheirReady = false; trScroll = 0;
+}
+static void tradeSend(u8 kind) {
+    MsgTrade t;
+    memset(&t, 0, sizeof t);
+    t.kind = kind; t.target = trWith; t.rev = trMyRev; t.seen = trTheirRev;
+    if (kind == TR_OFFER)
+        for (int o = 0; o < TRADE_ORES && t.n < TRADE_LIST; o++)
+            if (trMine[o]) { t.ore[t.n] = (u8)o; t.cnt[t.n] = trMine[o]; t.n++; }
+    if (kind == TR_OFFER) {
+        t.pets = trMinePets;
+        for (int i = 0; i < COOP_PETS; i++) if (trMinePets & (1 << i)) t.petXp[i] = (u32)mhcPetXp(i);
+    }
+    netSend(M_TRADE, &t, sizeof t, true);
+}
+static int offerCount(const u16* o) { int n = 0; for (int i = 0; i < TRADE_ORES; i++) n += o[i]; return n; }
+static int offerKinds(const u16* o) { int n = 0; for (int i = 0; i < TRADE_ORES; i++) n += o[i] > 0; return n; }
+static int petBits(u8 m) { int n = 0; for (; m; m &= (u8)(m - 1)) n++; return n; }
+static bool tableEmpty(void) { return !offerCount(trMine) && !offerCount(trTheirs) && !trMinePets && !trTheirsPets; }
+static const char* trName(void) { Mate* m = findMate(trWith); return m ? m->name : "your teammate"; }
+
+static void tradeOpen(const Mate* m) {            // you tapped Trade on their card
+    if (trOn && trWith == m->id) { trWindow = true; trNew = false; return; }
+    if (trOn) { mhcToast("Finish or cancel your other trade first"); mhcSfx(3); return; }
+    tradeReset();
+    trOn = trWindow = true; trWith = m->id;
+    tradeSend(TR_OPEN);
+    mhcSfx(1);
+}
+static void tradeCancel(void) {
+    if (!trOn) return;
+    tradeSend(TR_CANCEL);
+    tradeReset();
+    mhcToast("Trade cancelled");
+    mhcSfx(3);
+}
+static void tradeChanged(void) {                   // your offer changed: both accepts are off
+    trMyRev++;
+    trMyReady = false;
+    tradeSend(TR_OFFER);
+}
+// Add d of ore o to your offer (clamped to what you carry); true if it changed
+static bool tradeAdjust(int o, int d) {
+    if (o <= 0 || o >= TRADE_ORES) return false;
+    int have = mhcInvCount(o), v = trMine[o] + d;
+    if (v > have) v = have;
+    if (v < 0) v = 0;
+    if (v == trMine[o]) return false;
+    if (v > 0 && !trMine[o] && offerKinds(trMine) >= TRADE_LIST) { mhcToast("That's as many kinds of ore as one trade can hold"); return false; }
+    trMine[o] = (u16)v;
+    tradeChanged();
+    return true;
+}
+// Put one of your pets on the table / take it back; true if it changed
+static bool tradeTogglePet(int id, bool on) {
+    if (id < 0 || id >= COOP_PETS || id >= mhcPetCount()) return false;
+    if (on && !mhcPetOwned(id)) return false;
+    Mate* m = findMate(trWith);
+    if (on && m && m->statusSeen && (m->petMask & (1 << id))) {
+        toastf("%s already has a %s", m->name, mhcPetName(id));
+        mhcSfx(3);
+        return false;
+    }
+    u8 bit = (u8)(1 << id), was = trMinePets;
+    trMinePets = on ? (u8)(trMinePets | bit) : (u8)(trMinePets & ~bit);
+    if (trMinePets == was) return false;
+    tradeChanged();
+    return true;
+}
+static void tradeTryFinish(void) {
+    if (!trOn || !trMyReady || !trTheirReady) return;
+    if (trTheirReadyRev != trTheirRev || trTheirReadySeen != trMyRev) return;   // they accepted other offers
+    for (int o = 0; o < TRADE_ORES; o++) {
+        if (trMine[o]) { int have = mhcInvCount(o); mhcInvAdd(o, -(trMine[o] < have ? trMine[o] : have)); }
+        if (trTheirs[o]) mhcInvAdd(o, trTheirs[o]);
+    }
+    for (int i = 0; i < COOP_PETS; i++) {           // pets change hands with their level
+        if ((trMinePets & (1 << i)) && mhcPetOwned(i)) mhcPetGive(i);
+        if ((trTheirsPets & (1 << i)) && !mhcPetOwned(i)) mhcPetTake(i, (int)trTheirsPetXp[i]);
+    }
+    toastf("Traded with %s!", trName());
+    mhcSfx(2);
+    mhcSaveSoon();
+    tradeReset();
+}
+static void tradeAccept(void) {
+    if (!trOn || trMyReady) return;
+    if (tableEmpty()) { mhcToast("Put some ore or a pet on the table first"); mhcSfx(3); return; }
+    for (int i = 0; i < COOP_PETS; i++)
+        if ((trTheirsPets & (1 << i)) && mhcPetOwned(i)) { toastf("You already have a %s", mhcPetName(i)); mhcSfx(3); return; }
+    bool fixed = false;                            // carry fewer now (sold?): offer what you have
+    for (int o = 0; o < TRADE_ORES; o++) {
+        int have = o > 0 ? mhcInvCount(o) : 0;
+        if (trMine[o] > have) { trMine[o] = (u16)have; fixed = true; }
+    }
+    for (int i = 0; i < COOP_PETS; i++)
+        if ((trMinePets & (1 << i)) && !mhcPetOwned(i)) { trMinePets &= (u8)~(1 << i); fixed = true; }
+    if (fixed) { tradeChanged(); mhcToast("You carry less ore now: your offer changed"); mhcSfx(3); return; }
+    int used, cap;
+    mhcPack(&used, &cap);
+    if (used - offerCount(trMine) + offerCount(trTheirs) > cap) { mhcToast("Not enough room in your backpack"); mhcSfx(3); return; }
+    trMyReady = true;
+    tradeSend(TR_READY);
+    mhcSfx(1);
+    tradeTryFinish();
+}
+static void onTrade(Mate* m, const MsgTrade* t) {
+    if (phase != CP_PLAYING || t->target != netLocalId()) return;
+    switch (t->kind) {
+    case TR_OPEN:
+        if (trOn && trWith != m->id) {             // busy with someone else
+            u8 keep = trWith; trWith = m->id; tradeSend(TR_BUSY); trWith = keep;
+            return;
+        }
+        if (!trOn) { tradeReset(); trOn = true; trWith = m->id; trNew = true; }
+        toastf("%s wants to trade! Open the Co-op tab", m->name);
+        mhcSfx(4);
+        break;
+    case TR_OFFER:
+        if (!trOn || trWith != m->id) return;
+        memset(trTheirs, 0, sizeof trTheirs);
+        for (int i = 0; i < t->n && i < TRADE_LIST; i++) if (t->ore[i] < TRADE_ORES) trTheirs[t->ore[i]] = t->cnt[i];
+        trTheirsPets = t->pets;
+        memcpy(trTheirsPetXp, t->petXp, sizeof trTheirsPetXp);
+        trTheirRev = t->rev;
+        trMyReady = false;                         // you accepted their old offer
+        break;
+    case TR_READY:
+        if (!trOn || trWith != m->id) return;
+        trTheirReady = true; trTheirReadyRev = t->rev; trTheirReadySeen = t->seen;
+        tradeTryFinish();
+        break;
+    case TR_CANCEL:
+        if (!trOn || trWith != m->id) return;
+        tradeReset();
+        toastf("%s closed the trade", m->name);
+        mhcSfx(3);
+        break;
+    case TR_BUSY:
+        if (!trOn || trWith != m->id) return;
+        tradeReset();
+        toastf("%s is trading with someone else", m->name);
+        mhcSfx(3);
+        break;
+    }
+}
+
 static void resetShared(void) {
     memset(mates, 0, sizeof(mates));
     mateTrips = 0;
     myReady = false;
     rebirthGoSent = false;
-    link = 0; linkAnnounced = false; rushFrames = 0; tandemTold = false;
+    tandemTold = false;
+    tradeReset();
     memset(pings, 0, sizeof(pings));
     floorValid = false;
     outHits.n = 0;
@@ -398,7 +571,7 @@ static void resetShared(void) {
 static void beginPlaying(void) {
     phase = CP_PLAYING;
     lobbyOpen = false;
-    link = 0; linkAnnounced = false; rushFrames = 0;
+    tradeReset();
     if (host) {
         // turn the floor we're on into a co-op floor: same damage taken so far,
         // x hpMult health (scales with the number of players)
@@ -462,6 +635,7 @@ static void mateLeft(u8 id, bool told) {
     char name[24];
     snprintf(name, sizeof(name), "%s", m->name);
     for (int i = 0; i < COOP_PING_MAX; i++) if (pings[i].used && pings[i].who == mateSlot(m)) pings[i].used = false;
+    if (trOn && trWith == id) { tradeReset(); if (phase == CP_PLAYING) toastf("Trade closed: %s left", name); }
     m->used = false;
     if (host && !told) {                      // tell the others
         MsgLeft l = { id };
@@ -535,7 +709,6 @@ static void applyRemoteHit(const HitEntry* e) {
         else {
             bossFrac = bossFrac > e->frac ? bossFrac - e->frac : 0;
             if (!(e->flags & HF_QUIET)) { mateBossHitAt = frame; if (host) mhcBossClockStart(); }   // their swing starts the clock too
-            if (e->flags & HF_TANDEM) addLink(LINK_PER_TANDEM);
         }
         if (bossFrac == 0) {
             applyingRemote = true;
@@ -554,7 +727,7 @@ static void applyRemoteHit(const HitEntry* e) {
     else {
         frac[cy][cx] = frac[cy][cx] > e->frac ? frac[cy][cx] - e->frac : 0;
         if (!(e->flags & HF_QUIET)) mateHitAt[cy][cx] = frame;
-        if (e->flags & HF_TANDEM) { tandemFx[cy][cx] = TANDEM_FLASH; addLink(LINK_PER_TANDEM); }
+        if (e->flags & HF_TANDEM) tandemFx[cy][cx] = TANDEM_FLASH;
     }
     if (frac[cy][cx] == 0) {
         applyingRemote = true;
@@ -569,6 +742,7 @@ static void applyRemoteHit(const HitEntry* e) {
 static void onMessage(u8 from, u8 type, const void* data, u16 len) {
     bool fromHost = from == NET_HOST_ID;
     Mate* m = findMate(from);
+    if (m) m->heardAt = frame;
     switch (type) {
     case M_HELLO: {
         if (len < sizeof(MsgHello)) return;
@@ -688,6 +862,10 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         m->ready = s->ready;
         m->rebirths = s->rebirths;
         for (int i = 0; i < 4; i++) m->look[i] = s->look[i];
+        m->petMask = s->petMask; memcpy(m->petLv, s->petLv, sizeof m->petLv);
+        m->petOut[0] = s->petOut[0]; m->petOut[1] = s->petOut[1];
+        m->money = s->money; m->worth = s->worth;
+        m->statusSeen = true;
         if (s->bossVote && !m->bossVote && mhcBossRetryReady()) m->bossVote = true;   // a vote message got lost: the status carries it too
         if (m->ready && !wasReady && !myReady) toastf("%s is ready to REBIRTH!", m->name);
         tryRebirthGo();
@@ -711,13 +889,8 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         mhcSfx(0);
         break;
     }
-    case M_RUSH:
-        if (rushFrames == 0 && phase == CP_PLAYING) {
-            rushFrames = RUSH_FRAMES;
-            link = 0; linkAnnounced = false;
-            toastf("%s started a HAVEN RUSH! x2 damage + bonus ore", m ? m->name : "A teammate");
-            mhcSfx(4);
-        }
+    case M_TRADE:
+        if (len >= sizeof(MsgTrade) && m) onTrade(m, data);
         break;
     case M_REBIRTH_GO:
         if (phase != CP_PLAYING || rebirthGoSent) break;   // we already went (several GOs can cross)
@@ -790,10 +963,7 @@ int  coopPlayerCount(void) { return phase == CP_PLAYING ? playersInGame() : 1; }
 int  coopScale(void) { return phase == CP_PLAYING ? hpMult : 1; }
 int  coopHpMult(void) { return coopScale(); }
 bool coopLobbyOpen(void) { return lobbyOpen; }
-int  coopLinkMeter(void) { return link; }
 int  coopFloorLoads(void) { return floorLoads; }
-int  coopRushFrames(void) { return rushFrames; }
-bool coopRushActive(void) { return phase == CP_PLAYING && rushFrames > 0; }
 bool coopAssistMode(void) { return phase == CP_PLAYING; }
 
 // teammates by slot
@@ -934,15 +1104,6 @@ static void sendPing(void) {
     netSend(M_PING, &p, sizeof(p), true);
     mhcToast("You: Over here!");
     mhcSfx(0);
-}
-
-static void startRush(void) {
-    if (link < LINK_MAX || rushFrames > 0) { mhcSfx(3); return; }
-    rushFrames = RUSH_FRAMES;
-    link = 0; linkAnnounced = false;
-    netSend(M_RUSH, NULL, 0, true);
-    mhcToast("HAVEN RUSH! x2 damage + bonus ore for 15s");
-    mhcSfx(4);
 }
 
 // ---------------------------------------------------------------------------
@@ -1145,7 +1306,6 @@ void coopTick(void) {
     if (phase != CP_PLAYING) return;
 
     // ---- playing ----
-    if (rushFrames > 0) rushFrames--;
     for (int y = 0; y < COOP_ROWS; y++)
         for (int x = 0; x < COOP_COLS; x++) if (tandemFx[y][x]) tandemFx[y][x]--;
     for (int i = 0; i < COOP_PING_MAX; i++)
@@ -1179,7 +1339,7 @@ void coopTick(void) {
         m->pYaw += d * 0.35f;
     }
 
-    // quick-chat: L + D-pad, Haven Rush: L + X (L alone is sprint in the 3D view)
+    // quick-chat: L + D-pad (L alone is sprint in the 3D view)
     if (!lobbyOpen) {
         u32 down = hidKeysDown(), held = hidKeysHeld();
         if (held & KEY_L) {
@@ -1187,7 +1347,6 @@ void coopTick(void) {
             if (down & KEY_DLEFT)  sendEmote(1);
             if (down & KEY_DRIGHT) sendEmote(2);
             if (down & KEY_DDOWN)  sendEmote(3);
-            if (down & KEY_X)      startRush();
         }
     }
 
@@ -1222,10 +1381,8 @@ void coopLocalHit(int cx, int cy, int* dmg, bool quiet) {
         d *= TANDEM_MULT;
         flags |= HF_TANDEM;
         tandemFx[cy][cx] = TANDEM_FLASH;
-        addLink(LINK_PER_TANDEM);
         if (!tandemTold) { tandemTold = true; mhcToast("TANDEM STRIKE! x2 damage"); }
     }
-    if (rushFrames > 0) d *= RUSH_DMG_MULT;
     u32 f = fracOfDamage(d, mhcCellMaxHp(cx, cy));
     u32 tap = bestMateTap();
     if (!quiet && tap > 0) {                         // Buddy Boost
@@ -1247,10 +1404,8 @@ void coopLocalBossHit(long long* dmg, bool quiet) {
     if (!quiet && mateBossHitAt && frame - mateBossHitAt <= TANDEM_WINDOW) {
         d *= TANDEM_MULT;
         flags |= HF_TANDEM;
-        addLink(LINK_PER_TANDEM);
         if (!tandemTold) { tandemTold = true; mhcToast("TANDEM STRIKE! x2 damage"); }
     }
-    if (rushFrames > 0) d *= RUSH_DMG_MULT;
     u32 f = fracOfDamage(d, mhcBossMaxHp());
     u32 tap = bestMateTap();
     if (!quiet && tap > 0) {
@@ -1267,7 +1422,6 @@ void coopLocalBossHit(long long* dmg, bool quiet) {
 
 void coopOnBreak(int cx, int cy) {
     if (!coopActive() || !inField(cx, cy)) return;
-    addLink(LINK_PER_BREAK);
     if (!applyingRemote) queueHit(cx, cy, HF_BREAK, 0);   // broke on our side (also crit splashes): tell everyone
     frac[cy][cx] = 0;
 }
@@ -1295,7 +1449,6 @@ bool coopBlockNextFloor(void) {
 
 void coopOnFloorCleared(void) {
     if (!coopActive()) return;
-    addLink(LINK_PER_CLEAR);
 }
 
 bool coopBlockRebirth(void) {
@@ -1391,6 +1544,7 @@ static u32 rgba(int r, int g, int b, int a) { return C2D_Color32(r, g, b, a); }
 static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(x, y, 0.0f, w, h, c); }
 
 static void text(const char* s, float x, float y, float sc, u32 c) { fontDraw(s, x, y, sc, c); }
+static float text3(const char* s, float x, float y, float sc, u32 c) { return fontDraw(s, x, y, sc, c); }   // returns the width
 static void textC(const char* s, float cx, float y, float sc, u32 c) { fontDraw(s, cx - fontWidthC(s, sc, c) / 2, y, sc, c); }
 
 // wood + brass panels, same look as the Shop menu
@@ -1544,10 +1698,10 @@ void coopDrawLobby(void) {
     case CP_PLAYING: {
         snprintf(buf, sizeof(buf), "Mining with %s", coopPartnerName());
         textC(buf, 160, 56, fontWidth(buf, 0.5f) > 290 ? 0.36f : 0.5f, GREEN);
-        snprintf(buf, sizeof(buf), "x%d health, %d players  -  Link %d%%  -  Signal %d/3", hpMult, playersInGame(), link, netLinkQuality());
+        snprintf(buf, sizeof(buf), "x%d health, %d players  -  Signal %d/3", hpMult, playersInGame(), netLinkQuality());
         textC(buf, 160, 76, 0.36f, CREAM);
         textC("L + Up: ping   L + Left: Nice!   L + Right: Thanks!", 160, 96, 0.34f, DIM);
-        textC("L + Down: Sell run!   L + X: Haven Rush (Link full)", 160, 107, 0.34f, DIM);
+        textC("L + Down: Sell run!   Trade ores on the Co-op tab", 160, 107, 0.34f, DIM);
         textC(host ? "You pick the world and floor." : "The host picks the world and floor.", 160, 124, 0.36f, DIM);
         textC("Rebirths and Boss Gong rematches need everyone.", 160, 135, 0.34f, DIM);
         for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
@@ -1574,99 +1728,437 @@ void coopDrawLobbyTop(void) {
     textC("Use the Touch Screen", 200, 136, 0.38f, DIM);
 }
 
-// Bottom strip during co-op (y 196-240)
-static const char* const STRIP_CHAT[4] = { "Ping", "Nice!", "Thx", "Sell" };
-static void stripChatRect(int i, int* x, int* y, int* w, int* h) { *x = 216 + (i % 2) * 52; *y = 199 + (i / 2) * 20; *w = 50; *h = 18; }
+// ---------------------------------------------------------------------------
+//  The "Co-op" page on the bottom screen's tab rail (x 0-271; main.c draws the rail).
+//  Top: up to 4 player cards in slot-color order (host blue first); tap one to
+//  pick it. Bottom, split in two: the picked player's info (money, backpack
+//  worth, pets) and trading with them. While a trade is open the page is the
+//  trade window: what you give (pets + backpack ores) and what you get.
+// ---------------------------------------------------------------------------
+#define PAGE_W      272
+#define CARD_X      2
+#define CARD_W      268
+#define CARD_Y0     24
+#define CARD_H      26
+#define CARD_GAP    2
+#define BAG_X       150
+#define BAG_W       62
+#define SIG_X       222
+#define PANEL_Y     138
+#define PANEL_H     100
+#define INFO_X      2
+#define INFO_W      150
+#define TRP_X       156
+#define TRP_W       114
+#define TRP_BTN_Y   (PANEL_Y + 48)
+#define TRP_BTN_H   26
+#define TRP_CAN_Y   (PANEL_Y + 78)
+#define MENU_BTN_X  194
+#define MENU_BTN_W  74
+// trade window
+#define TW_ROWS     8
+#define TW_ROW_H    16
+#define TW_LIST_Y   38
+#define TW_MINUS_X  96
+#define TW_PLUS_X   115
+#define TW_PM_W     17
+#define TW_GET_X    138
+#define TW_BTN_Y    206
+#define TW_BTN_H    28
+#define TW_BACK_X   6
+#define TW_BACK_W   80
+#define TW_OK_X     94
+#define TW_OK_W     172
 
-void coopDrawBottom(void) {
-    if (!coopActive()) return;
-    rect(0, 196, 320, 44, rgb(30, 20, 12));
-    rect(0, 196, 320, 2, BRASS);
+static int cardRowOfSlot[COOP_MATES];      // which card row each teammate got this frame (-1 = none)
+static int myCardRow;
+static int pickSlot = -2;                  // the picked card: -1 = you, 0.. = teammate slot, -2 = not picked yet
+
+// Signal bars for one teammate: the link they talk through (host: theirs, guest: the host's),
+// lowered when nothing has come from them for a while
+static int mateSignal(const Mate* m) {
+    int q = netPeerQuality(m->id);
+    int quiet = frame - m->heardAt;
+    if (quiet > 90 && q > 1) q = 1;
+    else if (quiet > 30 && q > 2) q = 2;
+    return q;
+}
+static void signalBars(float x, float y, int q) {         // 3 bars, bottom-aligned at y + 10
+    for (int i = 0; i < 3; i++)
+        rect(x + i * 5, y + 10 - (4 + i * 3), 3, 4 + i * 3, i < q ? GREEN : rgb(80, 60, 45));
+}
+static const char* placeText(int scene, int anim, float z, bool seen) {
+    if (scene == ROOM_SCENE) return "In the Rebirth Room";
+    if (!seen) return "On the way...";
+    if (anim & COOP_ANIM_RIDING) return "Riding the Mine Cart";
+    return z < 0 ? "In the cave" : "In town";
+}
+static void woodButton(float x, float y, float w, float h, const char* label, float sc, bool hot, bool on) {
+    rect(x, y, w, h, hot ? BRASS : WOOD_DARK);
+    rect(x + 1, y + 1, w - 2, h - 2, !on ? rgb(70, 52, 40) : hot ? rgb(150, 100, 52) : WOOD_LIGHT);
+    rect(x + 1, y + 1, w - 2, 1, on ? rgb(140, 98, 60) : rgb(90, 70, 55));
+    textC(label, x + w / 2.0f, y + (h - 14 * sc / 0.5f) / 2.0f, sc, on ? CREAM : DIM);
+}
+static void panelBox(float x, float y, float w, float h) {
+    rect(x, y, w, h, rgb(34, 26, 22));
+    rect(x, y, w, 2, rgb(200, 150, 60));
+    rect(x, y + h - 2, w, 2, rgb(14, 10, 8));
+}
+static void moneyText(char* out, int n, long long v) {     // $950, $12.4K, $3.10M, $1.20B
+    if (v < 10000) snprintf(out, n, "$%lld", v);
+    else if (v < 1000000LL) snprintf(out, n, "$%lld.%lldK", v / 1000, v % 1000 / 100);
+    else if (v < 1000000000LL) snprintf(out, n, "$%lld.%02lldM", v / 1000000, v % 1000000 / 10000);
+    else if (v < 1000000000000LL) snprintf(out, n, "$%lld.%02lldB", v / 1000000000LL, v % 1000000000LL / 10000000);
+    else snprintf(out, n, "$%lld.%02lldT", v / 1000000000000LL, v % 1000000000000LL / 10000000000LL);
+}
+
+// One player's card. tag: " (host)" / " (You)" / NULL
+static void playerCard(int row, bool picked, const char* name, const char* tag, u32 color, const char* place,
+                       const char* vote, int used, int cap, int signal) {
+    float y = CARD_Y0 + row * (CARD_H + CARD_GAP);
+    if (picked) rect(CARD_X - 1, y - 1, CARD_W + 2, CARD_H + 2, BRASS);
+    rect(CARD_X, y, CARD_W, CARD_H, picked ? rgb(62, 46, 30) : rgb(34, 26, 22));
+    rect(CARD_X, y + CARD_H - 1, CARD_W, 1, rgb(14, 10, 8));
+    rect(CARD_X, y, 4, CARD_H, color);                          // the player's color, same as their name tag in 3D
+    miniMiner(CARD_X + 9, y + 5, color);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%.12s", name);
+    float nw = fontWidth(buf, 0.38f);
+    text(buf, CARD_X + 25, y + 1, 0.38f, CREAM);
+    if (tag && CARD_X + 27 + nw + fontWidth(tag, 0.3f) < BAG_X - 2) text(tag, CARD_X + 27 + nw, y + 3, 0.3f, tag[2] == 'h' ? BRASS : DIM);
+    bool partner = false;                                       // your trade partner's card says so
+    for (int i = 0; i < COOP_MATES && trOn; i++) if (cardRowOfSlot[i] == row && mates[i].id == trWith) partner = true;
+    if (vote) text(vote, CARD_X + 25, y + 13, 0.3f, rgb(255, 170, 230));
+    else if (partner) text(trNew ? "Wants to trade!" : "Trading with you", CARD_X + 25, y + 13, 0.3f, (trNew && (frame / 15) % 2) ? CREAM : GREEN);
+    else text(place, CARD_X + 25, y + 13, 0.3f, DIM);
+    text("BAG", BAG_X, y + 2, 0.28f, DIM);
+    if (cap > 0) {
+        bool full = used >= cap;
+        int fill = BAG_W * used / cap;
+        if (fill > BAG_W) fill = BAG_W;
+        rect(BAG_X, y + 15, BAG_W, 5, rgb(60, 40, 28));
+        rect(BAG_X, y + 15, fill, 5, full ? RED : BRASS);
+        snprintf(buf, sizeof(buf), full ? "FULL" : "%d/%d", used, cap);
+        text(buf, BAG_X + BAG_W - fontWidthC(buf, 0.28f, full ? RED : CREAM), y + 2, 0.28f, full ? RED : CREAM);
+    } else text("...", BAG_X + BAG_W - 10, y + 2, 0.28f, DIM);
+    signalBars(SIG_X, y + 8, signal);
+}
+
+// The picked player's money, backpack worth and pets
+static void drawInfoPanel(void) {
+    char buf[64], m1[24];
+    panelBox(INFO_X, PANEL_Y, INFO_W, PANEL_H);
+    const Mate* m = pickSlot >= 0 ? &mates[pickSlot] : NULL;
+    const char* name = m ? m->name : netLocalName();
+    u32 col = m ? coopMateColor(pickSlot) : coopMyColor();
+    rect(INFO_X + 5, PANEL_Y + 6, 7, 7, col);
+    snprintf(buf, sizeof(buf), "%.12s", name);
+    text(buf, INFO_X + 15, PANEL_Y + 3, 0.36f, BRASS);
+    snprintf(buf, sizeof(buf), "Rebirths %d", m ? m->rebirths : mhcRebirths());
+    text(buf, INFO_X + INFO_W - 5 - fontWidth(buf, 0.28f), PANEL_Y + 5, 0.28f, DIM);
+    if (m && !m->statusSeen) { textC("Waiting for their info...", INFO_X + INFO_W / 2.0f, PANEL_Y + 40, 0.3f, DIM); return; }
+    long long money = m ? m->money : mhcMoney(), worth = m ? m->worth : mhcBagWorth();
+    text("Money", INFO_X + 6, PANEL_Y + 18, 0.32f, DIM);
+    moneyText(m1, sizeof m1, money);
+    text(m1, INFO_X + INFO_W - 6 - fontWidth(m1, 0.34f), PANEL_Y + 17, 0.34f, GREEN);
+    text("Bag worth", INFO_X + 6, PANEL_Y + 31, 0.32f, DIM);
+    moneyText(m1, sizeof m1, worth);
+    text(m1, INFO_X + INFO_W - 6 - fontWidth(m1, 0.34f), PANEL_Y + 30, 0.34f, CREAM);
+    text("PETS", INFO_X + 6, PANEL_Y + 45, 0.3f, BRASS);
+    int np = mhcPetCount(), shown = 0;
+    for (int i = 0; i < np && i < COOP_PETS; i++) {
+        bool owned = m ? (m->petMask & (1 << i)) != 0 : mhcPetOwned(i);
+        if (!owned) continue;
+        int lv = m ? m->petLv[i] : mhcPetLevel(i);
+        bool out = m ? (m->petOut[0] == i || m->petOut[1] == i) : (mhcPetOut(0) == i || mhcPetOut(1) == i);
+        float cx = INFO_X + 17 + shown * 28, cy = PANEL_Y + 66;
+        if (out) rect(cx - 12, cy - 10, 24, 22, rgb(46, 70, 40));     // following you right now
+        mhcDrawPet(i, cx, cy);
+        snprintf(buf, sizeof(buf), "Lv%d", lv);
+        textC(buf, cx, PANEL_Y + 79, 0.26f, out ? GREEN : CREAM);
+        shown++;
+    }
+    if (!shown) text("No pets yet", INFO_X + 40, PANEL_Y + 45, 0.3f, DIM);
+}
+
+// Trading with the picked teammate (or the trade that's going on)
+static void drawTradePanel(void) {
     char buf[64];
-
-    // teammates: name, their backpack, signal
-    int nm = mateCount();
-    if (nm == 1) {                                    // one teammate: the roomy layout
-        int s = 0;
-        while (s < COOP_MATES && !mates[s].used) s++;
-        const Mate* m = &mates[s];
-        miniMiner(4, 204, coopMateColor(s));
-        text(m->name, 18, 200, 0.4f, CREAM);
-        int q = netLinkQuality();
-        for (int i = 0; i < 3; i++) rect(18 + i * 5, 226 - i * 3, 3, 4 + i * 3, i < q ? GREEN : rgb(80, 60, 45));
-        if (m->packCap > 0) {
-            int w = 50;
-            int fill = m->packUsed * w / m->packCap;
-            if (fill > w) fill = w;
-            rect(38, 220, w, 6, rgb(60, 40, 28));
-            rect(38, 220, fill, 6, m->packUsed >= m->packCap ? RED : BRASS);
-            text(m->packUsed >= m->packCap ? "full" : "pack", 38, 227, 0.3f, DIM);
-        }
-    } else {                                          // 2-3 teammates: a row each
-        int row = 0;
-        for (int i = 0; i < COOP_MATES; i++) {
-            const Mate* m = &mates[i];
-            if (!m->used) continue;
-            float y = 200 + row * 13;
-            rect(4, y + 3, 6, 6, coopMateColor(i));
-            char nm8[12];
-            snprintf(nm8, sizeof(nm8), "%.8s", m->name);
-            text(nm8, 13, y, 0.3f, CREAM);
-            if (m->packCap > 0) {
-                int w = 26;
-                int fill = m->packUsed * w / m->packCap;
-                if (fill > w) fill = w;
-                rect(60, y + 4, w, 5, rgb(60, 40, 28));
-                rect(60, y + 4, fill, 5, m->packUsed >= m->packCap ? RED : BRASS);
-            }
-            row++;
-        }
-        int q = netLinkQuality();
-        for (int i = 0; i < 3; i++) rect(78 + i * 4, 237 - i * 2, 3, 2 + i * 2, i < q ? GREEN : rgb(80, 60, 45));
-    }
-
-    // Link meter / Haven Rush
-    int mx = 96, mw = 114;
-    rect(mx, 212, mw, 10, rgb(60, 40, 28));
-    if (rushFrames > 0) {
-        int w = mw * rushFrames / RUSH_FRAMES;
-        u32 c = (frame / 4) % 2 ? rgb(255, 210, 90) : rgb(255, 150, 60);
-        rect(mx, 212, w, 10, c);
-        snprintf(buf, sizeof(buf), "HAVEN RUSH %ds", (rushFrames + 59) / 60);
-        textC(buf, mx + mw / 2.0f, 199, 0.38f, rgb(255, 220, 120));
+    panelBox(TRP_X, PANEL_Y, TRP_W, PANEL_H);
+    text("TRADE", TRP_X + 5, PANEL_Y + 3, 0.36f, BRASS);
+    if (trOn) {
+        bool blink = trNew && (frame / 15) % 2;
+        snprintf(buf, sizeof(buf), "%.10s", trName());
+        text(buf, TRP_X + 6, PANEL_Y + 18, 0.34f, CREAM);
+        text(trNew ? "wants to trade!" : "is trading with you", TRP_X + 6, PANEL_Y + 31, 0.28f, trNew ? GREEN : DIM);
+        woodButton(TRP_X + 4, TRP_BTN_Y, TRP_W - 8, TRP_BTN_H, "Open trade", 0.42f, blink, true);
+        woodButton(TRP_X + 4, TRP_CAN_Y, TRP_W - 8, 16, "Cancel", 0.32f, false, true);
+    } else if (pickSlot >= 0 && mates[pickSlot].used) {
+        snprintf(buf, sizeof(buf), "with %.10s", mates[pickSlot].name);
+        text(buf, TRP_X + 6, PANEL_Y + 18, 0.34f, CREAM);
+        text("Ores and pets", TRP_X + 6, PANEL_Y + 31, 0.28f, DIM);
+        woodButton(TRP_X + 4, TRP_BTN_Y, TRP_W - 8, TRP_BTN_H, "Trade", 0.45f, false, true);
     } else {
-        rect(mx, 212, mw * link / LINK_MAX, 10, link >= LINK_MAX ? ((frame / 8) % 2 ? CYAN : rgb(200, 250, 255)) : rgb(90, 170, 220));
-        textC(link >= LINK_MAX ? "L+X: HAVEN RUSH!" : "LINK", mx + mw / 2.0f, 199, 0.38f, link >= LINK_MAX ? CYAN : CREAM);
-    }
-    if (myReady || anyMate(mateReady)) {
-        if (myReady) snprintf(buf, sizeof(buf), "Rebirth: waiting for %s", coopNames(COOP_NAMES_NOT_READY));
-        else snprintf(buf, sizeof(buf), "Ready to rebirth: %s", coopNames(COOP_NAMES_READY));
-        textC(buf, mx + mw / 2.0f, 226, 0.3f, rgb(255, 180, 220));
-    } else if (!floorValid) textC("Getting the floor...", mx + mw / 2.0f, 226, 0.3f, DIM);
-
-    // quick-chat buttons
-    for (int i = 0; i < 4; i++) {
-        int x, y, w, h;
-        stripChatRect(i, &x, &y, &w, &h);
-        rect(x, y, w, h, WOOD_DARK);
-        rect(x + 1, y + 1, w - 2, h - 2, WOOD_LIGHT);
-        textC(STRIP_CHAT[i], x + w / 2.0f, y + 3, 0.36f, CREAM);
+        text("Tap a teammate's", TRP_X + 6, PANEL_Y + 22, 0.3f, CREAM);
+        text("card to trade ores", TRP_X + 6, PANEL_Y + 34, 0.3f, CREAM);
+        text("and pets with them.", TRP_X + 6, PANEL_Y + 46, 0.3f, CREAM);
     }
 }
 
-bool coopTouchStrip(touchPosition t) {
-    if (!coopActive() || t.py < 196) return false;
-    if (hidKeysDown() & KEY_TOUCH) {
-        for (int i = 0; i < 4; i++) {
-            int x, y, w, h;
-            stripChatRect(i, &x, &y, &w, &h);
-            if (t.px >= x && t.px < x + w && t.py >= y && t.py < y + h) {
-                if (i == 0) sendPing(); else sendEmote(i);
-                return true;
-            }
+// What you give: your pets first, then the ores you carry (most valuable first).
+// Entries < 0 are pets (-1 - id).
+static int giveList(int* out) {
+    int n = 0, types = mhcOreTypes(), np = mhcPetCount();
+    if (types > TRADE_ORES) types = TRADE_ORES;
+    for (int i = 0; i < np && i < COOP_PETS; i++) if (mhcPetOwned(i)) out[n++] = -1 - i;
+    int o0 = n;
+    for (int o = 1; o < types; o++) if (mhcInvCount(o) > 0 || trMine[o] > 0) out[n++] = o;
+    for (int i = o0 + 1; i < n; i++)
+        for (int j = i; j > o0 && mhcOreWorth(out[j], 1) > mhcOreWorth(out[j - 1], 1); j--) { int k = out[j]; out[j] = out[j - 1]; out[j - 1] = k; }
+    return n;
+}
+
+static void drawTradeWindow(void) {
+    char buf[64], b2[24];
+    Mate* m = findMate(trWith);
+    rect(0, 0, PAGE_W, 240, rgb(16, 14, 24));
+    rect(0, 0, PAGE_W, 20, rgb(60, 40, 24));
+    rect(0, 20, PAGE_W, 2, rgb(200, 150, 60));
+    if (m) rect(4, 6, 8, 8, coopMateColor(mateSlot(m)));
+    snprintf(buf, sizeof(buf), "Trade with %.12s", trName());
+    text(buf, 16, 3, 0.42f, rgb(255, 255, 255));
+    woodButton(MENU_BTN_X, 2, MENU_BTN_W, 16, "Cancel trade", 0.32f, false, true);
+
+    // you give
+    panelBox(2, 24, 132, 146);
+    text("YOU GIVE", 6, 27, 0.34f, BRASS);
+    int list[TRADE_ORES + COOP_PETS];
+    int n = giveList(list);
+    int pages = (n + TW_ROWS - 1) / TW_ROWS;
+    if (trScroll >= pages) trScroll = pages > 0 ? pages - 1 : 0;
+    if (pages > 1) {
+        woodButton(98, 26, 16, 11, "<", 0.3f, false, trScroll > 0);
+        woodButton(116, 26, 16, 11, ">", 0.3f, false, trScroll < pages - 1);
+    }
+    if (n == 0) textC("Nothing to give yet", 68, 90, 0.32f, DIM);
+    for (int r = 0; r < TW_ROWS; r++) {
+        int i = trScroll * TW_ROWS + r;
+        if (i >= n) break;
+        int e = list[i];
+        float y = TW_LIST_Y + r * TW_ROW_H;
+        if (e < 0) {                                                // a pet
+            int p = -1 - e;
+            bool on = (trMinePets & (1 << p)) != 0;
+            if (on) rect(4, y - 1, 128, TW_ROW_H, rgb(70, 52, 28));
+            mhcDrawPet(p, 13, y + 7);
+            snprintf(buf, sizeof(buf), "%.7s", mhcPetName(p));
+            text(buf, 24, y + 1, 0.3f, on ? rgb(255, 230, 150) : CREAM);
+            snprintf(buf, sizeof(buf), "Lv%d", mhcPetLevel(p));
+            text(buf, 70, y + 2, 0.26f, DIM);
+            woodButton(TW_MINUS_X, y, TW_PM_W, 14, "-", 0.36f, false, on);
+            woodButton(TW_PLUS_X, y, TW_PM_W, 14, "+", 0.36f, false, !on);
+            continue;
         }
-        if (t.px >= 96 && t.px < 210 && link >= LINK_MAX) startRush();   // tap the full meter
-        if (t.px < 90) coopOpenLobby();                                   // tap your team: co-op menu
+        int o = e;
+        if (trMine[o]) rect(4, y - 1, 128, TW_ROW_H, rgb(70, 52, 28));
+        mhcDrawOre(o, 6, y);
+        snprintf(buf, sizeof(buf), "%d", trMine[o]);
+        text(buf, 24, y + 1, 0.36f, trMine[o] ? rgb(255, 230, 150) : DIM);
+        snprintf(buf, sizeof(buf), "/ %d", mhcInvCount(o));
+        text(buf, 48, y + 2, 0.3f, DIM);
+        woodButton(TW_MINUS_X, y, TW_PM_W, 14, "-", 0.36f, false, trMine[o] > 0);
+        woodButton(TW_PLUS_X, y, TW_PM_W, 14, "+", 0.36f, false, trMine[o] < mhcInvCount(o));
+    }
+
+    // you get: their pets, then their ores
+    panelBox(TW_GET_X, 24, 132, 146);
+    text("YOU GET", TW_GET_X + 4, 27, 0.34f, BRASS);
+    int r = 0, more = 0;
+    for (int p = 0; p < COOP_PETS; p++) {
+        if (!(trTheirsPets & (1 << p))) continue;
+        if (r >= TW_ROWS) { more++; continue; }
+        float y = TW_LIST_Y + r * TW_ROW_H;
+        rect(TW_GET_X + 2, y - 1, 128, TW_ROW_H, rgb(46, 40, 66));
+        mhcDrawPet(p, TW_GET_X + 11, y + 7);
+        snprintf(buf, sizeof(buf), "%.11s", mhcPetName(p));
+        text(buf, TW_GET_X + 22, y + 1, 0.32f, rgb(225, 200, 255));
+        int lv = m ? m->petLv[p] : 1;
+        snprintf(buf, sizeof(buf), "Lv%d", lv);
+        text(buf, TW_GET_X + 104, y + 2, 0.28f, mhcPetOwned(p) ? RED : CREAM);
+        r++;
+    }
+    for (int o = 1; o < TRADE_ORES; o++) {
+        if (!trTheirs[o]) continue;
+        if (r >= TW_ROWS) { more++; continue; }
+        float y = TW_LIST_Y + r * TW_ROW_H;
+        mhcDrawOre(o, TW_GET_X + 4, y);
+        snprintf(buf, sizeof(buf), "%d", trTheirs[o]);
+        text(buf, TW_GET_X + 22, y + 1, 0.36f, rgb(255, 230, 150));
+        snprintf(buf, sizeof(buf), "%.11s", mhcOreName(o));
+        text(buf, TW_GET_X + 48, y + 2, 0.3f, CREAM);
+        r++;
+    }
+    if (r == 0) { snprintf(buf, sizeof(buf), "%.12s hasn't", trName()); textC(buf, TW_GET_X + 66, 84, 0.32f, DIM); textC("offered anything yet", TW_GET_X + 66, 96, 0.32f, DIM); }
+    if (more) { snprintf(buf, sizeof(buf), "+ %d more", more); text(buf, TW_GET_X + 6, 158, 0.3f, DIM); }
+
+    // what the ore is worth (at your sell prices), whose turn it is, and the buttons
+    long long give = 0, get = 0;
+    for (int o = 1; o < TRADE_ORES; o++) {
+        if (trMine[o]) give += mhcOreWorth(o, trMine[o]);
+        if (trTheirs[o]) get += mhcOreWorth(o, trTheirs[o]);
+    }
+    moneyText(b2, sizeof b2, give);
+    snprintf(buf, sizeof(buf), "Ore: you give %s", b2);
+    float wx = 6;
+    wx += text3(buf, wx, 174, 0.32f, CREAM);
+    moneyText(b2, sizeof b2, get);
+    snprintf(buf, sizeof(buf), "  -  you get %s", b2);
+    text(buf, wx, 174, 0.32f, get >= give ? GREEN : CREAM);
+    if (trMinePets || trTheirsPets) {
+        snprintf(buf, sizeof(buf), "+ pets: you give %d, get %d", petBits(trMinePets), petBits(trTheirsPets));
+        text(buf, 6, 185, 0.28f, rgb(225, 200, 255));
+    }
+    const char* st;
+    bool theyOk = trTheirReady && trTheirReadyRev == trTheirRev && trTheirReadySeen == trMyRev;
+    if (trMyReady) snprintf(buf, sizeof(buf), "You accepted. Waiting for %.12s...", trName()), st = buf;
+    else if (theyOk) snprintf(buf, sizeof(buf), "%.12s accepted! Accept to swap", trName()), st = buf;
+    else st = "Change your offer, then both Accept";
+    textC(st, PAGE_W / 2.0f, 194, 0.32f, theyOk && !trMyReady ? GREEN : trMyReady ? BRASS : DIM);
+    woodButton(TW_BACK_X, TW_BTN_Y, TW_BACK_W, TW_BTN_H, "Back", 0.45f, false, true);
+    bool canOk = !trMyReady && !tableEmpty();
+    rect(TW_OK_X, TW_BTN_Y, TW_OK_W, TW_BTN_H, canOk ? rgb(30, 90, 40) : WOOD_DARK);
+    rect(TW_OK_X + 1, TW_BTN_Y + 1, TW_OK_W - 2, TW_BTN_H - 2, canOk ? rgb(56, 140, 70) : rgb(70, 52, 40));
+    rect(TW_OK_X + 1, TW_BTN_Y + 1, TW_OK_W - 2, 2, canOk ? rgb(120, 210, 130) : rgb(90, 70, 55));
+    textC(trMyReady ? "Accepted" : "Accept trade", TW_OK_X + TW_OK_W / 2.0f, TW_BTN_Y + 7, 0.45f, canOk ? rgb(255, 255, 255) : DIM);
+}
+
+void coopDrawPage(void) {
+    if (!coopActive()) return;
+    if (trOn && trWindow) { drawTradeWindow(); return; }
+    char buf[64];
+    // header: the team, or a vote that's going on
+    rect(0, 0, PAGE_W, 20, rgb(60, 40, 24));
+    rect(0, 20, PAGE_W, 2, rgb(200, 150, 60));
+    const char* status = NULL;
+    if (myReady || anyMate(mateReady)) {
+        if (myReady) snprintf(buf, sizeof(buf), "Rebirth: waiting for %s", coopNames(COOP_NAMES_NOT_READY));
+        else snprintf(buf, sizeof(buf), "Ready to rebirth: %s", coopNames(COOP_NAMES_READY));
+        status = buf;
+    } else if (myBossVote || anyMate(mateGong)) {
+        if (myBossVote) snprintf(buf, sizeof(buf), "Gong: waiting for %s", coopNames(COOP_NAMES_NOT_GONG));
+        else snprintf(buf, sizeof(buf), "Rang the gong: %s", coopNames(COOP_NAMES_GONG));
+        status = buf;
+    } else if (!floorValid) status = "Getting the floor...";
+    if (status) text(status, 5, 4, fontWidth(status, 0.34f) > MENU_BTN_X - 10 ? 0.28f : 0.34f, rgb(255, 180, 220));
+    else {
+        snprintf(buf, sizeof(buf), "Co-op  -  %d players, x%d health", playersInGame(), hpMult);
+        text(buf, 5, 4, 0.36f, rgb(255, 255, 255));
+    }
+    woodButton(MENU_BTN_X, 2, MENU_BTN_W, 16, "Co-op menu", 0.32f, false, true);
+
+    // pick: keep it on a player who's still here (first teammate by default)
+    if (pickSlot >= 0 && !mates[pickSlot].used) pickSlot = -2;
+    if (pickSlot == -2) {
+        pickSlot = -1;
+        for (int i = 0; i < COOP_MATES; i++) if (mates[i].used) { pickSlot = i; break; }
+    }
+
+    // the players, in color order (host first): same order and colors on every 3DS
+    int used = 0, cap = 0;
+    mhcPack(&used, &cap);
+    int row = 0;
+    for (int i = 0; i < COOP_MATES; i++) cardRowOfSlot[i] = -1;
+    for (int c = 0; c < NUM_PCOL && row < COOP_MAX_PLAYERS; c++) {          // rows first (the trade mark needs them)
+        if ((host ? PCOL_BLUE : myColor) == c) myCardRow = row++;
+        for (int i = 0; i < COOP_MATES && row < COOP_MAX_PLAYERS; i++)
+            if (mates[i].used && mates[i].color == c) cardRowOfSlot[i] = row++;
+    }
+    {
+        const char* vote = myReady ? "Ready to rebirth" : myBossVote ? "Rang the Boss Gong" : NULL;
+        playerCard(myCardRow, pickSlot == -1, netLocalName(), host ? " (host)" : " (You)", coopMyColor(),
+                   placeText(myScene, myAnim, myZ, true), vote, used, cap, netLinkQuality());
+    }
+    for (int i = 0; i < COOP_MATES; i++) {
+        const Mate* m = &mates[i];
+        if (cardRowOfSlot[i] < 0) continue;
+        const char* vote = m->ready ? "Ready to rebirth" : m->bossVote ? "Rang the Boss Gong" : NULL;
+        playerCard(cardRowOfSlot[i], pickSlot == i, m->name, m->id == NET_HOST_ID ? " (host)" : NULL, coopMateColor(i),
+                   placeText(m->scene, m->anim, m->pZ, m->poseSeen), vote, m->packUsed, m->packCap, mateSignal(m));
+    }
+
+    drawInfoPanel();
+    drawTradePanel();
+}
+
+// Held touches repeat the trade window's + / - (after a short wait)
+static int  holdFrames;
+static bool pageTouchWindow(touchPosition t, bool down) {
+    int list[TRADE_ORES + COOP_PETS];
+    int n = giveList(list);
+    for (int r = 0; r < TW_ROWS; r++) {
+        int i = trScroll * TW_ROWS + r;
+        if (i >= n) break;
+        float y = TW_LIST_Y + r * TW_ROW_H;
+        if (t.py < y || t.py >= y + 14 || t.px >= TW_PLUS_X + TW_PM_W) continue;
+        int d = (t.px >= TW_MINUS_X && t.px < TW_MINUS_X + TW_PM_W) ? -1 : (t.px >= TW_PLUS_X) ? 1 : 0;
+        int e = list[i];
+        if (e < 0) {                                                  // a pet: on or off the table
+            if (!down) return true;
+            int p = -1 - e;
+            bool on = d ? d > 0 : !(trMinePets & (1 << p));
+            if (tradeTogglePet(p, on)) mhcSfx(0);
+            return true;
+        }
+        if (!d) {                                                     // tap the ore: all of it / none
+            if (down && tradeAdjust(e, trMine[e] ? -trMine[e] : mhcInvCount(e))) mhcSfx(0);
+            return true;
+        }
+        int f = down ? 0 : holdFrames;
+        if (down || (f > 18 && f % 3 == 0)) {
+            int step = f > 90 ? 10 : 1;                                // hold longer: 10 at a time
+            if (tradeAdjust(e, d * step)) mhcSfx(0);
+        }
+        return true;
+    }
+    if (!down) return true;
+    if (t.py >= 26 && t.py < 37 && t.px >= 98 && t.px < 114 && trScroll > 0) { trScroll--; mhcSfx(0); return true; }
+    if (t.py >= 26 && t.py < 37 && t.px >= 116 && t.px < 132 && (trScroll + 1) * TW_ROWS < n) { trScroll++; mhcSfx(0); return true; }
+    if (t.py < 20 && t.px >= MENU_BTN_X && t.px < MENU_BTN_X + MENU_BTN_W) { tradeCancel(); return true; }
+    if (t.py >= TW_BTN_Y && t.py < TW_BTN_Y + TW_BTN_H) {
+        if (t.px >= TW_BACK_X && t.px < TW_BACK_X + TW_BACK_W) { trWindow = false; mhcSfx(1); return true; }
+        if (t.px >= TW_OK_X && t.px < TW_OK_X + TW_OK_W) { tradeAccept(); return true; }
+    }
+    return true;                                                       // the window takes every touch on the page
+}
+
+bool coopTouchPage(touchPosition t) {
+    if (!coopActive() || t.px >= PAGE_W) return false;
+    bool down = (hidKeysDown() & KEY_TOUCH) != 0;
+    holdFrames = down ? 0 : holdFrames + 1;
+    if (trOn && trWindow) return pageTouchWindow(t, down);
+    if (!down) return true;
+    if (t.px >= MENU_BTN_X && t.px < MENU_BTN_X + MENU_BTN_W && t.py < 20) { coopOpenLobby(); return true; }
+    if (t.py >= CARD_Y0 && t.py < PANEL_Y - 2) {                       // tap a card: pick that player
+        int row = (t.py - CARD_Y0) / (CARD_H + CARD_GAP);
+        if (row == myCardRow) { pickSlot = -1; mhcSfx(0); return true; }
+        for (int i = 0; i < COOP_MATES; i++)
+            if (cardRowOfSlot[i] == row && mates[i].used) { pickSlot = i; mhcSfx(0); return true; }
+        return true;
+    }
+    if (t.px >= TRP_X + 4 && t.px < TRP_X + TRP_W - 4) {               // trade panel buttons
+        if (t.py >= TRP_BTN_Y && t.py < TRP_BTN_Y + TRP_BTN_H) {
+            if (trOn) { trWindow = true; trNew = false; mhcSfx(1); }
+            else if (pickSlot >= 0 && mates[pickSlot].used) tradeOpen(&mates[pickSlot]);
+            return true;
+        }
+        if (trOn && t.py >= TRP_CAN_Y && t.py < TRP_CAN_Y + 16) { tradeCancel(); return true; }
     }
     return true;
+}
+
+// The Co-op tab wants a look: a teammate wants to trade or accepted, or voted for something you haven't
+bool coopPageAlert(void) {
+    if (!coopActive()) return false;
+    bool theyOk = trOn && trTheirReady && !trMyReady && trTheirReadyRev == trTheirRev && trTheirReadySeen == trMyRev;
+    return trNew || theyOk || (!myReady && anyMate(mateReady)) || (!myBossVote && anyMate(mateGong));
 }

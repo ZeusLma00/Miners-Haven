@@ -699,7 +699,7 @@ static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Starweave",         UL_ACH,    "ore_celestium", 0, "Mine 25 Celestium" },
 };
 static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
-    { "Iron Pick",      UL_FREE,   0, 0, "" },
+    { "Crafted Pickaxe", UL_FREE,  0, 0, "" },        // you hold the pickaxe you crafted; the skins below need a rebirth too
     { "Golden Pick",    UL_ACH,    "pick_1", 0, "Craft your first pickaxe" },
     { "Candy Cane",     UL_ACH,    "pet_1", 0, "Adopt a pet" },
     { "Crystal Pick",   UL_ACH,    "floor_100", 0, "Reach floor 100" },
@@ -2607,10 +2607,6 @@ static void breakBlock(int cx, int cy) {
             inventory[drop]++;                    // Crystal Fox: Gem Sense
             oreMined[drop]++;
         }
-        if (coopRushActive() && backpackCount() < backpackCap()) {
-            inventory[drop]++;                    // co-op Haven Rush: bonus ore
-            oreMined[drop]++;
-        }
     }
     questEvent(Q_BLOCKS, -1, 1);
     grid[cy][cx] = EMPTY;
@@ -2847,8 +2843,45 @@ bool mhcRebirthEligible(char* why, int n) {
     return true;
 }
 void mhcStartRebirth(void) { startRebirth(); }
-void mhcGetLook(int look[4]) { for (int i = 0; i < 4; i++) look[i] = i < NUM_LOOK_SLOTS ? lookSel[i] : 0; }
+// look[3] as the 3D models and co-op read it: a skin (1..), or -(2 + tier) = the crafted pickaxe you hold
+static int lookPickCode(void) { return lookSel[LOOK_PICK] > 0 ? lookSel[LOOK_PICK] : -(2 + pickTier); }
+void mhcGetLook(int look[4]) { for (int i = 0; i < 4; i++) look[i] = i < NUM_LOOK_SLOTS ? lookSel[i] : 0; look[LOOK_PICK] = lookPickCode(); }
 void mhcPack(int* used, int* cap) { *used = backpackCount(); *cap = backpackCap(); }
+// trading on the Co-op tab (coop.c)
+int  mhcOreTypes(void) { return NUM_TYPES; }
+int  mhcInvCount(int ore) { return (ore >= STONE && ore < NUM_TYPES) ? inventory[ore] : 0; }
+void mhcInvAdd(int ore, int n) {
+    if (ore < STONE || ore >= NUM_TYPES) return;
+    inventory[ore] += n;
+    if (inventory[ore] < 0) inventory[ore] = 0;
+    saveDirty = true;
+}
+const char* mhcOreName(int ore) { return (ore >= 0 && ore < NUM_TYPES) ? BLOCKS[ore].name : ""; }
+long long mhcOreWorth(int ore, int count) { return (ore >= STONE && ore < NUM_TYPES) ? worthOf(ore, count) : 0; }
+void mhcDrawOre(int ore, float x, float y) { if (ore >= STONE && ore < NUM_TYPES) drawOreBlock(ore, x, y, 100, 0); }
+long long mhcMoney(void) { return money; }
+long long mhcBagWorth(void) { return sellTotal(); }
+int  mhcPetCount(void) { return NUM_PETS < COOP_PETS ? NUM_PETS : COOP_PETS; }
+const char* mhcPetName(int pet) { return (pet >= 0 && pet < NUM_PETS) ? PETS[pet].name : ""; }
+bool mhcPetOwned(int pet) { return pet >= 0 && pet < NUM_PETS && petOwned[pet]; }
+int  mhcPetLevel(int pet) { return (pet >= 0 && pet < NUM_PETS) ? petLevel(pet) : 0; }
+int  mhcPetXp(int pet) { return (pet >= 0 && pet < NUM_PETS) ? petXp[pet] : 0; }
+int  mhcPetOut(int which) { return which ? petActive2 : petActive; }
+void mhcPetGive(int pet) {                          // traded away
+    if (pet < 0 || pet >= NUM_PETS) return;
+    petOwned[pet] = false;
+    petXp[pet] = 0;
+    if (petActive == pet) petActive = -1;
+    if (petActive2 == pet) petActive2 = -1;
+    saveDirty = true;
+}
+void mhcPetTake(int pet, int xp) {                  // traded to you, level and all
+    if (pet < 0 || pet >= NUM_PETS) return;
+    petOwned[pet] = true;
+    petXp[pet] = (int)clampLL(xp, 0, petXpFor(PET_MAX_LEVEL));
+    saveDirty = true;
+}
+void mhcDrawPet(int pet, float cx, float cy) { if (pet >= 0 && pet < NUM_PETS) drawPetSprite(pet, cx, cy, 0, false, false); }
 u32 mhcTapFrac(void) {
     if (poolN <= 0) return 0;
     long long h = blockHpAt(pool[0], floorNum, curCave) * coopScale();
@@ -3324,6 +3357,7 @@ static bool lookUnlocked(int slot, int i) {
     if (slot < 0 || slot >= NUM_LOOK_SLOTS || i < 0 || i >= LOOK_N[slot]) return false;
     const LookInfo* L = &LOOKS[slot][i];
     if (L->kind == UL_FREE || looksCheat) return true;
+    if (slot == LOOK_PICK && rebirths < 1) return false;         // pickaxe skins open up after your first rebirth
     switch (L->kind) {
         case UL_ACH:
             for (int a = 0; a < NUM_ACH; a++) if (strcmp(ACHS[a].id, L->ach) == 0) return achDone[a];
@@ -4006,7 +4040,7 @@ static void extrasTick(void) {
 #define BTN_Y 110
 #define BTN_W 200
 #define BTN_H 56
-#define RETRY_BTN_X 60          // "Fight the Boss!" under it, after a boss knocked you back (the co-op strip starts at y 196)
+#define RETRY_BTN_X 60          // "Fight the Boss!" under it, after a boss knocked you back
 #define RETRY_BTN_Y 172
 #define RETRY_BTN_W 200
 #define RETRY_BTN_H 22
@@ -4221,7 +4255,7 @@ static void look3d(void) {
     memset(&lk, 0, sizeof lk);
     lk.world = curCave;
     lk.look[0] = lookSel[LOOK_CHAR]; lk.look[1] = lookSel[LOOK_HAT];
-    lk.look[2] = lookSel[LOOK_OUTFIT]; lk.look[3] = lookSel[LOOK_PICK];
+    lk.look[2] = lookSel[LOOK_OUTFIT]; lk.look[3] = lookPickCode();
     static int partnerLook[4];               // the first teammate's look (the 3D voxel teammates use their own, in C3Mate)
     if (coopActive()) {
         float x, z, yaw; int anim, look[4];
@@ -4346,16 +4380,17 @@ static void fishCam3d(void) {
 }
 
 // Bottom screen pages (drawn with drawBottom): which one, and the tab rail on the right
-enum { TAB_HOME, TAB_BAG, TAB_FLOOR, TAB_QUESTS, TAB_PETS, NUM_TABS };
+enum { TAB_HOME, TAB_BAG, TAB_FLOOR, TAB_QUESTS, TAB_PETS, TAB_COOP, NUM_TABS };   // Co-op only shows in co-op
 static int infoTab = TAB_HOME;
 #define RAIL_X 272
 #define RAIL_W 48
-static int railTabH(void) { return coopActive() ? 39 : 48; }   // co-op: the strip at y 196+ stays free
-static int infoBottom(void) { return coopActive() ? 194 : 238; }
+static int railTabs(void) { return coopActive() ? NUM_TABS : TAB_COOP; }   // the Co-op tab: only while playing together
+static int railTabH(void) { return 240 / railTabs(); }                     // 48 solo, 40 in co-op
+static int infoBottom(void) { return 238; }
 
 // true if the touch was on the rail (switches the page)
 static bool infoRailTouch(touchPosition t) {
-    if (t.px < RAIL_X || t.py >= railTabH() * NUM_TABS) return false;
+    if (t.px < RAIL_X || t.py >= railTabH() * railTabs()) return false;
     int tab = t.py / railTabH();
     if (tab != infoTab) { infoTab = tab; playSfx(SFX_TAB); }
     return true;
@@ -4542,8 +4577,9 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     }
 
     // ---- touch: the bottom screen is a map of this floor ----
-    if (coopActive() && (kDown & KEY_TOUCH) && touch.py >= 196 && coopTouchStrip(touch)) return;
+    if (infoTab >= railTabs()) infoTab = TAB_HOME;               // co-op ended while on the Co-op tab
     if ((kDown & KEY_TOUCH) && infoRailTouch(touch)) return;     // bottom screen page tabs
+    if (infoTab == TAB_COOP && (kHeld & KEY_TOUCH) && coopTouchPage(touch)) return;   // Co-op page: trading, menu (held: + / - repeat)
     if (floorCleared) {
         clearTimer++;
         if ((kDown & KEY_TOUCH) && clearTimer > 20 && inRect(touch, BTN_X, BTN_Y, BTN_W, BTN_H)) goNextFloor();
@@ -4827,6 +4863,7 @@ static void cameraTick(u32 kDown, u32 kHeld, circlePosition cp) {
 
 static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
     frameCount++;
+    blockArtAnimate(curCave, frameCount);   // Fungal world: the worms in the back walls crawl (blockart.c)
     playFrames++;
     runFrames++;
     cameraTick(kDown, kHeld, cp);
@@ -5486,6 +5523,7 @@ static void drawWardrobeTab(void) {
         drawTextf(AL_RIGHT, 370, y, 0.34f, C2D_Color32(200, 180, 150, 255), "%d / %d", id + 1, LOOK_N[s]);
         drawTextf(AL_LEFT, 152, y + 9, 0.46f, open ? white() : grey(), sel ? "< %s >" : "%s", LOOKS[s][id].name);
         if (open) drawTextf(AL_LEFT, 152, y + 21, 0.34f, green(), "Wearing");
+        else if (s == LOOK_PICK && rebirths < 1) drawTextf(AL_LEFT, 152, y + 21, 0.34f, red(), "Locked: Rebirth once to use skins");
         else      drawTextf(AL_LEFT, 152, y + 21, 0.34f, red(), "Locked: %s", LOOKS[s][id].how);
         if (s == LOOK_PICK) drawPickSkinIcon(354, y + 13, 2, id, frameCount);
     }
@@ -6364,11 +6402,6 @@ static void drawWorldOverlay3(float iod) {
         drawTextf(AL_CENTER, 200, 93, 0.38f, C2D_Color32(220, 220, 235, a), "%s", mineSectionName(mineSection(curCave, banner3Floor)));
     }
 
-    if (coopActive() && coopRushFrames() > 0 && menu == MENU_NONE) {
-        int p = 200 + (int)(55 * sinf(frameCount * 0.2f));
-        drawTextf(AL_CENTER, 200, 160, 0.6f, C2D_Color32(255, p, 60, 255), "HAVEN RUSH!  %d", coopRushFrames() / 60 + 1);
-    }
-
     // what you can do here
     if (menu == MENU_NONE && !fishView3 && gSettings.showControls) {   // Settings: Show controls
         char h[96]; u32 col;
@@ -6556,6 +6589,11 @@ static void drawRoomBottom(void) {
         drawTextf(AL_CENTER, 248, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
         drawTextf(AL_CENTER, 248, 136, 0.32f, white(), "Ore x%d.%02d", next / 100, next % 100);
     }
+    if (coopActive() && (coopLocalReady() || coopPartnerReady())) {   // co-op rebirth votes (the old co-op strip had them)
+        rect(0, 222, 320, 18, 8, 4, 16, 220);
+        if (coopLocalReady()) drawTextf(AL_CENTER, 160, 225, 0.34f, purple(), "Rebirth: waiting for %s", coopNames(COOP_NAMES_NOT_READY));
+        else drawTextf(AL_CENTER, 160, 225, 0.34f, purple(), "Ready to rebirth: %s", coopNames(COOP_NAMES_READY));
+    }
 }
 
 static void drawRoomPrompt(void) {
@@ -6677,16 +6715,17 @@ static void infoBar(float x, float y, float w, float h, float frac, u8 r, u8 g, 
 }
 
 static void drawInfoRail(void) {
-    static const char* const NAMES[NUM_TABS] = { "Home", "Bag", "Floor", "Quests", "Pets" };
+    static const char* const NAMES[NUM_TABS] = { "Home", "Bag", "Floor", "Quests", "Pets", "Co-op" };
     int th = railTabH();
     rect(RAIL_X, 0, RAIL_W, 240, 22, 16, 14, 255);
     rect(RAIL_X, 0, 2, 240, 200, 150, 60, 255);
-    for (int i = 0; i < NUM_TABS; i++) {
+    for (int i = 0; i < railTabs(); i++) {
         float y = i * th;
         bool on = i == infoTab;
         rect(RAIL_X + 3, y + 2, RAIL_W - 5, th - 4, on ? 92 : 44, on ? 66 : 34, on ? 34 : 28, 255);
         if (on) rect(RAIL_X + 3, y + 2, 3, th - 4, 255, 200, 70, 255);
-        bool alert = (i == TAB_QUESTS && anyQuestReady()) || (i == TAB_BAG && backpackCount() >= backpackCap());
+        bool alert = (i == TAB_QUESTS && anyQuestReady()) || (i == TAB_BAG && backpackCount() >= backpackCap()) ||
+                     (i == TAB_COOP && coopPageAlert());
         drawTextf(AL_CENTER, RAIL_X + 3 + (RAIL_W - 5) / 2.0f, y + th / 2.0f - 7, 0.36f,
                   on ? C2D_Color32(255, 230, 150, 255) : alert ? gold() : grey(), "%s", NAMES[i]);
         if (alert && (frameCount / 20) % 2) rect(RAIL_X + RAIL_W - 9, y + 5, 4, 4, 255, 200, 70, 255);
@@ -6928,11 +6967,13 @@ static void drawClearedOverlay(void) {
     }
 
 static void drawInfoPage(void) {
+    if (infoTab >= railTabs()) infoTab = TAB_HOME;        // co-op ended while on the Co-op tab
     rect(0, 0, 320, 240, 16, 14, 24, 255);
     if (infoTab == TAB_HOME)        drawHomePage();
     else if (infoTab == TAB_BAG)    drawBagPage();
     else if (infoTab == TAB_QUESTS) drawQuestsPage();
     else if (infoTab == TAB_PETS)   drawPetsPage();
+    else if (infoTab == TAB_COOP)   coopDrawPage();
 }
 
 static void drawBottom(C3D_RenderTarget* bot) {
@@ -6943,7 +6984,6 @@ static void drawBottom(C3D_RenderTarget* bot) {
     if (scene == SCENE_ROOM) {
         drawRoomBottom();
         if (roomPrompt != PROMPT_NONE) drawRoomPrompt();
-        if (coopActive()) coopDrawBottom();
         return;
     }
     if (menu == MENU_FISH)    { drawFishing(); return; }   // the fish are in 3D on the top screen
@@ -6963,7 +7003,6 @@ static void drawBottom(C3D_RenderTarget* bot) {
         drawInfoPage();
         if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
         drawInfoRail();
-        if (coopActive()) coopDrawBottom();
         return;
     }
     drawMineSides(theme, FIELD_X, COLS * BLOCK, frameCount);
@@ -7026,8 +7065,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     drawMineStats();
 
     if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
-    drawInfoRail();                                        // page tabs on the right
-    if (coopActive()) coopDrawBottom();                   // co-op strip (y 196-240)
+    drawInfoRail();                                        // page tabs on the right (in co-op: + the Co-op tab)
 }
 
 // ===================================================================
