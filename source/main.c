@@ -6274,6 +6274,57 @@ static void hint3d(char* out, size_t n, u32* col) {
     else snprintf(out, n, "Circle Pad: walk   D-Pad: look   B: jump   START: Settings");
 }
 
+// Fresh save: until Barnaby's one-time intro is seen, the top screen says where to go and an
+// arrow points at the Shop (bobbing over it when it's in view, at the screen edge when it's not).
+static void arrowDown3(float x, float y, u8 a) {          // tip at (x, y)
+    for (int i = 0; i < 9; i++) {
+        float w = 2 + i * 2;
+        rect(x - w / 2 - 1, y - i * 1.5f - 2.5f, w + 2, 2.5f, 40, 26, 16, a);      // dark rim
+        rect(x - w / 2, y - i * 1.5f - 2, w, 1.5f, 255, 210, 90, a);
+    }
+    rect(x - 4, y - 24, 8, 11, 40, 26, 16, a);
+    rect(x - 3, y - 23, 6, 10, 255, 210, 90, a);
+}
+static void arrowSide3(float x, float y, int dir, u8 a) {  // tip at (x, y), dir -1 = points left
+    for (int i = 0; i < 9; i++) {
+        float h = 2 + i * 2;
+        float cx = x - dir * (i * 1.5f + 2);
+        rect(cx - 1.25f, y - h / 2 - 1, 2.5f, h + 2, 40, 26, 16, a);
+        rect(cx - 0.75f, y - h / 2, 1.5f, h, 255, 210, 90, a);
+    }
+    float bx = dir < 0 ? x + 13 : x - 24;
+    rect(bx, y - 4, 11, 8, 40, 26, 16, a);
+    rect(bx + 1, y - 3, 10, 6, 255, 210, 90, a);
+}
+static void drawShopGuide3(float iod) {
+    if (shopIntroSeen || menu != MENU_NONE || fishView3 || c3InCave() || c3Room() != ROOM_NONE) return;
+    float p[3], sx, sy;
+    c3SpotLabel(SPOT_SHOP, p);
+    float bob = sinf(frameCount * 0.12f) * 4.0f;
+    u8 a = 240;
+    const char* msg = "New here? Head to the Shop - Barnaby will show you the ropes!";
+    float sc = 0.46f;
+    while (sc > 0.3f && fontWidthInk(msg, sc) + 16 > 392) sc -= 0.02f;   // always fits the screen
+    float w = fontWidthInk(msg, sc) + 16, by = 194;                      // just above the hint line
+    rect(200 - w / 2 - 2, by - 2, w + 4, 22, 40, 26, 16, 225);          // same parchment as the NPC bubbles
+    rect(200 - w / 2, by, w, 18, 250, 240, 214, 235);
+    rect(200 - w / 2, by, w, 1, 205, 160, 80, 235);
+    rect(200 - w / 2, by + 17, w, 1, 205, 160, 80, 235);
+    fontDrawInk(msg, 200 - fontWidthInk(msg, sc) / 2, by + 1, sc, C2D_Color32(46, 28, 16, 255));
+    if (spot3 == SPOT_SHOP) return;                                  // already at the door ("A: Go into the Shop")
+    if (gfx3dProjectEye(&cam3, p, iod, &sx, &sy) && sx > 16 && sx < 384 && sy > 60 && sy < 186) {
+        arrowDown3(sx, sy - 18 + bob, a);                            // over the Shop's name
+        return;
+    }
+    // off screen or behind you: which side to turn to (camera space x, like gfx3dProjectEye)
+    float dx = p[0] - cam3.eye[0], dz = p[2] - cam3.eye[2];
+    float x1 = cosf(-cam3.yaw) * dx + sinf(-cam3.yaw) * dz;
+    int dir = x1 >= 0 ? 1 : -1;
+    float ax = dir > 0 ? 392 + bob * 0.5f : 8 - bob * 0.5f;
+    arrowSide3(ax, 120, dir, a);
+    drawTextf(dir > 0 ? AL_RIGHT : AL_LEFT, dir > 0 ? 364 : 36, 113, 0.42f, gold(), "SHOP");
+}
+
 static void drawWorldOverlay3(float iod) {
     bool outside = cam3.caveAmount < 0.9f;
     bool inShop = c3Room() == ROOM_SHOP;
@@ -6468,6 +6519,7 @@ static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
     gfx3dDrawSkyEye(&cam3, frameCount, iod);
     gfx3dDrawWorld(&cam3, iod, fishView3 ? fishHook3 : NULL);
     drawWorldOverlay3(iod);
+    drawShopGuide3(iod);                                // fresh save: arrow to the Shop
     if (roomFade > 0) rect(0, 0, 400, 240, 0, 0, 0, roomFade * 15);   // walking in / out of the Shop
     drawTownHud();
     if (coopLobbyOpen()) coopDrawLobbyTop();
