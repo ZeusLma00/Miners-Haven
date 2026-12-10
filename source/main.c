@@ -1383,7 +1383,6 @@ static bool buildSave(void) {
         putInt("p3.z", (long long)(sz * 100));
         putInt("p3.yaw", (long long)(syaw * 1000));
     }
-    putInt("p3.cam", c3p.thirdPerson ? 1 : 0);
     putInt("shopIntro", shopIntroSeen ? 1 : 0);
     putInt("petIntro", petIntroSeen ? 1 : 0);
     putInt("fish.caught", statFish);
@@ -1749,7 +1748,7 @@ static void applySave(void) {
     c3p.x = clampLL(getInt("p3.x", 0), -4000, 6000) / 100.0f;      // 3D beta (default: the plaza)
     c3p.z = clampLL(getInt("p3.z", 2200), -200000, 6000) / 100.0f;   // floor 300 is about z -1500
     c3p.yaw = clampLL(getInt("p3.yaw", 0), -3142, 3142) / 1000.0f;
-    c3p.thirdPerson = getInt("p3.cam", 1) != 0;
+    c3p.thirdPerson = gSettings.thirdPerson;          // camera view lives in Settings (settings.cfg)
     c3p.y = 0.0f; c3p.vy = 0.0f; c3p.pitch = -0.08f; c3p.ground = true; c3p.riding = false;
     c3ForgetRoom();                                                 // a loaded game starts outside
     shopIntroSeen = getInt("shopIntro", 0) != 0;
@@ -4486,6 +4485,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     float ls = gSettings.lookSpeed / 3.0f;            // Settings: look speed, invert look
     dYaw *= ls; dPitch *= ls;
     if (gSettings.invertY) dPitch = -dPitch;
+    c3p.thirdPerson = gSettings.thirdPerson;         // camera view: Settings (START > Settings)
     c3Look(dYaw, dPitch);
     c3Move(&g3, fwd, strafe, (kDown & KEY_B) != 0, lHeld);
 
@@ -4497,8 +4497,10 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     int cx, cy;
     if (c3InCave() && !floorCleared && c3Raycast(&g3, &cx, &cy, &aim3Dist)) { aim3Cx = cx; aim3Cy = cy; }
 
-    // ---- A: use what's here, or mine ----
-    if (kDown & KEY_A) {
+    // ---- A: use what's here, or mine. ZR: always mine (New 3DS) ----
+    if ((kDown & KEY_ZR) && !(kDown & KEY_A) && aim3Cx >= 0 && !floorCleared) {
+        singleTapBlock(aim3Cx, aim3Cy); c3p.swing = 8; mineTapAge = 0; holdTimer = 0;
+    } else if (kDown & KEY_A) {
         if (nearSeller())     sellAll();
         else if (nearShop())  enterShop3();
         else if (spot3 == SPOT_SHOPKEEP) talkToBarnaby();
@@ -4528,7 +4530,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         else if (floorCleared && c3InCave()) goNextFloor();
         else if (aim3Cx >= 0) { singleTapBlock(aim3Cx, aim3Cy); c3p.swing = 8; mineTapAge = 0; }
         holdTimer = 0;
-    } else if ((kHeld & KEY_A) && aim3Cx >= 0) {        // hold A: Fast Clicks, same rate as holding a tap
+    } else if ((kHeld & (KEY_A | KEY_ZR)) && aim3Cx >= 0) {   // hold A or ZR: Fast Clicks, same rate as holding a tap
         int iv = holdInterval();
         holdTimer += 4;                                // quarter-frames
         if (iv > 0 && holdTimer >= iv) {
@@ -4542,7 +4544,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     // ---- B by the Shop door: out ----
     if ((kDown & KEY_B) && c3Room() == ROOM_SHOP && spot3 == SPOT_SHOPDOOR) leaveShop3();
 
-    // ---- Y: sell menu / fish log, or switch the camera ----
+    // ---- Y: sell menu / fish log (camera view is in Settings now) ----
     if (kDown & KEY_Y) {
         if (nearFishSpot()) openFishLog(false);
         else if (nearSeller()) {                       // Marketplace: choose what to sell
@@ -4552,10 +4554,6 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
                 sellQty = inventory[sellRowType(0)];
                 playSfx(SFX_TAB);
             }
-        } else {
-            c3p.thirdPerson = !c3p.thirdPerson;
-            playSfx(SFX_CURSOR);
-            saveDirty = true;
         }
     }
 
@@ -4829,9 +4827,9 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
     float ls = gSettings.lookSpeed / 3.0f;
     dYaw *= ls; dPitch *= ls;
     if (gSettings.invertY) dPitch = -dPitch;
+    c3p.thirdPerson = gSettings.thirdPerson;         // camera view: Settings (START > Settings)
     c3Look(dYaw, dPitch);
     c3Move(&g3, fwd, strafe, (kDown & KEY_B) != 0, lHeld);
-    if (kDown & KEY_Y) { c3p.thirdPerson = !c3p.thirdPerson; playSfx(SFX_CURSOR); saveDirty = true; }
 
     int sp = r3Spot(c3p.x, c3p.z);
     if ((kDown & KEY_A) && sp == R3_SPOT_GUIDE) roomTalk();
@@ -6268,12 +6266,12 @@ static void hint3d(char* out, size_t n, u32* col) {
         else if (floorCleared && bossRetryReady()) { snprintf(out, n, "A: Dig floor %d again    Ready? Ring the Boss Gong", floorNum); *col = gold(); }
         else if (floorCleared)   { snprintf(out, n, "Floor cleared! Digging down..."); *col = gold(); }
         else if (bossActive && !bossClockOn && !atDigFace3()) { snprintf(out, n, "BOSS FLOOR! The clock starts when you reach the boss"); *col = C2D_Color32(255, 150, 120, 255); }
-        else if (aim3Cx >= 0)    { snprintf(out, n, holdInterval() > 0 ? "A: Mine (hold to mine fast)    %d m deep" : "A: Mine    %d m deep", deep); *col = white(); }
+        else if (aim3Cx >= 0)    { snprintf(out, n, holdInterval() > 0 ? "A / ZR: Mine (hold to mine fast)    %d m deep" : "A / ZR: Mine    %d m deep", deep); *col = white(); }
         else if (!atDigFace3())  snprintf(out, n, "Floor %d is %d m further in%s", floorNum, (int)(face - c3DistToTown()), c3CanRide(&g3) ? "    X: Ride the cart" : "");
         else                     snprintf(out, n, "Aim at a block to mine it    %d m deep%s", deep, c3CanRide(&g3) ? "    X: Cart" : "");
     }
     else if (c3CanRide(&g3)) { snprintf(out, n, "X: Ride the Mine Cart down to the dig"); *col = gold(); }   // on its rails by the cave mouth
-    else snprintf(out, n, "Circle Pad: walk   D-Pad: look   B: jump   Y: camera");
+    else snprintf(out, n, "Circle Pad: walk   D-Pad: look   B: jump   START: Settings");
 }
 
 static void drawWorldOverlay3(float iod) {

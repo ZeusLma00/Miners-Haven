@@ -14,12 +14,13 @@ static bool open_;
 static int  sel;
 static int  flash;                 // frames of the "Saved" note after Defaults
 
-enum { ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_FPS, ST_DEFAULTS, NUM_ST };
+enum { ST_CAMERA, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_FPS, ST_DEFAULTS, NUM_ST };
 static const char* const NAMES[NUM_ST] = {
-    "Show controls", "Building names", "Ore pop-ups", "Crosshair", "Screen shake",
+    "Camera view", "Show controls", "Building names", "Ore pop-ups", "Crosshair", "Screen shake",
     "Look speed", "Invert look", "3D depth", "Music volume", "Sound volume", "Show FPS", "Reset to defaults",
 };
 static const char* const HELP[NUM_ST] = {
+    "3rd person: camera behind you. 1st person: through your miner's eyes.",
     "The hint line at the bottom of the top screen (A: Mine, X: Ride the cart...).",
     "Names floating over the buildings in town.",
     "\"+1 Coal\" floating up when a block breaks.",
@@ -37,7 +38,7 @@ static const char* const HELP[NUM_ST] = {
 static void defaults(Settings* s) {
     s->showControls = true; s->showNames = true; s->showPops = true; s->crosshair = true; s->shake = true;
     s->invertY = false; s->lookSpeed = 3; s->depthPct = 100; s->musicVol = 8; s->sfxVol = 10;
-    s->showFps = false;
+    s->showFps = false; s->thirdPerson = true;
 }
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -60,6 +61,7 @@ void settingsInit(void) {
         else if (!strcmp(key, "music")) gSettings.musicVol = clampi(v, 0, 10);
         else if (!strcmp(key, "sfx")) gSettings.sfxVol = clampi(v, 0, 10);
         else if (!strcmp(key, "fps")) gSettings.showFps = v != 0;
+        else if (!strcmp(key, "camera")) gSettings.thirdPerson = v != 0;
     }
     fclose(f);
 }
@@ -70,9 +72,9 @@ void settingsSave(void) {
     FILE* f = fopen(SETTINGS_PATH, "wb");
     if (!f) return;
     const Settings* s = &gSettings;
-    fprintf(f, "controls=%d\nnames=%d\npops=%d\ncrosshair=%d\nshake=%d\ninvert=%d\nlook=%d\ndepth=%d\nmusic=%d\nsfx=%d\nfps=%d\n",
+    fprintf(f, "controls=%d\nnames=%d\npops=%d\ncrosshair=%d\nshake=%d\ninvert=%d\nlook=%d\ndepth=%d\nmusic=%d\nsfx=%d\nfps=%d\ncamera=%d\n",
             s->showControls, s->showNames, s->showPops, s->crosshair, s->shake, s->invertY,
-            s->lookSpeed, s->depthPct, s->musicVol, s->sfxVol, s->showFps);
+            s->lookSpeed, s->depthPct, s->musicVol, s->sfxVol, s->showFps, s->thirdPerson);
     fclose(f);
 }
 
@@ -88,6 +90,7 @@ static bool* boolOf(int row) {
     case ST_SHAKE:    return &gSettings.shake;
     case ST_INVERT:   return &gSettings.invertY;
     case ST_FPS:      return &gSettings.showFps;
+    case ST_CAMERA:   return &gSettings.thirdPerson;
     default:          return NULL;
     }
 }
@@ -107,8 +110,8 @@ static bool change(int row, int dir) {
     return false;
 }
 
-#define ROW_Y0  30
-#define ROW_H   17
+#define ROW_Y0  28
+#define ROW_H   16
 #define ARROW_L 196             // "<" and ">" touch areas on the bottom screen
 #define ARROW_R 290
 
@@ -155,6 +158,7 @@ static u32 rgb(int r, int g, int b) { return C2D_Color32(r, g, b, 255); }
 static void valueText(int row, char* out, size_t n) {
     bool* b = boolOf(row);
     const Settings* s = &gSettings;
+    if (row == ST_CAMERA) { snprintf(out, n, "%s", s->thirdPerson ? "3rd person" : "1st person"); return; }
     if (b) { snprintf(out, n, "%s", *b ? "On" : "Off"); return; }
     switch (row) {
     case ST_LOOK:  snprintf(out, n, "%d", s->lookSpeed); break;
@@ -194,7 +198,7 @@ void settingsDrawBottom(void) {
         valueText(i, v, sizeof v);
         if (!v[0]) continue;
         bool* b = boolOf(i);
-        u32 vc = b ? (*b ? rgb(140, 238, 140) : rgb(255, 125, 120)) : rgb(255, 255, 255);
+        u32 vc = i == ST_CAMERA ? rgb(255, 255, 255) : b ? (*b ? rgb(140, 238, 140) : rgb(255, 125, 120)) : rgb(255, 255, 255);
         text(ARROW_L, y + 1, 0.42f, on ? rgb(255, 200, 70) : rgb(120, 110, 130), "<", 0);
         text((ARROW_L + ARROW_R + 10) / 2.0f, y + 1, 0.42f, vc, v, 1);
         text(ARROW_R, y + 1, 0.42f, on ? rgb(255, 200, 70) : rgb(120, 110, 130), ">", 0);
