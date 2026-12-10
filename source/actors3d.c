@@ -961,7 +961,9 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     c3pLight(c3p.x, c3p.y + 0.9f, c3p.z, 1.0f, pose.light);
     float ex = cam->eye[0] - c3p.x, ey = cam->eye[1] - (c3p.y + 1.35f), ez = cam->eye[2] - c3p.z;
     bool camAtYou = ex * ex + ey * ey + ez * ez < 0.8f * 0.8f;     // not the fishing camera
-    if (c3p.thirdPerson && c3p.camDist > 0.6f) actors3dDrawMiner(&pose, cam->eye);
+    // the whole miner when the camera is behind you, or somewhere else entirely
+    // (fishing in first person moves the camera over your shoulder: you must still show)
+    if ((c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) actors3dDrawMiner(&pose, cam->eye);
     else if (!c3p.thirdPerson && camAtYou && !c3p.riding && lookYou[3] >= 0) {
         // first person: your right arm and pickaxe in the corner of the screen
         MinerModel* M = minerFor(lookYou);

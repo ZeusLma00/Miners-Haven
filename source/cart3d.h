@@ -22,5 +22,7 @@ bool  cart3dShown(const C3State* s);                         // you or your co-o
 float cart3dHomeZ(const C3State* s);                         // where it waits: on the rails at the dig face
 void  cart3dTick(const C3State* s);                          // once a frame (c3Tick)
 void  cart3dBuild(const C3State* s, const C3Camera* cam);   // per frame (c3Build): the cart + coin sparkles
-bool  cart3dAboard(void);                                    // your ride: the cart has reached you
+bool  cart3dAboard(void);
+bool  cart3dHit(const C3State* s, float x, float z, float r);  // the cart's box (solid to walk into), r = walker half size
+float cart3dZ(void);                                         // where the cart is on its rails now                                    // your ride: the cart has reached you
 float cart3dLift(int who);                                   // how high a rider stands in it (0 = you, 1 = partner)

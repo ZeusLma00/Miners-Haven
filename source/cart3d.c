@@ -161,6 +161,14 @@ float cart3dHomeZ(const C3State* s) {
     return -ENTRY_LEN - CHUNK_D * (float)k + 1.0f;       // the last stretch of rails before the floor you dig
 }
 bool  cart3dAboard(void) { return C.state == CS_RIDE && C.rider == 0; }
+// The cart is solid: its box is 13 x 18 voxels (about 0.93 x 1.29 blocks) on the rails.
+// r = the walker's half size. Not while you ride it (you're inside it then).
+bool cart3dHit(const C3State* s, float x, float z, float r) {
+    if (!C.init || !cart3dShown(s) || s->room != ROOM_NONE) return false;
+    if ((C.state == CS_CALL || C.state == CS_RIDE) && C.rider == 0) return false;
+    return fabsf(x - CART3D_X) < 6.5f * PXU + r && fabsf(z - C.z) < 9.0f * PXU + r;
+}
+float cart3dZ(void) { return C.z; }
 float cart3dLift(int who) { return (who == 0 || who == 1) ? C.lift[who] : 0.0f; }
 
 static int legFrames(float dist) { return (int)clampf(36.0f + fabsf(dist) * 0.9f, 45.0f, 150.0f); }

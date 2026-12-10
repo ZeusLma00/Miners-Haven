@@ -160,8 +160,27 @@ static bool pointSolid(const C3State* s, float x, float z) {
 }
 static bool blocked(const C3State* s, float x, float z) {
     const float r = 0.28f;
-    return pointSolid(s, x - r, z - r) || pointSolid(s, x + r, z - r) ||
-           pointSolid(s, x - r, z + r) || pointSolid(s, x + r, z + r);
+    if (pointSolid(s, x - r, z - r) || pointSolid(s, x + r, z - r) ||
+        pointSolid(s, x - r, z + r) || pointSolid(s, x + r, z + r)) return true;
+    // the Mine Cart is solid too (unless you're already overlapping it: walk out freely)
+    return cart3dHit(s, x, z, r) && !cart3dHit(s, c3p.x, c3p.z, r);
+}
+// The cart rolled into you: step out of its way (the shortest way that's free)
+static void cartPushOut(const C3State* s) {
+    const float r = 0.28f;
+    if (!cart3dHit(s, c3p.x, c3p.z, r)) return;
+    const float hx = 6.5f / 14.0f + r + 0.02f, hz = 9.0f / 14.0f + r + 0.02f;
+    float cz = cart3dZ();
+    float cand[4][2] = { { CART3D_X - hx, c3p.z }, { CART3D_X + hx, c3p.z }, { c3p.x, cz - hz }, { c3p.x, cz + hz } };
+    float best = 1e9f; int bi = -1;
+    for (int i = 0; i < 4; i++) {
+        float d = fabsf(cand[i][0] - c3p.x) + fabsf(cand[i][1] - c3p.z);
+        if (d < best && !pointSolid(s, cand[i][0] - r, cand[i][1] - r) && !pointSolid(s, cand[i][0] + r, cand[i][1] - r) &&
+            !pointSolid(s, cand[i][0] - r, cand[i][1] + r) && !pointSolid(s, cand[i][0] + r, cand[i][1] + r)) { best = d; bi = i; }
+    }
+    if (bi < 0) return;
+    c3p.x += (cand[bi][0] - c3p.x) * 0.5f;           // a quick shove over two or three frames
+    c3p.z += (cand[bi][1] - c3p.z) * 0.5f;
 }
 
 // A point the camera may sit in (third person)
@@ -320,6 +339,7 @@ float c3Move(const C3State* s, float fwd, float strafe, bool jump, bool sprint) 
         c3p.z = nz;
         return moved;
     }
+    cartPushOut(s);
     if (hopX != 0.0f) {
         float d = hopX * 0.35f;
         if (fabsf(hopX) < 0.02f) d = hopX;
@@ -799,7 +819,7 @@ static void railRun(float z0, float z1) {
     const float x0 = CART3D_X - 0.5f, x1 = CART3D_X + 0.5f;
     for (float z = z0; z < z1 - 0.01f; z += 1.0f) {
         float ze = z + 1.0f > z1 ? z1 : z + 1.0f;
-        float p[4][3] = { { x0, 0.02f, z }, { x1, 0.02f, z }, { x1, 0.02f, ze }, { x0, 0.02f, ze } };
+        float p[4][3] = { { x0, 0.04f, z }, { x1, 0.04f, z }, { x1, 0.04f, ze }, { x0, 0.04f, ze } };
         float uv[4][2] = { { tu0, tv0 }, { tu1, tv0 }, { tu1, tv0 + (tv1 - tv0) * (ze - z) }, { tu0, tv0 + (tv1 - tv0) * (ze - z) } };
         float c[3];
         lightAt(CART3D_X, 0, (z + ze) * 0.5f, 0.9f, c);

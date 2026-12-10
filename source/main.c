@@ -402,6 +402,8 @@ static int  saveTimer;
 static bool saveDirty;
 static char toastText[64];
 static int  toastTimer;
+static int  critFlash;      // "CRITICAL HIT!" shows in the Home tab's BOOSTS panel, not on the top screen
+static int  critCount;      // crits landed while the notice is up (shown as x2, x3...)
 static int  noticeTimer;
 
 static C2D_TextBuf textBuf;
@@ -593,6 +595,7 @@ static bool runTimed = true;           // false if this run started before stats
 
 static int   townArea;                 // 0 = town, 1 = Hall of Fame (walk off the left edge)
 static int   shopTab;                  // 0 upgrades, 1 pickaxes (pets + wardrobe have their own places now)
+static bool  petIntroSeen;             // Willow's one-time Pet Corner intro (same dialogue box as Barnaby's)
 static bool  shopIntroSeen;            // Barnaby explained the shop + the game once (saved, never repeats)
 static int   roomFade;                 // black fade when you walk in or out of the Shop
 static int   alchTab;                  // Alchemist: 0 brew, 1 merchant potions
@@ -1382,6 +1385,7 @@ static bool buildSave(void) {
     }
     putInt("p3.cam", c3p.thirdPerson ? 1 : 0);
     putInt("shopIntro", shopIntroSeen ? 1 : 0);
+    putInt("petIntro", petIntroSeen ? 1 : 0);
     putInt("fish.caught", statFish);
     putInt("fish.lure", fishLure);
     putInt("fish.rewards", fishRewards);
@@ -1749,6 +1753,7 @@ static void applySave(void) {
     c3p.y = 0.0f; c3p.vy = 0.0f; c3p.pitch = -0.08f; c3p.ground = true; c3p.riding = false;
     c3ForgetRoom();                                                 // a loaded game starts outside
     shopIntroSeen = getInt("shopIntro", 0) != 0;
+    petIntroSeen = getInt("petIntro", 0) != 0;
     statFish = (int)clampLL(getInt("fish.caught", 0), 0, 2000000000);
     fishLure = (int)clampLL(getInt("fish.lure", 0), 0, 100000);
     fishRewards = (int)clampLL(getInt("fish.rewards", 0), 0, 7);
@@ -2320,7 +2325,7 @@ static void defeatBoss(void) {
 static bool hitBoss(int dmg, bool canCrit, bool quiet) {
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
     long long d = dmg;
-    if (crit) { d *= critMult(); statCrits++; setToast("CRITICAL HIT!"); }
+    if (crit) { d *= critMult(); statCrits++; critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
     if (coopActive()) coopLocalBossHit(&d, quiet); else bossHp -= d;   // co-op: shared boss health
     if (bossFlash < 6) bossFlash = quiet ? 3 : 6;
     if (bossHp <= 0) { defeatBoss(); return true; }
@@ -2663,7 +2668,8 @@ static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
 
     if (crit) {
         critSplash(cx, cy);
-        setToast("CRITICAL HIT!");
+        critCount = critFlash > 0 ? critCount + 1 : 1;
+        critFlash = 90;                                  // notice in the BOOSTS panel (bottom Home tab)
     }
     return broke;
 }
@@ -3161,8 +3167,9 @@ static void doRebirth(void) {
     for (int k = 0; k < NUM_PKINDS; k++) { potFrames[k] = 0; potMult[k] = 0; }
 #endif
     for (int c = 0; c < NUM_CAVES; c++) caveFloor[c] = CAVES[c].minFloor;
-    curCave = 0;
-    floorNum = 1;
+    // straight to the world this rebirth just unlocked (co-op: the host's world, its floor goes to everyone)
+    curCave = rebirths < NUM_CAVES ? rebirths : 0;
+    floorNum = caveFloor[curCave];
     menu = MENU_NONE;
     invOpen = false;
     scene = SCENE_TOWN;
@@ -3174,7 +3181,7 @@ static void doRebirth(void) {
     depthScroll = 1.0f;
     generateFloor();
     questRefresh(true);
-    if (rebirths < NUM_CAVES) setToast("REBORN! %s unlocked", CAVES[rebirths].name);
+    if (rebirths < NUM_CAVES) setToast("REBORN! Welcome to %s", CAVES[rebirths].name);
     else setToast("REBORN! Rebirth #%d", rebirths);
     saveDirty = true;
 }
@@ -4393,6 +4400,12 @@ static const char* const SHOP_INTRO[] = {
     "Oh, and my friend Willow sells pets in her corner behind this shop. Fancy new clothes? The Wardrobe stands by the plaza. Daily quests go up on the Quest Board.",
     "Right, enough of my chatter. Come to the counter any time. Let's see what you'd like!",
 };
+// Willow's first chat at the Pet Corner: the same npcui.c box as Barnaby (<= 4 lines a page)
+static const char* const PET_INTRO[] = {
+    "Oh, hello! I'm Willow, and this is my Pet Corner. Every critter in that pen was raised right here behind The Shop.",
+    "A pet follows you into the cave and digs right beside you. The more it mines, the more it levels up and the harder it digs.",
+    "Pick one you like, and come back any time to swap buddies. Have a look and see which one catches your eye!",
+};
 static const char* const BARNABY_HELLO[] = { "Welcome back!", "What'll it be today?", "Fresh stock, just in!", "Ah, my best customer!" };
 
 static void openShopMenu(void) { menu = MENU_SHOP; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
@@ -4457,8 +4470,15 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         else if (spot3 == SPOT_SHOPDOOR) leaveShop3();
         else if (spot3 == SPOT_WARDROBE) { menu = MENU_WARDROBE; menuSel = 0; invOpen = false; playSfx(SFX_TAB); }
         else if (spot3 == SPOT_PETS) {
-            menu = MENU_PETS; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN);
-            places3dSay(NPC_WILLOW, petActive >= 0 ? "How's your buddy doing?" : "Which one catches your eye?");
+            invOpen = false;
+            if (!petIntroSeen) {                       // first visit: Willow talks in Barnaby's dialogue box
+                menu = MENU_TALK;
+                npcuiOpen(NPC_WILLOW, PET_INTRO, (int)(sizeof PET_INTRO / sizeof PET_INTRO[0]));
+                playSfx(SFX_TAB);
+            } else {
+                menu = MENU_PETS; menuSel = 0; playSfx(SFX_SHOP_OPEN);
+                places3dSay(NPC_WILLOW, petActive >= 0 ? "How's your buddy doing?" : "Which one catches your eye?");
+            }
         }
         else if (nearAlch())  { menu = MENU_ALCH;  menuSel = 0; invOpen = false; playSfx(SFX_ALCH_OPEN); }
         else if (nearBoard())    { menu = MENU_STATS; statsTab = 0; menuSel = 0; invOpen = false; resetConfirm = false; }
@@ -4812,6 +4832,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     cameraTick(kDown, kHeld, cp);
     comboTick();
     if (toastTimer > 0) toastTimer--;
+    if (critFlash > 0) critFlash--;
     if (noticeTimer > 0) noticeTimer--;
     for (int k = 0; k < NUM_PKINDS; k++)
         if (potFrames[k] > 0 && --potFrames[k] == 0) potMult[k] = 0;
@@ -4865,10 +4886,16 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (coopLobbyOpen()) goto done;               // the co-op lobby uses the buttons itself
 
     // ---- Menus ----
-    if (menu == MENU_TALK) {                      // talking to Barnaby: A / B turn the pages
+    if (menu == MENU_TALK) {                      // talking to Barnaby / Willow: A / B turn the pages
+        int who = npcuiSpeaker();
         if (npcuiInput(kDown)) {
-            if (!shopIntroSeen) { shopIntroSeen = true; saveDirty = true; }
-            openShopMenu();                       // the intro ends at the counter
+            if (who == NPC_WILLOW) {              // Willow's intro ends at her pet menu
+                if (!petIntroSeen) { petIntroSeen = true; saveDirty = true; }
+                menu = MENU_PETS; menuSel = 0; playSfx(SFX_SHOP_OPEN);
+            } else {
+                if (!shopIntroSeen) { shopIntroSeen = true; saveDirty = true; }
+                openShopMenu();                   // the intro ends at the counter
+            }
         }
         goto done;
     }
@@ -6180,7 +6207,7 @@ static void hint3d(char* out, size_t n, u32* col) {
     else if (spot3 == SPOT_SHOPKEEP) { snprintf(out, n, shopIntroSeen ? "A: Shop with Barnaby" : "A: Talk to Barnaby"); *col = gold(); }
     else if (spot3 == SPOT_SHOPDOOR) { snprintf(out, n, "A: Leave the Shop"); *col = white(); }
     else if (spot3 == SPOT_WARDROBE) { snprintf(out, n, "A: Change your look"); *col = gold(); }
-    else if (spot3 == SPOT_PETS)     { snprintf(out, n, "A: See Willow's pets"); *col = C2D_Color32(255, 190, 150, 255); }
+    else if (spot3 == SPOT_PETS)     { snprintf(out, n, petIntroSeen ? "A: See Willow's pets" : "A: Talk to Willow"); *col = C2D_Color32(255, 190, 150, 255); }
     else if (nearAlch())   { snprintf(out, n, "A: Alchemist"); *col = white(); }
     else if (nearPortal()) { snprintf(out, n, "X: Choose a world"); *col = white(); }
     else if (nearDoor())   { snprintf(out, n, "X: Enter the Rebirth Room"); *col = purple(); }
@@ -6244,12 +6271,15 @@ static void drawWorldOverlay3(float iod) {
         float sx, sy;
         if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
         int a = age < 150 ? 235 : 235 - (age - 150) * 7;
-        float w = fontWidth(text, 0.42f) + 14;
-        rect(sx - w / 2 - 1, sy - 25, w + 2, 22, 60, 40, 24, a);
-        rect(sx - w / 2, sy - 24, w, 20, 252, 246, 228, a);
-        rect(sx - 3, sy - 4, 6, 3, 252, 246, 228, a);
-        rect(sx - 1, sy - 1, 2, 2, 252, 246, 228, a);
-        drawTextf(AL_CENTER, sx, sy - 22, 0.42f, C2D_Color32(70, 46, 28, a), "%s", text);
+        // same parchment, wood frame, brass trim and ink letters as the npcui.c dialogue box
+        float w = fontWidthInk(text, 0.46f) + 14;
+        rect(sx - w / 2 - 2, sy - 26, w + 4, 24, 40, 26, 16, a);
+        rect(sx - w / 2, sy - 24, w, 20, 250, 240, 214, a);
+        rect(sx - w / 2, sy - 24, w, 1, 205, 160, 80, a);
+        rect(sx - w / 2, sy - 5, w, 1, 205, 160, 80, a);
+        rect(sx - 3, sy - 4, 6, 3, 250, 240, 214, a);
+        rect(sx - 1, sy - 1, 2, 2, 250, 240, 214, a);
+        fontDrawInk(text, sx - fontWidthInk(text, 0.46f) / 2, sy - 22, 0.46f, C2D_Color32(46, 28, 16, a));
     }
 
     // "+1 Coal" floating up from broken blocks
@@ -6740,6 +6770,15 @@ static void drawHomePage(void) {
 
     infoPanel(92, 132, 88, h, "BOOSTS");
     int line = 0;
+    if (critFlash > 0) {                                // crit notice lives here now (was a top-screen toast)
+        float a = critFlash > 20 ? 1.0f : critFlash / 20.0f;
+        bool hot = (critFlash / 6) % 2 == 0;
+        rect(94, 144, 84, 12, 120, 30, 20, (u8)(220 * a));
+        rect(94, 144, 2, 12, 255, 200, 80, (u8)(255 * a));
+        if (critCount > 1) drawTextf(AL_LEFT, 98, 146, 0.3f, hot ? C2D_Color32(255, 240, 150, 255) : gold(), "CRIT HIT! x%d", critCount);
+        else               drawTextf(AL_LEFT, 98, 146, 0.3f, hot ? C2D_Color32(255, 240, 150, 255) : gold(), "CRITICAL HIT!");
+        line++;
+    }
     for (int k = 0; k < NUM_PKINDS && 146 + line * 12 < bottom - 30; k++) {
         if (potFrames[k] <= 0) continue;
         int secs = potFrames[k] / 60;
