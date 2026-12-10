@@ -68,6 +68,7 @@ u8          netLocalId(void);                  // this console's player id (1 = 
 int         netPeerCount(void);                // links up: host = guests linked, guest = 1 (the host)
 const char* netLocalName(void);                // this console's user name ("Miner" if unknown)
 int         netLinkQuality(void);              // 0-3 bars: the worst link (host) / the link to the host (guest)
+int         netPeerQuality(u8 id);             // 0-3 bars to that player (guest: the link to the host, everything goes through it)
 const char* netLastError(void);
 
 #endif

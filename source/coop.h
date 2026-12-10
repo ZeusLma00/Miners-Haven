@@ -72,9 +72,11 @@ bool coopLobbyOpen(void);                  // true: skip your own bottom-screen 
 void coopDrawLobby(void);                  // draws the whole bottom screen (320x240)
 void coopDrawLobbyTop(void);               // optional: top-screen title card (400x240)
 
-// In-game strip (bottom screen y 196-240) and teammate info for the 3D view
-void coopDrawBottom(void);
-bool coopTouchStrip(touchPosition t);      // true if the touch was used by the strip
+// In-game "Co-op" page of the bottom screen's tab rail (x 0-271, the rail is main.c's),
+// and teammate info for the 3D view
+void coopDrawPage(void);                   // player cards (names, backpacks, signal), team + chat panels
+bool coopTouchPage(touchPosition t);       // true if the touch was used by the page
+bool coopPageAlert(void);                  // a teammate voted for something you haven't, or the Link is full
 void coopSetLocalPose(float x, float z, float yaw, int anim);
 void coopSetLocalAim(int cx, int cy);      // block you're aiming at (-1 = none), for pings
 void coopSetLocalScene(int scene);         // 0 town + cave, 2 Rebirth Room

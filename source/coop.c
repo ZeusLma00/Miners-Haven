@@ -128,6 +128,7 @@ typedef struct {
     bool  eligible, ready, bossVote;
     int   emoteId, emoteAge;
     u8    color;                           // PCOL_*: host blue, joiners red / green / purple (the host decides)
+    int   heardAt;                         // frame of their last message (the Co-op page's signal bars)
 } Mate;
 static Mate   mates[COOP_MATES];
 static int    mateTrips;                   // every teammate auto-sell added up (the shared cart's trips)
@@ -209,6 +210,7 @@ static Mate* addMate(u8 id) {
             memset(m, 0, sizeof(*m));
             m->used = true;
             m->id = id;
+            m->heardAt = frame;
             strcpy(m->name, "Miner");
             m->aimX = m->aimY = -1;
             m->scene = -1;
@@ -569,6 +571,7 @@ static void applyRemoteHit(const HitEntry* e) {
 static void onMessage(u8 from, u8 type, const void* data, u16 len) {
     bool fromHost = from == NET_HOST_ID;
     Mate* m = findMate(from);
+    if (m) m->heardAt = frame;
     switch (type) {
     case M_HELLO: {
         if (len < sizeof(MsgHello)) return;
@@ -1574,99 +1577,179 @@ void coopDrawLobbyTop(void) {
     textC("Use the Touch Screen", 200, 136, 0.38f, DIM);
 }
 
-// Bottom strip during co-op (y 196-240)
-static const char* const STRIP_CHAT[4] = { "Ping", "Nice!", "Thx", "Sell" };
-static void stripChatRect(int i, int* x, int* y, int* w, int* h) { *x = 216 + (i % 2) * 52; *y = 199 + (i / 2) * 20; *w = 50; *h = 18; }
+// ---------------------------------------------------------------------------
+//  The "Co-op" page on the bottom screen's tab rail (x 0-271; main.c draws the rail).
+//  Up to 4 player cards in slot-color order (host blue first), then the team panel
+//  (Link meter + votes) and the chat panel. The chat panel holds the quick-chat
+//  buttons for now; it is where the Chat button goes.
+// ---------------------------------------------------------------------------
+#define PAGE_W      272
+#define CARD_X      2
+#define CARD_W      268
+#define CARD_Y0     25
+#define CARD_H      33
+#define CARD_GAP    3
+#define TEAM_Y      172
+#define TEAM_H      66
+#define TEAM_X      2
+#define TEAM_W      150
+#define CHAT_X      156
+#define CHAT_W      114
+#define MENU_BTN_X  194
+#define MENU_BTN_W  74
+static const char* const PAGE_CHAT[4] = { "Ping", "Nice!", "Thx", "Sell" };
+static void pageChatRect(int i, int* x, int* y, int* w, int* h) {
+    *x = CHAT_X + 4 + (i % 2) * 54; *y = TEAM_Y + 18 + (i / 2) * 23; *w = 52; *h = 21;
+}
 
-void coopDrawBottom(void) {
+// Signal bars for one teammate: the link they talk through (host: theirs, guest: the host's),
+// lowered when nothing has come from them for a while
+static int mateSignal(const Mate* m) {
+    int q = netPeerQuality(m->id);
+    int quiet = frame - m->heardAt;
+    if (quiet > 90 && q > 1) q = 1;
+    else if (quiet > 30 && q > 2) q = 2;
+    return q;
+}
+static void signalBars(float x, float y, int q) {         // 3 bars, bottom-aligned at y + 10
+    for (int i = 0; i < 3; i++)
+        rect(x + i * 5, y + 10 - (4 + i * 3), 3, 4 + i * 3, i < q ? GREEN : rgb(80, 60, 45));
+}
+static const char* placeText(int scene, int anim, float z, bool seen) {
+    if (scene == ROOM_SCENE) return "In the Rebirth Room";
+    if (!seen) return "On the way...";
+    if (anim & COOP_ANIM_RIDING) return "Riding the Mine Cart";
+    return z < 0 ? "In the cave" : "In town";
+}
+
+// One player's card. tag: " (host)" / " (You)" / NULL
+static void playerCard(int row, const char* name, const char* tag, u32 color, const char* place,
+                       const char* vote, int used, int cap, int signal) {
+    float y = CARD_Y0 + row * (CARD_H + CARD_GAP);
+    rect(CARD_X, y, CARD_W, CARD_H, rgb(34, 26, 22));
+    rect(CARD_X, y, CARD_W, 1, rgb(90, 66, 40));
+    rect(CARD_X, y + CARD_H - 2, CARD_W, 2, rgb(14, 10, 8));
+    rect(CARD_X, y, 4, CARD_H, color);                          // the player's color, same as their name tag in 3D
+    miniMiner(CARD_X + 9, y + 9, color);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%.12s", name);
+    text(buf, CARD_X + 25, y + 3, 0.42f, CREAM);
+    if (tag) text(tag, CARD_X + 27 + fontWidth(buf, 0.42f), y + 5, 0.34f, tag[2] == 'h' ? BRASS : DIM);
+    if (vote) text(vote, CARD_X + 25, y + 19, 0.32f, rgb(255, 170, 230));
+    else text(place, CARD_X + 25, y + 19, 0.32f, DIM);
+    // backpack
+    float bx = 160, bw = 78;
+    text("BAG", bx, y + 4, 0.3f, DIM);
+    if (cap > 0) {
+        bool full = used >= cap;
+        int fill = (int)(bw * used / cap);
+        if (fill > bw) fill = (int)bw;
+        rect(bx, y + 15, bw, 6, rgb(60, 40, 28));
+        rect(bx, y + 15, fill, 6, full ? RED : BRASS);
+        snprintf(buf, sizeof(buf), full ? "FULL" : "%d/%d", used, cap);
+        text(buf, bx + bw - fontWidthC(buf, 0.3f, full ? RED : CREAM), y + 4, 0.3f, full ? RED : CREAM);
+    } else text("...", bx + bw - 10, y + 4, 0.3f, DIM);
+    signalBars(CARD_X + CARD_W - 20, y + 11, signal);
+}
+
+void coopDrawPage(void) {
     if (!coopActive()) return;
-    rect(0, 196, 320, 44, rgb(30, 20, 12));
-    rect(0, 196, 320, 2, BRASS);
     char buf[64];
+    // header, like the other pages
+    rect(0, 0, PAGE_W, 20, rgb(60, 40, 24));
+    rect(0, 20, PAGE_W, 2, rgb(200, 150, 60));
+    snprintf(buf, sizeof(buf), "Co-op  -  %d players, x%d health", playersInGame(), hpMult);
+    text(buf, 5, 4, 0.38f, rgb(255, 255, 255));
+    rect(MENU_BTN_X, 2, MENU_BTN_W, 16, WOOD_DARK);
+    rect(MENU_BTN_X + 1, 3, MENU_BTN_W - 2, 14, WOOD_LIGHT);
+    textC("Co-op menu", MENU_BTN_X + MENU_BTN_W / 2.0f, 4, 0.32f, CREAM);
 
-    // teammates: name, their backpack, signal
-    int nm = mateCount();
-    if (nm == 1) {                                    // one teammate: the roomy layout
-        int s = 0;
-        while (s < COOP_MATES && !mates[s].used) s++;
-        const Mate* m = &mates[s];
-        miniMiner(4, 204, coopMateColor(s));
-        text(m->name, 18, 200, 0.4f, CREAM);
-        int q = netLinkQuality();
-        for (int i = 0; i < 3; i++) rect(18 + i * 5, 226 - i * 3, 3, 4 + i * 3, i < q ? GREEN : rgb(80, 60, 45));
-        if (m->packCap > 0) {
-            int w = 50;
-            int fill = m->packUsed * w / m->packCap;
-            if (fill > w) fill = w;
-            rect(38, 220, w, 6, rgb(60, 40, 28));
-            rect(38, 220, fill, 6, m->packUsed >= m->packCap ? RED : BRASS);
-            text(m->packUsed >= m->packCap ? "full" : "pack", 38, 227, 0.3f, DIM);
+    // the players, in color order (host first): same order and colors on every 3DS
+    int used = 0, cap = 0;
+    mhcPack(&used, &cap);
+    int row = 0;
+    for (int c = 0; c < NUM_PCOL && row < COOP_MAX_PLAYERS; c++) {
+        if ((host ? PCOL_BLUE : myColor) == c) {
+            const char* vote = myReady ? "Ready to rebirth" : myBossVote ? "Rang the Boss Gong" : NULL;
+            playerCard(row++, netLocalName(), host ? " (host)" : " (You)", coopMyColor(),
+                       placeText(myScene, myAnim, myZ, true), vote, used, cap, netLinkQuality());
         }
-    } else {                                          // 2-3 teammates: a row each
-        int row = 0;
-        for (int i = 0; i < COOP_MATES; i++) {
+        for (int i = 0; i < COOP_MATES && row < COOP_MAX_PLAYERS; i++) {
             const Mate* m = &mates[i];
-            if (!m->used) continue;
-            float y = 200 + row * 13;
-            rect(4, y + 3, 6, 6, coopMateColor(i));
-            char nm8[12];
-            snprintf(nm8, sizeof(nm8), "%.8s", m->name);
-            text(nm8, 13, y, 0.3f, CREAM);
-            if (m->packCap > 0) {
-                int w = 26;
-                int fill = m->packUsed * w / m->packCap;
-                if (fill > w) fill = w;
-                rect(60, y + 4, w, 5, rgb(60, 40, 28));
-                rect(60, y + 4, fill, 5, m->packUsed >= m->packCap ? RED : BRASS);
-            }
-            row++;
+            if (!m->used || m->color != c) continue;
+            const char* vote = m->ready ? "Ready to rebirth" : m->bossVote ? "Rang the Boss Gong" : NULL;
+            playerCard(row++, m->name, m->id == NET_HOST_ID ? " (host)" : NULL, coopMateColor(i),
+                       placeText(m->scene, m->anim, m->pZ, m->poseSeen), vote, m->packUsed, m->packCap, mateSignal(m));
         }
-        int q = netLinkQuality();
-        for (int i = 0; i < 3; i++) rect(78 + i * 4, 237 - i * 2, 3, 2 + i * 2, i < q ? GREEN : rgb(80, 60, 45));
     }
 
-    // Link meter / Haven Rush
-    int mx = 96, mw = 114;
-    rect(mx, 212, mw, 10, rgb(60, 40, 28));
+    // team panel: the Link meter / Haven Rush, then votes and the floor sync
+    rect(TEAM_X, TEAM_Y, TEAM_W, TEAM_H, rgb(34, 26, 22));
+    rect(TEAM_X, TEAM_Y, TEAM_W, 2, rgb(200, 150, 60));
+    rect(TEAM_X, TEAM_Y + TEAM_H - 2, TEAM_W, 2, rgb(14, 10, 8));
+    int mx = TEAM_X + 6, mw = TEAM_W - 12, my = TEAM_Y + 18;
+    rect(mx, my, mw, 10, rgb(60, 40, 28));
     if (rushFrames > 0) {
         int w = mw * rushFrames / RUSH_FRAMES;
-        u32 c = (frame / 4) % 2 ? rgb(255, 210, 90) : rgb(255, 150, 60);
-        rect(mx, 212, w, 10, c);
+        rect(mx, my, w, 10, (frame / 4) % 2 ? rgb(255, 210, 90) : rgb(255, 150, 60));
         snprintf(buf, sizeof(buf), "HAVEN RUSH %ds", (rushFrames + 59) / 60);
-        textC(buf, mx + mw / 2.0f, 199, 0.38f, rgb(255, 220, 120));
+        text(buf, TEAM_X + 5, TEAM_Y + 4, 0.34f, rgb(255, 220, 120));
     } else {
-        rect(mx, 212, mw * link / LINK_MAX, 10, link >= LINK_MAX ? ((frame / 8) % 2 ? CYAN : rgb(200, 250, 255)) : rgb(90, 170, 220));
-        textC(link >= LINK_MAX ? "L+X: HAVEN RUSH!" : "LINK", mx + mw / 2.0f, 199, 0.38f, link >= LINK_MAX ? CYAN : CREAM);
+        rect(mx, my, mw * link / LINK_MAX, 10, link >= LINK_MAX ? ((frame / 8) % 2 ? CYAN : rgb(200, 250, 255)) : rgb(90, 170, 220));
+        text(link >= LINK_MAX ? "LINK FULL: tap or L+X" : "TEAM LINK", TEAM_X + 5, TEAM_Y + 4, 0.34f, link >= LINK_MAX ? CYAN : BRASS);
     }
+    const char* status = NULL;
     if (myReady || anyMate(mateReady)) {
         if (myReady) snprintf(buf, sizeof(buf), "Rebirth: waiting for %s", coopNames(COOP_NAMES_NOT_READY));
         else snprintf(buf, sizeof(buf), "Ready to rebirth: %s", coopNames(COOP_NAMES_READY));
-        textC(buf, mx + mw / 2.0f, 226, 0.3f, rgb(255, 180, 220));
-    } else if (!floorValid) textC("Getting the floor...", mx + mw / 2.0f, 226, 0.3f, DIM);
+        status = buf;
+    } else if (myBossVote || anyMate(mateGong)) {
+        if (myBossVote) snprintf(buf, sizeof(buf), "Gong: waiting for %s", coopNames(COOP_NAMES_NOT_GONG));
+        else snprintf(buf, sizeof(buf), "Rang the gong: %s", coopNames(COOP_NAMES_GONG));
+        status = buf;
+    } else if (!floorValid) status = "Getting the floor...";
+    if (status) {
+        float sc = fontWidth(status, 0.32f) > TEAM_W - 10 ? 0.28f : 0.32f;
+        text(status, TEAM_X + 5, TEAM_Y + 34, sc, rgb(255, 180, 220));
+    } else text(host ? "You pick the world and floor" : "The host picks the floor", TEAM_X + 5, TEAM_Y + 34, 0.3f, DIM);
+    text("L + D-Pad: quick chat", TEAM_X + 5, TEAM_Y + 48, 0.3f, DIM);
 
-    // quick-chat buttons
+    // chat panel: quick-chat buttons for now (the Chat button goes here)
+    rect(CHAT_X, TEAM_Y, CHAT_W, TEAM_H, rgb(34, 26, 22));
+    rect(CHAT_X, TEAM_Y, CHAT_W, 2, rgb(200, 150, 60));
+    rect(CHAT_X, TEAM_Y + TEAM_H - 2, CHAT_W, 2, rgb(14, 10, 8));
+    text("QUICK CHAT", CHAT_X + 5, TEAM_Y + 4, 0.34f, BRASS);
     for (int i = 0; i < 4; i++) {
         int x, y, w, h;
-        stripChatRect(i, &x, &y, &w, &h);
+        pageChatRect(i, &x, &y, &w, &h);
         rect(x, y, w, h, WOOD_DARK);
         rect(x + 1, y + 1, w - 2, h - 2, WOOD_LIGHT);
-        textC(STRIP_CHAT[i], x + w / 2.0f, y + 3, 0.36f, CREAM);
+        rect(x + 1, y + 1, w - 2, 1, rgb(140, 98, 60));
+        textC(PAGE_CHAT[i], x + w / 2.0f, y + 5, 0.36f, CREAM);
     }
 }
 
-bool coopTouchStrip(touchPosition t) {
-    if (!coopActive() || t.py < 196) return false;
-    if (hidKeysDown() & KEY_TOUCH) {
-        for (int i = 0; i < 4; i++) {
-            int x, y, w, h;
-            stripChatRect(i, &x, &y, &w, &h);
-            if (t.px >= x && t.px < x + w && t.py >= y && t.py < y + h) {
-                if (i == 0) sendPing(); else sendEmote(i);
-                return true;
-            }
+bool coopTouchPage(touchPosition t) {
+    if (!coopActive() || t.px >= PAGE_W) return false;
+    if (!(hidKeysDown() & KEY_TOUCH)) return false;
+    for (int i = 0; i < 4; i++) {
+        int x, y, w, h;
+        pageChatRect(i, &x, &y, &w, &h);
+        if (t.px >= x && t.px < x + w && t.py >= y && t.py < y + h) {
+            if (i == 0) sendPing(); else sendEmote(i);
+            return true;
         }
-        if (t.px >= 96 && t.px < 210 && link >= LINK_MAX) startRush();   // tap the full meter
-        if (t.px < 90) coopOpenLobby();                                   // tap your team: co-op menu
     }
-    return true;
+    if (t.px >= TEAM_X && t.px < TEAM_X + TEAM_W && t.py >= TEAM_Y && t.py < TEAM_Y + 32) {
+        if (link >= LINK_MAX) startRush();                             // tap the full meter
+        return true;
+    }
+    if (t.px >= MENU_BTN_X && t.px < MENU_BTN_X + MENU_BTN_W && t.py < 20) { coopOpenLobby(); return true; }
+    return false;
+}
+
+// The Co-op tab wants a look: a teammate voted for something you haven't, or the Link is full
+bool coopPageAlert(void) {
+    if (!coopActive()) return false;
+    return (!myReady && anyMate(mateReady)) || (!myBossVote && anyMate(mateGong)) || (link >= LINK_MAX && rushFrames == 0);
 }

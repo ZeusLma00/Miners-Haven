@@ -265,6 +265,12 @@ int netLinkQuality(void) {
     for (int i = 0; i < NET_MAX_PEERS; i++) if (peers[i].used && peers[i].quality < q) q = peers[i].quality;
     return q;
 }
+int netPeerQuality(u8 id) {
+    if (state != NET_CONNECTED) return 0;
+    for (int i = 0; i < NET_MAX_PEERS; i++)
+        if (peers[i].used && (peers[i].id == id || !hosting)) return peers[i].quality;   // guest: everyone comes through the host
+    return 0;
+}
 
 // ---- queueing (per link) ----
 static bool queueRel(Peer* p, u8 from, u8 type, const void* data, u16 len) {

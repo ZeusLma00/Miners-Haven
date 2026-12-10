@@ -4006,7 +4006,7 @@ static void extrasTick(void) {
 #define BTN_Y 110
 #define BTN_W 200
 #define BTN_H 56
-#define RETRY_BTN_X 60          // "Fight the Boss!" under it, after a boss knocked you back (the co-op strip starts at y 196)
+#define RETRY_BTN_X 60          // "Fight the Boss!" under it, after a boss knocked you back
 #define RETRY_BTN_Y 172
 #define RETRY_BTN_W 200
 #define RETRY_BTN_H 22
@@ -4346,16 +4346,17 @@ static void fishCam3d(void) {
 }
 
 // Bottom screen pages (drawn with drawBottom): which one, and the tab rail on the right
-enum { TAB_HOME, TAB_BAG, TAB_FLOOR, TAB_QUESTS, TAB_PETS, NUM_TABS };
+enum { TAB_HOME, TAB_BAG, TAB_FLOOR, TAB_QUESTS, TAB_PETS, TAB_COOP, NUM_TABS };   // Co-op only shows in co-op
 static int infoTab = TAB_HOME;
 #define RAIL_X 272
 #define RAIL_W 48
-static int railTabH(void) { return coopActive() ? 39 : 48; }   // co-op: the strip at y 196+ stays free
-static int infoBottom(void) { return coopActive() ? 194 : 238; }
+static int railTabs(void) { return coopActive() ? NUM_TABS : TAB_COOP; }   // the Co-op tab: only while playing together
+static int railTabH(void) { return 240 / railTabs(); }                     // 48 solo, 40 in co-op
+static int infoBottom(void) { return 238; }
 
 // true if the touch was on the rail (switches the page)
 static bool infoRailTouch(touchPosition t) {
-    if (t.px < RAIL_X || t.py >= railTabH() * NUM_TABS) return false;
+    if (t.px < RAIL_X || t.py >= railTabH() * railTabs()) return false;
     int tab = t.py / railTabH();
     if (tab != infoTab) { infoTab = tab; playSfx(SFX_TAB); }
     return true;
@@ -4542,8 +4543,9 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     }
 
     // ---- touch: the bottom screen is a map of this floor ----
-    if (coopActive() && (kDown & KEY_TOUCH) && touch.py >= 196 && coopTouchStrip(touch)) return;
+    if (infoTab >= railTabs()) infoTab = TAB_HOME;               // co-op ended while on the Co-op tab
     if ((kDown & KEY_TOUCH) && infoRailTouch(touch)) return;     // bottom screen page tabs
+    if (infoTab == TAB_COOP && (kDown & KEY_TOUCH) && coopTouchPage(touch)) return;   // Co-op page: quick chat, Link, menu
     if (floorCleared) {
         clearTimer++;
         if ((kDown & KEY_TOUCH) && clearTimer > 20 && inRect(touch, BTN_X, BTN_Y, BTN_W, BTN_H)) goNextFloor();
@@ -6556,6 +6558,11 @@ static void drawRoomBottom(void) {
         drawTextf(AL_CENTER, 248, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
         drawTextf(AL_CENTER, 248, 136, 0.32f, white(), "Ore x%d.%02d", next / 100, next % 100);
     }
+    if (coopActive() && (coopLocalReady() || coopPartnerReady())) {   // co-op rebirth votes (the old co-op strip had them)
+        rect(0, 222, 320, 18, 8, 4, 16, 220);
+        if (coopLocalReady()) drawTextf(AL_CENTER, 160, 225, 0.34f, purple(), "Rebirth: waiting for %s", coopNames(COOP_NAMES_NOT_READY));
+        else drawTextf(AL_CENTER, 160, 225, 0.34f, purple(), "Ready to rebirth: %s", coopNames(COOP_NAMES_READY));
+    }
 }
 
 static void drawRoomPrompt(void) {
@@ -6677,16 +6684,17 @@ static void infoBar(float x, float y, float w, float h, float frac, u8 r, u8 g, 
 }
 
 static void drawInfoRail(void) {
-    static const char* const NAMES[NUM_TABS] = { "Home", "Bag", "Floor", "Quests", "Pets" };
+    static const char* const NAMES[NUM_TABS] = { "Home", "Bag", "Floor", "Quests", "Pets", "Co-op" };
     int th = railTabH();
     rect(RAIL_X, 0, RAIL_W, 240, 22, 16, 14, 255);
     rect(RAIL_X, 0, 2, 240, 200, 150, 60, 255);
-    for (int i = 0; i < NUM_TABS; i++) {
+    for (int i = 0; i < railTabs(); i++) {
         float y = i * th;
         bool on = i == infoTab;
         rect(RAIL_X + 3, y + 2, RAIL_W - 5, th - 4, on ? 92 : 44, on ? 66 : 34, on ? 34 : 28, 255);
         if (on) rect(RAIL_X + 3, y + 2, 3, th - 4, 255, 200, 70, 255);
-        bool alert = (i == TAB_QUESTS && anyQuestReady()) || (i == TAB_BAG && backpackCount() >= backpackCap());
+        bool alert = (i == TAB_QUESTS && anyQuestReady()) || (i == TAB_BAG && backpackCount() >= backpackCap()) ||
+                     (i == TAB_COOP && coopPageAlert());
         drawTextf(AL_CENTER, RAIL_X + 3 + (RAIL_W - 5) / 2.0f, y + th / 2.0f - 7, 0.36f,
                   on ? C2D_Color32(255, 230, 150, 255) : alert ? gold() : grey(), "%s", NAMES[i]);
         if (alert && (frameCount / 20) % 2) rect(RAIL_X + RAIL_W - 9, y + 5, 4, 4, 255, 200, 70, 255);
@@ -6928,11 +6936,13 @@ static void drawClearedOverlay(void) {
     }
 
 static void drawInfoPage(void) {
+    if (infoTab >= railTabs()) infoTab = TAB_HOME;        // co-op ended while on the Co-op tab
     rect(0, 0, 320, 240, 16, 14, 24, 255);
     if (infoTab == TAB_HOME)        drawHomePage();
     else if (infoTab == TAB_BAG)    drawBagPage();
     else if (infoTab == TAB_QUESTS) drawQuestsPage();
     else if (infoTab == TAB_PETS)   drawPetsPage();
+    else if (infoTab == TAB_COOP)   coopDrawPage();
 }
 
 static void drawBottom(C3D_RenderTarget* bot) {
@@ -6943,7 +6953,6 @@ static void drawBottom(C3D_RenderTarget* bot) {
     if (scene == SCENE_ROOM) {
         drawRoomBottom();
         if (roomPrompt != PROMPT_NONE) drawRoomPrompt();
-        if (coopActive()) coopDrawBottom();
         return;
     }
     if (menu == MENU_FISH)    { drawFishing(); return; }   // the fish are in 3D on the top screen
@@ -6963,7 +6972,6 @@ static void drawBottom(C3D_RenderTarget* bot) {
         drawInfoPage();
         if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
         drawInfoRail();
-        if (coopActive()) coopDrawBottom();
         return;
     }
     drawMineSides(theme, FIELD_X, COLS * BLOCK, frameCount);
@@ -7026,8 +7034,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     drawMineStats();
 
     if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
-    drawInfoRail();                                        // page tabs on the right
-    if (coopActive()) coopDrawBottom();                   // co-op strip (y 196-240)
+    drawInfoRail();                                        // page tabs on the right (in co-op: + the Co-op tab)
 }
 
 // ===================================================================
