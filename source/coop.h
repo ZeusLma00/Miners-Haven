@@ -18,7 +18,7 @@
 //     its own lucky drops, chests and perks). A full backpack still lets you
 //     hit blocks to help ("Assist"), you just don't get the ore.
 //   - Co-op extras: Tandem Strikes (hit the same block within half a second
-//     of a teammate = double damage), the shared Link meter and Haven Rush,
+//     of a teammate = double damage), ore trading on the Co-op tab,
 //     Buddy Boost (a weaker player always chips at least 35% of what the
 //     strongest teammate does), pings + quick-chat on L + D-pad, synced bosses,
 //     and rebirths / Boss Gong rematches that need EVERYONE.
@@ -74,9 +74,9 @@ void coopDrawLobbyTop(void);               // optional: top-screen title card (4
 
 // In-game "Co-op" page of the bottom screen's tab rail (x 0-271, the rail is main.c's),
 // and teammate info for the 3D view
-void coopDrawPage(void);                   // player cards (names, backpacks, signal), team + chat panels
-bool coopTouchPage(touchPosition t);       // true if the touch was used by the page
-bool coopPageAlert(void);                  // a teammate voted for something you haven't, or the Link is full
+void coopDrawPage(void);                   // player cards (names, backpacks, signal, Trade), trade panel / trade window
+bool coopTouchPage(touchPosition t);       // call while the touch screen is held (new taps and held +/-); true = used
+bool coopPageAlert(void);                  // a teammate wants to trade / accepted, or voted for something you haven't
 void coopSetLocalPose(float x, float z, float yaw, int anim);
 void coopSetLocalAim(int cx, int cy);      // block you're aiming at (-1 = none), for pings
 void coopSetLocalScene(int scene);         // 0 town + cave, 2 Rebirth Room
@@ -123,8 +123,6 @@ bool coopPingGet(int i, int* cx, int* cy, int* kind, int* age, bool* mine);
 const char* coopPingFrom(int i);           // "you" or the teammate's name
 
 // Effects the engine can show
-int  coopLinkMeter(void);                  // 0-100
-int  coopRushFrames(void);                 // > 0 while Haven Rush is on
 int  coopTandemFlash(int cx, int cy);      // frames left of a Tandem Strike spark on this cell (0 = none)
 int  coopFloorLoads(void);                 // bumps when the host's floor replaced the grid (rebuild meshes)
 
@@ -139,7 +137,6 @@ bool coopBlockNextFloor(void);                             // nextFloor start: t
 void coopOnFloorCleared(void);                             // onFloorCleared
 bool coopBlockRebirth(void);                               // startRebirth start: true = return (wait for both)
 bool coopBlockCaveSwitch(void);                            // switchCave start: true = return (host picks the world)
-bool coopRushActive(void);                                 // breakBlock: Haven Rush bonus ore
 bool coopAssistMode(void);                                 // hits land even with a full backpack
 
 // ---------------------------------------------------------------------------
@@ -200,6 +197,13 @@ bool      mhcRebirthEligible(char* why, int n);  // floor 100 cleared and enough
 void      mhcStartRebirth(void);                 // run the normal rebirth (skips the co-op gate)
 void      mhcGetLook(int look[4]);
 void      mhcPack(int* used, int* cap);
+// trading (Co-op tab): ore ids are main.c's (1 .. mhcOreTypes()-1)
+int       mhcOreTypes(void);
+int       mhcInvCount(int ore);                   // how many you carry
+void      mhcInvAdd(int ore, int n);              // trade: add (n > 0) or take away (n < 0)
+const char* mhcOreName(int ore);
+long long mhcOreWorth(int ore, int count);        // what you'd sell them for now
+void      mhcDrawOre(int ore, float x, float y);  // 15x15 ore icon on the bottom screen
 u32       mhcTapFrac(void);                      // one tap on this floor's commonest ore, as a fraction
 void      mhcSoloSave(void);                     // guest joining: remember own world + floor
 void      mhcSoloRestore(void);                  // session over: back to own world + floor

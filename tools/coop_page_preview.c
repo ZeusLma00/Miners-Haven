@@ -1,9 +1,14 @@
 // PC preview of the in-game "Co-op" page (coop.c coopDrawPage) next to the tab rail,
 // with made-up teammates. Draws with the real baked font (font_data.c).
-//   gcc -O2 -Itools/stub3ds -Itools -Isource tools/coop_page_preview.c source/font_data.c -lm -o coop_page_preview
+//   gcc -O2 -DSCENERY_PREVIEW -Itools -Isource -c source/blockart.c source/blockart_data.c     (ore icons)
+//   gcc -O2 -Itools/stub3ds -Itools -Isource tools/coop_page_preview.c source/font_data.c blockart.o blockart_data.o -lm -o coop_page_preview
 //   ./coop_page_preview outdir        (writes .ppm files, 320 x 240)
 #include "../source/coop.c"
 #include "font_data.h"
+#include "ore_rgb.h"
+void blockArtInit(void);
+void blockArtBake(const unsigned char rgb[][3], int tintPct, int tr, int tg, int tb);
+void drawOreBlock(int ore, float x, float y, int shadePct, int crackStage);
 
 // ---- framebuffer + citro2d / font stand-ins ----
 #define FW 320
@@ -112,6 +117,16 @@ void mhcBossFailed(int floor) { (void)floor; }
 bool mhcBossRetryReady(void) { return false; }
 void mhcBossRetry(void) {}
 void mhcBossGongRung(void) {}
+static int inv[41];
+static const char* const ORE_NAMES[] = { "Dirt", "Stone", "Coal", "Iron", "Copper", "Tin", "Lead", "Ardite", "Gold", "Diamond",
+    "Cobalt", "Obsidian", "Quartz", "Titanium", "Osmium", "Uranium", "Draconium" };
+static const int ORE_VAL[] = { 0, 1, 4, 7, 11, 20, 30, 65, 120, 150, 95, 180, 210, 300, 360, 420, 600 };
+int  mhcOreTypes(void) { return 17; }
+int  mhcInvCount(int o) { return o > 0 && o < 41 ? inv[o] : 0; }
+void mhcInvAdd(int o, int n) { inv[o] += n; }
+const char* mhcOreName(int o) { return o < 17 ? ORE_NAMES[o] : "?"; }
+long long mhcOreWorth(int o, int n) { return o < 17 ? (long long)ORE_VAL[o] * 6 * n : 0; }
+void mhcDrawOre(int o, float x, float y) { drawOreBlock(o, x, y, 100, 0); }
 
 // ---- the tab rail, as main.c draws it in co-op (6 tabs of 40 px) ----
 static void drawRail(bool alert) {
@@ -149,34 +164,35 @@ static Mate* mk(int slot, u8 id, const char* name, int color, int used, int cap,
 
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
+    blockArtInit();
+    blockArtBake(ORE_RGB, 0, 0, 0, 0);
     phase = CP_PLAYING; floorValid = true; frame = 1010;
     // 4 players, you are the host
     host = true; myScene = 0; myZ = -30; hpMult = COOP_SCALE_FOR(4);
     mk(0, 2, "Mason", PCOL_RED, 40, 40, -28, 0, 0);
     mk(1, 3, "Lily", PCOL_GREEN, 12, 56, 8, 0, 0);
     mk(2, 4, "Theodore", PCOL_PURPLE, 22, 48, -10, 0, COOP_ANIM_RIDING);
-    link = 64;
     shot(dir, "coop_tab_1_four_players_host");
-    // 3 players, you joined (red); a teammate wants to rebirth, Link full
+    // 3 players, you joined (red); Mason asks to trade
     memset(mates, 0, sizeof mates);
-    host = false; myColor = PCOL_RED; myNameP = "chase"; hpMult = COOP_SCALE_FOR(3); myQ = 2;
-    mk(0, 1, "Mason", PCOL_BLUE, 18, 64, 0, ROOM_SCENE, 0)->ready = true;
+    host = false; myColor = PCOL_RED; hpMult = COOP_SCALE_FOR(3); myQ = 2;
+    mk(0, 1, "Mason", PCOL_BLUE, 18, 64, 0, 0, 0);
     mk(1, 3, "Lily", PCOL_GREEN, 5, 40, 10, 0, 0)->heardAt = 1010 - 50;
-    myScene = 0; myZ = -40; packU = 40; packC = 40;
-    link = LINK_MAX;
-    shot(dir, "coop_tab_2_three_players_guest");
-    // 2 players, both in the Rebirth Room, you voted
-    memset(mates, 0, sizeof mates);
-    host = true; hpMult = COOP_SCALE_FOR(2); myQ = 3; packU = 9; packC = 40; link = 20;
-    mk(0, 2, "Mason", PCOL_RED, 3, 48, 0, ROOM_SCENE, 0);
-    myScene = ROOM_SCENE; myReady = true;
-    shot(dir, "coop_tab_3_two_players_rebirth_vote");
-    // touch test: tap "Nice!"
-    myReady = false; myScene = 0;
+    myScene = 0; myZ = -40; packU = 31; packC = 40;
+    tradeReset(); trOn = true; trWith = 1; trNew = true;
+    shot(dir, "coop_tab_2_trade_request");
+    // the trade window: you give gold + iron, Mason gives diamonds + cobalt and has accepted
+    inv[2] = 14; inv[3] = 9; inv[4] = 6; inv[8] = 5; inv[9] = 1; inv[1] = 30; inv[6] = 3;
+    trNew = false; trWindow = true;
+    trMine[8] = 3; trMine[3] = 9; trMyRev = 4;
+    trTheirs[9] = 2; trTheirs[10] = 4; trTheirs[12] = 1; trTheirRev = 3;
+    trTheirReady = true; trTheirReadyRev = 3; trTheirReadySeen = 4;
+    shot(dir, "coop_tab_3_trade_window");
+    // you accept -> both accepted -> the swap happens
     keysDown = KEY_TOUCH;
-    touchPosition t = { 220, 194 };
-    printf("tap Nice!: %d\n", coopTouchPage(t));
-    touchPosition t2 = { 230, 8 };
-    printf("tap Co-op menu: %d lobby=%d\n", coopTouchPage(t2), lobbyOpen);
+    touchPosition ok = { TW_OK_X + 20, TW_BTN_Y + 10 };
+    printf("gold before %d diamond before %d\n", inv[8], inv[9]);
+    coopTouchPage(ok);
+    printf("gold after %d diamond after %d trOn %d\n", inv[8], inv[9], trOn);
     return 0;
 }

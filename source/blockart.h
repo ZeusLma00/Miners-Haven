@@ -44,6 +44,10 @@ void blockArtExit(void);
 // it when the world changes.
 void blockArtBake(const unsigned char rgb[][3], int tintPct, int tr, int tg, int tb);
 
+// Living back walls: the Fungal Hollows worms crawl along their squiggles.
+// Call every frame with the current world (does nothing outside the Fungal world).
+void blockArtAnimate(int cave, int frame);
+
 // One ore block, 15x15 at (x, y). shadePct darkens it (100 = untouched),
 // crackStage 0 = no cracks, 1-3 = more and more cracked.
 // The blocks are one textured quad each (C2D_TintMult darkens them).

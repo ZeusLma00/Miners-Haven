@@ -38,6 +38,7 @@ int main(int argc, char** argv) {
         printf("section %d = %d\n", sec, mineSection(s.cave, s.floor));
         for (int f = 0; f < frames; f++) {
             s.frame = 600 + f * step;
+            blockArtAnimate(s.cave, s.frame);       // Fungal worms
             char name[64];
             snprintf(name, sizeof name, "wall_%02d_%03d", sec, f);
             render(&s, dir, name);

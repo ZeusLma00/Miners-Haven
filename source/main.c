@@ -2607,10 +2607,6 @@ static void breakBlock(int cx, int cy) {
             inventory[drop]++;                    // Crystal Fox: Gem Sense
             oreMined[drop]++;
         }
-        if (coopRushActive() && backpackCount() < backpackCap()) {
-            inventory[drop]++;                    // co-op Haven Rush: bonus ore
-            oreMined[drop]++;
-        }
     }
     questEvent(Q_BLOCKS, -1, 1);
     grid[cy][cx] = EMPTY;
@@ -2849,6 +2845,18 @@ bool mhcRebirthEligible(char* why, int n) {
 void mhcStartRebirth(void) { startRebirth(); }
 void mhcGetLook(int look[4]) { for (int i = 0; i < 4; i++) look[i] = i < NUM_LOOK_SLOTS ? lookSel[i] : 0; }
 void mhcPack(int* used, int* cap) { *used = backpackCount(); *cap = backpackCap(); }
+// trading on the Co-op tab (coop.c)
+int  mhcOreTypes(void) { return NUM_TYPES; }
+int  mhcInvCount(int ore) { return (ore >= STONE && ore < NUM_TYPES) ? inventory[ore] : 0; }
+void mhcInvAdd(int ore, int n) {
+    if (ore < STONE || ore >= NUM_TYPES) return;
+    inventory[ore] += n;
+    if (inventory[ore] < 0) inventory[ore] = 0;
+    saveDirty = true;
+}
+const char* mhcOreName(int ore) { return (ore >= 0 && ore < NUM_TYPES) ? BLOCKS[ore].name : ""; }
+long long mhcOreWorth(int ore, int count) { return (ore >= STONE && ore < NUM_TYPES) ? worthOf(ore, count) : 0; }
+void mhcDrawOre(int ore, float x, float y) { if (ore >= STONE && ore < NUM_TYPES) drawOreBlock(ore, x, y, 100, 0); }
 u32 mhcTapFrac(void) {
     if (poolN <= 0) return 0;
     long long h = blockHpAt(pool[0], floorNum, curCave) * coopScale();
@@ -4545,7 +4553,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     // ---- touch: the bottom screen is a map of this floor ----
     if (infoTab >= railTabs()) infoTab = TAB_HOME;               // co-op ended while on the Co-op tab
     if ((kDown & KEY_TOUCH) && infoRailTouch(touch)) return;     // bottom screen page tabs
-    if (infoTab == TAB_COOP && (kDown & KEY_TOUCH) && coopTouchPage(touch)) return;   // Co-op page: quick chat, Link, menu
+    if (infoTab == TAB_COOP && (kHeld & KEY_TOUCH) && coopTouchPage(touch)) return;   // Co-op page: trading, menu (held: + / - repeat)
     if (floorCleared) {
         clearTimer++;
         if ((kDown & KEY_TOUCH) && clearTimer > 20 && inRect(touch, BTN_X, BTN_Y, BTN_W, BTN_H)) goNextFloor();
@@ -4829,6 +4837,7 @@ static void cameraTick(u32 kDown, u32 kHeld, circlePosition cp) {
 
 static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
     frameCount++;
+    blockArtAnimate(curCave, frameCount);   // Fungal world: the worms in the back walls crawl (blockart.c)
     playFrames++;
     runFrames++;
     cameraTick(kDown, kHeld, cp);
@@ -6364,11 +6373,6 @@ static void drawWorldOverlay3(float iod) {
         rect(100, 70, 200, 40, 0, 0, 0, a * 2 / 3);
         drawTextf(AL_CENTER, 200, 72, 0.6f, C2D_Color32(255, 225, 140, a), "Floor %d", banner3Floor);
         drawTextf(AL_CENTER, 200, 93, 0.38f, C2D_Color32(220, 220, 235, a), "%s", mineSectionName(mineSection(curCave, banner3Floor)));
-    }
-
-    if (coopActive() && coopRushFrames() > 0 && menu == MENU_NONE) {
-        int p = 200 + (int)(55 * sinf(frameCount * 0.2f));
-        drawTextf(AL_CENTER, 200, 160, 0.6f, C2D_Color32(255, p, 60, 255), "HAVEN RUSH!  %d", coopRushFrames() / 60 + 1);
     }
 
     // what you can do here
