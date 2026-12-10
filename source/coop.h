@@ -204,6 +204,19 @@ void      mhcInvAdd(int ore, int n);              // trade: add (n > 0) or take 
 const char* mhcOreName(int ore);
 long long mhcOreWorth(int ore, int count);        // what you'd sell them for now
 void      mhcDrawOre(int ore, float x, float y);  // 15x15 ore icon on the bottom screen
+// what teammates see on the Co-op tab, and pets in trades (pet ids = main.c PETS[], at most COOP_PETS)
+#define   COOP_PETS 8
+long long mhcMoney(void);
+long long mhcBagWorth(void);
+int       mhcPetCount(void);
+const char* mhcPetName(int pet);
+bool      mhcPetOwned(int pet);
+int       mhcPetLevel(int pet);
+int       mhcPetXp(int pet);
+int       mhcPetOut(int which);                   // 0 = first pet out, 1 = second (-1 = none)
+void      mhcPetGive(int pet);                    // traded away: no longer yours (put away if it was out)
+void      mhcPetTake(int pet, int xp);            // traded to you, with its XP
+void      mhcDrawPet(int pet, float cx, float cy);// pet sprite centered at (cx, cy) on the bottom screen
 u32       mhcTapFrac(void);                      // one tap on this floor's commonest ore, as a fraction
 void      mhcSoloSave(void);                     // guest joining: remember own world + floor
 void      mhcSoloRestore(void);                  // session over: back to own world + floor

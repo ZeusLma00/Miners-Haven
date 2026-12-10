@@ -1,7 +1,7 @@
 // PC preview of the in-game "Co-op" page (coop.c coopDrawPage) next to the tab rail,
 // with made-up teammates. Draws with the real baked font (font_data.c).
-//   gcc -O2 -DSCENERY_PREVIEW -Itools -Isource -c source/blockart.c source/blockart_data.c     (ore icons)
-//   gcc -O2 -Itools/stub3ds -Itools -Isource tools/coop_page_preview.c source/font_data.c blockart.o blockart_data.o -lm -o coop_page_preview
+//   gcc -O2 -DSCENERY_PREVIEW -Itools -Isource -c source/blockart.c source/blockart_data.c source/scenery.c   (ore + pet art)
+//   gcc -O2 -Itools/stub3ds -Itools -Isource tools/coop_page_preview.c source/font_data.c blockart.o blockart_data.o scenery.o -lm -o coop_page_preview
 //   ./coop_page_preview outdir        (writes .ppm files, 320 x 240)
 #include "../source/coop.c"
 #include "font_data.h"
@@ -9,6 +9,7 @@
 void blockArtInit(void);
 void blockArtBake(const unsigned char rgb[][3], int tintPct, int tr, int tg, int tb);
 void drawOreBlock(int ore, float x, float y, int shadePct, int crackStage);
+void drawPetSprite(int pet, float cx, float cy, int anim, bool faceLeft, bool lit);
 
 // ---- framebuffer + citro2d / font stand-ins ----
 #define FW 320
@@ -18,7 +19,7 @@ static u32 keysDown;
 u32  hidKeysDown(void) { return keysDown; }
 u32  hidKeysHeld(void) { return 0; }
 void hidTouchRead(touchPosition* t) { t->px = t->py = 0; }
-u64  osGetTime(void) { return 0; }
+u64  osGetTime(void) { return 300000; }
 static void blend(int x, int y, int r, int g, int b, int a) {
     if (x < 0 || y < 0 || x >= FW || y >= FH) return;
     u8* p = &fb[(y * FW + x) * 3];
@@ -127,6 +128,19 @@ void mhcInvAdd(int o, int n) { inv[o] += n; }
 const char* mhcOreName(int o) { return o < 17 ? ORE_NAMES[o] : "?"; }
 long long mhcOreWorth(int o, int n) { return o < 17 ? (long long)ORE_VAL[o] * 6 * n : 0; }
 void mhcDrawOre(int o, float x, float y) { drawOreBlock(o, x, y, 100, 0); }
+static const char* const PET_NAMES[5] = { "Mole", "Bat", "Rock Golem", "Baby Dragon", "Crystal Fox" };
+static bool petOwn[5]; static int petLvl[5] = { 4, 3, 1, 2, 1 }; static int petA = -1, petB = -1;
+long long mhcMoney(void) { return 1284000; }
+long long mhcBagWorth(void) { return 18350; }
+int  mhcPetCount(void) { return 5; }
+const char* mhcPetName(int p) { return PET_NAMES[p]; }
+bool mhcPetOwned(int p) { return petOwn[p]; }
+int  mhcPetLevel(int p) { return petLvl[p]; }
+int  mhcPetXp(int p) { return petLvl[p] * 150; }
+int  mhcPetOut(int w) { return w ? petB : petA; }
+void mhcPetGive(int p) { petOwn[p] = false; }
+void mhcPetTake(int p, int xp) { (void)xp; petOwn[p] = true; }
+void mhcDrawPet(int p, float cx, float cy) { drawPetSprite(p, cx, cy, 0, false, false); }
 
 // ---- the tab rail, as main.c draws it in co-op (6 tabs of 40 px) ----
 static void drawRail(bool alert) {
@@ -162,37 +176,43 @@ static Mate* mk(int slot, u8 id, const char* name, int color, int used, int cap,
     return m;
 }
 
+static Mate* stat(Mate* m, long long money, long long worth, u8 pets, s8 out0, int rb) {
+    m->statusSeen = true; m->money = money; m->worth = worth; m->petMask = pets; m->petOut[0] = out0; m->petOut[1] = -1;
+    m->rebirths = rb; for (int i = 0; i < 5; i++) m->petLv[i] = (u8)(2 + i % 3);
+    return m;
+}
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
     blockArtInit();
     blockArtBake(ORE_RGB, 0, 0, 0, 0);
     phase = CP_PLAYING; floorValid = true; frame = 1010;
-    // 4 players, you are the host
+    petOwn[0] = petOwn[1] = true; petA = 1;
+    // 4 players, you are the host; Mason picked
     host = true; myScene = 0; myZ = -30; hpMult = COOP_SCALE_FOR(4);
-    mk(0, 2, "Mason", PCOL_RED, 40, 40, -28, 0, 0);
-    mk(1, 3, "Lily", PCOL_GREEN, 12, 56, 8, 0, 0);
-    mk(2, 4, "Theodore", PCOL_PURPLE, 22, 48, -10, 0, COOP_ANIM_RIDING);
-    shot(dir, "coop_tab_1_four_players_host");
-    // 3 players, you joined (red); Mason asks to trade
+    stat(mk(0, 2, "Mason", PCOL_RED, 40, 40, -28, 0, 0), 3420000, 52300, 0x0D, 3, 2);
+    stat(mk(1, 3, "Lily", PCOL_GREEN, 12, 56, 8, 0, 0), 96000, 2100, 0x01, 0, 0);
+    stat(mk(2, 4, "Theodore", PCOL_PURPLE, 22, 48, -10, 0, COOP_ANIM_RIDING), 12500000000LL, 410000, 0x1F, 4, 5);
+    pickSlot = 0;
+    shot(dir, "coop_tab_1_player_info");
+    // 3 players, you joined (red), looking at your own info; Mason asks to trade
     memset(mates, 0, sizeof mates);
     host = false; myColor = PCOL_RED; hpMult = COOP_SCALE_FOR(3); myQ = 2;
-    mk(0, 1, "Mason", PCOL_BLUE, 18, 64, 0, 0, 0);
-    mk(1, 3, "Lily", PCOL_GREEN, 5, 40, 10, 0, 0)->heardAt = 1010 - 50;
+    stat(mk(0, 1, "Mason", PCOL_BLUE, 18, 64, 0, 0, 0), 3420000, 52300, 0x0D, 3, 2);
+    stat(mk(1, 3, "Lily", PCOL_GREEN, 5, 40, 10, 0, 0), 96000, 2100, 0x01, 0, 0)->heardAt = 1010 - 50;
     myScene = 0; myZ = -40; packU = 31; packC = 40;
+    pickSlot = -1;
     tradeReset(); trOn = true; trWith = 1; trNew = true;
     shot(dir, "coop_tab_2_trade_request");
-    // the trade window: you give gold + iron, Mason gives diamonds + cobalt and has accepted
+    // the trade window: you give your Bat + gold + iron, Mason gives his Baby Dragon + diamonds, and has accepted
     inv[2] = 14; inv[3] = 9; inv[4] = 6; inv[8] = 5; inv[9] = 1; inv[1] = 30; inv[6] = 3;
     trNew = false; trWindow = true;
-    trMine[8] = 3; trMine[3] = 9; trMyRev = 4;
-    trTheirs[9] = 2; trTheirs[10] = 4; trTheirs[12] = 1; trTheirRev = 3;
+    trMinePets = 0x02; trMine[8] = 3; trMine[3] = 9; trMyRev = 4;
+    trTheirsPets = 0x08; trTheirsPetXp[3] = 600; trTheirs[9] = 2; trTheirs[10] = 4; trTheirRev = 3;
     trTheirReady = true; trTheirReadyRev = 3; trTheirReadySeen = 4;
     shot(dir, "coop_tab_3_trade_window");
-    // you accept -> both accepted -> the swap happens
     keysDown = KEY_TOUCH;
     touchPosition ok = { TW_OK_X + 20, TW_BTN_Y + 10 };
-    printf("gold before %d diamond before %d\n", inv[8], inv[9]);
     coopTouchPage(ok);
-    printf("gold after %d diamond after %d trOn %d\n", inv[8], inv[9], trOn);
+    printf("after trade: bat %d dragon %d gold %d diamond %d trOn %d\n", petOwn[1], petOwn[3], inv[8], inv[9], trOn);
     return 0;
 }

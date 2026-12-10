@@ -2857,6 +2857,29 @@ void mhcInvAdd(int ore, int n) {
 const char* mhcOreName(int ore) { return (ore >= 0 && ore < NUM_TYPES) ? BLOCKS[ore].name : ""; }
 long long mhcOreWorth(int ore, int count) { return (ore >= STONE && ore < NUM_TYPES) ? worthOf(ore, count) : 0; }
 void mhcDrawOre(int ore, float x, float y) { if (ore >= STONE && ore < NUM_TYPES) drawOreBlock(ore, x, y, 100, 0); }
+long long mhcMoney(void) { return money; }
+long long mhcBagWorth(void) { return sellTotal(); }
+int  mhcPetCount(void) { return NUM_PETS < COOP_PETS ? NUM_PETS : COOP_PETS; }
+const char* mhcPetName(int pet) { return (pet >= 0 && pet < NUM_PETS) ? PETS[pet].name : ""; }
+bool mhcPetOwned(int pet) { return pet >= 0 && pet < NUM_PETS && petOwned[pet]; }
+int  mhcPetLevel(int pet) { return (pet >= 0 && pet < NUM_PETS) ? petLevel(pet) : 0; }
+int  mhcPetXp(int pet) { return (pet >= 0 && pet < NUM_PETS) ? petXp[pet] : 0; }
+int  mhcPetOut(int which) { return which ? petActive2 : petActive; }
+void mhcPetGive(int pet) {                          // traded away
+    if (pet < 0 || pet >= NUM_PETS) return;
+    petOwned[pet] = false;
+    petXp[pet] = 0;
+    if (petActive == pet) petActive = -1;
+    if (petActive2 == pet) petActive2 = -1;
+    saveDirty = true;
+}
+void mhcPetTake(int pet, int xp) {                  // traded to you, level and all
+    if (pet < 0 || pet >= NUM_PETS) return;
+    petOwned[pet] = true;
+    petXp[pet] = (int)clampLL(xp, 0, petXpFor(PET_MAX_LEVEL));
+    saveDirty = true;
+}
+void mhcDrawPet(int pet, float cx, float cy) { if (pet >= 0 && pet < NUM_PETS) drawPetSprite(pet, cx, cy, 0, false, false); }
 u32 mhcTapFrac(void) {
     if (poolN <= 0) return 0;
     long long h = blockHpAt(pool[0], floorNum, curCave) * coopScale();
