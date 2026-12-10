@@ -4604,11 +4604,13 @@ static void boards3dFeed(void) {
     if (bestRebirthFrames > 0) fmtTime(m, sizeof m, bestRebirthFrames); else snprintf(m, sizeof m, "--");
                                                   BST("Fastest rebirth", "%s", m);
     if (rebirths > 0) {                           // what your rebirths boost: damage and sell value
-        char dm[16], mm[16];
+        char dm[10], mm[10];                      // 10 each so the whole line always fits the 40-byte value
         boostX(dm, sizeof dm, (double)damageMult());
         boostX(mm, sizeof mm, moneyPct() / 100.0);
-                                                  BST("Rebirths", "%d (x%s dmg, x%s $)", rebirths, dm, mm);
-    } else                                        BST("Rebirths", "%d", rebirths);
+        BST("Rebirths", "%d (x%s dmg, x%s $)", rebirths, dm, mm);
+    } else {
+        BST("Rebirths", "%d", rebirths);
+    }
                                                   BST("Max depth", "%d", deepestAny());
     fmtNum(m, sizeof m, statFloors);              BST("Floors cleared", "%s", m);
     fmtNum(m, sizeof m, statBlocks);              BST("Blocks broken", "%s", m);
