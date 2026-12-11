@@ -1441,8 +1441,9 @@ static void buildTownDynamic(void) {
         deco3dBuild(s, eye);
     }
     buildTrees();
-    // the mountain skyline (the 2D background art), all the way around
-    {
+    // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
+    // from inside the mine it showed the outside world in the dark tunnel: only out in the open now
+    if (camZ > -1.0f) {
         const FacRect* r = &FR[FAC_PANORAMA];
         if (r->w > 0) {
             const int SEG = 48, REP = 4;
@@ -1584,7 +1585,9 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     camRX = cosf(cam->yaw); camRZ = -sinf(cam->yaw);
     meshReset();
     const C3Room* rm = roomOf(s);
-    bool town = !rm && cam->eye[2] > -26.0f;
+    // the town only while you're not inside the mine yet (chase: past the entrance the outside world
+    // must be gone, black like the deep floors; it used to show until floor 7)
+    bool town = !rm && !cam->inCave;
     if (town) townStaticBake(s);                           // (only when something it shows changed)
     meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
     if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }          // forget last frame's lighting
