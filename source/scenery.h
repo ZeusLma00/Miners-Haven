@@ -73,6 +73,14 @@ void drawRebirthRoomBackdrop(int frame);            // banners, light shafts, ca
 void drawRebirthRoomTop(int frame);                 // whole top screen room: wall, floor, pillars, torches, rune circle
 void drawRebirthRoomBottom(int frame);              // bottom screen: floor, walls, torches, dais, carpet, the guide
 void drawRoomPlayer(float x, float y, int frame);   // the miner on the room's bottom screen (x, y = center)
+// The 3D Rebirth Room as a top-down map (bottom screen, 3D beta). Room coords
+// (x across, z = 0 at the door, -26 at the back) map to the screen as
+// x = RMAP_CX + x * RMAP_S, y = RMAP_DOOR_Y + z * RMAP_S.
+#define RMAP_S      9.0f
+#define RMAP_CX     160.0f
+#define RMAP_DOOR_Y 236.0f
+void drawRebirthRoomMap3d(int frame);
+void drawRoomMate(int slot, float x, float y, float yaw, int frame, const int look[4]);   // a teammate's Wardrobe sprite (x, y = center)
 
 // ---- Pets ----
 // 16 x 14 pixel sprites; pet ids match PETS[] in main.c

@@ -4778,7 +4778,7 @@ static void update3dWorld(void) {
 
     // co-op: where you are and what you aim at
     coopSetLocalPose(c3p.x, c3p.z, c3p.yaw, (c3p.swing > 0 ? (c3p.swing > 4 ? 2 : 3) : ((int)(c3p.walk * 2.2f) & 1))
-                                           | (c3p.riding ? COOP_ANIM_RIDING : 0));   // riding the shared Mine Cart
+                                           | (c3p.riding ? COOP_ANIM_RIDING : 0) | (c3p.thirdPerson ? 0 : COOP_ANIM_FPV));   // riding the shared Mine Cart
     coopSetLocalAim(aim3Cx, aim3Cy);
     coopSetLocalScene(scene == SCENE_ROOM ? 2 : c3Room() == ROOM_SHOP ? 3 : 0);   // town and cave are one 3D world; the Shop is its own room
 }
@@ -6628,34 +6628,33 @@ static void drawTop(C3D_RenderTarget* top, C3D_RenderTarget* topR, bool stereo) 
 //  Bottom screen
 // ===================================================================
 static void drawRoomBottom(void) {
-    drawRebirthRoomBottom(frameCount);      // floor, walls, torches, dais, carpet, the guide (scenery.c)
-    if (!gfx3dReady()) {
+    if (!gfx3dReady()) {                    // no 3D: the original 2D room
+        drawRebirthRoomBottom(frameCount);  // floor, walls, torches, dais, carpet, the guide (scenery.c)
         drawRoomPlayer(roomX, roomY, frameCount);
         if (roomPrompt == PROMPT_NONE) drawTextf(AL_CENTER, 160, 222, 0.42f, grey(), "Walk up to the guide     B: leave");
         return;
     }
-    // a map of the 3D room: you (and your teammates) where you stand
-    float mx = 160.0f + (c3p.x - R3_ORIGIN_X) * (142.0f / R3_HALF_W);
-    float my = 240.0f + (c3p.z - R3_ORIGIN_Z) * (216.0f / R3_LEN);
+    // a top-down map of the 3D room (pillars, rune circle, carpet, dais): you and your
+    // teammates where you stand, each teammate in their own Wardrobe look
+    drawRebirthRoomMap3d(frameCount);
     for (int m = 0; coopActive() && m < COOP_MATES; m++) {
         float px, pz, pyaw; int anim, look[4];
         if (!coopMateNearby(m) || !coopMatePose(m, &px, &pz, &pyaw, &anim, look)) continue;
-        float qx = 160.0f + (px - R3_ORIGIN_X) * (142.0f / R3_HALF_W), qy = 240.0f + (pz - R3_ORIGIN_Z) * (216.0f / R3_LEN);
-        u32 c = coopMateColor(m);
-        rect(qx - 4, qy - 4, 8, 8, c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, 255);
-        drawTextf(AL_CENTER, qx, qy - 18, 0.32f, c, "%s", coopMateName(m));
+        float qx = RMAP_CX + (px - R3_ORIGIN_X) * RMAP_S, qy = RMAP_DOOR_Y + (pz - R3_ORIGIN_Z) * RMAP_S;
+        drawRoomMate(m, qx, qy - 4, pyaw, frameCount, look);
+        drawTextf(AL_CENTER, qx, qy - 26, 0.32f, coopMateColor(m), "%s", coopMateName(m));
     }
-    drawRoomPlayer(mx, my - 4, frameCount);
-    if (roomPrompt == PROMPT_NONE) {        // what a rebirth costs and gives, beside the carpet
+    drawRoomPlayer(RMAP_CX + (c3p.x - R3_ORIGIN_X) * RMAP_S, RMAP_DOOR_Y + (c3p.z - R3_ORIGIN_Z) * RMAP_S - 4, frameCount);
+    if (roomPrompt == PROMPT_NONE) {        // what a rebirth costs and gives, either side of the hall
         int next = moneyPct() * REBIRTH_MONEY_PCT / 100;
-        rect(22, 96, 100, 70, 8, 4, 16, 200);
-        drawTextf(AL_CENTER, 72, 100, 0.36f, purple(), "REBIRTH");
-        drawTextf(AL_CENTER, 72, 118, 0.34f, gold(), "$%s", moneyStr(rebirthCost()));
-        drawTextf(AL_CENTER, 72, 136, 0.32f, money >= rebirthCost() ? green() : red(), "You: $%s", moneyStr(money));
-        rect(198, 96, 100, 70, 8, 4, 16, 200);
-        drawTextf(AL_CENTER, 248, 100, 0.36f, purple(), "NEXT");
-        drawTextf(AL_CENTER, 248, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
-        drawTextf(AL_CENTER, 248, 136, 0.32f, white(), "Ore x%d.%02d", next / 100, next % 100);
+        rect(4, 96, 92, 70, 8, 4, 16, 220);
+        drawTextf(AL_CENTER, 50, 100, 0.36f, purple(), "REBIRTH");
+        drawTextf(AL_CENTER, 50, 118, 0.34f, gold(), "$%s", moneyStr(rebirthCost()));
+        drawTextf(AL_CENTER, 50, 136, 0.32f, money >= rebirthCost() ? green() : red(), "You: $%s", moneyStr(money));
+        rect(224, 96, 92, 70, 8, 4, 16, 220);
+        drawTextf(AL_CENTER, 270, 100, 0.36f, purple(), "NEXT");
+        drawTextf(AL_CENTER, 270, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
+        drawTextf(AL_CENTER, 270, 136, 0.32f, white(), "Ore x%d.%02d", next / 100, next % 100);
     }
     if (coopActive() && (coopLocalReady() || coopPartnerReady())) {   // co-op rebirth votes (the old co-op strip had them)
         rect(0, 222, 320, 18, 8, 4, 16, 220);

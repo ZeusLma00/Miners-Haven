@@ -160,10 +160,43 @@ static bool pointSolid(const C3State* s, float x, float z) {
     int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
     return vox(s, x3, 0, z3) || vox(s, x3, 1, z3);                  // body height covers the 2 lower cells
 }
+// Co-op teammates are solid (chase: no phasing through each other). Each 3DS
+// only moves its own miner: a step that would end closer than MATE_GAP to a
+// teammate is refused, but a step away is always allowed, so two miners who
+// overlap (both teleported to the plaza) can still walk apart.
+#define MATE_GAP 0.62f
+static bool mateBlocks(const C3State* s, float x, float z) {
+    for (int m = 0; m < C3_MATES; m++) {
+        const C3Mate* t = &s->mate[m];
+        if (!t->on || t->riding) continue;
+        float dx = x - t->x, dz = z - t->z, d2 = dx * dx + dz * dz;
+        if (d2 >= MATE_GAP * MATE_GAP) continue;
+        float ox = c3p.x - t->x, oz = c3p.z - t->z;
+        if (d2 < ox * ox + oz * oz - 1e-6f) return true;           // closer than before: bump
+    }
+    return false;
+}
+// Standing inside a teammate (teleports, joining, lag): ease apart a little every frame
+static void matePushOut(const C3State* s) {
+    if (c3p.riding || !c3p.ground) return;
+    for (int m = 0; m < C3_MATES; m++) {
+        const C3Mate* t = &s->mate[m];
+        if (!t->on || t->riding) continue;
+        float dx = c3p.x - t->x, dz = c3p.z - t->z, d = sqrtf(dx * dx + dz * dz);
+        if (d >= MATE_GAP) continue;
+        if (d < 0.01f) { float a = 1.3f + 2.1f * m; dx = cosf(a); dz = sinf(a); d = 1.0f; }   // right on top: pick a side
+        float push = fminf(0.04f, MATE_GAP - (d < 0.01f ? 0 : d));
+        float nx = c3p.x + dx / d * push, nz = c3p.z + dz / d * push;
+        const float r = 0.28f;
+        if (!pointSolid(s, nx - r, nz - r) && !pointSolid(s, nx + r, nz - r) &&
+            !pointSolid(s, nx - r, nz + r) && !pointSolid(s, nx + r, nz + r)) { c3p.x = nx; c3p.z = nz; }
+    }
+}
 static bool blocked(const C3State* s, float x, float z) {
     const float r = 0.28f;
     if (pointSolid(s, x - r, z - r) || pointSolid(s, x + r, z - r) ||
         pointSolid(s, x - r, z + r) || pointSolid(s, x + r, z + r)) return true;
+    if (mateBlocks(s, x, z)) return true;
     // the Mine Cart is solid too (unless you're already overlapping it: walk out freely)
     return cart3dHit(s, x, z, r) && !cart3dHit(s, c3p.x, c3p.z, r);
 }
@@ -342,6 +375,7 @@ float c3Move(const C3State* s, float fwd, float strafe, bool jump, bool sprint) 
         return moved;
     }
     cartPushOut(s);
+    matePushOut(s);
     if (hopX != 0.0f) {
         float d = hopX * 0.35f;
         if (fabsf(hopX) < 0.02f) d = hopX;
