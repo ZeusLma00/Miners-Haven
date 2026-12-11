@@ -18,6 +18,9 @@ bool actors3dPetPick(int slot, int* cx, int* cy);
 // Ready: tells the 3D pet its block; true once it is standing at it (fallback2d when the 3D world isn't running).
 bool actors3dPetReady(int slot, int cx, int cy, bool fallback2d);
 void actors3dPetHit(int slot);                                       // the pet just struck its block (attack animation)
+// Call: the pet drops what it's doing and hurries back to you (pops over if it's far)
+void actors3dPetCall(int slot);
+bool actors3dPetFlies(int pet);                                      // Bat, Baby Dragon: hover instead of walking
 
 // ---- for other 3D code (rooms, NPCs) ----
 typedef struct {

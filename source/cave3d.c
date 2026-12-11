@@ -1622,6 +1622,7 @@ void c3pBillboard(int fac, float x, float y, float z, float scale, bool flip, fl
 }
 void c3pSprite(int tile, float x, float y, float z, float size, const float col[3]) { spriteMisc(tile, x, y, z, size, col); }
 void c3pLight(float x, float y, float z, float shade, float out[3]) { lightAt(x, y, z, shade, out); }
+bool c3pFeetSolid(const C3State* s, float x, float z) { return pointSolid(s, x, z); }
 const FacRect* c3pFacRect(int fac) { return (FR && fac >= 0 && fac < NUM_FACADES) ? &FR[fac] : NULL; }
 void c3pCamera(float eye[3], float* rightX, float* rightZ) {
     if (eye) { eye[0] = camX; eye[1] = camY; eye[2] = camZ; }

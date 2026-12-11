@@ -585,6 +585,13 @@ static int  chestX = -1, chestY = -1;  // treasure chest on this floor (-1 = non
 static int  chestRarity;               // CR_* of that chest
 static bool gemBonus;                  // true while a Crystal Fox with Gem Sense is hitting
 static bool petSlot2;                  // bought the Second Pet Slot (kept on rebirth)
+// Pets tab (3D): Mining = pets join in once you start digging; Following = they just stay with you
+enum { PET_MODE_MINING, PET_MODE_FOLLOWING };
+static int  petMode = PET_MODE_MINING;     // saved as petMode
+static int  lastDigFrame = -100000;        // frameCount of your last swing that landed on a block
+static int  petCallHold[2];                // frames a called pet stays at your side before it digs again
+#define PET_DIG_LINGER 600                 // pets keep digging this long after your last swing (10 s)
+#define PET_CALL_HOLD  240                 // a called pet stays with you 4 s
 static bool achDone[NUM_ACH];
 static bool achShown[NUM_ACH];         // already announced with a toast
 
@@ -1456,6 +1463,7 @@ static bool buildSave(void) {
     putLine("petActive=%s\n", petActive >= 0 ? PETS[petActive].name : "none");
     putLine("petActive2=%s\n", petActive2 >= 0 ? PETS[petActive2].name : "none");
     putInt("petSlot2", petSlot2 ? 1 : 0);
+    putInt("petMode", petMode);
     for (int i = 0; i < NUM_PETS; i++) if (petXp[i]) putNamed("petxp", PETS[i].name, petXp[i]);
     putInt("chestX", chestX);
     putInt("chestY", chestY);
@@ -1838,6 +1846,7 @@ static void applySave(void) {
         if (petOwned[i] && pa && strcmp(pa, PETS[i].name) == 0) petActive = i;
     }
     petSlot2 = getInt("petSlot2", 0) != 0;
+    petMode = getInt("petMode", PET_MODE_MINING) == PET_MODE_FOLLOWING ? PET_MODE_FOLLOWING : PET_MODE_MINING;
     for (int i = 0; i < NUM_PETS; i++)
         petXp[i] = (int)clampLL(getNamed("petxp", PETS[i].name, 0), 0, petXpFor(PET_MAX_LEVEL));
     const char* pa2 = getStr("petActive2");
@@ -3003,6 +3012,7 @@ void mhcBossGongRung(void) {
 static void singleTapBlock(int cx, int cy) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY) return;
     int d = comboDamage(tapDamage());
+    lastDigFrame = frameCount;                      // your pets join in (Pets tab: Mining)
     comboHit(cx, cy, 100);
     hitBlock(cx, cy, d);
     shockwave(cx, cy, d);
@@ -3010,6 +3020,7 @@ static void singleTapBlock(int cx, int cy) {
 static void holdTapBlock(int cx, int cy) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY) return;
     int d = comboDamage(holdDamage());
+    lastDigFrame = frameCount;
     comboHit(cx, cy, COMBO_HOLD_WEIGHT);
     hitBlock(cx, cy, d);
     shockwave(cx, cy, d);
@@ -3341,6 +3352,31 @@ static void petCallOut(int id, bool adopted) {
     if (!adopted) setToast("%s is following you", PETS[id].name);
 }
 
+// Pets tab (bottom screen): send a following pet to rest
+static void petRest(int id) {
+    if (id < 0 || id >= NUM_PETS || !petOwned[id]) return;
+    if (petActive == id) {
+        petActive = petActive2;              // the second pet moves up to slot 1
+        petActive2 = -1;
+        petCallHold[0] = petCallHold[1]; petCallHold[1] = 0;
+        if (petActive >= 0) { petBX = pet2BX; petBY = pet2BY; petTopX = pet2TopX; petTX = pet2TX; petTY = pet2TY; petTimer = pet2Timer; }
+    } else if (petActive2 == id) { petActive2 = -1; petCallHold[1] = 0; }
+    else return;
+    setToast("%s is resting", PETS[id].name);
+    saveDirty = true;
+}
+// Pets tab: Call. A resting pet comes out to follow you; a following one drops its block
+// and hurries back to your side (pops over if it's far), then stays a moment
+static void petCall(int id) {
+    if (id < 0 || id >= NUM_PETS || !petOwned[id]) return;
+    int slot = petActive == id ? 0 : petActive2 == id ? 1 : -1;
+    if (slot < 0) { petCallOut(id, false); saveDirty = true; return; }
+    petCallHold[slot] = PET_CALL_HOLD;
+    if (slot == 0) petTX = -1; else pet2TX = -1;
+    actors3dPetCall(slot);
+    setToast("%s comes running!", PETS[id].name);
+}
+
 // A on the last row of the Pets tab: buy the Second Pet Slot (once)
 static void buyPetSlot2(void) {
     if (petSlot2)                 { setToast("You already have the Second Pet Slot"); return; }
@@ -3516,20 +3552,32 @@ static void petStrike(int id, int cx, int cy) {
     }
 }
 
+// Do the pets dig right now? Pets tab on Mining, you're at the floor you're digging and
+// swung at it in the last PET_DIG_LINGER frames. Otherwise they just follow you (actors3d.c).
+static bool atFloorSpot3(void);
+static bool petsDigNow(void) {
+    if (petMode == PET_MODE_FOLLOWING) return false;
+    if (!gfx3dReady()) return true;                                // (no 3D world: the old 2D pets)
+    if (c3Room() != ROOM_NONE || !c3InCave() || !atFloorSpot3()) return false;
+    return frameCount - lastDigFrame < PET_DIG_LINGER;
+}
+
 // One pet: trails you in town (gap px behind) and mines a block in the cave
 static void petTickOne(int id, float gap, float* topX, float* bx, float* by,
                        int* ptx, int* pty, int* timer, bool* faceL) {
     const PetInfo* p = &PETS[id];
+    int slot = ptx == &pet2TX;
 
     // In town it trails behind you
     float want = playerX + (*topX < playerX ? -gap : gap);
     *topX += (want - *topX) * 0.08f;
 
-    // In the cave it flies to a block and chips away at it
+    // In the cave it flies to a block and chips away at it (only while you dig, see petsDigNow)
     if (floorCleared) return;
+    if (!petsDigNow() || petCallHold[slot] > 0) { *ptx = -1; *timer = 0; return; }
     if (*ptx < 0 || grid[*pty][*ptx] == EMPTY) {
         // 3D: a block the pet can reach, near what you're mining (else any block, as in 2D)
-        if (!actors3dPetPick(ptx == &pet2TX, ptx, pty) && !randomBlock(ptx, pty)) { *ptx = -1; return; }
+        if (!actors3dPetPick(slot, ptx, pty) && !randomBlock(ptx, pty)) { *ptx = -1; return; }
         *timer = 0;
     }
     float tx = FIELD_X + *ptx * BLOCK + BLOCK / 2;
@@ -3543,14 +3591,15 @@ static void petTickOne(int id, float gap, float* topX, float* bx, float* by,
         if (fabsf(dx) > 1.0f) *faceL = dx < 0;
     }
     // 3D: the pet only strikes once it is standing at its block (actors3d.c walks / flies it there)
-    if (actors3dPetReady(ptx == &pet2TX, *ptx, *pty, d < 8.0f) && ++*timer >= p->interval) {
+    if (actors3dPetReady(slot, *ptx, *pty, d < 8.0f) && ++*timer >= p->interval) {
         *timer = 0;
         petStrike(id, *ptx, *pty);
-        actors3dPetHit(ptx == &pet2TX);
+        actors3dPetHit(slot);
     }
 }
 
 static void petTick(void) {
+    for (int k = 0; k < 2; k++) if (petCallHold[k] > 0) petCallHold[k]--;
     if (petActive >= 0)
         petTickOne(petActive, 18.0f, &petTopX, &petBX, &petBY, &petTX, &petTY, &petTimer, &petFaceL);
     if (petActive2 >= 0)
@@ -4512,6 +4561,7 @@ static bool infoRailTouch(touchPosition t) {
     return true;
 }
 
+static bool petsPageTouch(touchPosition t);
 // Home page teleport buttons (where the floor map used to be; the only teleport now)
 static bool teleportOk(void);
 static void doTeleport(void);
@@ -4695,6 +4745,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     if (infoTab >= railTabs()) infoTab = TAB_HOME;               // co-op ended while on the Co-op tab
     if ((kDown & KEY_TOUCH) && infoRailTouch(touch)) return;     // bottom screen page tabs
     if (infoTab == TAB_COOP && (kHeld & KEY_TOUCH) && coopTouchPage(touch)) return;   // Co-op page: trading, menu (held: + / - repeat)
+    if (infoTab == TAB_PETS && (kDown & KEY_TOUCH) && petsPageTouch(touch)) return;  // Pets page: Mining / Following, Call, Rest
     if (floorCleared) {
         clearTimer++;
         if ((kDown & KEY_TOUCH) && clearTimer > 20 && inRect(touch, BTN_X, BTN_Y, BTN_W, BTN_H)) goNextFloor();
@@ -7099,32 +7150,100 @@ static void drawQuestsPage(void) {
     }
 }
 
+// Pets page layout: the Mining / Following switch, then one row per adopted pet with Call / Rest
+#define PM_Y        25
+#define PM_H        20
+#define PM_MINE_X   48
+#define PM_FOLLOW_X 158
+#define PM_W        108
+#define PET_ROW_Y   58
+#define PET_ROW_H   35
+#define PET_CALL_X  184
+#define PET_REST_X  227
+#define PET_BTN_W   40
+#define PET_BTN_H   21
+static bool petOut(int i) { return i == petActive || (petSlot2 && i == petActive2); }
+// the y of pet i's row (-1 = not shown: not adopted, or no room)
+static float petRowY(int i) {
+    float y = PET_ROW_Y;
+    for (int k = 0; k < NUM_PETS; k++) {
+        if (!petOwned[k]) continue;
+        if (y + PET_ROW_H - 2 > infoBottom()) return -1;
+        if (k == i) return y;
+        y += PET_ROW_H;
+    }
+    return -1;
+}
+static void petButton(float x, float y, const char* label, bool on, u8 r, u8 g, u8 b) {
+    rect(x, y, PET_BTN_W, PET_BTN_H, on ? r : 52, on ? g : 46, on ? b : 42, 255);
+    rect(x, y, PET_BTN_W, 2, on ? (u8)(r + (255 - r) / 2) : 90, on ? (u8)(g + (255 - g) / 2) : 80, on ? (u8)(b + (255 - b) / 2) : 70, 255);
+    rect(x, y + PET_BTN_H - 2, PET_BTN_W, 2, 14, 10, 8, 255);
+    drawTextf(AL_CENTER, x + PET_BTN_W / 2.0f, y + 4, 0.36f, on ? white() : grey(), "%s", label);
+}
+
 static void drawPetsPage(void) {
-    float bottom = infoBottom();
     rect(0, 0, RAIL_X, 20, 60, 40, 24, 255);
     rect(0, 20, RAIL_X, 2, 200, 150, 60, 255);
     drawTextf(AL_LEFT, 5, 3, 0.42f, white(), "Pets");
     int owned = 0;
     for (int i = 0; i < NUM_PETS; i++) if (petOwned[i]) owned++;
     drawTextf(AL_RIGHT, RAIL_X - 5, 5, 0.32f, grey(), "%d of %d adopted", owned, NUM_PETS);
-    float y = 25;
-    for (int i = 0; i < NUM_PETS && y + 30 < bottom; i++) {
-        if (!petOwned[i]) continue;
-        bool out = i == petActive || (petSlot2 && i == petActive2);
-        infoPanel(3, y, RAIL_X - 6, 36, NULL);
-        if (out) rect(3, y + 2, 3, 32, 255, 200, 70, 255);
-        drawPetEx(20, y + 18, i, false, false, false);
-        int lv = petLevel(i);
-        drawTextf(AL_LEFT, 38, y + 3, 0.38f, out ? C2D_Color32(255, 230, 150, 255) : white(), "%s", PETS[i].name);
-        drawTextf(AL_RIGHT, RAIL_X - 10, y + 4, 0.32f, out ? gold() : grey(), out ? "Lv %d  OUT" : "Lv %d", lv);
-        float frac = lv >= PET_MAX_LEVEL ? 1.0f : (float)(petXp[i] - petXpFor(lv)) / (float)(petXpFor(lv + 1) - petXpFor(lv));
-        infoBar(38, y + 18, 90, 4, frac, 255, 170, 80);
-        if (PET_ABILITY[i].name)
-            drawTextf(AL_LEFT, 134, y + 15, 0.28f, petAbilityOn(i) ? green() : grey(),
-                      petAbilityOn(i) ? "%s" : "%s at Lv 5", PET_ABILITY[i].name);
-        y += 39;
+    // Mining / Following
+    drawTextf(AL_LEFT, 6, PM_Y + 5, 0.32f, gold(), "MODE");
+    for (int m = 0; m < 2; m++) {
+        bool on = petMode == m;
+        float x = m ? PM_FOLLOW_X : PM_MINE_X;
+        rect(x, PM_Y, PM_W, PM_H, on ? (m ? 50 : 150) : 44, on ? (m ? 110 : 100) : 36, on ? (m ? 160 : 40) : 30, 255);
+        rect(x, PM_Y, PM_W, 2, on ? 255 : 90, on ? 210 : 80, on ? 120 : 70, 255);
+        rect(x, PM_Y + PM_H - 2, PM_W, 2, 14, 10, 8, 255);
+        drawTextf(AL_CENTER, x + PM_W / 2.0f, PM_Y + 3, 0.4f, on ? white() : grey(), m ? "Following" : "Mining");
     }
-    if (owned == 0) drawTextf(AL_CENTER, RAIL_X / 2, 100, 0.42f, grey(), "No pets yet");
+    drawTextf(AL_CENTER, RAIL_X / 2.0f, PM_Y + PM_H + 3, 0.29f, grey(), petMode == PET_MODE_MINING
+              ? "Pets follow you and dig with you once you start mining" : "Pets stay by your side and don't dig");
+    for (int i = 0; i < NUM_PETS; i++) {
+        float y = petRowY(i);
+        if (y < 0) continue;
+        bool out = petOut(i);
+        int slot = i == petActive ? 0 : 1;
+        bool digging = out && petsDigNow() && petCallHold[slot] == 0 && (slot ? pet2TX : petTX) >= 0;
+        infoPanel(3, y, RAIL_X - 6, PET_ROW_H - 2, NULL);
+        if (out) rect(3, y + 2, 3, PET_ROW_H - 6, 255, 200, 70, 255);
+        drawPetEx(19, y + 16, i, false, false, false);
+        int lv = petLevel(i);
+        drawTextf(AL_LEFT, 35, y + 2, 0.38f, out ? C2D_Color32(255, 230, 150, 255) : white(), "%s", PETS[i].name);
+        drawTextf(AL_LEFT, 35, y + 13, 0.28f, out ? gold() : grey(), "Lv %d", lv);
+        float frac = lv >= PET_MAX_LEVEL ? 1.0f : (float)(petXp[i] - petXpFor(lv)) / (float)(petXpFor(lv + 1) - petXpFor(lv));
+        infoBar(62, y + 16, 70, 4, frac, 255, 170, 80);
+        if (PET_ABILITY[i].name)
+            drawTextf(AL_LEFT, 35, y + 22, 0.26f, petAbilityOn(i) ? green() : grey(),
+                      petAbilityOn(i) ? "%s" : "%s at Lv 5", PET_ABILITY[i].name);
+        drawTextf(AL_LEFT, 136, y + 5, 0.26f, !out ? C2D_Color32(185, 185, 195, 255) : digging ? C2D_Color32(255, 190, 90, 255) : green(),
+                  !out ? "RESTING" : digging ? "DIGGING" : "FOLLOWING");
+        petButton(PET_CALL_X, y + 6, "Call", true, 40, 120, 64);
+        if (out) petButton(PET_REST_X, y + 6, "Rest", true, 120, 70, 50);
+    }
+    if (owned == 0) drawTextf(AL_CENTER, RAIL_X / 2, 120, 0.42f, grey(), "No pets yet: visit Willow's Pet Corner");
+}
+
+// Pets page touches: the mode switch, Call and Rest. True if a button was hit.
+static bool petsPageTouch(touchPosition t) {
+    for (int m = 0; m < 2; m++)
+        if (inRect(t, m ? PM_FOLLOW_X : PM_MINE_X, PM_Y, PM_W, PM_H)) {
+            if (petMode != m) {
+                petMode = m;
+                saveDirty = true;
+                setToast(m ? "Pets will just follow you" : "Pets will dig with you");
+            }
+            playSfx(SFX_CURSOR);
+            return true;
+        }
+    for (int i = 0; i < NUM_PETS; i++) {
+        float y = petRowY(i);
+        if (y < 0) continue;
+        if (inRect(t, PET_CALL_X, (int)y + 6, PET_BTN_W, PET_BTN_H)) { petCall(i); playSfx(SFX_CURSOR); return true; }
+        if (petOut(i) && inRect(t, PET_REST_X, (int)y + 6, PET_BTN_W, PET_BTN_H)) { petRest(i); playSfx(SFX_CURSOR); return true; }
+    }
+    return false;
 }
 
 // "Floor cleared" box with the Next Floor / Dig Again button (every page)

@@ -1,6 +1,7 @@
 // PC preview of the 3D miner, pets and portals (actors3d.c, portals3d.c).
 // Reuses world3d_preview.c's software rasterizer. Build like world3d_preview
-// (same file list, plus vox3d.c actors3d.c portals3d.c), with this file
+// (same file list, plus vox3d.c actors3d.c pets3d.c portals3d.c wardrobe3d.c
+// places3d.c deco3d.c wall3d.c boards3d.c font_data.c), with this file
 // instead of tools/world3d_preview.c:
 //   ./actors3d_preview outdir      (writes .ppm files)
 #define main world3d_preview_main
