@@ -3095,6 +3095,113 @@ static void drawSpiralAt(float x, float y, int frame) {
         }
 }
 
+// ---- town weather events in the 3D sky (V1.1.2): Meteor Shower / Gold Rush ----
+// (the 3D world part, falling coins and landing meteorites, is in amb3d.c)
+static int s3Ev;            // 0 none, 1 Gold Rush, 2 Meteor Shower (riverside.h TOWNWX_*)
+static float s3EvStr;
+void scenerySetTownEvent(int kind, float strength) {
+    s3Ev = kind; s3EvStr = strength < 0 ? 0 : strength > 1 ? 1 : strength;
+}
+
+// one meteor: starts at (az, el) and streaks down-sideways (dir = +1 / -1), p = 0..1 along its path
+static bool metAt(float az, float el, float dir, float slope, float d, float* sx, float* sy) {
+    float e = el - d * slope;
+    if (e < 1.5f) return false;
+    return skyAt(az + dir * d / cosf(e * (float)M_PI / 180.0f), e, sx, sy);
+}
+static void skyMeteorShower(int frame, float s, float n) {
+    float sx, sy;
+    E(0, 0, 400, 240, 120, 70, 200, (int)(30 * s));                     // violet sky tint
+    float yawDeg = -s3Yaw * 180.0f / (float)M_PI;
+    for (int k = -2; k <= 2; k++) {                                      // violet glow high up all round
+        float az = floorf(yawDeg / 45.0f) * 45.0f + k * 45.0f;
+        if (skyAt(az, 34, &sx, &sy)) haze(sx, sy, 170, 70, 170, 110, 255, (int)(26 * s));
+    }
+    int a0 = (int)((190 + 65 * n) * s);
+    for (int k = 0; k < 26; k++) {                                       // all round the sky, many at once
+        int period = 70 + (k % 9) * 17, life = k % 6 == 0 ? 56 : 38;
+        int tt = frame + k * 113, p = tt % period;
+        if (p >= life) continue;
+        u32 h = hash32((u32)(tt / period) * 31u + (u32)k * 977u);
+        float az = (float)(h % 360), el = 22 + (h >> 9) % 40;
+        float dir = (h & 0x10000) ? 1.0f : -1.0f, slope = 0.45f + ((h >> 18) % 60) / 100.0f;
+        bool ball = k % 6 == 0;                                          // a fireball: bigger, green-white
+        float len = ball ? 30 : 22;
+        float d = len * p / life;
+        float fade = p < 4 ? p / 4.0f : p > life - 10 ? (life - p) / 10.0f : 1.0f;
+        int a = (int)(a0 * fade);
+        if (a <= 4) continue;
+        int tail = ball ? 14 : 10;
+        for (int j = tail; j >= 1; j--) {                                // tail: back along the path, fading
+            float dj = d - j * (ball ? 0.8f : 0.65f);
+            if (dj < 0 || !metAt(az, el, dir, slope, dj, &sx, &sy)) continue;
+            int ta = a * (tail + 1 - j) / (tail + 2);
+            int sz = j < 3 ? (ball ? 4 : 3) : j < 7 ? 2 : 1;
+            if (ball) E(sx - sz * 0.5f, sy - sz * 0.5f, sz, sz, 150 + j * 6, 255, 170 + j * 4, ta);
+            else      E(sx - sz * 0.5f, sy - sz * 0.5f, sz, sz, 255, 200 - j * 8, 120 + j * 9, ta);
+        }
+        if (!metAt(az, el, dir, slope, d, &sx, &sy)) continue;
+        if (ball) {
+            glow(sx, sy, 5, 170, 255, 190, a / 4);
+            discE(sx, sy, 3, 230, 255, 230, a);
+            if (p > life - 12) {                                         // breaks up into sparks at the end
+                float o = (p - (life - 12)) * 0.9f;
+                for (int q = 0; q < 4; q++)
+                    E(sx + (q - 1.5f) * o, sy + o * 0.6f + (q & 1) * 2, 2, 2, 255, 240, 160, a);
+            }
+        } else {
+            E(sx - 2, sy - 2, 5, 5, 255, 200, 140, a / 3);
+            E(sx - 1, sy - 1, 3, 3, 255, 245, 220, a);
+        }
+    }
+}
+static void skyGoldRush(int frame, float s, float horizon) {
+    float sx, sy;
+    E(0, 0, 400, horizon > 240 ? 240 : horizon, 255, 205, 80, (int)(46 * s));          // warm golden haze
+    float yawDeg = -s3Yaw * 180.0f / (float)M_PI;
+    for (int k = -4; k <= 4; k++) {                                                       // gold band on the horizon
+        float az = floorf(yawDeg / 30.0f) * 30.0f + k * 30.0f;
+        if (skyAt(az, 5, &sx, &sy)) haze(sx, sy, 130, 44, 255, 200, 70, (int)(62 * s));
+    }
+    // sunbeams of gold fanning down from three bright spots round the sky, swaying and pulsing
+    for (int src = 0; src < 3; src++) {
+        float SRC_AZ = -20.0f + src * 120.0f, SRC_EL = 42.0f;
+        if (skyAt(SRC_AZ, SRC_EL, &sx, &sy)) {
+            haze(sx, sy, 100, 64, 255, 225, 130, (int)(70 * s));
+            glow(sx, sy, 12, 255, 240, 170, (int)(150 * s));
+            discE(sx, sy, 4, 255, 250, 210, (int)(200 * s));
+        }
+        for (int r = 0; r < 7; r++) {
+            float spread = -54.0f + r * 18.0f + 5.0f * sinf(frame * 0.004f + r * 1.3f + src);
+            float pulse = 0.55f + 0.45f * sinf(frame * 0.02f + r * 2.1f + src * 1.7f);
+            int a = (int)(28 * s * pulse);
+            if (a <= 0) continue;
+            for (int j = 1; j <= 12; j++) {
+                float f = j / 12.0f;
+                if (!skyAt(SRC_AZ + spread * f, SRC_EL - (SRC_EL - 3.0f) * f, &sx, &sy)) continue;
+                float w = 4 + j * 3.4f;
+                E(sx - w * 0.5f, sy - 7, w, 14, 255, 220, 110, a);
+            }
+        }
+    }
+    // gold glitter twinkling all over the sky
+    for (int i = 0; i < 40; i++) {
+        u32 h = hash32((u32)i * 53u + 11u);
+        int per = 60 + (h >> 20) % 50, tt = frame + (int)(h % 97), p = tt % per;
+        if (p > 22) continue;
+        u32 q = hash32(h + (u32)(tt / per) * 7u);
+        if (!skyAt((q % 3600) / 10.0f, 8 + ((q >> 12) % 60), &sx, &sy)) continue;
+        int a = (int)((p < 11 ? p * 23 : (22 - p) * 23) * s);
+        E(sx - 2, sy, 5, 1, 255, 225, 120, a); E(sx, sy - 2, 1, 5, 255, 225, 120, a);
+        E(sx, sy, 1, 1, 255, 255, 230, a);
+    }
+}
+static void skyTownEvent(int frame, float n, float horizon) {
+    if (s3EvStr <= 0.01f) return;
+    if (s3Ev == 2) skyMeteorShower(frame, s3EvStr, n);
+    if (s3Ev == 1) skyGoldRush(frame, s3EvStr, horizon);
+}
+
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
     s3Yaw = yaw; s3Pitch = pitch; s3Dx = eyeDX;
     s3F = 1.0f / tanf(62.0f * (float)M_PI / 360.0f);           // C3_FOVY_DEG
@@ -3350,5 +3457,6 @@ void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
             drawBalloonAt(sx, sy, frame);
         break;
     }
+    skyTownEvent(frame, n, horizon);           // Meteor Shower / Gold Rush on top of everything
 }
 #endif

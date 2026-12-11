@@ -15,10 +15,23 @@
 
 // tile = tex3d.h MT_*; w/h = quad size (w shrinks for a butterfly's flap), rot = spin in the
 // view plane (radians), col = color multiplier (already lit; may go over 1 for glowing ones)
-typedef struct { float x, y, z, w, h, rot, col[3]; int tile; } AmbMote;
+// flat = lies on the ground (w along x, h along z, turned by rot round the up axis)
+typedef struct { float x, y, z, w, h, rot, col[3]; int tile; int flat; } AmbMote;
 
 // world = 0 Haven .. 4 Celestial; daylight 0 (night) .. 1 (day); light = outdoor light 0..1 (rgb)
 // eye = camera; fwdX/fwdZ = look direction. Returns how many of out[AMB3D_MAX] are filled.
 // Nothing spawns where z < minZ (the cliff / cave side of town).
 int amb3dMotes(int world, int frame, float daylight, const float light[3],
                const float eye[3], float fwdX, float fwdZ, float minZ, AmbMote* out);
+
+// Town weather events in 3D (V1.1.2), world-anchored like the motes above:
+//   Gold Rush (kind 1):     spinning gold coins rain down, bounce and lie glinting on the ground,
+//                           golden shimmer rising, sparkles on the cobbles
+//   Meteor Shower (kind 2): meteorites streak down into town, flash, throw sparks, leave a
+//                           glowing rock that cools and smokes on a scorch mark; star sparkles fall
+// strength 0..1 fades it in/out. blocked(x, z) = a building / the river there (no impact), may be NULL.
+// The sky part (meteors streaking from a radiant, golden sunbeams) is scenery.c drawSky3D.
+#define AMB3D_EV_MAX 128
+int amb3dEventMotes(int kind, float strength, int frame, const float light[3],
+                    const float eye[3], float fwdX, float fwdZ, float minZ,
+                    bool (*blocked)(float x, float z), AmbMote* out);

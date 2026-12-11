@@ -4210,6 +4210,20 @@ static void fill3d(void) {
     sceneryWorldColors(&sc);
     s->weatherKind = (float)sc.weather;
     memcpy(s->weatherRgb, sc.fly, 3);
+    // town weather events (V1.1.2): coins / meteorites in 3D (amb3d.c), sunbeams / meteors in the sky
+    // (scenery.c), and a gold or violet cast over the outdoor light and the fog
+    s->townEvent = wxFrames > 0 ? wxKind : TOWNWX_NONE;
+    s->townEventStr = wxStrength();
+    scenerySetTownEvent(s->townEvent, s->townEventStr);
+    if (s->townEvent != TOWNWX_NONE) {
+        static const float GOLD[3] = { 1.0f, 0.82f, 0.42f }, VIOLET[3] = { 0.62f, 0.42f, 1.0f };
+        const float* tc = s->townEvent == TOWNWX_GOLDRUSH ? GOLD : VIOLET;
+        float k = s->townEventStr;
+        for (int i = 0; i < 3; i++) {
+            s->sky[i] += (tc[i] - s->sky[i]) * 0.28f * k;
+            s->outside[i] *= 1.0f + (tc[i] - 0.8f) * 0.18f * k;
+        }
+    }
 
     // co-op teammates (up to 3; each only when they're in the same place as you)
     s->partner = false;

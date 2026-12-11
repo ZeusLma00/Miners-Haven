@@ -1270,6 +1270,22 @@ static void buildTown(void) {
     }
 }
 
+// a misc-atlas sprite lying flat on the ground (w along x, h along z), turned by rot round the up axis
+static void spriteFlat(int tile, float x, float y, float z, float w, float h, float rot, const float col[3]) {
+    float u0, v0, u1, v1;
+    tex3dMiscUV(tile, &u0, &v0, &u1, &v1);
+    float cr = cosf(rot), sr = sinf(rot), hw = w * 0.5f, hh = h * 0.5f;
+    static const float K[4][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+    float p[4][3];
+    for (int i = 0; i < 4; i++) {
+        float a = K[i][0] * hw, b = K[i][1] * hh;
+        p[i][0] = x + a * cr - b * sr; p[i][1] = y; p[i][2] = z + a * sr + b * cr;
+    }
+    float uv[4][2] = { { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 } };
+    meshQuad(TEX_MISC, p, uv, col);
+}
+static bool evBlocked(float x, float z) { return townSolid(S, x, z); }   // no meteorite / coin inside a building
+
 static void buildWeather(const C3Camera* cam) {
     const C3State* s = S;
     if (cam->caveAmount < 0.6f) {                                  // the world's ambient particles (amb3d.c)
@@ -1278,6 +1294,16 @@ static void buildWeather(const C3Camera* cam) {
         AmbMote m[AMB3D_MAX];
         int n = amb3dMotes(s->cave, s->frame, day, s->outside, cam->eye, -sinf(cam->yaw), -cosf(cam->yaw), 0.8f, m);
         for (int i = 0; i < n; i++) spriteMiscEx(m[i].tile, m[i].x, m[i].y, m[i].z, m[i].w, m[i].h, m[i].rot, m[i].col);
+        // town weather events: Gold Rush coins / Meteor Shower meteorites (amb3d.c), in town only
+        if (s->townEvent && s->townEventStr > 0.01f) {
+            static AmbMote ev[AMB3D_EV_MAX];
+            int ne = amb3dEventMotes(s->townEvent, s->townEventStr, s->frame, s->outside, cam->eye,
+                                     -sinf(cam->yaw), -cosf(cam->yaw), 0.8f, evBlocked, ev);
+            for (int i = 0; i < ne; i++) {
+                if (ev[i].flat) spriteFlat(ev[i].tile, ev[i].x, ev[i].y, ev[i].z, ev[i].w, ev[i].h, ev[i].rot, ev[i].col);
+                else spriteMiscEx(ev[i].tile, ev[i].x, ev[i].y, ev[i].z, ev[i].w, ev[i].h, ev[i].rot, ev[i].col);
+            }
+        }
     }
     if (cam->caveAmount > 0.4f) {                                  // dust motes in the lamp light
         float col[3] = { 1.0f, 0.9f, 0.7f };

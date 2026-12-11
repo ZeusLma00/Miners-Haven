@@ -375,6 +375,18 @@ static void misc(uint32_t* o, const Tex3dPalette* p) {
             float wv = 1.0f - (v < 0 ? v * v * 0.9f : v * v);
             if (u * u < wv && y > 2) mp(MT_PETAL, x, y, rgba(x < 7 ? 255 : 225, x < 7 ? 255 : 225, x < 7 ? 255 : 225, 255));
         }
+    for (int y = 0; y < 16; y++)          // coin: a gold disc with a dark rim, a raised star and a shine
+        for (int x = 0; x < 16; x++) {
+            int dx = 2 * x - 15, dy = 2 * y - 15, d = dx * dx + dy * dy;
+            if (d >= 15 * 15) continue;
+            uint32_t c = rgba(236, 178, 40, 255);                              // face
+            if (d >= 12 * 12) c = rgba(170, 108, 22, 255);                      // rim
+            else if (d >= 10 * 10) c = rgba(255, 214, 84, 255);                 // raised edge
+            int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+            if (d < 9 * 9 && (ax <= 1 || ay <= 1 || ax == ay) && d < 7 * 7) c = rgba(255, 236, 140, 255);   // star
+            if (dx < -2 && dy < -2 && d < 11 * 11 && d > 6 * 6 && dx > dy - 6) c = rgba(255, 250, 215, 255);  // shine
+            mp(MT_COIN, x, y, c);
+        }
 }
 
 void tex3dBuild(int id, uint32_t* out, const Tex3dPalette* p) {

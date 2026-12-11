@@ -20,6 +20,8 @@ enum {
     MT_TENT = 16, MT_FLAG = 17, MT_CART = 18, MT_ROPE = 19, MT_GLOW = 20,
     // ambient particles (amb3d.c): white/grey shapes, tinted by the vertex color
     MT_LEAF = 21, MT_FLAKE = 22, MT_WING = 23, MT_FLUFF = 24, MT_ORB = 25, MT_PETAL = 26,
+    // town weather events (amb3d.c amb3dEventMotes): a gold coin, in its own colors
+    MT_COIN = 27,
 };
 
 typedef struct {
