@@ -53,6 +53,7 @@ typedef struct {
     int   cx, cy;              // block they aim at (-1 = none)
     int   look[4];             // Wardrobe look
     bool  riding;              // riding the ONE Mine Cart now
+    bool  fishing;             // fishing from their dock spot (holds the rod; fish3d.c draws the rod, line and bobber)
 } C3Mate;
 
 typedef struct {
@@ -80,6 +81,8 @@ typedef struct {
     // one-cart code: partner = any teammate here, partnerX/Z/Yaw/Anim = the one
     // riding the cart (else the first one here).
     C3Mate mate[C3_MATES];
+    bool fishing;              // you're fishing: the miner holds the rod (actors3d.c), the pickaxe is put away
+    bool bigDock;              // co-op: the dock has a wide end with 4 fishing spots (c3DockSpot)
     bool partner; float partnerX, partnerZ, partnerYaw; int partnerAnim;
     int  room;                 // ROOM_* you're inside (ROOM_NONE = the town + cave)
     // the Mine Cart (cart3d.c): ONE cart, shared in co-op. hasCart (above) = you own the upgrade.
@@ -149,7 +152,11 @@ const char* c3SpotName(int spot);
 int   c3PlayerFloor(const C3State* s);          // floor the player is standing in (0 = town / entrance)
 float c3DistToTown(void);                       // blocks of tunnel between you and the cave mouth
 bool  c3InCave(void);
-void  c3PlaceAtDock(void);                       // fishing: end of the dock, facing the river
+void  c3PlaceAtDock(int spot);                   // fishing: end of the dock, facing the river (spot: c3DockSpot)
+// Where a fishing spot is: feet x/y/z, facing yaw. spot < 0 = the one spot at the end of the
+// plain dock (solo); 0..3 = the 4 spots along the wide end of the co-op dock (one per player color)
+void  c3DockSpot(int spot, float* x, float* y, float* z, float* yaw);
+float c3DeckLift(const C3State* s, float x, float z);   // how high the deck is under (x, z): 0 off the dock
 // Rooms (ROOM_*): c3EnterRoom remembers where you stood outside and puts you in the room at x, z
 // facing yaw; c3ExitRoom puts you back outside. c3Room() = the room you're in (main.c copies it
 // into C3State.room). While inside, c3OutsidePos gives the outside spot (save that one).

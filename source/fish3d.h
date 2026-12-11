@@ -3,6 +3,10 @@
 // splashes, the catch leap, and the flashy Drip fish) with its own small
 // shader. Rules stay in main.c; it hands its state over with fishSync3D().
 //
+// In co-op it also draws every teammate who is fishing (fish3dOthers), each
+// from their own spot on the dock, so everyone sees each other's rods,
+// lines, bobbers, bites and catches.
+//
 // How the 3D engine uses it, per eye, at the Riverside:
 //   riverbed + banks (opaque) -> fish3dDrawUnder() -> water (translucent) -> fish3dDrawOver()
 // Both calls change the shader program, attributes, buffers, texenv, blend,
@@ -14,6 +18,9 @@
 
 extern Fish3DState fish3dState;     // filled by main.c (fishSync3D)
 void fishSync3D(void);              // main.c: copy the fishing state into fish3dState (cheap, call every frame)
+// Co-op: teammates fishing from their own dock spots, by teammate slot (main.c fills it
+// every frame from the synced state; s.active = false for anyone not fishing)
+extern F3Angler fish3dOthers[F3_MAX_OTHERS];
 
 void fish3dInit(void);              // after C3D_Init
 void fish3dExit(void);

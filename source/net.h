@@ -17,7 +17,7 @@
 #include <3ds.h>
 #include <stdbool.h>
 
-#define NET_PROTO_VERSION  6         // 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush)
+#define NET_PROTO_VERSION  7         // 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush), 7: synced fishing
 #define NET_MSG_MAX        1200      // biggest single message payload (a full floor is ~1,070 bytes)
 #define NET_MAX_HOSTS      8         // games shown in the Join list
 #define NET_MAX_PLAYERS    4         // host + 3 guests (= COOP_MAX_PLAYERS)

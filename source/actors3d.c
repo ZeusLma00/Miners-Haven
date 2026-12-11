@@ -11,6 +11,7 @@
 #include "c3parts.h"
 #include "cart3d.h"
 #include "wardrobe3d.h"
+#include "fish3d_types.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -110,6 +111,19 @@ static float swingArm(float sw, float rest, float pitch) {
     return lerpf(hit, rest, smooth01((sw - 0.55f) / 0.45f));
 }
 
+// Fishing pose: the rotations (forward = rotX, out to the side = rotZ) that point an arm
+// from its shoulder at a spot given in blocks from the feet (x right, y up, -z forward)
+static void armAt(const MinerModel* M, int part, float tx, float ty, float tz, float* fwd, float* side) {
+    const float* pv = M->w.part[part].pv;
+    float dx = tx / W3_PX - pv[0], dy = ty / W3_PX - pv[1], dz = tz / W3_PX - pv[2];
+    float len = pv[1] - (M->w.hipY + 1.0f);                       // shoulder to the middle of the hand
+    if (len < 4.0f) len = 4.0f;
+    float d = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (d > len) { dx *= len / d; dy *= len / d; dz *= len / d; } // out of reach: point straight at it
+    *side = asinf(clampf(dx / len, -1, 1));
+    *fwd = atan2f(-dz, -dy);
+}
+
 static void hueRgb(float h, VoxCol* c) {
     float r = clampf(fabsf(fmodf(h, 6) - 3) - 1, 0, 1), g = clampf(2 - fabsf(fmodf(h + 4, 6) - 3), 0, 1), b = clampf(2 - fabsf(fmodf(h + 2, 6) - 3), 0, 1);
     c->r = (unsigned char)(80 + r * 175); c->g = (unsigned char)(80 + g * 175); c->b = (unsigned char)(80 + b * 175); c->glow = 1;
@@ -136,7 +150,14 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     float twist = 0, lean = 0;
     float legL = legA, legR = -legA;
     if (p->air) { legL = 0.55f; legR = -0.35f; armL = 0.9f; armR = restR + 0.6f; spreadL = -0.35f; spreadR = 0.35f; }
-    if (p->swing > 0 && hasPick) {
+    if (p->fishing) {                                            // both hands on the rod, standing still
+        hasPick = false;
+        legL = legR = 0; bob = 2.0f * sinf(p->frame * 0.05f) * 0.25f;
+        float sway = 0.15f * sinf(p->frame * 0.031f);              // a slow, patient sway
+        armAt(M, MP_ARM_R, F3_HAND_RIGHT + 0.03f, F3_HAND_UP, -F3_HAND_FWD, &armR, &spreadR);
+        armAt(M, MP_ARM_L, F3_HAND_RIGHT - 0.12f, F3_HAND_UP + 0.05f, -F3_HAND_FWD - 0.10f, &armL, &spreadL);
+        armR += sway * 0.2f; armL += sway * 0.2f;
+    } else if (p->swing > 0 && hasPick) {
         float sw = p->swing;
         armR = swingArm(sw, restR, p->headPitch * 2.0f);
         float w = sw < 0.38f ? smooth01(sw / 0.38f) : sw < 0.55f ? 1 - 1.8f * smooth01((sw - 0.38f) / 0.17f) : -0.8f * (1 - smooth01((sw - 0.55f) / 0.45f));
@@ -181,7 +202,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     minerPart(M, MP_ARM_L, &xf, L);
     minerAt(&xf, &upper, M, MP_ARM_R); voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
     minerPart(M, MP_ARM_R, &xf, L);
-    minerPart(M, MP_PICK, &xf, L);
+    if (hasPick) minerPart(M, MP_PICK, &xf, L);                  // put away while fishing
 }
 
 // First person: the right arm and pickaxe in the corner of the screen (bob = up/down sway while walking)
@@ -718,8 +739,10 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     walkerStep(&you, c3p.x, c3p.z, c3p.yaw, newSwing, &moved);
     Miner3dPose pose;
     memset(&pose, 0, sizeof pose);
-    pose.x = c3p.x; pose.y = c3p.y + cart3dLift(0); pose.z = c3p.z; pose.yaw = you.yaw;   // riding: stands in the Mine Cart
+    pose.x = c3p.x; pose.y = c3p.y + cart3dLift(0) + c3DeckLift(s, c3p.x, c3p.z); pose.z = c3p.z; pose.yaw = you.yaw;   // riding: stands in the Mine Cart
     pose.walk = c3p.walk; pose.stride = c3p.riding ? 0 : you.stride; pose.air = !c3p.ground;
+    pose.fishing = s->fishing;                                     // the rod in both hands, the pickaxe put away
+    if (pose.fishing) { pose.stride = 0; pose.air = false; pose.yaw = c3p.yaw; pose.swing = 0; }
     pose.swing = you.swing;
     memcpy(pose.look, lookYou, sizeof pose.look);
     pose.headPitch = c3p.pitch * 0.5f;
@@ -750,8 +773,9 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
         if (dx * dx + dz * dz < (cam->fogFar + 3) * (cam->fogFar + 3)) {
             Miner3dPose mp;
             memset(&mp, 0, sizeof mp);
-            mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : 0.0f; mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
+            mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : c3DeckLift(s, m->x, m->z); mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
             mp.walk = mateWalk[i]; mp.stride = m->riding ? 0 : w->stride; mp.swing = w->swing;
+            if (m->fishing) { mp.fishing = true; mp.stride = 0; mp.swing = 0; mp.yaw = m->yaw; }   // fishing off their dock spot
             memcpy(mp.look, m->look, sizeof mp.look);
             mp.frame = s->frame + 50 + i * 23;
             c3pLight(mp.x, 0.9f, mp.z, 1.0f, mp.light);

@@ -30,6 +30,8 @@ typedef struct {
     float light[3];            // lighting multiplier (c3LightAt, or 1,1,1 for full light)
     float headPitch;           // radians, + looks up
     int   frame;               // for idle breathing / prism colors
+    bool  fishing;             // holding a fishing rod: no pickaxe, both hands reach to the rod's grip
+                               // (fish3d_types.h F3_HAND_*; fish3d.c draws the rod itself)
 } Miner3dPose;
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]);
 // First-person view: just the right arm + pickaxe of p->look, held in the corner of a camera at eye/yaw/pitch

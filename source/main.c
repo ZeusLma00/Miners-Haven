@@ -3673,6 +3673,28 @@ void fishSync3D(void) {
     s->dripRod  = (dripRewards & DL_LORD) != 0;
 }
 
+// Co-op: hands your fishing game to coop.c, which sends it to the teammates so they see
+// your rod, line, bobber, bites and catches from their side of the dock. Every frame.
+static void fishSyncCoop(void) {
+    const Fish3DState* s = &fish3dState;
+    CoopFish f;
+    memset(&f, 0, sizeof f);
+    f.active = s->active;
+    f.state = (u8)s->state;
+    f.timer = (u8)(s->timer < 0 ? 0 : s->timer > 255 ? 255 : s->timer);
+    f.species = (s8)s->species;
+    f.r = s->r; f.g = s->g; f.b = s->b;
+    f.drip = s->drip; f.rare = s->species >= 0 && s->rare; f.goldRod = s->goldRod; f.dripRod = s->dripRod;
+    f.landed = (u8)s->landed; f.lost = (u8)s->lost;
+    f.castDist = s->castDist; f.castSide = s->castSide;
+    f.fishPos = s->fishPos; f.fishVel = s->fishVel; f.zonePos = s->zonePos; f.zoneW = s->zoneW; f.progress = s->progress;
+    coopSetLocalFish(&f);
+}
+const char* mhcFishName(int species, bool drip) {
+    if (species < 0 || species >= NUM_FISH) return "fish";
+    return drip ? dripName(species) : FISH[species].name;
+}
+
 static bool fishCanBite(int i) {
     switch (FISH[i].cond) {
     case FC_NIGHT:    return sceneryIsNight();
@@ -3830,6 +3852,7 @@ static void castLine(void) {
     fishBobX = 292 + rand() % 70;
     fishCastDist = 3.0f + (rand() % 400) / 100.0f;      // 3D: 3 - 7 blocks out over the river
     fishCastSide = ((rand() % 300) - 150) / 100.0f;     // up to 1.5 blocks left or right
+    if (coopActive()) fishCastSide *= 0.35f;            // co-op: teammates fish either side of you, keep the lines apart
     playSfx(SFX_CURSOR);
 }
 static void fishTickInner(u32 kDown, u32 kHeld);
@@ -4131,6 +4154,7 @@ static int   deny3Timer;                   // "too far" toasts: not every frame
 static int   floor3Shown = -1;             // floor banner when you walk into a new floor
 static int   banner3Timer, banner3Floor;
 static bool  fishView3;                    // the fishing camera is on
+static bool  mateFish3;                    // co-op: a teammate is fishing in view (fish3d.c draws their rod + line too)
 static Fish3DView fishV3;
 
 #define POP3_MAX 12                        // "+1 Coal" texts that float up from broken blocks
@@ -4240,6 +4264,9 @@ static void fill3d(void) {
     int mTrips = 0;
     if (coopActive()) coopMatesCart(&mOwned, &mOn, &mFill, &mTrips, &rider);
     int firstHere = -1;
+    s->fishing = fish3dState.active;                   // you hold the rod (actors3d.c)
+    s->bigDock = coopActive();                         // co-op: the wide dock end, a fishing spot per player
+    for (int i = 0; i < F3_MAX_OTHERS; i++) fish3dOthers[i].s.active = false;
     for (int i = 0; i < C3_MATES; i++) {
         C3Mate* m = &s->mate[i];
         memset(m, 0, sizeof *m);
@@ -4248,6 +4275,21 @@ static void fill3d(void) {
         if (!coopMatePose(i, &m->x, &m->z, &m->yaw, &m->anim, m->look)) continue;
         m->on = true;
         m->riding = (i == rider);
+        CoopFish cf;
+        if (!m->riding && coopMateFish(i, &cf)) {             // fishing off their spot on the dock: rod, line, bobber
+            F3Angler* o = &fish3dOthers[i];
+            m->fishing = true;
+            o->x = m->x; o->z = m->z; o->yaw = m->yaw;
+            o->y = c3DeckLift(s, m->x, m->z);
+            Fish3DState* fs = &o->s;
+            fs->active = true; fs->state = cf.state; fs->timer = cf.timer;
+            fs->castDist = cf.castDist; fs->castSide = cf.castSide;
+            fs->species = cf.species; fs->r = cf.r; fs->g = cf.g; fs->b = cf.b;
+            fs->drip = cf.drip; fs->rare = cf.rare;
+            fs->fishPos = cf.fishPos; fs->fishVel = cf.fishVel; fs->zonePos = cf.zonePos; fs->zoneW = cf.zoneW; fs->progress = cf.progress;
+            fs->landed = cf.landed; fs->lost = cf.lost;
+            fs->goldRod = cf.goldRod; fs->dripRod = cf.dripRod;
+        }
         int cx, cy;
         if (coopMateTarget(i, &cx, &cy)) { m->cx = cx; m->cy = cy; }
         if (firstHere < 0) firstHere = i;
@@ -4383,13 +4425,22 @@ static void fx3d(void) {
 // Fishing: the camera moves over your shoulder and fish3d.c draws the scene
 static void fishCam3d(void) {
     fishView3 = fish3dState.active;
-    if (!fishView3) return;
-    fishV3.dockX = 25.5f; fishV3.dockY = 0.15f; fishV3.dockZ = 14.0f;
-    fishV3.yaw = -(float)M_PI * 0.5f;
+    // the fishing scene: your spot on the dock (co-op: the one for your player color), the light
+    c3DockSpot(coopMyDockSpot(), &fishV3.dockX, &fishV3.dockY, &fishV3.dockZ, &fishV3.yaw);
     fishV3.waterY = -0.25f;
     fishV3.world = curCave;
     for (int i = 0; i < 3; i++) fishV3.light[i] = g3.outside[i];
     fishV3.frame = frameCount;
+    fishV3.crowded = g3.bigDock;
+    // co-op: teammates fishing are drawn too, whenever you're out of the cave and near the river
+    mateFish3 = false;
+    if (!cam3.inCave && !c3Room())
+        for (int i = 0; i < F3_MAX_OTHERS; i++) {
+            const F3Angler* o = &fish3dOthers[i];
+            float dx = o->x - cam3.eye[0], dz = o->z - cam3.eye[2];
+            if (o->s.active && dx * dx + dz * dz < 50.0f * 50.0f) mateFish3 = true;
+        }
+    if (!fishView3) return;
     float eye[3], target[3];
     fish3dCamera(&fishV3, eye, target);
     float dx = target[0] - eye[0], dy = target[1] - eye[1], dz = target[2] - eye[2];
@@ -4541,7 +4592,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         else if (nearBoard())    { menu = MENU_STATS; statsTab = 0; menuSel = 0; invOpen = false; resetConfirm = false; }
         else if (nearTrophies()) { menu = MENU_STATS; statsTab = 1; menuSel = 0; invOpen = false; }
         else if (nearQuestBoard()) { questCheckDay(false); menu = MENU_QUEST; menuSel = 0; invOpen = false; playSfx(SFX_TAB); }
-        else if (nearFishSpot()) { c3PlaceAtDock(); townArea = 2; invOpen = false; startFishing(); }
+        else if (nearFishSpot()) { c3PlaceAtDock(coopMyDockSpot()); townArea = 2; invOpen = false; startFishing(); }   // co-op: your own spot on the wide dock
         else if (nearMerchant()) {
             if (merchantHere()) { merchantRoll(); menu = MENU_MERCHANT; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
             else setToast("The merchant only visits on some nights");
@@ -4741,6 +4792,8 @@ static void update3dWorld(void) {
     c3KeepOut(&g3);                                    // the floor can change under you (co-op, new world)
     townArea = c3Room() ? 0 : c3p.x > 18.0f ? 2 : c3p.z > 33.0f ? 1 : 0;   // for the rules that still ask (fishing, merchant)
     if (menu == MENU_FISH || (menu == MENU_FISHLOG && fishLogFromFishing)) townArea = 2;
+    fishSync3D();                                      // fishing state for the 3D view (cheap) and the teammates
+    fishSyncCoop();
 
     int pf = c3PlayerFloor(&g3);                       // walked into a brand-new floor: show its name
     // Once and only once per floor: only the floor you're digging (floorNum) can pop it, and only
@@ -6230,7 +6283,7 @@ static void drawRoomTop(void) {
 //  3D top screen: sky, world, then names, the crosshair and the HUD
 // ===================================================================
 static void fishHook3(int stage, const C3D_Mtx* proj, const C3D_Mtx* view) {
-    if (!fishView3) return;
+    if (!fishView3 && !mateFish3) return;
     if (stage == 0) fish3dDrawUnder(proj, view, &fishV3);
     else            fish3dDrawOver(proj, view, &fishV3);
 }
@@ -6535,7 +6588,7 @@ static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
     C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(t);
     gfx3dDrawSkyEye(&cam3, frameCount, iod);
-    gfx3dDrawWorld(&cam3, iod, fishView3 ? fishHook3 : NULL);
+    gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
     drawWorldOverlay3(iod);
     drawShopGuide3(iod);                                // fresh save: arrow to the Shop
     if (roomFade > 0) rect(0, 0, 400, 240, 0, 0, 0, roomFade * 15);   // walking in / out of the Shop

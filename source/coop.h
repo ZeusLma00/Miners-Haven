@@ -116,6 +116,25 @@ void coopMatesCart(bool* owned, bool* on, float* fill, int* trips, int* rider);
 #define COOP_CART_TRIPS(b)  (((b) >> 5) & 7)   // counts auto-sells (wraps at 8)
 #define COOP_ANIM_RIDING    4              // pose anim bit: riding the cart
 
+// Fishing at the Riverside dock: teammates see your rod, line, bobber, bites and
+// catches (fish3d.c draws them). In co-op the dock has a wide end with 4 spots,
+// one per player color, so everyone can fish at once.
+typedef struct {
+    bool  active;                          // fishing right now (or in the Fish Log opened from fishing)
+    u8    state;                           // F3_* (fish3d_types.h)
+    u8    timer;                           // frames left in WAIT / BITE (capped at 255)
+    s8    species;                         // FISH[] index, -1 = nothing on the line
+    u8    r, g, b;                         // that fish's color
+    bool  drip, rare, goldRod, dripRod;
+    u8    landed, lost;                    // count up (and wrap) on every catch / escape
+    float castDist, castSide;              // where the bobber landed
+    float fishPos, fishVel, zonePos, zoneW, progress;   // the reel bar
+} CoopFish;
+void coopSetLocalFish(const CoopFish* f);  // every frame (active = false when you're not fishing)
+bool coopMateFish(int i, CoopFish* out);   // false = that teammate isn't fishing where you are
+int  coopMyDockSpot(void);                 // your spot on the co-op dock (= your player color 0..3), -1 = solo
+int  coopMateDockSpot(int i);              // a teammate's spot (-1 = empty slot)
+
 #define COOP_PING_MAX 4
 enum { PING_HERE = 0, PING_HELP = 1 };
 int  coopPingCount(void);
@@ -237,5 +256,6 @@ void      mhcBossFailed(int floor);               // guest: the host's clock ran
 bool      mhcBossRetryReady(void);                // knocked back and still on the floor before the boss
 void      mhcBossRetry(void);                     // host: everyone rang the gong
 void      mhcBossGongRung(void);                  // a teammate rang the Boss Gong (swing + sound)
+const char* mhcFishName(int species, bool drip);  // "Golden Carp" / "Drip Golden Carp" (teammates' catches)
 
 #endif

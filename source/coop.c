@@ -29,7 +29,8 @@ enum {
     M_PING, M_EMOTE, M_TRADE, M_REBIRTH_GO, M_BYE,   // (M_TRADE took Haven Rush's old slot)
     M_BOSS_CLOCK, M_BOSS_FAIL, M_BOSS_VOTE,
     M_LEFT,                                  // host -> everyone: this player's link is gone
-    M_COLORS                                 // host -> everyone: each player's tag color (fixed per player, same on every 3DS)
+    M_COLORS,                                // host -> everyone: each player's tag color (fixed per player, same on every 3DS)
+    M_FISH                                   // anyone: my fishing game at the dock (rod, bobber, bites, catches)
 };
 
 typedef struct {
@@ -62,6 +63,22 @@ typedef struct {
     u8  petLv[COOP_PETS];
     long long money, worth;                // their money and what their backpack sells for (Co-op tab)
 } MsgStatus;
+
+// fishing (proto 7): sent every FISH_EVERY frames while fishing, at once (reliable) when
+// the state changes, a fish is landed or gets away, and once more when you stop
+#define FISH_EVERY   4
+#define FISH_TIMEOUT 120                   // frames without word from an angler: stop drawing their line
+#define FF_ACTIVE 1
+#define FF_DRIP   2
+#define FF_RARE   4
+#define FF_GOLD   8
+#define FF_RAINBOW 16
+typedef struct {
+    u8    flags, state, timer; s8 species;
+    u8    r, g, b, landed;
+    u8    lost, pad[3];
+    float castDist, castSide, fishPos, fishVel, zonePos, zoneW, progress;
+} MsgFish;
 
 typedef struct { s8 cx, cy; u8 kind; } MsgPing;
 typedef struct { u8 id; } MsgEmote;
@@ -130,11 +147,17 @@ typedef struct {
     u8    petMask, petLv[COOP_PETS];
     s8    petOut[2];
     bool  statusSeen;
+    CoopFish fish;                         // their fishing game (fishPos / zonePos / progress smoothed toward fishT)
+    CoopFish fishT;                        // ...as last heard
+    bool  fishSeen;
+    int   fishAt;                          // frame it was heard
 } Mate;
 static Mate   mates[COOP_MATES];
 static int    mateTrips;                   // every teammate auto-sell added up (the shared cart's trips)
 
 // local
+static CoopFish myFish, fishSent;          // your fishing game, and what the others last heard of it
+static int    fishSentAt;
 static float  myX, myZ, myYaw;
 static int    myAnim, myScene, myAimX = -1, myAimY = -1;
 static bool   myReady;
@@ -279,6 +302,26 @@ static void sendColors(void) {
     for (int i = 0; i < COOP_MATES && c.n < COOP_MAX_PLAYERS; i++)
         if (mates[i].used) { c.id[c.n] = mates[i].id; c.col[c.n++] = mates[i].color; }
     netSend(M_COLORS, &c, sizeof(c), true);
+}
+
+// Your fishing game, for the others to see (see MsgFish for when it goes out)
+static void sendFish(void) {
+    bool changed = myFish.active != fishSent.active || myFish.state != fishSent.state
+                || myFish.landed != fishSent.landed || myFish.lost != fishSent.lost;
+    if (!myFish.active && !changed) return;
+    if (!changed && frame - fishSentAt < FISH_EVERY) return;
+    MsgFish f;
+    memset(&f, 0, sizeof f);
+    f.flags = (myFish.active ? FF_ACTIVE : 0) | (myFish.drip ? FF_DRIP : 0) | (myFish.rare ? FF_RARE : 0)
+            | (myFish.goldRod ? FF_GOLD : 0) | (myFish.dripRod ? FF_RAINBOW : 0);
+    f.state = myFish.state; f.timer = myFish.timer; f.species = myFish.species;
+    f.r = myFish.r; f.g = myFish.g; f.b = myFish.b;
+    f.landed = myFish.landed; f.lost = myFish.lost;
+    f.castDist = myFish.castDist; f.castSide = myFish.castSide;
+    f.fishPos = myFish.fishPos; f.fishVel = myFish.fishVel; f.zonePos = myFish.zonePos; f.zoneW = myFish.zoneW; f.progress = myFish.progress;
+    netSend(M_FISH, &f, sizeof f, changed);       // state changes must arrive; the steady stream may drop one
+    fishSent = myFish;
+    fishSentAt = frame;
 }
 
 static void sendStatus(void) {
@@ -563,6 +606,7 @@ static void onTrade(Mate* m, const MsgTrade* t) {
 
 static void resetShared(void) {
     memset(mates, 0, sizeof(mates));
+    memset(&myFish, 0, sizeof myFish); memset(&fishSent, 0, sizeof fishSent);
     mateTrips = 0;
     myReady = false;
     rebirthGoSent = false;
@@ -853,6 +897,35 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         m->anim = p->anim; m->scene = p->scene; m->aimX = p->aimX; m->aimY = p->aimY;
         break;
     }
+    case M_FISH: {
+        if (len < sizeof(MsgFish) || !m) return;
+        const MsgFish* f = data;
+        CoopFish n;
+        memset(&n, 0, sizeof n);
+        n.active = (f->flags & FF_ACTIVE) != 0;
+        n.state = f->state > 4 ? 0 : f->state; n.timer = f->timer; n.species = f->species;
+        n.r = f->r; n.g = f->g; n.b = f->b;
+        n.drip = (f->flags & FF_DRIP) != 0; n.rare = (f->flags & FF_RARE) != 0;
+        n.goldRod = (f->flags & FF_GOLD) != 0; n.dripRod = (f->flags & FF_RAINBOW) != 0;
+        n.landed = f->landed; n.lost = f->lost;
+        n.castDist = f->castDist; n.castSide = f->castSide;
+        n.fishPos = f->fishPos; n.fishVel = f->fishVel; n.zonePos = f->zonePos; n.zoneW = f->zoneW; n.progress = f->progress;
+        // a big catch: tell everyone nearby (Drip fish and the rare ones)
+        if (m->fishSeen && m->fishT.active && n.active && n.landed != m->fishT.landed && n.species >= 0 && (n.drip || n.rare)
+            && m->scene == myScene)
+            toastf("%s landed a %s!", m->name, mhcFishName(n.species, n.drip));
+        bool fresh = !m->fishSeen || !m->fish.active || n.state != m->fishT.state;
+        m->fishT = n;
+        if (fresh) m->fish = n;                       // a new cast / state: no gliding from the old one
+        else {                                        // same state: keep the smoothed reel bar, take the rest
+            float fp = m->fish.fishPos, zp = m->fish.zonePos, pr = m->fish.progress;
+            m->fish = n;
+            m->fish.fishPos = fp; m->fish.zonePos = zp; m->fish.progress = pr;
+        }
+        m->fishSeen = true;
+        m->fishAt = frame;
+        break;
+    }
     case M_STATUS: {
         if (len < sizeof(MsgStatus) || !m) return;
         const MsgStatus* s = data;
@@ -1083,6 +1156,16 @@ void coopOpenLobby(void) {
 void coopSetLocalPose(float x, float z, float yaw, int anim) { myX = x; myZ = z; myYaw = yaw; myAnim = anim; }
 void coopSetLocalAim(int cx, int cy) { myAimX = cx; myAimY = cy; }
 void coopSetLocalScene(int scene) { myScene = scene; }
+void coopSetLocalFish(const CoopFish* f) { myFish = *f; }
+bool coopMateFish(int i, CoopFish* out) {
+    const Mate* m = slotMate(i);
+    if (!m || !m->fishSeen || !m->fish.active || !m->poseSeen || m->scene != myScene) return false;
+    if (frame - m->fishAt > FISH_TIMEOUT) return false;     // lost touch: don't leave a frozen line in the water
+    *out = m->fish;
+    return true;
+}
+int coopMyDockSpot(void) { return coopActive() ? (host ? PCOL_BLUE : myColor) : -1; }
+int coopMateDockSpot(int i) { const Mate* m = slotMate(i); return m ? m->color : -1; }
 
 int coopPingCount(void) { return COOP_PING_MAX; }
 bool coopPingGet(int i, int* cx, int* cy, int* kind, int* age, bool* mine) {
@@ -1337,6 +1420,11 @@ void coopTick(void) {
         Mate* m = &mates[i];
         if (!m->used) continue;
         if (m->emoteId >= 0 && m->emoteAge < EMOTE_FRAMES) m->emoteAge++;
+        if (m->fishSeen && m->fish.active) {          // their reel bar glides between messages
+            m->fish.fishPos  += (m->fishT.fishPos  - m->fish.fishPos)  * 0.35f;
+            m->fish.zonePos  += (m->fishT.zonePos  - m->fish.zonePos)  * 0.35f;
+            m->fish.progress += (m->fishT.progress - m->fish.progress) * 0.35f;
+        }
         if (!m->poseSeen) continue;
         m->pX += (m->tX - m->pX) * 0.35f;
         m->pZ += (m->tZ - m->pZ) * 0.35f;
@@ -1363,6 +1451,7 @@ void coopTick(void) {
         netSend(M_POSE, &p, sizeof(p), false);
     }
     if (frame % STATUS_EVERY == 0) sendStatus();
+    sendFish();
 }
 
 void coopExit(void) {
