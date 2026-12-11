@@ -504,6 +504,7 @@ typedef struct {
     bool arrived, placed;
     int strike;
     float jump;                // how high a ground pet hops to reach its block
+    int stuck;                 // frames it couldn't get on (blocks in the way)
 } Pet3;
 static Pet3 pets3[2];
 static const float PET_SPEED[N_PETS] = { 0.055f, 0.085f, 0.045f, 0.075f, 0.09f };
@@ -514,6 +515,28 @@ static bool cellSolid(const C3State* s, int x, int y3, int z3) {
     if (s->bossActive && x >= s->bossX0 && x < s->bossX0 + s->bossCells && row >= s->bossY0 && row < s->bossY0 + s->bossCells) return true;
     return s->grid[row * C3_COLS + x] != 0;
 }
+
+// Is this point inside a block of the floor being dug? (pets: x, z on the ground plan, y = height)
+static bool petPointSolid(const C3State* s, float x, float y, float z) {
+    if (s->room != 0) return false;                                // (rooms: no blocks)
+    float zt = c3FloorFrontZ(s);
+    if (z > zt) return false;                                      // the dug-out tunnel in front of the floor
+    int x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)floorf(y), z3 = (int)floorf(zt - z);
+    if (y3 < 0) y3 = 0;
+    return cellSolid(s, x3, y3, z3);
+}
+// Does a pet's body (a box of half-size r round x, z, from y to y + 0.5) touch a block?
+static bool petBodySolid(const C3State* s, float x, float y, float z, float r) {
+    for (int c = 0; c < 4; c++) {
+        float px = x + ((c & 1) ? r : -r), pz = z + ((c & 2) ? r : -r);
+        if (petPointSolid(s, px, y + 0.05f, pz) || petPointSolid(s, px, y + 0.5f, pz)) return true;
+    }
+    return false;
+}
+// How far each pet's model reaches out in front of its middle while it works (snout, claws,
+// half its lunge), in blocks: it stands this far (+ a hair) from the face so nothing sinks in
+static const float PET_REACH[N_PETS] = { 0.70f, 0.42f, 0.50f, 0.77f, 0.84f };
+static const float PET_HALF[N_PETS]  = { 0.40f, 0.22f, 0.32f, 0.30f, 0.30f };   // body half-width for walking
 
 // Where a pet stands to work block (cx, cy): the open side nearest to you
 static void petGoal(const C3State* s, int pet, int cx, int cy, float g[3], float* faceYaw, float* jump) {
@@ -536,7 +559,15 @@ static void petGoal(const C3State* s, int pet, int cx, int cy, float g[3], float
         if (score < best) { best = score; memcpy(n, p, sizeof n); bx = nx; by = ny; bz = nz; }
     }
     bool fly = petFlies(pet);
-    for (int k = 0; k < 3; k++) g[k] = n[k] + (c[k] - n[k]) * (fly ? 0.42f : 0.36f);
+    // stand off the face by the model's reach (it used to stand 0.64 from the block's middle,
+    // so snouts, claws and lunges sank into the block); if that spot is rock, back off to the
+    // middle of the open cell instead
+    float dist = 0.5f + PET_REACH[pet] + 0.04f;
+    for (int k = 0; k < 3; k++) g[k] = c[k] + (n[k] - c[k]) * dist;
+    if (petPointSolid(s, g[0], fly ? c[1] - 0.25f : (float)by + 0.1f, g[2])) {
+        dist = 1.0f;
+        for (int k = 0; k < 3; k++) g[k] = n[k];
+    }
     if (fly) g[1] = c[1] - 0.25f;
     else {
         int gy = 0;
@@ -555,6 +586,10 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
         float sy = sinf(you.yaw), cy = cosf(you.yaw), side = k ? 1.0f : -1.0f;
         float follow[3] = { c3p.x + cy * side * 0.85f + sy * 0.6f, c3p.y, c3p.z - sy * side * 0.85f + cy * 0.6f };
         if (petFlies(id)) follow[1] = c3p.y + 1.05f;
+        if (petBodySolid(s, follow[0], follow[1], follow[2], PET_HALF[id] * 0.5f)) {   // narrow dig: tag along right behind you
+            follow[0] = c3p.x + sy * 0.7f; follow[2] = c3p.z + cy * 0.7f;
+            if (petBodySolid(s, follow[0], follow[1], follow[2], PET_HALF[id] * 0.5f)) { follow[0] = c3p.x; follow[2] = c3p.z; }
+        }
         if (id != p->pet || !p->placed) {
             p->pet = id; p->placed = true; p->x = follow[0]; p->y = follow[1]; p->z = follow[2]; p->yaw = you.yaw;
             p->tx = -1; p->arrived = false; p->strike = 0;
@@ -578,9 +613,27 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
             float sp = PET_SPEED[id] * (d > 3.0f ? 2.2f : 1.0f);
             if (!working && s->walkMul > 1.0f && s->walkMul <= 4.0f) sp *= s->walkMul;   // keep up with a Walk Speed upgrade
             float step = sp < d ? sp : d;
-            p->x += dx / d * step; p->z += dz / d * step;
-            moved = step;
-            if (step > 0.004f) p->yaw = approachA(p->yaw, atan2f(-dx, -dz), 0.3f);
+            float nx = p->x + dx / d * step, nz = p->z + dz / d * step, r = PET_HALF[id];
+            // blocks are solid for pets too: slide along them, and if it's boxed in a while
+            // (or already stuck inside one), pop over to where it's going
+            bool inRock = petBodySolid(s, p->x, p->y, p->z, r);         // (already in one: just walk out)
+            if (!inRock && petBodySolid(s, nx, p->y, nz, r)) {
+                if (!petBodySolid(s, nx, p->y, p->z, r)) nz = p->z;
+                else if (!petBodySolid(s, p->x, p->y, nz, r)) nx = p->x;
+                else { nx = p->x; nz = p->z; }
+            }
+            float mx = nx - p->x, mz = nz - p->z, got = sqrtf(mx * mx + mz * mz);
+            if (got < step * 0.3f) p->stuck++; else p->stuck = 0;
+            if (p->stuck > 25 && !petBodySolid(s, g[0], g[1], g[2], r * 0.5f)) {
+                float a[3] = { p->x, p->y, p->z };
+                poof(a, 1, 1, 0.9f);
+                nx = g[0]; nz = g[2]; p->y = g[1]; got = 0; p->stuck = 0;
+                float b[3] = { nx, p->y, nz };
+                poof(b, 1, 1, 0.9f);
+            }
+            p->x = nx; p->z = nz;
+            moved = got;
+            if (got > 0.004f) p->yaw = approachA(p->yaw, atan2f(-mx, -mz), 0.3f);
         }
         p->y += dy * (petFlies(id) ? 0.12f : 0.25f);
         if (moved < 0.004f) p->yaw = approachA(p->yaw, faceYaw, 0.2f);

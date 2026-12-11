@@ -146,6 +146,8 @@ void portals3dDrawVortex(const float center[3], const float right[3], const floa
 }
 
 bool portals3dBuild(int which, float x, float z, int dir, const C3State* s) {
+    // off screen: skip the whole portal (arch ~4.5 wide x 5 tall, plus its drifting embers/runes)
+    if (!meshBoxView(x - 3.5f, -0.2f, z - 3.5f, x + 3.5f, 6.5f, z + 3.5f)) return true;
     if (!built) build();
     float eye[3], rx, rz;
     c3pCamera(eye, &rx, &rz);

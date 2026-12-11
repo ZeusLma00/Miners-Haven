@@ -194,7 +194,9 @@ int amb3dMotes(int world, int frame, float daylight, const float light[3],
             }
             if (y < 0.05f) continue;
             // into the box round the camera; shrink near its edges so nothing pops
-            float wx = wrapTo(x + cx, cx, box), wz = wrapTo(z + cz, cz, box);
+            // x/z are WORLD positions (the pattern tiles the world every `box` units), so a mote stays
+            // put as you walk and only wraps when it leaves the box round the camera
+            float wx = wrapTo(x, cx, box), wz = wrapTo(z, cz, box);
             float ex = box * 0.5f - fabsf(wx - cx), ez = box * 0.5f - fabsf(wz - cz);
             float edge = (ex < ez ? ex : ez) / EDGE;
             if (edge > 1) edge = 1;
@@ -204,7 +206,7 @@ int amb3dMotes(int world, int frame, float daylight, const float light[3],
             if (k < 0.15f) continue;
             AmbMote* m = &out[n++];
             m->x = wx; m->y = y; m->z = wz;
-            m->w = w * k; m->h = hh * k; m->rot = rot; m->tile = tile;
+            m->w = w * k; m->h = hh * k; m->rot = rot; m->tile = tile; m->flat = 0;
             for (int q = 0; q < 3; q++) {
                 float base = c[q] / 255.0f * bright;
                 m->col[q] = glows ? base : base * (0.25f + 0.85f * light[q]);
@@ -212,4 +214,202 @@ int amb3dMotes(int world, int frame, float daylight, const float light[3],
         }
     }
     return n;
+}
+
+// ===================================================================
+//  Town weather events (V1.1.2)
+// ===================================================================
+static AmbMote* evOut;
+static int evN;
+static float evLight[3];
+// lit = take the outdoor light (coins, rocks, smoke); otherwise it glows on its own
+static void evPut(int tile, float x, float y, float z, float w, float h, float rot,
+                  float r, float g, float b, bool lit, int flat) {
+    if (evN >= AMB3D_EV_MAX || w < 0.01f) return;
+    AmbMote* m = &evOut[evN++];
+    m->x = x; m->y = y; m->z = z; m->w = w; m->h = h; m->rot = rot; m->tile = tile; m->flat = flat;
+    float c[3] = { r, g, b };
+    for (int q = 0; q < 3; q++) m->col[q] = lit ? c[q] * (0.3f + 0.8f * evLight[q]) : c[q];
+}
+// slot position in a box round (cx, cz), world-fixed; returns the edge fade (0 = at the edge)
+static float evPlace(float rx, float rz, float cx, float cz, float box, float* x, float* z) {
+    *x = wrapTo(rx * box, cx, box); *z = wrapTo(rz * box, cz, box);   // world positions: stay put as you walk
+    float ex = box * 0.5f - fabsf(*x - cx), ez = box * 0.5f - fabsf(*z - cz);
+    float e = (ex < ez ? ex : ez) / EDGE;
+    return e > 1 ? 1 : e;
+}
+
+static void goldRush(int frame, float str, float cx0, float cz0, float cx1, float cz1, float minZ,
+                     bool (*blocked)(float, float)) {
+    float T = (float)frame;
+    // coins: fall spinning, bounce once, then lie flat and glint until they fade
+    int coins = (int)(40 * str + 0.5f);
+    for (int i = 0; i < coins; i++) {
+        unsigned salt = 51001u + (unsigned)i * 97u;
+        int per = 260 + (int)(ahash(salt) % 160u);
+        int tt = frame + (int)(ahash(salt + 1) % (unsigned)per), t = tt % per;
+        unsigned h = ahash(salt * 31u + (unsigned)(tt / per) * 2654435u);
+        bool nearBox = i & 1;
+        float x, z;
+        float e = evPlace(af(h), af(h + 1), nearBox ? cx1 : cx0, nearBox ? cz1 : cz0, nearBox ? NEAR_BOX : BOX, &x, &z);
+        if (e < 0.2f || z < minZ || (blocked && blocked(x, z))) continue;
+        float spin = T * (0.16f + af(h + 2) * 0.08f) + af(h + 3) * 6.3f;
+        float sz = 0.27f * e;
+        const int FALL = 120;
+        float y0 = 5.4f + af(h + 4) * 1.5f;
+        if (t < FALL) {                                       // falling, turning over and over
+            float y = y0 - (y0 - 0.1f) * t / (float)FALL;
+            float wv = fabsf(cosf(spin));
+            evPut(MT_COIN, x, y + sz * 0.5f, z, sz * (0.12f + 0.88f * wv), sz, 0.35f * sinf(spin * 0.5f), 1.15f, 1.1f, 1.0f, true, 0);
+            if (wv > 0.97f) evPut(MT_SPARK, x, y + sz * 0.5f, z, sz * 0.9f, sz * 0.9f, 0, 1.4f, 1.15f, 0.5f, false, 0);   // catches the light
+        } else if (t < FALL + 16) {                           // a little bounce, still spinning
+            float b = (t - FALL) / 16.0f;
+            float y = 0.02f + 0.22f * sinf(b * 3.14159f);
+            evPut(MT_COIN, x, y + sz * 0.5f, z, sz * (0.12f + 0.88f * fabsf(cosf(spin * 0.6f))), sz, 0, 1.15f, 1.1f, 1.0f, true, 0);
+            if (t < FALL + 6) evPut(MT_SPARK, x, 0.12f, z, 0.35f * e, 0.35f * e, 0, 1.5f, 1.2f, 0.5f, false, 0);   // clink!
+        } else {                                              // lying on the cobbles, glinting now and then
+            float left = (per - t) / 40.0f; if (left > 1) left = 1;
+            float lsz = sz * left;
+            evPut(MT_COIN, x, 0.025f, z, lsz, lsz, af(h + 5) * 6.3f, 1.1f, 1.05f, 0.95f, true, 1);
+            int g = (t + (int)(h % 64u)) % 64;
+            if (g < 10) {
+                float k = g < 5 ? g / 5.0f : (10 - g) / 5.0f;
+                evPut(MT_SPARK, x, 0.1f, z, 0.3f * k * left * e, 0.3f * k * left * e, g * 0.08f, 1.5f, 1.2f, 0.5f, false, 0);
+            }
+        }
+    }
+    // golden shimmer: little lights rising slowly from the ground
+    int motes = (int)(18 * str + 0.5f);
+    for (int i = 0; i < motes; i++) {
+        unsigned salt = 52001u + (unsigned)i * 89u;
+        int per = 220 + (int)(ahash(salt) % 140u);
+        int tt = frame + (int)(ahash(salt + 1) % (unsigned)per);
+        float age = (float)(tt % per) / per;
+        unsigned h = ahash(salt * 31u + (unsigned)(tt / per) * 2654435u);
+        float x, z;
+        float e = evPlace(af(h), af(h + 1), cx0, cz0, BOX, &x, &z);
+        if (z < minZ) continue;
+        float life = sinf(age * 3.14159f), k = e * (life * 3 > 1 ? 1 : life * 3);
+        if (k < 0.15f) continue;
+        x += 0.3f * sinf(age * 6.0f + af(h + 2) * 6.3f);
+        float s = 0.1f * k * (0.8f + 0.2f * sinf(T * 0.2f + i));
+        evPut(MT_GLOW, x, 0.1f + age * 3.2f, z, s, s, 0, 1.3f, 1.05f, 0.45f, false, 0);
+    }
+}
+
+static void meteorShower(int frame, float str, const float eye[3], float cx0, float cz0, float cx1, float cz1,
+                         float minZ, bool (*blocked)(float, float)) {
+    float T = (float)frame;
+    // meteorites landing in town: a 24-unit world-fixed box ahead of you, a few at a time
+    const float IBOX = 20.0f;
+    int impacts = (int)(5 * str + 0.5f);
+    for (int i = 0; i < impacts; i++) {
+        unsigned salt = 61001u + (unsigned)i * 131u;
+        int per = 300 + (int)(ahash(salt) % 200u);
+        int tt = frame + (int)(ahash(salt + 1) % (unsigned)per), t = tt % per;
+        unsigned h = ahash(salt * 31u + (unsigned)(tt / per) * 2654435u);
+        float x, z;
+        float e = evPlace(af(h), af(h + 1), cx0, cz0, IBOX, &x, &z);
+        if (e < 0.3f || z < minZ + 1.0f || (blocked && blocked(x, z))) continue;
+        // incoming from beyond the impact (so you see it streak down), angled a bit to one side
+        float ax = x - eye[0], az = z - eye[2], al = sqrtf(ax * ax + az * az) + 0.001f;
+        ax /= al; az /= al;
+        float side = (af(h + 2) - 0.5f) * 1.2f;
+        float dx = ax * 0.75f - az * side, dz = az * 0.75f + ax * side, dy = 1.1f + af(h + 3) * 0.5f;
+        float dl = sqrtf(dx * dx + dy * dy + dz * dz); dx /= dl; dy /= dl; dz /= dl;
+        const int FALL = 46;
+        if (t < FALL) {                                       // the streak: a fiery head with a long tail
+            float L = 34.0f * (1.0f - t / (float)FALL);
+            float hx = x + dx * L, hy = 0.15f + dy * L, hz = z + dz * L;
+            float ex = eye[0] - hx, ey = eye[1] - hy, ez = eye[2] - hz;
+            float el = sqrtf(ex * ex + ey * ey + ez * ez) + 0.001f, nudge = 0.15f / el;   // white core just in front
+            evPut(MT_GLOW, hx, hy, hz, 0.6f, 0.6f, 0, 1.6f, 0.95f, 0.45f, false, 0);
+            evPut(MT_ORB, hx + ex * nudge, hy + ey * nudge, hz + ez * nudge, 0.3f, 0.3f, 0, 1.6f, 1.55f, 1.4f, false, 0);
+            for (int j = 1; j <= 18; j++) {
+                float d = j * 0.42f, f = j / 18.0f;
+                float s = 0.5f * (1.0f - f * 0.7f);
+                evPut(j < 5 ? MT_GLOW : (j & 1) ? MT_DOT : MT_SPARK, hx + dx * d, hy + dy * d, hz + dz * d, s, s, j * 0.7f,
+                      1.5f, 0.95f - f * 0.5f, 0.45f + f * 0.4f, false, 0);
+            }
+            continue;
+        }
+        int a = t - FALL;                                     // frames since it hit
+        if (a < 16) {                                         // the flash: a burst of light, then a glowing ring
+            float b = a < 3 ? a / 3.0f : 1.0f - (a - 3) / 13.0f;
+            evPut(MT_SPARK, x, 0.7f, z, 4.2f * b, 4.2f * b, a * 0.05f, 1.6f, 1.4f, 1.0f, false, 0);   // star-shaped flare
+            evPut(MT_GLOW, x, 0.4f, z, 0.5f * b, 0.5f * b, 0, 1.6f, 1.3f, 0.8f, false, 0);
+            float ring = 0.6f + a * 0.28f;
+            evPut(MT_GLOW, x, 0.04f, z, ring, ring, 0, 1.5f, 0.75f * (1 - a / 20.0f), 0.3f, false, 1);
+        }
+        if (a < 44) {                                         // sparks thrown out, falling back down
+            for (int q = 0; q < 10; q++) {
+                float ang = q * 0.628f + af(h + 10 + q) * 0.5f, sp = 0.05f + af(h + 30 + q) * 0.05f;
+                float vy = 0.09f + af(h + 50 + q) * 0.08f;
+                float px = x + cosf(ang) * sp * a, pz = z + sinf(ang) * sp * a;
+                float py = 0.2f + vy * a - 0.0045f * a * a;
+                if (py < 0.03f) continue;
+                float s = 0.2f * (1.0f - a / 50.0f);
+                evPut(MT_SPARK, px, py, pz, s, s, a * 0.3f, 1.6f, 1.15f - q * 0.04f, 0.5f, false, 0);
+            }
+        }
+        int rest = per - FALL;                                // the rock: glows, cools down, then fades away
+        float cool = a / (float)rest;                         // 0 just landed .. 1 gone
+        float fadeOut = cool > 0.85f ? (1.0f - cool) / 0.15f : 1.0f;
+        evPut(MT_GLOW, x, 0.02f, z, 1.5f * fadeOut, 1.5f * fadeOut, af(h + 6) * 6.3f, 0.12f, 0.09f, 0.08f, true, 1);   // scorch mark
+        float heat = 1.0f - cool * 1.6f; if (heat < 0) heat = 0;
+        float pulse = 0.85f + 0.15f * sinf(T * 0.25f + i);
+        float rs = 0.5f * fadeOut;
+        evPut(MT_ORB, x, 0.15f, z, rs, rs * 0.8f, af(h + 7) * 0.6f,
+              0.35f + 1.25f * heat * pulse, 0.22f + 0.7f * heat * heat * pulse, 0.2f + 0.2f * heat * heat, heat < 0.3f, 0);
+        if (heat > 0.05f) {                                   // the ground round it glows hot
+            float g = 1.3f * heat * pulse * fadeOut;
+            evPut(MT_GLOW, x, 0.035f, z, g, g, 0, 1.5f, 0.6f, 0.2f, false, 1);
+        }
+        for (int q = 0; q < 4; q++) {                         // smoke curling up
+            int sp = 70 + q * 9, sa = (a + q * 18) % sp;
+            float sAge = sa / (float)sp;
+            float k = sinf(sAge * 3.14159f) * fadeOut * (1.0f - cool * 0.6f);
+            if (k < 0.15f || a < 8) continue;
+            float s = (0.25f + sAge * 0.55f) * k;
+            float g = 0.42f + 0.1f * q;
+            evPut(MT_ORB, x + 0.3f * sinf(sAge * 4 + q), 0.25f + sAge * 2.6f, z + 0.2f * cosf(sAge * 3 + q), s, s, 0, g, g, g * 1.05f, true, 0);
+        }
+    }
+    // stardust drizzle: violet, white and pale-blue sparkles drifting down around you
+    static const float SC[3][3] = { { 1.3f, 0.9f, 1.6f }, { 1.5f, 1.5f, 1.5f }, { 0.9f, 1.2f, 1.6f } };
+    int dust = (int)(30 * str + 0.5f);
+    for (int i = 0; i < dust; i++) {
+        unsigned salt = 62001u + (unsigned)i * 83u;
+        int per = 200 + (int)(ahash(salt) % 160u);
+        int tt = frame + (int)(ahash(salt + 1) % (unsigned)per);
+        float age = (float)(tt % per) / per;
+        unsigned h = ahash(salt * 31u + (unsigned)(tt / per) * 2654435u);
+        bool nearBox = i & 1;
+        float x, z;
+        float e = evPlace(af(h), af(h + 1), nearBox ? cx1 : cx0, nearBox ? cz1 : cz0, nearBox ? NEAR_BOX : BOX, &x, &z);
+        if (z < minZ) continue;
+        float life = sinf(age * 3.14159f), k = e * (life * 3 > 1 ? 1 : life * 3);
+        float tw = 0.6f + 0.4f * sinf(T * 0.3f + i * 1.7f);
+        float s = (nearBox ? 0.11f : 0.17f) * k * tw;
+        if (s < 0.03f) continue;
+        const float* c = SC[h % 3u];
+        evPut(MT_SPARK, x + 0.3f * sinf(age * 5 + i), 5.0f - age * 5.0f, z, s, s, age * 4.0f, c[0], c[1], c[2], false, 0);
+    }
+}
+
+int amb3dEventMotes(int kind, float strength, int frame, const float light[3],
+                    const float eye[3], float fwdX, float fwdZ, float minZ,
+                    bool (*blocked)(float x, float z), AmbMote* out) {
+    if (strength <= 0.01f || (kind != 1 && kind != 2)) return 0;
+    if (strength > 1) strength = 1;
+    evOut = out; evN = 0;
+    for (int q = 0; q < 3; q++) evLight[q] = light[q];
+    float cx0 = eye[0] + fwdX * AHEAD, cz0 = eye[2] + fwdZ * AHEAD;
+    float cx1 = eye[0] + fwdX * NEAR_AHEAD, cz1 = eye[2] + fwdZ * NEAR_AHEAD;
+    if (kind == 1) goldRush(frame, strength, cx0, cz0, cx1, cz1, minZ, blocked);
+    else {
+        float ix = eye[0] + fwdX * 8.0f, iz = eye[2] + fwdZ * 8.0f;     // impacts mostly where you look
+        meteorShower(frame, strength, eye, ix, iz, cx1, cz1, minZ, blocked);
+    }
+    return evN;
 }

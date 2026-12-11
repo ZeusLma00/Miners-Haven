@@ -3,7 +3,7 @@
 // Bottom screen: the cave you mine with the stylus (or the Rebirth Room).
 
 #ifndef APP_VERSION_STR
-#define APP_VERSION_STR "V1.1.1"   // fallback; the Makefile passes the real one
+#define APP_VERSION_STR "V1.1.2"   // fallback; the Makefile passes the real one
 #endif
 #include <3ds.h>
 #include <citro2d.h>
@@ -346,6 +346,7 @@ static int maxHp[ROWS][COLS];
 static int  floorNum = 1;
 static int  curCave = 0;
 static int  caveFloor[NUM_CAVES] = { 1, 1, 1, 1, 1 };   // = each cave's minFloor
+static int  floorBannered[NUM_CAVES];   // newest floor whose "Floor N" banner was shown, per world: each floor pops it once, ever
 static long long money = 0;
 static long long savedAt;               // time() of the last save (idle money)
 static int  inventory[NUM_TYPES];
@@ -869,10 +870,13 @@ static long long blockHpAt(int t, int f, int c) {   // health of one block of or
     return h > 250000000.0 ? 250000000LL : (long long)h;   // x8 for a Godly chest still fits in an int
 }
 
-static int backpackCount(void) {
+static int backpackOre(void) {                 // ore actually in the bag
     int n = 0;
     for (int t = STONE; t < NUM_TYPES; t++) n += inventory[t];
     return n;
+}
+static int backpackCount(void) {               // + room held for a co-op trade you accepted
+    return backpackOre() + coopTradeReserve();
 }
 
 static long long upgradeCost(int id) {
@@ -1734,6 +1738,7 @@ static void applySave(void) {
         int defDeep = (c > 0 && caveFloor[c] <= CAVES[c].minFloor) ? 0 : caveFloor[c];   // fresh save: only Haven counts (else Celestial floor 1 = depth 201 unlocks floor achievements)
         long long oldDeep = getNamed("deepest", CAVE_OLD_NAMES[c], defDeep);
         deepest[c]   = (int)clampLL(getNamed("deepest", CAVES[c].name, oldDeep), 0, CAVES[c].maxFloor);
+        floorBannered[c] = caveFloor[c];          // the floor you saved on was already announced
     }
     floorNum = (int)clampLL(getInt("floorNum", 1), CAVES[curCave].minFloor, CAVES[curCave].maxFloor);
     caveFloor[curCave] = floorNum;
@@ -2077,7 +2082,7 @@ static void nextFloor(void) {
     generateFloor();
     if (bossActive) setToast("BOSS FLOOR %d! A giant %s appears", floorNum, BLOCKS[bossType].name);
     else if (goldenFloor) { setToast("GOLDEN FLOOR! Every block is %s", BLOCKS[goldenOre].name); playSfx(SFX_BUY); }
-    else setToast("Floor %d", floorNum);
+    // (plain floors: no toast here, the "Floor N" banner shows once when you walk into it)
     saveDirty = true;
 }
 
@@ -2845,12 +2850,16 @@ void mhcStartRebirth(void) { startRebirth(); }
 // look[3] as the 3D models and co-op read it: a skin (1..), or -(2 + tier) = the crafted pickaxe you hold
 static int lookPickCode(void) { return lookSel[LOOK_PICK] > 0 ? lookSel[LOOK_PICK] : -(2 + pickTier); }
 void mhcGetLook(int look[4]) { for (int i = 0; i < 4; i++) look[i] = i < NUM_LOOK_SLOTS ? lookSel[i] : 0; look[LOOK_PICK] = lookPickCode(); }
-void mhcPack(int* used, int* cap) { *used = backpackCount(); *cap = backpackCap(); }
+void mhcPack(int* used, int* cap) { *used = backpackOre(); *cap = backpackCap(); }
 // trading on the Co-op tab (coop.c)
 int  mhcOreTypes(void) { return NUM_TYPES; }
 int  mhcInvCount(int ore) { return (ore >= STONE && ore < NUM_TYPES) ? inventory[ore] : 0; }
 void mhcInvAdd(int ore, int n) {
     if (ore < STONE || ore >= NUM_TYPES) return;
+    if (n > 0) {                                    // a trade never fills the bag past its size
+        int room = backpackCap() - backpackOre();
+        if (n > room) n = room > 0 ? room : 0;
+    }
     inventory[ore] += n;
     if (inventory[ore] < 0) inventory[ore] = 0;
     saveDirty = true;
@@ -3198,7 +3207,7 @@ static void doRebirth(void) {
     for (int p = 0; p < NUM_POTIONS; p++) potions[p] = 0;
     for (int k = 0; k < NUM_PKINDS; k++) { potFrames[k] = 0; potMult[k] = 0; }
 #endif
-    for (int c = 0; c < NUM_CAVES; c++) caveFloor[c] = CAVES[c].minFloor;
+    for (int c = 0; c < NUM_CAVES; c++) { caveFloor[c] = CAVES[c].minFloor; floorBannered[c] = CAVES[c].minFloor - 1; }
     // straight to the world this rebirth just unlocked (co-op: the host's world, its floor goes to everyone)
     curCave = rebirths < NUM_CAVES ? rebirths : 0;
     floorNum = caveFloor[curCave];
@@ -4121,9 +4130,6 @@ static int   prev3Key = -1;                // cave/floor the copies above belong
 static int   deny3Timer;                   // "too far" toasts: not every frame
 static int   floor3Shown = -1;             // floor banner when you walk into a new floor
 static int   banner3Timer, banner3Floor;
-static int   banner3Deepest = -1;          // deepest floor bannered this trip: walking back and forth won't re-pop it
-static int   banner3Cave = -1;             // world the trip above is in
-static int   banner3TownTime;              // frames spent in town since the last banner (a new trip after ~10 s)
 static bool  fishView3;                    // the fishing camera is on
 static Fish3DView fishV3;
 
@@ -4210,6 +4216,20 @@ static void fill3d(void) {
     sceneryWorldColors(&sc);
     s->weatherKind = (float)sc.weather;
     memcpy(s->weatherRgb, sc.fly, 3);
+    // town weather events (V1.1.2): coins / meteorites in 3D (amb3d.c), sunbeams / meteors in the sky
+    // (scenery.c), and a gold or violet cast over the outdoor light and the fog
+    s->townEvent = wxFrames > 0 ? wxKind : TOWNWX_NONE;
+    s->townEventStr = wxStrength();
+    scenerySetTownEvent(s->townEvent, s->townEventStr);
+    if (s->townEvent != TOWNWX_NONE) {
+        static const float GOLD[3] = { 1.0f, 0.82f, 0.42f }, VIOLET[3] = { 0.62f, 0.42f, 1.0f };
+        const float* tc = s->townEvent == TOWNWX_GOLDRUSH ? GOLD : VIOLET;
+        float k = s->townEventStr;
+        for (int i = 0; i < 3; i++) {
+            s->sky[i] += (tc[i] - s->sky[i]) * 0.28f * k;
+            s->outside[i] *= 1.0f + (tc[i] - 0.8f) * 0.18f * k;
+        }
+    }
 
     // co-op teammates (up to 3; each only when they're in the same place as you)
     s->partner = false;
@@ -4722,19 +4742,17 @@ static void update3dWorld(void) {
     townArea = c3Room() ? 0 : c3p.x > 18.0f ? 2 : c3p.z > 33.0f ? 1 : 0;   // for the rules that still ask (fishing, merchant)
     if (menu == MENU_FISH || (menu == MENU_FISHLOG && fishLogFromFishing)) townArea = 2;
 
-    int pf = c3PlayerFloor(&g3);                       // walked into another floor: show its name
-    if (curCave != banner3Cave) { banner3Cave = curCave; banner3Deepest = -1; }
-    if (pf <= 0) { if (banner3TownTime < 600) banner3TownTime++; else banner3Deepest = -1; }   // back in town a while: next trip shows floors again
-    else banner3TownTime = 0;
+    int pf = c3PlayerFloor(&g3);                       // walked into a brand-new floor: show its name
+    // Once and only once per floor: only the floor you're digging (floorNum) can pop it, and only
+    // the first time you reach it. Walking back through old floors, leaving town, switching worlds,
+    // teleporting or redigging after a boss never shows it again.
     if (pf != floor3Shown) {
-        // Only new ground pops the banner: a floor deeper than any shown this trip.
-        // Stepping back over a floor line (or in and out of the cave mouth) stays quiet.
-        if (pf > 0 && floor3Shown >= 0 && pf > banner3Deepest) {
+        if (pf > 0 && pf == floorNum && pf > floorBannered[curCave]) {
+            floorBannered[curCave] = pf;
             banner3Floor = pf;
             if (banner3Timer > 30) { if (banner3Timer < 100) banner3Timer = 100; }  // already up: swap the number, don't fade in again
             else banner3Timer = 120;
         }
-        if (pf > banner3Deepest) banner3Deepest = pf;
         floor3Shown = pf;
     }
     if (banner3Timer > 0) banner3Timer--;
@@ -6800,7 +6818,14 @@ static void drawHomePage(void) {
     rect(0, 0, RAIL_X, 20, 60, 40, 24, 255);
     rect(0, 20, RAIL_X, 2, 200, 150, 60, 255);
     drawTextf(AL_LEFT, 5, 3, 0.42f, curCave > 0 ? C2D_Color32(255, 150, 120, 255) : white(), "%s", cave()->name);
-    drawTextf(AL_RIGHT, RAIL_X - 5, 3, 0.42f, gold(), c3InCave() ? "Floor %d  -  %d m deep" : "Floor %d", floorNum, (int)c3DistToTown());
+    {   // where you are right now: the floor you stand in, or the place in town
+        int room = c3Room(), pf = atFloorSpot3() ? floorNum : c3PlayerFloor(&g3);
+        if (room == ROOM_SHOP)         drawTextf(AL_RIGHT, RAIL_X - 5, 3, 0.42f, gold(), "The Shop");
+        else if (room == ROOM_REBIRTH) drawTextf(AL_RIGHT, RAIL_X - 5, 3, 0.42f, gold(), "Rebirth Room");
+        else if (pf > 0)               drawTextf(AL_RIGHT, RAIL_X - 5, 3, 0.42f, gold(), "Floor %d  -  %d m deep", pf, (int)c3DistToTown());
+        else if (c3InCave())           drawTextf(AL_RIGHT, RAIL_X - 5, 3, 0.42f, gold(), "Cave entrance");
+        else                           drawTextf(AL_RIGHT, RAIL_X - 5, 3, 0.42f, gold(), townArea == 2 ? "Riverside" : "Plaza");
+    }
 
     // backpack
     infoPanel(2, 24, 132, 104, NULL);

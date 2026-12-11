@@ -33,6 +33,7 @@ static float angWrap(float a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI
 #define PEN_X1     (-20.4f)
 #define PEN_Z0       9.2f
 #define PEN_Z1      15.8f
+#define PEN_PETS_DIST 16.0f   // pen pets are drawn within this of the pen's middle
 // The Shop room (its own coordinates, far from the town)
 #define SHOP_Z0    294.0f                  // back wall (counter side)
 #define SHOP_Z1    302.0f                  // front wall (door)
@@ -670,7 +671,12 @@ static void buildPetCorner(const C3State* s) {
     {
         float eye[3];
         c3pCamera(eye, NULL, NULL);
-        for (int i = 0; i < 5; i++) {
+        // from the plaza the pen is ~25 units off, mostly behind the Shop and the alley walls, and
+        // five full voxel pets cost as much CPU as the rest of the Pet Corner together: only
+        // animate and draw them once you're close enough to see them properly
+        float pdx = eye[0] - (PEN_X0 + PEN_X1) * 0.5f, pdz = eye[2] - (PEN_Z0 + PEN_Z1) * 0.5f;
+        bool penNear = pdx * pdx + pdz * pdz < PEN_PETS_DIST * PEN_PETS_DIST;
+        for (int i = 0; i < 5 && penNear; i++) {
             bool flies = i == 1 || i == 3;
             float y = flies ? 0.75f : 0.0f, L[3];
             c3pLight(pen[i].x, y + 0.3f, pen[i].z, 1.0f, L);
