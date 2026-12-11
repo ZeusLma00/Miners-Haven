@@ -212,15 +212,17 @@ static void lanternGlow(float x, float y, float z, float size, bool lit) {
 enum { PC_NONE, PC_SKIN, PC_GREYHAIR, PC_SHIRT, PC_APRON, PC_POCKET, PC_PANTS, PC_BOOTS, PC_CAP, PC_EYE, PC_STACHE,
        PC_BOWTIE, PC_NOSE, PC_WHITE, PC_AUBURN, PC_OVERALL, PC_BLUESHIRT, PC_STRAW, PC_BAND, PC_BLUSH, PC_MOUTH,
        PC_FLOWER, PC_STRAP, PC_SOLE, PC_CAPDARK,
-       PC_CLOAK, PC_HOOD, PC_SHADOW, PC_GLOWEYE, PC_GOLD, PC_CLOAKDARK, PC_HAND, NUM_PC };   // + the traveling merchant
+       PC_COAT, PC_HAT, PC_BEARD, PC_POT1, PC_GOLD, PC_COATDARK, PC_TAN, PC_POT2, PC_POT3, PC_HATBAND, PC_FEATHER,
+       PC_SATCHEL, NUM_PC };   // + the traveling merchant (Dec 11 redesign: a feathered-hat peddler)
 static const VoxCol PAL[NUM_PC] = {
     { 0, 0, 0, 0 }, { 238, 190, 150, 0 }, { 196, 196, 204, 0 }, { 228, 216, 188, 0 }, { 128, 84, 48, 0 },
     { 96, 62, 36, 0 }, { 74, 56, 46, 0 }, { 54, 40, 30, 0 }, { 62, 96, 74, 0 }, { 38, 30, 34, 0 },
     { 214, 214, 220, 0 }, { 196, 48, 48, 0 }, { 214, 160, 124, 0 }, { 250, 250, 245, 0 }, { 176, 92, 48, 0 },
     { 82, 140, 84, 0 }, { 150, 192, 232, 0 }, { 232, 202, 120, 0 }, { 200, 62, 62, 0 }, { 238, 150, 132, 0 },
     { 168, 64, 64, 0 }, { 250, 140, 190, 0 }, { 62, 112, 66, 0 }, { 36, 28, 22, 0 }, { 44, 74, 56, 0 },
-    { 70, 40, 110, 0 }, { 84, 50, 128, 0 }, { 22, 12, 28, 0 }, { 255, 230, 120, 1 }, { 230, 190, 90, 0 }, { 50, 28, 82, 0 },
-    { 150, 120, 170, 0 },
+    { 38, 124, 118, 0 }, { 128, 34, 44, 0 }, { 92, 54, 34, 0 }, { 120, 230, 255, 1 }, { 230, 190, 90, 0 }, { 24, 86, 84, 0 },
+    { 214, 160, 118, 0 }, { 255, 110, 200, 1 }, { 130, 255, 140, 1 }, { 236, 196, 90, 0 }, { 70, 170, 210, 0 },
+    { 140, 92, 52, 0 },
 };
 static const char* const FACE_B[8] = {           // Barnaby: grey hair, kind eyes, big grey moustache
     "HHHHHHHH", "HH....HH", "H......H", ".WE..EW.", "...NN...", ".MMMMMM.", "MM.MM.MM", "........" };
@@ -335,38 +337,61 @@ static void buildModels(void) {
     voxMesh(&M, -7, 0, -6.5f, 1);
     partEnd(WP_HEAD);
 
-    // ---- the traveling merchant: a long hooded cloak, a gold belt, two glowing eyes ----
+    // ---- the traveling merchant: a round, cheerful peddler (chase: NOT a hooded figure like the
+    //      rebirth guide). Teal long coat with gold buttons and a red sash over a big belly, a
+    //      leather satchel of glowing potions, bushy brown beard, gold monocle, and a wide
+    //      maroon hat with a gold band and a long blue feather. ----
     partBegin(MP_BODY);
-    voxBegin(12, 17, 9);
-    voxBox(0, 0, 0, 12, 3, 9, PC_CLOAKDARK);                  // the hem, flaring out
-    voxBox(1, 3, 1, 11, 9, 8, PC_CLOAK);
-    voxBox(2, 9, 2, 10, 17, 7, PC_CLOAK);
-    voxBox(1, 9, 1, 11, 10, 8, PC_GOLD);                      // belt
-    voxBox(5, 8, 8, 7, 10, 9, PC_GOLD);                       // buckle
-    voxBox(3, 0, 8, 5, 1, 9, PC_SHADOW); voxBox(7, 0, 8, 9, 1, 9, PC_SHADOW);   // boot toes under the hem
-    voxBox(5, 1, 8, 7, 9, 9, PC_CLOAKDARK);                   // the cloak's opening down the front
-    voxBox(8, 4, 8, 10, 7, 9, PC_GOLD);                       // a pouch on the belt
-    voxMesh(&M, -6, 0, -4.5f, 1);
+    voxBegin(14, 17, 11);
+    voxBox(3, 0, 3, 6, 2, 8, PC_BOOTS); voxBox(8, 0, 3, 11, 2, 8, PC_BOOTS);          // boots, toes forward
+    voxBox(3, 2, 3, 6, 5, 7, PC_PANTS); voxBox(8, 2, 3, 11, 5, 7, PC_PANTS);          // trousers
+    voxBox(2, 4, 2, 12, 16, 8, PC_COAT);                                              // coat
+    voxBox(1, 6, 2, 13, 13, 10, PC_COAT);                                             // the belly
+    voxBox(2, 7, 10, 12, 12, 11, PC_COAT);
+    voxBox(2, 2, 1, 12, 5, 3, PC_COATDARK);                                           // coat tails at the back
+    voxBox(6, 4, 9, 8, 16, 11, PC_COATDARK);                                          // the coat's front edge
+    for (int y = 6; y <= 14; y += 3) voxSet(8, y, 10, PC_GOLD), voxSet(8, y, 11, PC_GOLD);   // gold buttons
+    voxBox(1, 10, 2, 13, 12, 11, PC_BOWTIE);                                          // red sash
+    voxBox(11, 8, 9, 13, 12, 11, PC_BOWTIE);                                          // its knot hanging down
+    voxBox(2, 14, 7, 12, 16, 9, PC_COATDARK);                                         // collar
+    voxBox(0, 6, 3, 2, 10, 8, PC_SATCHEL);                                            // satchel on the hip
+    voxSet(0, 10, 4, PC_POT1); voxSet(0, 10, 6, PC_POT2); voxSet(1, 10, 5, PC_POT3);  // potions peeking out
+    voxBox(12, 4, 3, 13, 15, 4, PC_SATCHEL);                                          // its strap across the back
+    voxMesh(&M, -7, 0, -5.5f, 1);
     partEnd(MP_BODY);
-    for (int k = 0; k < 2; k++) {                             // wide sleeves: pivot at the shoulder top
+    for (int k = 0; k < 2; k++) {                             // coat sleeves: pivot at the shoulder top
         partBegin(k ? MP_ARM_R : MP_ARM_L);
-        voxBegin(3, 8, 4);
-        voxBox(0, 0, 0, 3, 2, 4, PC_HAND);
-        voxBox(0, 2, 0, 3, 3, 4, PC_CLOAKDARK);               // cuff
-        voxBox(0, 3, 0, 3, 8, 4, PC_CLOAK);
-        voxMesh(&M, -1.5f, -8, -2, 1);
+        voxBegin(4, 9, 4);
+        voxBox(0, 0, 0, 4, 2, 4, PC_TAN);
+        voxBox(0, 2, 0, 4, 4, 4, PC_GOLD);                    // big gold cuff
+        voxBox(0, 4, 0, 4, 9, 4, PC_COAT);
+        voxMesh(&M, -2, -9, -2, 1);
         partEnd(k ? MP_ARM_R : MP_ARM_L);
     }
-    partBegin(MP_HEAD);                                       // hood: pivot at the neck, a pointed tip leaning back
-    voxBegin(10, 13, 10);
-    voxBox(0, 0, 0, 10, 9, 9, PC_HOOD);
-    voxBox(1, 9, 0, 9, 11, 7, PC_HOOD);
-    voxBox(3, 11, 0, 7, 13, 4, PC_HOOD);
-    voxBox(2, 1, 6, 8, 8, 9, 0);                              // the opening...
-    voxBox(2, 1, 5, 8, 8, 6, PC_SHADOW);                      // ...a face lost in shadow
-    voxSet(3, 4, 6, PC_GLOWEYE); voxSet(6, 4, 6, PC_GLOWEYE); // two glowing eyes
-    voxBox(1, 0, 9, 9, 1, 10, PC_GOLD);                       // gold clasp at the collar
-    voxMesh(&M, -5, 0, -4.5f, 1);
+    partBegin(MP_HEAD);                                       // pivot at the neck
+    voxBegin(16, 17, 16);
+    voxBox(4, 0, 4, 12, 9, 12, PC_TAN);                       // face
+    voxBox(4, 4, 4, 12, 9, 6, PC_BEARD);                      // hair round the back
+    voxBox(3, 4, 6, 4, 8, 9, PC_BEARD); voxBox(12, 4, 6, 13, 8, 9, PC_BEARD);   // sideburns
+    voxBox(3, 0, 7, 13, 4, 13, PC_BEARD);                     // a big bushy beard
+    voxBox(5, 0, 13, 11, 3, 14, PC_BEARD);                    // its round front
+    voxBox(5, 3, 12, 11, 5, 13, PC_BEARD);                    // a curly moustache
+    voxSet(4, 4, 12, PC_BEARD); voxSet(11, 4, 12, PC_BEARD); voxSet(3, 5, 12, PC_BEARD); voxSet(12, 5, 12, PC_BEARD);
+    voxBox(7, 5, 12, 9, 7, 14, PC_NOSE);                      // a big friendly nose
+    voxSet(6, 7, 12, PC_WHITE); voxSet(5, 7, 12, PC_EYE);     // eyes
+    voxSet(10, 7, 12, PC_WHITE); voxSet(11, 7, 12, PC_EYE);
+    voxBox(4, 8, 12, 7, 9, 13, PC_BEARD); voxBox(9, 8, 12, 12, 9, 13, PC_BEARD);    // bushy eyebrows
+    voxBox(9, 6, 13, 13, 7, 14, PC_GOLD); voxBox(9, 8, 13, 13, 9, 14, PC_GOLD);    // gold monocle ring
+    voxSet(9, 7, 13, PC_GOLD); voxSet(12, 7, 13, PC_GOLD);
+    voxSet(12, 2, 13, PC_GOLD); voxSet(12, 4, 13, PC_GOLD); voxSet(12, 5, 13, PC_GOLD);   // its chain
+    voxBox(0, 9, 0, 16, 10, 16, PC_HAT);                      // wide hat brim
+    voxBox(4, 10, 4, 12, 14, 12, PC_HAT);                     // crown
+    voxBox(4, 10, 4, 12, 11, 12, PC_HATBAND);                 // gold band
+    voxBox(5, 14, 5, 11, 15, 11, PC_HAT);
+    voxBox(12, 11, 6, 13, 16, 8, PC_FEATHER);                 // the long feather tucked in the band
+    voxBox(13, 14, 5, 14, 17, 7, PC_FEATHER);
+    voxSet(12, 12, 7, PC_WHITE);
+    voxMesh(&M, -8, 0, -8, 1);
     partEnd(MP_HEAD);
     modelsBuilt = true;
 }
@@ -977,22 +1002,23 @@ static void drawMerchant(const C3State* s) {
     drawPart(MP_BODY, &b, light);
     for (int k = 0; k < 2; k++) {
         p = b;
-        voxXfTrans(&p, k ? -5.0f : 5.0f, 16, -0.5f);
-        float pitch = -0.15f + 0.05f * sinf(frameNow * 0.04f + k), roll = k ? -0.12f : 0.12f;
+        voxXfTrans(&p, k ? -7.0f : 7.0f, 15.5f, 0.0f);
+        float pitch = -0.1f + 0.05f * sinf(frameNow * 0.04f + k), roll = k ? -0.18f : 0.18f;
         if (k == 1 && merchWave > 0) { pitch = -2.6f; roll = -0.35f * sinf(frameNow * 0.35f); }
-        else if (k == 0) pitch = -0.7f;                        // the left hand rests on the pouch
+        else if (k == 0) { pitch = -0.45f + 0.08f * sinf(frameNow * 0.06f); roll = 0.3f; }   // hand on his belly
         voxXfRotZ(&p, roll);
         voxXfRotX(&p, pitch);
         drawPart(k ? MP_ARM_R : MP_ARM_L, &p, light);
     }
     p = b;
-    voxXfTrans(&p, 0, 16, -0.5f);
+    voxXfTrans(&p, 0, 16, 0.0f);
     voxXfRotY(&p, merchHeadYaw);
+    voxXfRotZ(&p, 0.05f * sinf(frameNow * 0.03f));          // a jolly little head tilt
     drawPart(MP_HEAD, &p, light);
-    // the eyes glow in the dark of the hood
-    float ex = MERCH_X - 0.16f, ey = (0.0f + bob + 16 + 4.5f) * VS;
-    float gc[3] = { 0.35f, 0.3f, 0.12f };
-    c3pSprite(MT_GLOW, ex, ey, MERCH_Z, 0.28f, gc);
+    if (s->night) {                                         // the potions in his satchel glow at night
+        float gc[3] = { 0.22f, 0.3f, 0.35f };
+        c3pSprite(MT_GLOW, MERCH_X, (bob + 10) * VS, MERCH_Z - 7 * VS, 0.35f, gc);
+    }
     (void)s;
 }
 

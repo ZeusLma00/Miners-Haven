@@ -43,6 +43,11 @@ int main(int argc, char** argv) {
     setupWorld(0, &s); boardsTex(); s.floor = 3; s.pets[0] = s.pets[1] = -1; s.merchantHere = true;
     c3p.x = 14.0f; c3p.z = 35.0f; c3p.yaw = -0.85f; render(&s, dir, "mw_4_wagon_day_front");
     c3p.x = 14.0f; c3p.z = 25.0f; c3p.yaw = -2.3f; render(&s, dir, "mw_5_wagon_day_back");
+    c3p.thirdPerson = false; c3p.x = 15.2f; c3p.z = 32.3f; c3p.yaw = -1.85f; c3p.pitch = -0.02f;
+    for (int f = 0; f < 90; f++) { s.frame = 2000 + f; places3dTick(&s); }
+    render(&s, dir, "mw_7_merchant_close");
+    c3p.thirdPerson = true; c3p.x = 14.4f; c3p.z = 33.6f; c3p.yaw = -1.9f; c3p.pitch = 0.05f; render(&s, dir, "mw_8_merchant_third_person");
+    c3p.thirdPerson = true; c3p.pitch = -0.05f;
     s.merchantHere = false;
     c3p.x = 12.5f; c3p.z = 30.0f; c3p.yaw = -1.5708f; render(&s, dir, "mw_6_empty_camp");
 
