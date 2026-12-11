@@ -137,6 +137,7 @@ bool coopBlockNextFloor(void);                             // nextFloor start: t
 void coopOnFloorCleared(void);                             // onFloorCleared
 bool coopBlockRebirth(void);                               // startRebirth start: true = return (wait for both)
 bool coopBlockCaveSwitch(void);                            // switchCave start: true = return (host picks the world)
+int  coopTradeReserve(void);                               // backpack room an accepted trade still needs
 bool coopAssistMode(void);                                 // hits land even with a full backpack
 
 // ---------------------------------------------------------------------------

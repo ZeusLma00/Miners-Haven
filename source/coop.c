@@ -427,6 +427,13 @@ static int offerKinds(const u16* o) { int n = 0; for (int i = 0; i < TRADE_ORES;
 static int petBits(u8 m) { int n = 0; for (; m; m &= (u8)(m - 1)) n++; return n; }
 static bool tableEmpty(void) { return !offerCount(trMine) && !offerCount(trTheirs) && !trMinePets && !trTheirsPets; }
 static const char* trName(void) { Mate* m = findMate(trWith); return m ? m->name : "your teammate"; }
+// Room your accepted trade still needs: while your accept stands, the ore coming in is held free
+// in your backpack, so mining can't fill it before the trade lands (and overfill it)
+int coopTradeReserve(void) {
+    if (!trOn || !trMyReady) return 0;
+    int n = offerCount(trTheirs) - offerCount(trMine);
+    return n > 0 ? n : 0;
+}
 
 static void tradeOpen(const Mate* m) {            // you tapped Trade on their card
     if (trOn && trWith == m->id) { trWindow = true; trNew = false; return; }

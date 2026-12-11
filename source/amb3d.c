@@ -194,7 +194,9 @@ int amb3dMotes(int world, int frame, float daylight, const float light[3],
             }
             if (y < 0.05f) continue;
             // into the box round the camera; shrink near its edges so nothing pops
-            float wx = wrapTo(x + cx, cx, box), wz = wrapTo(z + cz, cz, box);
+            // x/z are WORLD positions (the pattern tiles the world every `box` units), so a mote stays
+            // put as you walk and only wraps when it leaves the box round the camera
+            float wx = wrapTo(x, cx, box), wz = wrapTo(z, cz, box);
             float ex = box * 0.5f - fabsf(wx - cx), ez = box * 0.5f - fabsf(wz - cz);
             float edge = (ex < ez ? ex : ez) / EDGE;
             if (edge > 1) edge = 1;

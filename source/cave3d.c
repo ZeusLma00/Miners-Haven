@@ -685,6 +685,7 @@ static void faceTint(int tex, const float o[3], const float U[3], const float V[
 
 // A piece of a mine section's back wall: lit like faceOne, then the section's
 // living-wall glow on top (wall3d.c: flowing magma, shimmering ice, ...)
+#define WALL_LOD_DIST 9.0f              // walls further than this from the eye: one light + glow lookup per quad
 static void wallFace(int sec, const float o[3], const float U[3], const float V[3],
                      float u0, float v0, float u1, float v1, float shade) {
     float p[4][3], uv[4][2], c[4][3];
@@ -694,9 +695,20 @@ static void wallFace(int sec, const float o[3], const float U[3], const float V[
     if (meshHidden(p)) return;
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
     uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
-    for (int k = 0; k < 4; k++) {
-        lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
-        wall3dTint(sec, p[k][0], p[k][1], p[k][2], S->frame, c[k]);
+    // Far walls (down the tunnel, or seen from town through the cave mouth) take their light and
+    // living-wall glow once, at the middle: the fog and distance hide the difference, and it
+    // saves 3 of the 4 light + glow lookups on most of the wall quads you see from the plaza
+    float mx = (p[0][0] + p[2][0]) * 0.5f, my = (p[0][1] + p[2][1]) * 0.5f, mz = (p[0][2] + p[2][2]) * 0.5f;
+    float ex = mx - camX, ey = my - camY, ez = mz - camZ;
+    if (ex * ex + ey * ey + ez * ez > WALL_LOD_DIST * WALL_LOD_DIST) {
+        lightAt(mx, my, mz, shade, c[0]);
+        wall3dTint(sec, mx, my, mz, S->frame, c[0]);
+        for (int k = 1; k < 4; k++) { c[k][0] = c[0][0]; c[k][1] = c[0][1]; c[k][2] = c[0][2]; }
+    } else {
+        for (int k = 0; k < 4; k++) {
+            lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
+            wall3dTint(sec, p[k][0], p[k][1], p[k][2], S->frame, c[k]);
+        }
     }
     meshQuadSeen(TEX_ORES, p, uv, c);
 }
