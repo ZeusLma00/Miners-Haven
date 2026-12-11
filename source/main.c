@@ -2036,79 +2036,91 @@ static void resetToNewGame(void) {
     jumpH = jumpV = 0.0f;
 }
 
-// ---- Save slots on the title screen (title.c draws them, saveslots.c
-//      owns the files). Fills one card per slot from its save file.
-static void buildTitleSlots(TitleSlot* out) {
-    for (int i = 0; i < SAVE_SLOTS && i < TITLE_MAX_SLOTS; i++) {
-        SlotSummary ss;
-        saveSlotScan(i, &ss);
+// ---- Saves on the title screen (title.c draws the picker, saveslots.c owns
+//      the files). One card per save in that list, most recent first.
+static TitleSlot titleSlots[TITLE_MAX_SLOTS];
+static int buildTitleSlots(int kind, TitleSlot* out) {
+    static int ids[SAVE_LIST_MAX];
+    static SlotSummary sums[SAVE_LIST_MAX];
+    int n = saveList(kind, ids, sums, TITLE_MAX_SLOTS);
+    for (int i = 0; i < n; i++) {
+        const SlotSummary* ss = &sums[i];
         TitleSlot* T = &out[i];
         memset(T, 0, sizeof *T);
-        T->used = ss.used;
-        T->damaged = ss.damaged;
-        if (!ss.used || ss.damaged) continue;
+        T->id = ids[i];
+        T->used = ss->used;
+        T->damaged = ss->damaged;
+        if (!ss->used || ss->damaged) continue;
         T->world = 0;
         for (int c = 0; c < NUM_CAVES; c++)
-            if (strcmp(ss.cave, CAVES[c].name) == 0 || strcmp(ss.cave, CAVE_OLD_NAMES[c]) == 0) T->world = c;
+            if (strcmp(ss->cave, CAVES[c].name) == 0 || strcmp(ss->cave, CAVE_OLD_NAMES[c]) == 0) T->world = c;
         if (T->world > 4) T->world = 4;                 // title.c draws 5 worlds
         for (int k = 0; k < 4 && k < NUM_LOOK_SLOTS; k++)
-            T->look[k] = ss.look[k] < LOOK_N[k] ? ss.look[k] : 0;
+            T->look[k] = ss->look[k] < LOOK_N[k] ? ss->look[k] : 0;
         snprintf(T->name, sizeof T->name, "%s", CAVES[T->world].name);
-        if (ss.rebirths > 0) snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", ss.floor, ss.rebirths);
-        else                 snprintf(T->line1, sizeof T->line1, "Floor %d  -  No rebirths yet", ss.floor);
-        long long mins = ss.playFrames / 3600;
-        snprintf(T->line2, sizeof T->line2, "$%s  -  %lldh %02lldm played", moneyStr(ss.money), mins / 60, mins % 60);
+        if (ss->rebirths > 0) snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", ss->floor, ss->rebirths);
+        else                  snprintf(T->line1, sizeof T->line1, "Floor %d  -  No rebirths yet", ss->floor);
+        long long mins = ss->playFrames / 3600;
+        snprintf(T->line2, sizeof T->line2, "$%s  -  %lldh %02lldm played", moneyStr(ss->money), mins / 60, mins % 60);
     }
+    return n;
+}
+// Fills the title's picker with one list (selId: highlight it, 0 = New Game, -1 = keep the row)
+static void refreshTitleSlots(int kind, int selId) {
+    int n = buildTitleSlots(kind, titleSlots);
+    titleSetSlots(titleSlots, n, selId);
 }
 
-// The player picked a slot: load it, or start a brand new miner there
-static void startSlot(int slot) {
+// The player picked a save (0 = a brand new one): load it, or start a new miner there
+static void startSlot(int id) {
     saveWorkerWait();
     saveDirty = savePending = false;
-    saveSlotSelect(slot);
-    resetToNewGame();                 // nothing from the last slot leaks into this one
-    if (!loadGame()) saveDirty = true;   // new game: write the slot file right away
+    saveSlotSelect(id);
+    resetToNewGame();                 // nothing from the last save leaks into this one
+    if (!loadGame()) saveDirty = true;   // new game: write the save file right away
 }
 
-// Title screen: the player deleted or copied a slot; do it and refresh the cards
+// Title screen: the player deleted or copied a save; do it and refresh the cards
 static void doTitleSlotAction(void) {
     int a, b;
     int act = titleSlotAction(&a, &b);
     if (act == TSA_NONE) return;
-    if (act == TSA_DELETE) saveSlotDelete(a);
-    if (act == TSA_COPY)   saveSlotCopy(a, b);
-    TitleSlot ts[TITLE_MAX_SLOTS];
-    buildTitleSlots(ts);
-    titleSetSlots(ts, SAVE_SLOTS, -1);
+    int kind = titlePickerCoop() ? SAVE_COOP : SAVE_SOLO;
+    int sel = -1;
+    if (act == TSA_DELETE) saveSlotDelete(kind, a);
+    if (act == TSA_COPY) { int to = saveSlotCopy(kind, a); if (to > 0) sel = to; }
+    refreshTitleSlots(kind, sel);
 }
 
-// Co-op has its own game file (coop.sav): load it as soon as Co-op is picked
-// on the title, so the lobby already shows this co-op miner's world and floor
-static void startCoopSave(void) {
+// Co-op saves are their own list (coop/<id>.sav, never mixed with single-player):
+// the picked one loads before the lobby opens, so the lobby already shows its world and floor
+static void startCoopSave(int id) {
     saveWorkerWait();
     saveDirty = savePending = false;
-    saveSlotSelectCoop();
+    saveSlotSelectCoop(id);
     resetToNewGame();
-    if (!loadGame()) saveDirty = true;   // first co-op game: write coop.sav right away
+    if (!loadGame()) saveDirty = true;   // a new co-op game: write its file right away
 }
 
 // The title screen (intro, Play / Co-op / Settings / Quit, save slots)
 static void openTitle(bool coopLobby) {
-    TitleSlot ts[TITLE_MAX_SLOTS];
-    buildTitleSlots(ts);
-    int last = saveSlotActive();
+    int n = buildTitleSlots(SAVE_SOLO, titleSlots);
+    int last = saveSlotActive(), li = -1;
+    for (int i = 0; i < n; i++) if (titleSlots[i].id == last) li = i;
     TitleInfo ti;
     memset(&ti, 0, sizeof ti);
-    if (ts[last].used && !ts[last].damaged) {
-        ti.world = ts[last].world;
-        for (int s = 0; s < 4; s++) ti.look[s] = ts[last].look[s];
-        snprintf(ti.line, sizeof ti.line, "Last played: Slot %d - %s", last + 1, ts[last].name);
+    if (li >= 0 && titleSlots[li].used && !titleSlots[li].damaged) {
+        ti.world = titleSlots[li].world;
+        for (int s = 0; s < 4; s++) ti.look[s] = titleSlots[li].look[s];
+        snprintf(ti.line, sizeof ti.line, "Last played: Save %d - %s", last, titleSlots[li].name);
+    } else if (n > 0) {
+        snprintf(ti.line, sizeof ti.line, n == 1 ? "1 save" : "%d saves", n);
     } else {
-        snprintf(ti.line, sizeof ti.line, "%d save slots", SAVE_SLOTS);
+        snprintf(ti.line, sizeof ti.line, "No saves yet - start a new miner");
     }
     ti.version = APP_VERSION_STR;   // set in the Makefile (APP_VERSION)
     titleStart(&ti);
-    titleSetSlots(ts, SAVE_SLOTS, last);
+    titleSetSlots(titleSlots, n, li >= 0 ? last : 0);
     titleEnableMenu(true);
     if (coopLobby) titleEnterCoop();
 }
@@ -7593,11 +7605,14 @@ int main(void) {
             }
 #endif
             if (titleInCoop()) {           // co-op lobby: it reads the buttons itself
-                if (coopTakeStart()) {     // both players in: coop.sav is already loaded
+                if (coopTakeStart()) {     // everyone in: the picked co-op save is already loaded
                     slotLoaded = true;
                     coopBegin();
                     titleLeave(playSfx);
-                } else if (!coopLobbyOpen()) titleBackToMenu();
+                } else if (!coopLobbyOpen()) {   // lobby closed: back to the co-op saves
+                    refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : -1);
+                    titleBackToCoopPicker();
+                }
             } else {   // title menu + save slot picker
                 unsigned tk = 0;
                 if (kDown & (KEY_UP | KEY_CPAD_UP))     tk |= TK_UP;
@@ -7613,7 +7628,8 @@ int main(void) {
             }
             {   // Play / Co-op / Settings / Quit
                 int pick = titleMenuChoice();
-                if (pick == TM_COOP) { startCoopSave(); coopOpenLobby(); }
+                if (pick == TM_COOP) refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : 0);   // co-op saves first
+                else if (pick == TM_PLAY) refreshTitleSlots(SAVE_SOLO, saveSlotActive() > 0 ? saveSlotActive() : -1);
 #ifdef HAVE_SETTINGS
                 else if (pick == TM_SETTINGS) settingsOpen();
 #endif
@@ -7623,6 +7639,10 @@ int main(void) {
             titleUpdate(!lobby && (kDown & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_TOUCH)),
                         !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playSfx);
             if (!slotLoaded && titleChosenSlot() >= 0) { startSlot(titleChosenSlot()); slotLoaded = true; }
+            {   // a co-op save was picked: load it, then the lobby
+                int cs = titleChosenCoop();
+                if (cs >= 0) { startCoopSave(cs); coopOpenLobby(); }
+            }
             audioUpdate(titleMusic());
             C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
             C2D_TextBufClear(textBuf);

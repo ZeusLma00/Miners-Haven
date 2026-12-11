@@ -1,8 +1,9 @@
-// Miner's Haven 3D beta - save slots (see saveslots.h).
+// Miner's Haven 3D - save files (see saveslots.h).
 #include "saveslots.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <sys/stat.h>
 
 #define SLOT_HEADER  "MHVN-SAVE"            // first line of every text save (main.c SAVE_HEADER)
@@ -11,12 +12,14 @@
 #define LEGACY_PATH  "sdmc:/3ds/MinersHaven3D.sav"
 #endif   // the beta's single save before slots
 
-static int  active;
-static char pathBuf[96];
-static bool coopMode;              // playing the co-op game (its own file)
+static const char* const KIND_DIR[2] = { SAVE_DIR "/saves", SAVE_DIR "/coop" };
+static int  lastId[2];             // last played id per kind (0 = none)
+static char pathBuf[128];
+static bool coopMode;              // playing a co-op save
 
-static void slotFile(int slot, const char* suffix, char* out, size_t n) {
-    snprintf(out, n, "%s/slot%d.sav%s", SAVE_DIR, slot + 1, suffix);
+static int kindOk(int k) { return k == SAVE_COOP ? SAVE_COOP : SAVE_SOLO; }
+static void idFile(int kind, int id, const char* suffix, char* out, size_t n) {
+    snprintf(out, n, "%s/%d.sav%s", KIND_DIR[kindOk(kind)], id, suffix);
 }
 static bool exists(const char* p) {
     FILE* f = fopen(p, "rb");
@@ -27,8 +30,18 @@ static bool exists(const char* p) {
 static void writeCfg(void) {
     FILE* f = fopen(CFG_PATH, "wb");
     if (!f) return;
-    fprintf(f, "last=%d\n", active + 1);
+    fprintf(f, "last=%d\nlastCoop=%d\n", lastId[SAVE_SOLO], lastId[SAVE_COOP]);
     fclose(f);
+}
+// moves an old file (and its .tmp) to kind/id, unless that save is taken
+static void migrate(const char* old, int kind, int id) {
+    char dst[128], otmp[140], dtmp[140];
+    idFile(kind, id, "", dst, sizeof dst);
+    snprintf(otmp, sizeof otmp, "%s.tmp", old);
+    if (exists(dst) || !(exists(old) || exists(otmp))) return;
+    idFile(kind, id, ".tmp", dtmp, sizeof dtmp);
+    if (exists(old)) rename(old, dst);
+    if (exists(otmp)) rename(otmp, dtmp);
 }
 
 void saveSlotsInit(void) {
@@ -36,39 +49,60 @@ void saveSlotsInit(void) {
     mkdir("sdmc:/3ds", 0777);
 #endif
     mkdir(SAVE_DIR, 0777);
-    active = 0;
+    mkdir(KIND_DIR[0], 0777);
+    mkdir(KIND_DIR[1], 0777);
+    int oldLast = 0;
     FILE* f = fopen(CFG_PATH, "rb");
     if (f) {
-        int n = 0;
-        if (fscanf(f, "last=%d", &n) == 1 && n >= 1 && n <= SAVE_SLOTS) active = n - 1;
+        char line[64];
+        while (fgets(line, sizeof line, f)) {
+            int n;
+            if (sscanf(line, "lastCoop=%d", &n) == 1) lastId[SAVE_COOP] = n > 0 ? n : 0;
+            else if (sscanf(line, "last=%d", &n) == 1) oldLast = n > 0 ? n : 0;
+        }
         fclose(f);
     }
-    // A save from before slots existed becomes slot 1 (only if slot 1 is empty)
-    char s1[96];
-    slotFile(0, "", s1, sizeof s1);
-    if (!exists(s1) && exists(LEGACY_PATH)) rename(LEGACY_PATH, s1);
-    slotFile(active, "", pathBuf, sizeof pathBuf);
+    lastId[SAVE_SOLO] = oldLast;
+    // older layouts: three fixed slots + one co-op file, and before that one single save
+    for (int s = 1; s <= 3; s++) {
+        char old[128];
+        snprintf(old, sizeof old, "%s/slot%d.sav", SAVE_DIR, s);
+        migrate(old, SAVE_SOLO, s);
+    }
+    migrate(LEGACY_PATH, SAVE_SOLO, 1);
+    {
+        char old[128];
+        snprintf(old, sizeof old, "%s/coop.sav", SAVE_DIR);
+        bool had = exists(old);
+        migrate(old, SAVE_COOP, 1);
+        if (had && !lastId[SAVE_COOP]) lastId[SAVE_COOP] = 1;
+    }
+    coopMode = false;
+    if (lastId[SAVE_SOLO] > 0) idFile(SAVE_SOLO, lastId[SAVE_SOLO], "", pathBuf, sizeof pathBuf);
+    else pathBuf[0] = '\0';
 }
 
-int saveSlotActive(void) { return active; }
+int saveSlotActive(void) { return lastId[SAVE_SOLO]; }
+int saveSlotActiveCoop(void) { return lastId[SAVE_COOP]; }
+bool saveSlotIsCoop(void) { return coopMode; }
 
-void saveSlotSelect(int slot) {
-    if (slot < 0 || slot >= SAVE_SLOTS) slot = 0;
+void saveSlotSelect(int id) {
+    if (id <= 0) id = saveSlotNewId(SAVE_SOLO);
     coopMode = false;
-    active = slot;
-    slotFile(active, "", pathBuf, sizeof pathBuf);
+    lastId[SAVE_SOLO] = id;
+    idFile(SAVE_SOLO, id, "", pathBuf, sizeof pathBuf);
+    writeCfg();
+}
+void saveSlotSelectCoop(int id) {
+    if (id <= 0) id = saveSlotNewId(SAVE_COOP);
+    coopMode = true;
+    lastId[SAVE_COOP] = id;
+    idFile(SAVE_COOP, id, "", pathBuf, sizeof pathBuf);
     writeCfg();
 }
 
-// Co-op has its own game file, so a co-op session never touches slots 1-3
-void saveSlotSelectCoop(void) {
-    coopMode = true;
-    snprintf(pathBuf, sizeof pathBuf, "%s/coop.sav", SAVE_DIR);
-}
-bool saveSlotIsCoop(void) { return coopMode; }
-
 const char* saveSlotPath(void) {
-    if (!pathBuf[0]) slotFile(active, "", pathBuf, sizeof pathBuf);
+    if (!pathBuf[0]) saveSlotSelect(lastId[SAVE_SOLO]);
     return pathBuf;
 }
 
@@ -111,11 +145,11 @@ static long long keyInt(const char* key, long long def) {
     return v ? strtoll(v, NULL, 10) : def;
 }
 
-void saveSlotScan(int slot, SlotSummary* out) {
+void saveSlotScanId(int kind, int id, SlotSummary* out) {
     memset(out, 0, sizeof *out);
-    char p[96], tmp[96];
-    slotFile(slot, "", p, sizeof p);
-    slotFile(slot, ".tmp", tmp, sizeof tmp);
+    char p[128], tmp[140];
+    idFile(kind, id, "", p, sizeof p);
+    idFile(kind, id, ".tmp", tmp, sizeof tmp);
     int r = readSlotFile(p);
     if (r != 1) {                       // main.c falls back to the .tmp copy too
         int r2 = readSlotFile(tmp);
@@ -144,12 +178,63 @@ void saveSlotScan(int slot, SlotSummary* out) {
     }
 }
 
-bool saveSlotDelete(int slot) {
-    if (slot < 0 || slot >= SAVE_SLOTS) return false;
-    char p[96];
-    slotFile(slot, ".tmp", p, sizeof p);         remove(p);
-    slotFile(slot, ".v42-backup", p, sizeof p);  remove(p);
-    slotFile(slot, "", p, sizeof p);             remove(p);
+// Every id that has a file ("<id>.sav" or a leftover "<id>.sav.tmp")
+static int listIds(int kind, int* ids, int max) {
+    int n = 0;
+    DIR* d = opendir(KIND_DIR[kindOk(kind)]);
+    if (!d) return 0;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL && n < max) {
+        char* end = NULL;
+        long id = strtol(e->d_name, &end, 10);
+        if (id <= 0 || !end || strncmp(end, ".sav", 4) != 0) continue;
+        if (end[4] != '\0' && strcmp(end + 4, ".tmp") != 0) continue;
+        bool dup = false;
+        for (int i = 0; i < n; i++) if (ids[i] == (int)id) { dup = true; break; }
+        if (!dup) ids[n++] = (int)id;
+    }
+    closedir(d);
+    return n;
+}
+
+int saveList(int kind, int* ids, SlotSummary* sums, int max) {
+    static int all[SAVE_LIST_MAX];
+    static SlotSummary s[SAVE_LIST_MAX];
+    if (max > SAVE_LIST_MAX) max = SAVE_LIST_MAX;
+    int n = listIds(kind, all, SAVE_LIST_MAX);
+    for (int i = 0; i < n; i++) saveSlotScanId(kind, all[i], &s[i]);
+    // most recently saved first (damaged ones last); same time -> bigger id first
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0; j--) {
+            long long a = s[j].damaged ? -1 : s[j].savedAt, b = s[j - 1].damaged ? -1 : s[j - 1].savedAt;
+            if (a > b || (a == b && all[j] > all[j - 1])) {
+                int t = all[j]; all[j] = all[j - 1]; all[j - 1] = t;
+                SlotSummary ts = s[j]; s[j] = s[j - 1]; s[j - 1] = ts;
+            } else break;
+        }
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) {
+        if (ids) ids[i] = all[i];
+        if (sums) sums[i] = s[i];
+    }
+    return n;
+}
+
+int saveSlotNewId(int kind) {
+    static int ids[SAVE_LIST_MAX];
+    int n = listIds(kind, ids, SAVE_LIST_MAX), top = 0;
+    for (int i = 0; i < n; i++) if (ids[i] > top) top = ids[i];
+    if (lastId[kindOk(kind)] > top) top = lastId[kindOk(kind)];   // picked as new but not written yet
+    return top + 1;
+}
+
+bool saveSlotDelete(int kind, int id) {
+    if (id <= 0) return false;
+    char p[140];
+    idFile(kind, id, ".tmp", p, sizeof p);         remove(p);
+    idFile(kind, id, ".v42-backup", p, sizeof p);  remove(p);
+    idFile(kind, id, "", p, sizeof p);             remove(p);
+    if (lastId[kindOk(kind)] == id) { lastId[kindOk(kind)] = 0; writeCfg(); }
     return !exists(p);
 }
 
@@ -166,16 +251,16 @@ static bool copyFile(const char* from, const char* to) {
     return w == n;
 }
 
-bool saveSlotCopy(int from, int to) {
-    if (from < 0 || from >= SAVE_SLOTS || to < 0 || to >= SAVE_SLOTS || from == to) return false;
-    char src[96], dst[96], dtmp[96];
-    slotFile(from, "", src, sizeof src);
-    if (readSlotFile(src) != 1) slotFile(from, ".tmp", src, sizeof src);   // use the good copy
-    slotFile(to, "", dst, sizeof dst);
-    slotFile(to, ".tmp", dtmp, sizeof dtmp);
+int saveSlotCopy(int kind, int from) {
+    if (from <= 0) return 0;
+    char src[140], dst[128], dtmp[140];
+    idFile(kind, from, "", src, sizeof src);
+    if (readSlotFile(src) != 1) idFile(kind, from, ".tmp", src, sizeof src);   // use the good copy
+    int to = saveSlotNewId(kind);
+    idFile(kind, to, "", dst, sizeof dst);
+    idFile(kind, to, ".tmp", dtmp, sizeof dtmp);
     // write to "to".tmp first, then swap it in, so a failed copy never leaves half a file
-    if (!copyFile(src, dtmp)) return false;
-    remove(dst);
-    if (rename(dtmp, dst) != 0) return false;
-    return true;
+    if (!copyFile(src, dtmp)) return 0;
+    if (rename(dtmp, dst) != 0) return 0;
+    return to;
 }

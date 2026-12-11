@@ -1,4 +1,4 @@
-// Renders the save slot picker (3D beta)
+// Renders the save picker (3D beta; unlimited saves + the co-op list since V1.2.0)
 // Based on title_preview.c. Renders the title screen intro to PPM screenshots on a PC (both screens
 // stacked like a 3DS), and counts rectangles per frame (GPU load check).
 //   gcc -O2 -DSCENERY_PREVIEW -Itools -Isource tools/slots_preview.c source/title.c source/scenery.c source/font_data.c -lm -o slots_preview
@@ -16,6 +16,7 @@ static int offX, offY, clipW;        // where the screen being drawn sits in fb
 static int rects, maxTop, maxBot;
 static u64 fakeMs;
 u64 osGetTime(void) { return fakeMs; }
+void previewViewShift(float dx) { (void)dx; }   // title.c stereo layers (flat here)
 
 static void blend(int x, int y, int r, int g, int b, int a) {
     if (x < 0 || y < 0 || x >= clipW || y >= 240) return;
@@ -72,15 +73,24 @@ static void noSfx(int id) { (void)id; }
 
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
-    TitleInfo in = { 2, { 2, 4, 2, 2 }, "Last played: Slot 2 - Frost World - Floor 160", "v.6 3D beta" };
-    TitleSlot sl[3] = {
-        { true, false, 0, { 0, 0, 0, 0 }, "Haven World",  "Floor 37  -  No rebirths yet", "$48.2K  -  1h 12m played" },
-        { true, false, 2, { 2, 4, 2, 2 }, "Frost World",  "Floor 160  -  Rebirth 3",      "$1.20B  -  9h 41m played" },
-        { false, false, 0, { 0 }, "", "", "" },
-    };
+    TitleInfo in = { 2, { 2, 4, 2, 2 }, "Last played: Save 7 - Frost World", "V1.2.0" };
+    static const char* WN[5] = { "Haven World", "Crimson World", "Frost World", "Fungal World", "Celestial World" };
+    TitleSlot sl[7];
+    memset(sl, 0, sizeof sl);
+    for (int i = 0; i < 7; i++) {
+        TitleSlot* T = &sl[i];
+        T->id = 7 - i + (i == 6 ? 120 : 0);
+        T->used = true;
+        T->damaged = i == 5;
+        T->world = (i * 3 + 2) % 5;
+        T->look[0] = i % 7; T->look[1] = (i * 2) % 11; T->look[2] = i % 10;
+        snprintf(T->name, sizeof T->name, "%s", WN[T->world]);
+        snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", 20 + i * 31, i);
+        snprintf(T->line2, sizeof T->line2, "$%d.%dM  -  %dh %02dm played", i + 1, i * 3 % 10, i * 2, i * 7 % 60);
+    }
     fakeMs = 300 * 1000; sceneryUpdate();
     titleStart(&in);
-    titleSetSlots(sl, 3, 1);
+    titleSetSlots(sl, 7, 7);
     for (int f = 0; f < 10; f++) titleUpdate(true, false, noSfx);
     for (int f = 0; f < 60; f++) { titleUpdate(false, false, noSfx); frame(); }
     save(dir, "slots_0_title");
@@ -88,26 +98,41 @@ int main(int argc, char** argv) {
     for (int f = 0; f < 6; f++) { titleUpdate(false, false, noSfx); frame(); }
     save(dir, "slots_1_slide_in");
     for (int f = 0; f < 40; f++) { titleUpdate(false, false, noSfx); frame(); }
-    save(dir, "slots_2_pick_frost");
+    save(dir, "slots_2_last_played");
     titleSlotInput(TK_UP, 0, 0, noSfx);
     for (int f = 0; f < 20; f++) { titleUpdate(false, false, noSfx); frame(); }
-    save(dir, "slots_3_pick_haven");
-    titleSlotInput(TK_DOWN, 0, 0, noSfx); titleSlotInput(TK_DOWN, 0, 0, noSfx);
+    save(dir, "slots_3_new_game");
+    for (int k = 0; k < 6; k++) titleSlotInput(TK_DOWN, 0, 0, noSfx);
     for (int f = 0; f < 20; f++) { titleUpdate(false, false, noSfx); frame(); }
-    save(dir, "slots_4_pick_empty");
-    titleSlotInput(TK_UP, 0, 0, noSfx);                    // Frost
-    titleSlotInput(TK_Y, 0, 0, noSfx);                     // copy -> picks the empty slot
+    save(dir, "slots_4_scrolled");
+    titleSlotInput(TK_DOWN, 0, 0, noSfx);
     for (int f = 0; f < 20; f++) { titleUpdate(false, false, noSfx); frame(); }
-    save(dir, "slots_5_copy_to");
+    save(dir, "slots_5_last_row");
+    titleSlotInput(TK_Y, 0, 0, noSfx);                     // copy? (ask)
+    for (int f = 0; f < 20; f++) { titleUpdate(false, false, noSfx); frame(); }
+    save(dir, "slots_6_copy_ask");
     titleSlotInput(TK_B, 0, 0, noSfx);
-    titleSlotInput(TK_X, 0, 0, noSfx);                     // delete Frost? (ask)
+    titleSlotInput(TK_X, 0, 0, noSfx);                     // delete? (ask)
     for (int f = 0; f < 10; f++) { titleUpdate(false, false, noSfx); frame(); }
-    save(dir, "slots_6_delete_ask");
+    save(dir, "slots_7_delete_ask");
     titleSlotInput(TK_B, 0, 0, noSfx);
-    titleSlotInput(TK_A, 0, 0, noSfx);                     // play Frost
-    printf("chosen slot %d\n", titleChosenSlot());
+    titleSlotInput(TK_A, 0, 0, noSfx);                     // play it
+    printf("chosen save %d\n", titleChosenSlot());
     for (int f = 0; f < 8; f++) { titleUpdate(false, false, noSfx); frame(); }
-    save(dir, "slots_7_chosen");
+    save(dir, "slots_8_chosen");
+    // co-op list: Co-op on the title menu shows its own saves
+    titleStart(&in);
+    titleEnableMenu(true);
+    titleSetSlots(sl, 2, 0);
+    for (int f = 0; f < 10; f++) titleUpdate(true, false, noSfx);
+    for (int f = 0; f < 30; f++) titleUpdate(false, false, noSfx);
+    titleUpdate(false, true, noSfx);                       // menu
+    titleMenuInput(TK_DOWN, 0, 0, noSfx); titleMenuInput(TK_A, 0, 0, noSfx);   // Co-op
+    titleSetSlots(sl, 2, 0);
+    for (int f = 0; f < 40; f++) { titleUpdate(false, false, noSfx); frame(); }
+    save(dir, "slots_9_coop_saves");
+    titleSlotInput(TK_A, 0, 0, noSfx);
+    printf("coop picked %d (in lobby phase %d)\n", titleChosenCoop(), titleInCoop());
     printf("max rects per frame: top %d, bottom %d\n", maxTop, maxBot);
     return 0;
 }
