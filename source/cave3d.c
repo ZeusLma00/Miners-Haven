@@ -798,9 +798,18 @@ static void faceTint(int tex, const float o[3], const float U[3], const float V[
 // A piece of a mine section's back wall: lit like faceOne, then the section's
 // living-wall glow on top (wall3d.c: flowing magma, shimmering ice, ...)
 #define WALL_LOD_DIST 9.0f              // walls further than this from the eye: one light + glow lookup per quad
-static void wallFace(int sec, const float o[3], const float U[3], const float V[3],
-                     float u0, float v0, float u1, float v1, float shade) {
-    float p[4][3], uv[4][2], c[4][3];
+static void wallUV(int section, int a, int b, float* u0, float* v0, float* u1, float* v1);
+// The texture piece comes from where the face sits in the world, along its own U and V (V1.3.1):
+// the next face along U always shows the next 16x16 piece, whichever way the face is turned. The
+// pieces used to be picked by cell number, which ran backwards on the left wall, the floor and the
+// end walls, so their pattern broke at every block edge (chase: walls look split up).
+static void wallFace(int sec, const float o[3], const float U[3], const float V[3], float shade) {
+    float p[4][3], uv[4][2], c[4][3], u0, v0, u1, v1;
+    {
+        float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]), lv = sqrtf(V[0] * V[0] + V[1] * V[1] + V[2] * V[2]);
+        float a = (o[0] * U[0] + o[1] * U[1] + o[2] * U[2]) / (lu * lu), b = (o[0] * V[0] + o[1] * V[1] + o[2] * V[2]) / (lv * lv);
+        wallUV(sec, (int)floorf(a + 0.5f), (int)floorf(b + 0.5f), &u0, &v0, &u1, &v1);
+    }
     for (int i = 0; i < 3; i++) {
         p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i];
     }
@@ -1000,7 +1009,7 @@ static const FacRect* FR;          // facade rects of this frame
 // timber frame with red lanterns. After a world's last floor it's plain rock.
 static void buildNextFace(float z0, int secNext) {
     const C3State* s = S;
-    float u0, v0, u1, v1, o[3], U[3], V[3], uv[4][2];
+    float o[3], U[3], V[3], uv[4][2];
     const float zf = z0 - CHUNK_D;                                 // the face's plane
     bool boss = s->nextBoss && s->nextGrid && s->nextBossType > 0;
     float pulse = 0.5f + 0.5f * sinf(s->frame * 0.07f);
@@ -1022,8 +1031,7 @@ static void buildNextFace(float z0, int secNext) {
                 faceTint(TEX_ORES, o, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], 0.68f, T);
                 continue;
             }
-            wallUV(secNext, x3, y3, &u0, &v0, &u1, &v1);           // a cave pocket / the chamber's walls / the world's end
-            wallFace(secNext, o, U, V, u0, v0, u1, v1, boss ? 0.42f : 0.68f);
+            wallFace(secNext, o, U, V, boss ? 0.42f : 0.68f);
         }
     if (boss) {                                                    // the chamber's frame + lanterns
         const float H = (float)CHUNK_H, xl = -CHUNK_W * 0.5f + bx0, xr = -CHUNK_W * 0.5f + bx1;
@@ -1048,34 +1056,29 @@ static void buildChunkShell(int k, bool current) {
     int f = s->minFloor + k;
     int sec = mineSection(s->cave, f), secNext = mineSection(s->cave, f + 1 > s->maxFloor ? f : f + 1);
     float z0 = zTop(k);
-    float u0, v0, u1, v1, o[3], U[3], V[3];
+    float o[3], U[3], V[3];
     for (int z3 = 0; z3 < CHUNK_D; z3++) {
         float wz = z0 - z3 - 1;                                    // min z of this slice
-        int bz = (int)floorf(-wz);
         for (int x3 = 0; x3 < CHUNK_W; x3++) {
             float wx = -CHUNK_W * 0.5f + x3;
             bool bossHere = current && inBossVox(s, x3, z3);       // the boss ore is beveled: show the floor + ceiling round it
             if (!current || !vox(s, x3, 0, z3) || bossHere) {      // floor
-                wallUV(sec, x3, bz, &u0, &v0, &u1, &v1);
                 voxFace(F_PY, wx, -1, wz, 1, o, U, V);
-                wallFace(sec, o, U, V, u0, v0, u1, v1, 0.62f);
+                wallFace(sec, o, U, V, 0.62f);
             }
             if (!current || !vox(s, x3, CHUNK_H - 1, z3) || bossHere) {   // ceiling
-                wallUV(sec, x3 + 2, bz + 1, &u0, &v0, &u1, &v1);
                 voxFace(F_NY, wx, CHUNK_H, wz, 1, o, U, V);
-                wallFace(sec, o, U, V, u0, v0, u1, v1, 0.45f);
+                wallFace(sec, o, U, V, 0.45f);
             }
         }
         for (int y3 = 0; y3 < CHUNK_H; y3++) {                     // side walls
             if (!current || !vox(s, 0, y3, z3)) {
-                wallUV(sec, bz, y3, &u0, &v0, &u1, &v1);
                 voxFace(F_PX, -CHUNK_W * 0.5f - 1, (float)y3, wz, 1, o, U, V);
-                wallFace(sec, o, U, V, u0, v0, u1, v1, 0.8f);
+                wallFace(sec, o, U, V, 0.8f);
             }
             if (!current || !vox(s, CHUNK_W - 1, y3, z3)) {
-                wallUV(sec, bz + 1, y3, &u0, &v0, &u1, &v1);
                 voxFace(F_NX, CHUNK_W * 0.5f, (float)y3, wz, 1, o, U, V);
-                wallFace(sec, o, U, V, u0, v0, u1, v1, 0.75f);
+                wallFace(sec, o, U, V, 0.75f);
             }
         }
     }
@@ -1197,28 +1200,24 @@ static void buildWallMotes(const C3Camera* cam) {
 static void buildEntrance(void) {
     const C3State* s = S;
     int sec = mineSection(s->cave, s->minFloor);
-    float u0, v0, u1, v1, o[3], U[3], V[3];
+    float o[3], U[3], V[3];
     for (int z = 0; z < (int)ENTRY_LEN; z++) {
         float wz = -1.0f - z;
         for (int x = -2; x < 2; x++) {
-            wallUV(sec, x, z, &u0, &v0, &u1, &v1);
-            voxFace(F_PY, (float)x, -1, wz, 1, o, U, V); wallFace(sec, o, U, V, u0, v0, u1, v1, 0.62f);
-            wallUV(sec, x + 1, z + 2, &u0, &v0, &u1, &v1);
-            voxFace(F_NY, (float)x, 3, wz, 1, o, U, V);  wallFace(sec, o, U, V, u0, v0, u1, v1, 0.45f);
+            voxFace(F_PY, (float)x, -1, wz, 1, o, U, V); wallFace(sec, o, U, V, 0.62f);
+            voxFace(F_NY, (float)x, 3, wz, 1, o, U, V);  wallFace(sec, o, U, V, 0.45f);
         }
         for (int y = 0; y < 3; y++) {
-            wallUV(sec, z, y, &u0, &v0, &u1, &v1);
-            voxFace(F_PX, -3.0f, (float)y, wz, 1, o, U, V); wallFace(sec, o, U, V, u0, v0, u1, v1, 0.8f);
-            voxFace(F_NX, 2.0f, (float)y, wz, 1, o, U, V);  wallFace(sec, o, U, V, u0, v0, u1, v1, 0.75f);
+            voxFace(F_PX, -3.0f, (float)y, wz, 1, o, U, V); wallFace(sec, o, U, V, 0.8f);
+            voxFace(F_NX, 2.0f, (float)y, wz, 1, o, U, V);  wallFace(sec, o, U, V, 0.75f);
         }
     }
     // the first floor chunk's front wall around the opening
     for (int y = 0; y < CHUNK_H; y++)
         for (int x = -7; x < 7; x++) {
             if (x >= -2 && x < 2 && y < (int)ENTRY_H) continue;      // the opening (the floors are taller: wall over it)
-            wallUV(sec, x, y, &u0, &v0, &u1, &v1);
             voxFace(F_PZ, (float)x, (float)y, -ENTRY_LEN - 1, 1, o, U, V);
-            wallFace(sec, o, U, V, u0, v0, u1, v1, 0.68f);
+            wallFace(sec, o, U, V, 0.68f);
         }
     // timber frame at the cave mouth + lanterns
     box(TEX_DARKWOOD, -2.45f, 0.0f, -0.25f, -2.0f, 3.3f, 0.3f, 0.5f, 0);

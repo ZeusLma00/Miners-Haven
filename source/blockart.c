@@ -213,6 +213,123 @@ static void wormsFind(int sec) {
             }
 }
 
+// ---------------------------------------------------------------------------
+//  Moving details (V1.3.1, chase: "seeing the little details of the walls move"):
+//  every small glowing shape on a wall (a snowflake, a star, a spore, an ember, a
+//  crystal, a little planet...) is a "feature". It's lifted off the wall once (the
+//  rock under it is filled in from its neighbours) and then drawn every animation
+//  tick at an offset: snowflakes drift down, embers and spores rise, planets circle,
+//  caps sway, stars twinkle with a little cross of light. The big glowing shapes
+//  (veins, cracks, bands) keep the old glow animations below.
+// ---------------------------------------------------------------------------
+enum { FM_NONE, FM_SPARKLE, FM_FALL, FM_RISE, FM_SWAY, FM_ORBIT, FM_DRIFT };
+// per section: how small features (< FEAT_BIG pixels) and bigger ones move
+static const unsigned char FMODE[NUM_SECTIONS][2] = {
+    // Haven: Topsoil (worms), Stone Layer, Crystal Caverns, Magma Depths
+    { FM_NONE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE },
+    // Crimson: Ashen Gate, Crimson Depths, Bloodstone Hollow, Obsidian Fault, The Void, Hellforge Core
+    { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_ORBIT }, { FM_RISE, FM_NONE },
+    // Frost: Frozen Deep, Snowdrift Grotto, Icicle Gallery, Glacier Heart, Rime Catacombs, Aurora Vault, Permafrost Tomb, Absolute Zero
+    { FM_FALL, FM_FALL }, { FM_FALL, FM_SPARKLE }, { FM_FALL, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_SPARKLE },
+    { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_ORBIT }, { FM_FALL, FM_FALL },
+    // Fungal: Fungal Hollows (worms), Mossy Burrows, Spore Caverns, Toxic Bloom, Rootwood Tangle, Glowcap Grotto,
+    //         Hive Chambers, Lichen Ruins, Rot Marrow, Mother Mycelium
+    { FM_NONE, FM_NONE }, { FM_SPARKLE, FM_SWAY }, { FM_RISE, FM_RISE }, { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_NONE }, { FM_RISE, FM_SWAY },
+    { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_NONE },
+    // Celestial: Celestial Rift, Moonstone Halls, Comet Trail, Starforge, Prism Spire, Gravity Well, Constellation Vault,
+    //            Solar Furnace, Cosmic Reef, Eclipse Chamber, Quasar Core, Event Horizon
+    { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_ORBIT }, { FM_SPARKLE, FM_DRIFT }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_NONE },
+    { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE }, { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_ORBIT },
+    { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_NONE },
+};
+#define FEAT_MAX     96
+#define FEAT_PIXMAX  1400
+#define FEAT_MAXN    140       // a shape bigger than this (or wider than FEAT_SPAN) is a vein: it stays put
+#define FEAT_SPAN    30
+#define FEAT_BIG     10
+typedef struct { unsigned char x0, y0, mode, ph; short start, n; } Feat;
+typedef struct { signed char dx, dy; unsigned char hi; } FeatPix;
+static Feat     feat[2][FEAT_MAX];
+static FeatPix  featPix[2][FEAT_PIXMAX];
+static int      nFeat[2], featSec[2] = { -1, -1 };
+static unsigned featBg[2][64 * 64];            // the wall with its moving shapes lifted off
+static unsigned char featMask[2][64 * 64];     // 1 = this pixel belongs to a moving shape (glowFind skips it)
+
+static unsigned hsh(unsigned n);
+static void featFind(int k, int sec) {
+    const BackWallArt* w = &BACKWALL_ART[sec];
+    static unsigned char seen[64 * 64];
+    static short qx[64 * 64], qy[64 * 64], qdx[64 * 64], qdy[64 * 64];
+    memset(seen, 0, sizeof seen);
+    memset(featMask[k], 0, sizeof featMask[k]);
+    nFeat[k] = 0;
+    featSec[k] = sec;
+    int np = 0;
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) featBg[k][y * 64 + x] = wallColor(w, w->rows[y][x]);
+    if (FMODE[sec][0] == FM_NONE && FMODE[sec][1] == FM_NONE) return;
+    for (int y0 = 0; y0 < 64; y0++)
+        for (int x0 = 0; x0 < 64; x0++) {
+            char c0 = w->rows[y0][x0];
+            if ((c0 != 'a' && c0 != 'A') || seen[y0 * 64 + x0]) continue;
+            // flood the shape (glow pixels up to 2 apart belong together, so a flake's loose bits move
+            // as one; wrapping round the tile), keeping offsets from its first pixel
+            int head = 0, tail = 0, minx = 0, maxx = 0, miny = 0, maxy = 0;
+            qx[tail] = (short)x0; qy[tail] = (short)y0; qdx[tail] = 0; qdy[tail] = 0; tail++;
+            seen[y0 * 64 + x0] = 1;
+            while (head < tail) {
+                int x = qx[head], y = qy[head], dx = qdx[head], dy = qdy[head];
+                head++;
+                for (int oy = -2; oy <= 2; oy++)
+                    for (int ox = -2; ox <= 2; ox++) {
+                        int nx = (x + ox) & 63, ny = (y + oy) & 63;
+                        char c = w->rows[ny][nx];
+                        if ((c != 'a' && c != 'A') || seen[ny * 64 + nx]) continue;
+                        seen[ny * 64 + nx] = 1;
+                        qx[tail] = (short)nx; qy[tail] = (short)ny; qdx[tail] = (short)(dx + ox); qdy[tail] = (short)(dy + oy);
+                        if (dx + ox < minx) minx = dx + ox;
+                        if (dx + ox > maxx) maxx = dx + ox;
+                        if (dy + oy < miny) miny = dy + oy;
+                        if (dy + oy > maxy) maxy = dy + oy;
+                        tail++;
+                    }
+            }
+            int mode = FMODE[sec][tail >= FEAT_BIG ? 1 : 0];
+            if (mode == FM_NONE || tail > FEAT_MAXN || maxx - minx > FEAT_SPAN || maxy - miny > FEAT_SPAN) continue;
+            if (nFeat[k] >= FEAT_MAX || np + tail > FEAT_PIXMAX) continue;
+            Feat* f = &feat[k][nFeat[k]++];
+            f->x0 = (unsigned char)x0; f->y0 = (unsigned char)y0; f->mode = (unsigned char)mode;
+            f->ph = (unsigned char)(hsh((unsigned)(x0 * 131 + y0 * 977 + sec * 7)) & 255);
+            f->start = (short)np; f->n = (short)tail;
+            for (int i = 0; i < tail; i++) {
+                FeatPix* p = &featPix[k][np++];
+                p->dx = (signed char)qdx[i]; p->dy = (signed char)qdy[i];
+                p->hi = w->rows[qy[i]][qx[i]] == 'A';
+                featMask[k][qy[i] * 64 + qx[i]] = 1;
+            }
+        }
+        // fill the rock under every lifted shape: the commonest plain shade around it (growing in from the edge)
+    static char shade[64 * 64];
+    for (int i = 0; i < 64 * 64; i++) shade[i] = w->rows[i / 64][i % 64];
+    for (int pass = 0; pass < 6; pass++)
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 64; x++) {
+                if (featMask[k][y * 64 + x] != 1) continue;
+                int cnt[5] = { 0 }, best = -1;
+                for (int oy = -1; oy <= 1; oy++)
+                    for (int ox = -1; ox <= 1; ox++) {
+                        int nx = (x + ox) & 63, ny = (y + oy) & 63;
+                        char c = shade[ny * 64 + nx];
+                        if (featMask[k][ny * 64 + nx] == 1) continue;
+                        if (c >= '0' && c <= '4') { int i = c - '0'; if (++cnt[i], best < 0 || cnt[i] > cnt[best]) best = i; }
+                    }
+                if (best < 0 && pass < 5) continue;   // nothing plain next to it yet: try again next pass
+                shade[y * 64 + x] = best < 0 ? '1' : (char)('0' + best);
+                featBg[k][y * 64 + x] = wallColor(w, shade[y * 64 + x]);
+                featMask[k][y * 64 + x] = 2;          // filled (still a moving-shape pixel for glowFind)
+            }
+}
+
 // Glow pixels of one wall, found once per wall (positions + whether it's the bright 'A')
 #define GLOW_MAX 1400
 typedef struct { unsigned char x, y, hi, ph; } GlowPix;
@@ -227,6 +344,7 @@ static void glowFind(int k, int sec) {
     for (int y = 0; y < 64; y++)
         for (int x = 0; x < 64; x++) {
             char ch = w->rows[y][x];
+            if (featSec[k] == sec && featMask[k][y * 64 + x]) continue;   // a moving shape: drawn by featPaint
             if ((ch == 'a' || ch == 'A') && glowN[k] < GLOW_MAX) {
                 GlowPix* g = &glowPix[k][glowN[k]++];
                 g->x = (unsigned char)x; g->y = (unsigned char)y; g->hi = ch == 'A';
@@ -320,6 +438,79 @@ static bool glowPaint(int k, int frame) {
     return changed;
 }
 
+// Draw a wall with moving shapes for this frame: the lifted wall, the big shapes' glow, then every
+// shape at its offset. Writes the whole 64 x 64 wall (sendWall then sends it all).
+static void featPaint(int k, int frame) {
+    int sec = featSec[k];
+    const BackWallArt* w = &BACKWALL_ART[sec];
+    int ax, ay;
+    wallOrigin(sec, &ax, &ay);
+    for (int y = 0; y < 64; y++) memcpy(&pix[(ay + y) * ATLAS_W + ax], &featBg[k][y * 64], 64 * sizeof(unsigned));
+    if (w->anim != BWA_NONE && w->anim != BWA_WORMS) glowPaint(k, frame);
+    int G[3] = { w->glow[0], w->glow[1], w->glow[2] }, H[3] = { w->glowHi[0], w->glowHi[1], w->glowHi[2] };
+    int Gd[3], Hd[3], Wt[3];
+    for (int i = 0; i < 3; i++) {
+        Gd[i] = (G[i] * 2 + w->pal[2][i] * 3) / 5;
+        Hd[i] = (H[i] + G[i]) / 2;
+        Wt[i] = H[i] + (255 - H[i]) / 2;
+    }
+    float t = frame * (1.0f / 60.0f);
+    for (int i = 0; i < nFeat[k]; i++) {
+        const Feat* f = &feat[k][i];
+        float ph = f->ph * (1.0f / 256.0f), ox = 0, oy = 0, v;
+        float sp = f->n >= 40 ? 1.0f : 0.75f + 0.5f * ph;     // each shape its own pace (big ones all together: no pile-ups)
+        bool cross = false;
+        switch (f->mode) {
+        case FM_SPARKLE: {                                    // twinkles, with a little cross of light at its peak
+            float s2 = sinT(t / (2.0f + ph * 1.8f) + ph);
+            v = s2 > 0 ? s2 * s2 * s2 : 0;
+            cross = v > 0.75f && f->n < FEAT_BIG * 3;
+            v = 0.3f + 0.7f * v;
+            break;
+        }
+        case FM_FALL:                                         // drifts down, swaying (wraps round: the wall tiles)
+            oy = t * 3.2f * sp + ph * 64.0f;
+            ox = 1.4f * sinT(t / (3.0f + ph * 2.0f) + ph);
+            v = 0.7f + 0.3f * sinT(t / 1.7f + ph);
+            break;
+        case FM_RISE:                                         // floats up, wavering
+            oy = -(t * 2.6f * sp + ph * 64.0f);
+            ox = 1.2f * sinT(t / (2.4f + ph * 1.5f) + ph);
+            v = 0.55f + 0.45f * sinT(t / 1.3f + ph * 3.0f);
+            break;
+        case FM_SWAY:                                         // rocks gently from side to side
+            ox = 1.3f * sinT(t / (2.8f + ph * 1.6f) + ph);
+            oy = 0.5f * sinT(t / (4.1f + ph) + ph * 2.0f);
+            v = 0.6f + 0.4f * sinT(t / 2.1f + ph);
+            break;
+        case FM_ORBIT:                                        // circles slowly round its spot
+            ox = 1.8f * sinT(t / (6.0f + ph * 3.0f) + ph);
+            oy = 1.8f * sinT(t / (6.0f + ph * 3.0f) + ph + 0.25f);
+            v = 0.7f + 0.3f * sinT(t / 2.5f + ph);
+            break;
+        default:                                              // FM_DRIFT: comets crossing the sky
+            ox = t * 4.0f * sp + ph * 64.0f; oy = -ox * 0.45f;
+            v = 0.75f + 0.25f * sinT(t / 0.9f + ph);
+            break;
+        }
+        int ix = (int)floorf(ox + 0.5f), iy = (int)floorf(oy + 0.5f);
+        unsigned clo = lerpCol(Gd, H, v), chi = lerpCol(Hd, Wt, v);
+        for (int j = 0; j < f->n; j++) {
+            const FeatPix* p = &featPix[k][f->start + j];
+            int x = (f->x0 + p->dx + ix) & 63, y = (f->y0 + p->dy + iy) & 63;
+            pix[(ay + y) * ATLAS_W + ax + x] = p->hi ? chi : clo;
+            if (cross && p->hi) {                             // the sparkle: light the 4 pixels round a bright one
+                static const int CX[4] = { 1, -1, 0, 0 }, CY[4] = { 0, 0, 1, -1 };
+                for (int q = 0; q < 4; q++) {
+                    int xx = (x + CX[q]) & 63, yy = (y + CY[q]) & 63;
+                    unsigned* d = &pix[(ay + yy) * ATLAS_W + ax + xx];
+                    if (*d != chi) *d = clo;
+                }
+            }
+        }
+    }
+}
+
 static bool wormsPaint(int frame) {
     const BackWallArt* w = &BACKWALL_ART[wormSec];
     int ax, ay;
@@ -368,9 +559,11 @@ static void animateWalls(int cave, int floor, int frame, void (*send)(int)) {
         if (w->anim == BWA_WORMS) {
             if (wormSec != sec) wormsFind(sec);
             changed = wormsPaint(frame);
-        } else if (w->anim != BWA_NONE) {
+        } else {
+            if (featSec[k] != sec) { featFind(k, sec); glowSec[k] = -1; }
             if (glowSec[k] != sec) glowFind(k, sec);
-            changed = glowPaint(k, frame);
+            featPaint(k, frame);                    // (moving shapes + the big shapes' glow)
+            changed = true;
         }
         if (changed && send) send(sec);
     }
@@ -401,6 +594,7 @@ static void bakeAll(int cave, const unsigned char rgb[][3], int tintPct, int tr,
     bakeWalls(cave);
     bakedWorld = cave;
     glowSec[0] = glowSec[1] = -1;
+    featSec[0] = featSec[1] = -1;
     wormSec = -1;
 }
 
@@ -487,14 +681,9 @@ static void sendWall(int section) {
             int x = ax + wormX[i], y = ay + wormY[i];
             dst[swz(x, y)] = pix[y * ATLAS_W + x];
         }
-    } else {
-        for (int k = 0; k < 2; k++) {
-            if (glowSec[k] != section) continue;
-            for (int i = 0; i < glowN[k]; i++) {
-                int x = ax + glowPix[k][i].x, y = ay + glowPix[k][i].y;
-                dst[swz(x, y)] = pix[y * ATLAS_W + x];
-            }
-        }
+    } else {                                       // moving shapes: the whole 64 x 64 wall
+        for (int y = ay; y < ay + 64; y++)
+            for (int x = ax; x < ax + 64; x++) dst[swz(x, y)] = pix[y * ATLAS_W + x];
     }
     GSPGPU_FlushDataCache(dst + ((ay >> 3) * (ATLAS_W >> 3) << 6), 64 * ATLAS_W * sizeof(u32));
 }
