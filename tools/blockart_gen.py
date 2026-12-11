@@ -870,6 +870,7 @@ def make_backwalls():
         PAINTERS[painter](G, rnd)
         if name in EXTRAS:
             EXTRAS[name](G, random.Random(seed + 7))
+        cavewalls.add_details(G, name, random.Random(seed + 13))   # small moving details (blockart.c FMODE)
         out.append(G.rows())
     return out
 

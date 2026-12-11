@@ -603,6 +603,60 @@ def bw_moonscape(G, rnd):
             G.set(x, y, "A")
 
 
+# V1.3.1: small moving details for the walls that had none (chase: "did you do this for ALL walls?").
+# Each shape is put on plain rock, clear of the wall's own glowing veins (so blockart.c lifts it off
+# as its own moving shape: blockart.c FMODE says how it moves).
+SHAPES = {
+    "mote":   [(0, 0, "A")],
+    "speck":  [(0, 0, "a"), (1, 0, "A")],
+    "drop":   [(0, 0, "a"), (0, 1, "a"), (0, 2, "A")],
+    "bubble": [(0, 0, "a"), (1, 0, "a"), (0, 1, "a"), (1, 1, "A")],
+    "ring":   [(1, 0, "a"), (0, 1, "a"), (2, 1, "a"), (1, 2, "A")],
+    "star":   [(1, 0, "a"), (0, 1, "a"), (1, 1, "A"), (2, 1, "a"), (1, 2, "a")],
+    "flare":  [(0, 2, "a"), (1, 1, "a"), (1, 0, "A"), (2, 1, "a")],
+}
+DETAILS = {  # name: [(shape, count), ...]
+    "Stone Layer":       [("drop", 10)],
+    "Crimson Depths":    [("bubble", 9), ("speck", 8)],
+    "Bloodstone Hollow": [("speck", 12), ("mote", 6)],
+    "Obsidian Fault":    [("star", 9), ("mote", 6)],
+    "Hellforge Core":    [("bubble", 8), ("speck", 6)],
+    "Aurora Vault":      [("mote", 16), ("speck", 6)],
+    "Rootwood Tangle":   [("mote", 12), ("speck", 4)],
+    "Hive Chambers":     [("drop", 10)],
+    "Rot Marrow":        [("ring", 8), ("mote", 8)],
+    "Mother Mycelium":   [("speck", 10), ("mote", 8)],
+    "Prism Spire":       [("star", 10)],
+    "Gravity Well":      [("speck", 10), ("mote", 8)],
+    "Solar Furnace":     [("flare", 8), ("mote", 8)],
+    "Cosmic Reef":       [("bubble", 8), ("ring", 5)],
+    "Event Horizon":     [("mote", 12), ("star", 4)],
+}
+
+
+def add_details(G, name, rnd):
+    if name not in DETAILS:
+        return
+    glow = {(x, y) for y in range(T) for x in range(T) if G.get(x, y) in "aA"}
+    placed = []
+    for shape, count in DETAILS[name]:
+        pts = SHAPES[shape]
+        for _ in range(count):
+            for _try in range(300):
+                x, y = rnd.randrange(T), rnd.randrange(T)
+                cells = [((x + dx) % T, (y + dy) % T) for dx, dy, _ in pts]
+                # 4+ px clear of any glowing pixel (blockart.c joins pixels up to 2 apart), 7+ from other details
+                clear = 4.5 if _try < 150 else 3.1    # (busy walls like Prism Spire: squeeze in, still apart)
+                if any(wrapd(cx, cy, gx, gy) < clear for cx, cy in cells for gx, gy in glow):
+                    continue
+                if any(wrapd(x, y, px, py) < 7 for px, py in placed):
+                    continue
+                for (dx, dy, c) in pts:
+                    G.set(x + dx, y + dy, c)
+                placed.append((x, y))
+                break
+
+
 PAINTERS = {k[3:]: v for k, v in dict(globals()).items() if k.startswith("bw_")}
 
 # Texture animations (blockart.c, BWA_*): what the glow pixels (a/A) do

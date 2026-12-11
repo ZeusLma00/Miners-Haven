@@ -226,21 +226,21 @@ enum { FM_NONE, FM_SPARKLE, FM_FALL, FM_RISE, FM_SWAY, FM_ORBIT, FM_DRIFT };
 // per section: how small features (< FEAT_BIG pixels) and bigger ones move
 static const unsigned char FMODE[NUM_SECTIONS][2] = {
     // Haven: Topsoil (worms), Stone Layer, Crystal Caverns, Magma Depths
-    { FM_NONE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE },
+    { FM_NONE, FM_NONE }, { FM_FALL, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE },
     // Crimson: Ashen Gate, Crimson Depths, Bloodstone Hollow, Obsidian Fault, The Void, Hellforge Core
-    { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_ORBIT }, { FM_RISE, FM_NONE },
+    { FM_RISE, FM_SWAY }, { FM_RISE, FM_NONE }, { FM_RISE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_ORBIT }, { FM_RISE, FM_NONE },
     // Frost: Frozen Deep, Snowdrift Grotto, Icicle Gallery, Glacier Heart, Rime Catacombs, Aurora Vault, Permafrost Tomb, Absolute Zero
     { FM_FALL, FM_FALL }, { FM_FALL, FM_SPARKLE }, { FM_FALL, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_SPARKLE },
-    { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_ORBIT }, { FM_FALL, FM_FALL },
+    { FM_FALL, FM_NONE }, { FM_SPARKLE, FM_ORBIT }, { FM_FALL, FM_FALL },
     // Fungal: Fungal Hollows (worms), Mossy Burrows, Spore Caverns, Toxic Bloom, Rootwood Tangle, Glowcap Grotto,
     //         Hive Chambers, Lichen Ruins, Rot Marrow, Mother Mycelium
-    { FM_NONE, FM_NONE }, { FM_SPARKLE, FM_SWAY }, { FM_RISE, FM_RISE }, { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_NONE }, { FM_RISE, FM_SWAY },
-    { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_NONE },
+    { FM_NONE, FM_NONE }, { FM_SPARKLE, FM_SWAY }, { FM_RISE, FM_RISE }, { FM_RISE, FM_SWAY }, { FM_ORBIT, FM_NONE }, { FM_RISE, FM_SWAY },
+    { FM_FALL, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE }, { FM_RISE, FM_NONE },
     // Celestial: Celestial Rift, Moonstone Halls, Comet Trail, Starforge, Prism Spire, Gravity Well, Constellation Vault,
     //            Solar Furnace, Cosmic Reef, Eclipse Chamber, Quasar Core, Event Horizon
     { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_ORBIT }, { FM_SPARKLE, FM_DRIFT }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_NONE },
-    { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE }, { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_ORBIT },
-    { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_NONE },
+    { FM_ORBIT, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE }, { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_ORBIT },
+    { FM_SPARKLE, FM_SPARKLE }, { FM_ORBIT, FM_NONE },
 };
 #define FEAT_MAX     96
 #define FEAT_PIXMAX  1400
