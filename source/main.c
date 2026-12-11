@@ -5104,6 +5104,7 @@ static void update3dWorld(void) {
     places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
     boards3dFeed();                                    // the Stats + Quest Boards' writing
     if (roomFade > 0) roomFade--;
+    c3Detail = gSettings.detail;        // Settings > Graphics detail (chase #48)
     c3Build(&g3, &cam3, gfx3dFacRects());
 
     // co-op: where you are and what you aim at

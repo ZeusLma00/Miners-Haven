@@ -60,6 +60,13 @@ typedef struct {
     bool  fishing;             // fishing from their dock spot (holds the rod; fish3d.c draws the rod, line and bobber)
 } C3Mate;
 
+// Graphics detail (Settings > Graphics detail, chase #48): how much optional
+// eye candy the 3D world builds each frame. Low is for the Old 3DS (fewer voxel
+// decorations and trees at full detail, fewer particles, cheaper living walls,
+// and the Pet Corner pets only up close). main.c copies gSettings.detail here.
+enum { C3_DETAIL_LOW, C3_DETAIL_MED, C3_DETAIL_HIGH };
+extern int c3Detail;
+
 typedef struct {
     // game state (filled by main.c every frame)
     int  cave, floor, minFloor, maxFloor, frame;

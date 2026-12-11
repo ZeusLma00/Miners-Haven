@@ -798,6 +798,8 @@ static void faceTint(int tex, const float o[3], const float U[3], const float V[
 // A piece of a mine section's back wall: lit like faceOne, then the section's
 // living-wall glow on top (wall3d.c: flowing magma, shimmering ice, ...)
 #define WALL_LOD_DIST 9.0f              // walls further than this from the eye: one light + glow lookup per quad
+int c3Detail = C3_DETAIL_HIGH;          // Settings > Graphics detail (cave3d.h)
+static const float WALL_LOD_BY_DETAIL[3] = { 3.5f, 6.0f, WALL_LOD_DIST };   // Low / Medium / High
 static void wallFace(int sec, const float o[3], const float U[3], const float V[3],
                      float u0, float v0, float u1, float v1, float shade) {
     float p[4][3], uv[4][2], c[4][3];
@@ -812,7 +814,8 @@ static void wallFace(int sec, const float o[3], const float U[3], const float V[
     // saves 3 of the 4 light + glow lookups on most of the wall quads you see from the plaza
     float mx = (p[0][0] + p[2][0]) * 0.5f, my = (p[0][1] + p[2][1]) * 0.5f, mz = (p[0][2] + p[2][2]) * 0.5f;
     float ex = mx - camX, ey = my - camY, ez = mz - camZ;
-    if (ex * ex + ey * ey + ez * ez > WALL_LOD_DIST * WALL_LOD_DIST) {
+    float lodD = WALL_LOD_BY_DETAIL[c3Detail < 0 ? 0 : c3Detail > 2 ? 2 : c3Detail];
+    if (ex * ex + ey * ey + ez * ez > lodD * lodD) {
         lightAt(mx, my, mz, shade, c[0]);
         wall3dTint(sec, mx, my, mz, S->frame, c[0]);
         for (int k = 1; k < 4; k++) { c[k][0] = c[0][0]; c[k][1] = c[0][1]; c[k][2] = c[0][2]; }
@@ -1190,7 +1193,9 @@ static bool wallAir(float x, float y, float z) {          // nothing solid at th
 }
 static void buildWallMotes(const C3Camera* cam) {
     WallMote m[WALL3D_MAX_MOTES];
+    if (c3Detail == C3_DETAIL_LOW) return;                         // Low detail: no wall glints / embers
     int n = wall3dMotes(S->frame, cam->eye, -sinf(cam->yaw), -cosf(cam->yaw), wallSecAt, wallAir, m);
+    if (c3Detail == C3_DETAIL_MED) n = (n + 1) / 2;
     for (int i = 0; i < n; i++) spriteMisc(m[i].tile, m[i].x, m[i].y, m[i].z, m[i].size, m[i].col);
 }
 
@@ -1408,6 +1413,8 @@ static void buildTown(void) {
     }
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
     for (int i = 0; i < 44; i++) {
+        if (c3Detail == C3_DETAIL_MED && i % 3 == 2) continue;         // Medium detail: two trees in three
+        if (c3Detail == C3_DETAIL_LOW && i % 2 == 1) continue;         // Low detail: every other tree
         unsigned h = hash32((unsigned)i * 2654435761u + 17);
         float x, z, y = 0;
         int kind = DECO_TREE;
@@ -1469,12 +1476,15 @@ static void buildWeather(const C3Camera* cam) {
         day = day < 0 ? 0 : day > 1 ? 1 : day;
         AmbMote m[AMB3D_MAX];
         int n = amb3dMotes(s->cave, s->frame, day, s->outside, cam->eye, -sinf(cam->yaw), -cosf(cam->yaw), 0.8f, m);
+        if (c3Detail == C3_DETAIL_MED) n = n * 2 / 3;              // fewer particles on lower detail
+        else if (c3Detail == C3_DETAIL_LOW) n = n / 3;
         for (int i = 0; i < n; i++) spriteMiscEx(m[i].tile, m[i].x, m[i].y, m[i].z, m[i].w, m[i].h, m[i].rot, m[i].col);
         // town weather events: Gold Rush coins / Meteor Shower meteorites (amb3d.c), in town only
         if (s->townEvent && s->townEventStr > 0.01f) {
             static AmbMote ev[AMB3D_EV_MAX];
             int ne = amb3dEventMotes(s->townEvent, s->townEventStr, s->frame, s->outside, cam->eye,
                                      -sinf(cam->yaw), -cosf(cam->yaw), 0.8f, evBlocked, ev);
+            if (c3Detail == C3_DETAIL_LOW) ne = ne / 2;
             for (int i = 0; i < ne; i++) {
                 if (ev[i].flat) spriteFlat(ev[i].tile, ev[i].x, ev[i].y, ev[i].z, ev[i].w, ev[i].h, ev[i].rot, ev[i].col);
                 else spriteMiscEx(ev[i].tile, ev[i].x, ev[i].y, ev[i].z, ev[i].w, ev[i].h, ev[i].rot, ev[i].col);
@@ -1483,7 +1493,8 @@ static void buildWeather(const C3Camera* cam) {
     }
     if (cam->caveAmount > 0.4f) {                                  // dust motes in the lamp light
         float col[3] = { 1.0f, 0.9f, 0.7f };
-        for (int i = 0; i < 16; i++) {
+        int nDust = c3Detail == C3_DETAIL_LOW ? 6 : c3Detail == C3_DETAIL_MED ? 10 : 16;
+        for (int i = 0; i < nDust; i++) {
             float t = s->frame * 0.004f;
             float x = c3p.x + sinf(t * 3 + i * 2.1f) * 3 + (hashf(i) - 0.5f) * 4;
             float y = 0.4f + fmodf(hashf(i + 50) * 2.5f + t * (0.2f + hashf(i + 9) * 0.3f), 2.4f);

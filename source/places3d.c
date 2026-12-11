@@ -868,7 +868,8 @@ static void buildPetCorner(const C3State* s) {
         // five full voxel pets cost as much CPU as the rest of the Pet Corner together: only
         // animate and draw them once you're close enough to see them properly
         float pdx = eye[0] - (PEN_X0 + PEN_X1) * 0.5f, pdz = eye[2] - (PEN_Z0 + PEN_Z1) * 0.5f;
-        bool penNear = pdx * pdx + pdz * pdz < PEN_PETS_DIST * PEN_PETS_DIST;
+        float penD = c3Detail == C3_DETAIL_LOW ? 9.0f : c3Detail == C3_DETAIL_MED ? 12.0f : PEN_PETS_DIST;   // Graphics detail
+        bool penNear = pdx * pdx + pdz * pdz < penD * penD;
         for (int i = 0; i < 5 && penNear; i++) {
             if (i == s->pets[0] || i == s->pets[1]) continue;    // out with you (or walking out to you, below)
             bool flies = actors3dPetFlies(i);

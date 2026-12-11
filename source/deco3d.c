@@ -660,7 +660,10 @@ void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
     if (!vis) return;
     float dx = x - EYE[0], dz = z - EYE[2], d2 = dx * dx + dz * dz;
     float lod = DECO_LOD_DIST * (0.6f + 0.4f * scale * m->height / 2.4f);   // big trees keep detail a little further
+    if (c3Detail == C3_DETAIL_MED) lod *= 0.6f;            // Settings > Graphics detail: simpler models sooner
+    else if (c3Detail == C3_DETAIL_LOW) lod *= 0.3f;
     int lv = d2 > 4.0f * lod * lod ? 2 : d2 > lod * lod ? 1 : 0;
+    if (c3Detail == C3_DETAIL_LOW && lv == 0) lv = 1;      // Low: never the full-resolution copy
     VoxXf xf; voxXfIdent(&xf);
     voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, scale);
     voxSetBatch(TEX_VOXW);
