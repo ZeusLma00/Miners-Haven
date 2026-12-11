@@ -219,6 +219,198 @@ static void cracks(const CrackFace* f, float hpFrac, unsigned seed, const float 
     }
 }
 
+// ===================================================================
+//  Signature mechanics (chase #49, bossmech.c): each world's boss looks the
+//  part of its own fight. Haven: a glowing weak vein down one column.
+//  Crimson: the rock heats up red-hot as you keep swinging. Frost: frost
+//  creeps over it and it freezes into ice plates and icicles. Fungal: every
+//  spore you plant sprouts a glowing mushroom on it. Celestial: the boss goes
+//  dark inside a violet corona, then stars rain down on it.
+// ===================================================================
+static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+static void mechPalette(const C3State* s, float pal[NUM_BC][3], float glw[NUM_BC]) {
+    if (s->bossMech == 1 && s->bossHeat > 0.02f) {                       // Crimson: red-hot rock
+        static const float HOT[3] = { 1.0f, 0.42f, 0.1f }, CHAR[3] = { 0.22f, 0.07f, 0.04f };
+        float h = s->bossHeat, flick = 0.9f + 0.1f * sinf(s->frame * 0.5f);
+        for (int c = C_ROCKT; c <= C_ROCKHI; c++) {
+            const float* to = c == C_ROCKD ? CHAR : HOT;                  // dark strata char, the rest glows
+            for (int i = 0; i < 3; i++) pal[c][i] = lerpf(pal[c][i], to[i], h * 0.85f);
+            if (h > 0.3f && c != C_ROCKD) glw[c] = (0.6f + 0.55f * (h - 0.3f)) * flick;   // glows from inside
+        }
+        for (int c = C_CRY; c <= C_GLINT; c++)                            // crystals go yellow-white
+            for (int i = 0; i < 3; i++) pal[c][i] = lerpf(pal[c][i], i == 2 ? 0.55f : 1.0f, h * 0.7f);
+    }
+    if (s->bossMech == 2 && s->bossIce > 0.02f) {                         // Frost: frozen over
+        static const float ICE[3] = { 0.72f, 0.9f, 1.0f };
+        for (int c = 0; c < NUM_BC; c++)
+            for (int i = 0; i < 3; i++) pal[c][i] = lerpf(pal[c][i], ICE[i] * (c >= C_CRY ? 1.0f : 0.85f), s->bossIce * 0.6f);
+    }
+    if (s->bossMech == 4) {
+        float dk = s->bossDark;
+        if (dk > 0.01f)                                                   // Celestial: the eclipse swallows its light
+            for (int c = 0; c < NUM_BC; c++) {
+                pal[c][0] *= 1.0f - 0.82f * dk; pal[c][1] *= 1.0f - 0.86f * dk; pal[c][2] *= 1.0f - 0.7f * dk;
+                if (glw[c] > 0) glw[c] *= 1.0f - 0.75f * dk;
+            }
+        if (s->bossStar > 0.01f)                                          // starfall: the crystals blaze gold
+            for (int c = C_CRY; c <= C_GLINT; c++) {
+                pal[c][0] = lerpf(pal[c][0], 1.0f, s->bossStar * 0.6f); pal[c][1] = lerpf(pal[c][1], 0.86f, s->bossStar * 0.6f);
+                pal[c][2] = lerpf(pal[c][2], 0.45f, s->bossStar * 0.6f); glw[c] = 1.0f + 0.25f * s->bossStar;
+            }
+    }
+}
+// A lit box (mushroom stems, caps, ice plates)
+static void boxLit(float x0, float y0, float z0, float x1, float y1, float z1, const float col[3], float glow) {
+    float p[4][3];
+    #define Q(a,b,c,d,e,f,g,h,i,j,k,l, sh) do { \
+        p[0][0]=a;p[0][1]=b;p[0][2]=c; p[1][0]=d;p[1][1]=e;p[1][2]=f; p[2][0]=g;p[2][1]=h;p[2][2]=i; p[3][0]=j;p[3][1]=k;p[3][2]=l; \
+        litQuad(p, col, sh, glow, 0); } while (0)
+    Q(x0,y1,z1, x1,y1,z1, x1,y0,z1, x0,y0,z1, DSHADE[4]);   // +z
+    Q(x1,y1,z0, x0,y1,z0, x0,y0,z0, x1,y0,z0, DSHADE[5]);   // -z
+    Q(x0,y1,z0, x1,y1,z0, x1,y1,z1, x0,y1,z1, DSHADE[2]);   // top
+    Q(x1,y1,z1, x1,y1,z0, x1,y0,z0, x1,y0,z1, DSHADE[0]);   // +x
+    Q(x0,y1,z0, x0,y1,z1, x0,y0,z1, x0,y0,z0, DSHADE[1]);   // -x
+    #undef Q
+}
+static void mechOverlay(const C3State* s, const float o[3]) {
+    const float H = BH * BS * YS * (10.5f / 12.0f);                        // the body's height (top edge at voxel 10)
+    const float zf = o[2] + 11 * BS;                                      // the front face
+    float pulse = 0.5f + 0.5f * sinf(s->frame * 0.16f);
+    switch (s->bossMech) {
+    case 0: {                                                             // Haven: the weak vein
+        if (s->bossWeakCol < 0) break;
+        float x0 = o[0] + s->bossWeakCol + 0.5f;
+        float vc[3] = { 1.0f, 0.93f, 0.55f };
+        float k = 1.05f + 0.35f * pulse + 0.6f * s->bossWeakFresh;
+        const int SEG = 10;
+        float px = x0, py = H - 0.1f;
+        for (int i = 0; i < SEG; i++) {                                   // a jagged glowing crack, top to bottom
+            unsigned h = hsh((unsigned)(s->floor * 97 + s->bossWeakCol * 13 + i));
+            float nx = x0 + ((int)(h % 5) - 2) * 0.09f, ny = H - 0.1f - (H - 0.25f) * (i + 1) / SEG;
+            float w = 0.09f + 0.05f * pulse, z = zf + 2 * BS + 0.04f;     // over the crystals
+            float p[4][3] = { { px - w, py, z }, { px + w, py, z }, { nx + w, ny, z }, { nx - w, ny, z } };
+            float c[3] = { vc[0] * k, vc[1] * k, vc[2] * k };
+            meshQuad(TEX_MISC, p, WUV, c);
+            float q[4][3] = { { px - w * 2.6f, py, z - 0.01f }, { px + w * 2.6f, py, z - 0.01f },
+                              { nx + w * 2.6f, ny, z - 0.01f }, { nx - w * 2.6f, ny, z - 0.01f } };
+            float d[3] = { 0.55f * k * 0.6f, 0.32f * k * 0.6f, 0.08f };   // a darker molten rim
+            meshQuad(TEX_MISC, q, WUV, d);
+            px = nx; py = ny;
+        }
+        for (int i = 0; i < 6; i++) {                                     // sparks spitting out of it
+            float t = fmodf(s->frame * 0.02f + i / 6.0f, 1.0f);
+            unsigned h = hsh((unsigned)i * 7u + 3u);
+            float sc[3] = { 1.5f, 1.25f, 0.6f };
+            c3pSprite(MT_SPARK, x0 + ((int)(h % 7) - 3) * 0.08f, H * (0.15f + 0.8f * ((h >> 4) % 100) / 100.0f) + t * 0.3f,
+                      zf + 2 * BS + 0.1f + t * 0.5f, 0.09f * (1.0f - t) + 0.25f * s->bossWeakFresh, sc);
+        }
+        float ac[3] = { 1.6f, 1.3f, 0.5f };                               // a bobbing marker over it
+        c3pSprite(MT_SPARK, x0, H + 0.35f + 0.12f * sinf(s->frame * 0.12f), zf + 0.3f, 0.22f, ac);
+        break;
+    }
+    case 1: {                                                             // Crimson: embers rise as it heats
+        int n = (int)(s->bossHeat * 26);
+        for (int i = 0; i < n; i++) {
+            unsigned h = hsh((unsigned)i * 2654435761u + 5u);
+            float t = fmodf(s->frame * (0.012f + (h % 5) * 0.003f) + (h % 1000) / 1000.0f, 1.0f);
+            float ec[3] = { 1.6f, 0.55f + 0.3f * (1.0f - t), 0.15f };
+            c3pSprite(MT_SPARK, o[0] + 0.3f + ((h >> 10) % 740) / 100.0f, H * 0.3f + t * 2.8f,
+                      o[2] + 1.2f + ((h >> 20) % 250) / 100.0f, 0.12f * (1.0f - t * 0.7f), ec);
+        }
+        break;
+    }
+    case 2: {                                                             // Frost: ice plates + icicles
+        if (s->bossIce <= 0.02f) break;
+        float ic[3] = { 0.78f, 0.93f, 1.0f }, id[3] = { 0.6f, 0.8f, 0.97f };
+        const float zz = zf + 2 * BS + 0.03f;
+        for (int gx = 0; gx < 16; gx++)
+            for (int gy = 0; gy < 4; gy++) {
+                unsigned h = hsh((unsigned)(gx * 31 + gy * 977 + s->floor));
+                if ((h % 1000) / 1000.0f > s->bossIce) continue;          // frost creeps in plate by plate
+                float x0 = o[0] + 0.25f + gx * 0.47f, y0 = H * gy / 4.0f + 0.05f;
+                float x1 = x0 + 0.38f + (h >> 12) % 8 * 0.01f, y1 = y0 + H / 4.0f - 0.12f;
+                boxLit(x0, y0, zz - 0.05f, x1, y1, zz + 0.04f + ((h >> 6) % 4) * 0.02f, (h & 64) ? ic : id, 0);
+            }
+        for (int i = 0; i < 12; i++) {                                    // icicles along the top front edge
+            unsigned h = hsh((unsigned)i * 131u + 7u);
+            float x = o[0] + 0.35f + i * 0.65f + ((h % 20) - 10) * 0.01f;
+            float len = (0.3f + (h >> 8) % 40 / 100.0f) * s->bossIce, w = 0.09f;
+            float p[4][3] = { { x - w, H + 0.02f, zz + 0.05f }, { x + w, H + 0.02f, zz + 0.05f }, { x, H - len, zz + 0.05f }, { x, H - len, zz + 0.05f } };
+            litQuad(p, ic, DSHADE[4], 0.95f, 0);
+        }
+        for (int i = 0; i < 6; i++) {                                     // frost glints
+            int tw = (s->frame / 5 + i * 9) % 30;
+            if (tw >= 4) continue;
+            unsigned h = hsh((unsigned)(i + s->frame / 150) * 77u);
+            float wc[3] = { 1.2f, 1.4f, 1.6f };
+            c3pSprite(MT_SPARK, o[0] + 0.4f + (h % 720) / 100.0f, 0.3f + (h >> 10) % 300 / 100.0f, zz + 0.1f, 0.14f, wc);
+        }
+        break;
+    }
+    case 3: {                                                             // Fungal: a mushroom per spore
+        int n = (int)(s->bossSpores * 12 + 0.5f);
+        float stem[3] = { 0.86f, 0.82f, 0.7f };
+        for (int i = 0; i < n; i++) {
+            unsigned h = hsh((unsigned)i * 53u + 11u);
+            float cc[3] = { (h & 1) ? 0.66f : 0.4f, (h & 1) ? 0.32f : 0.9f, (h & 1) ? 0.9f : 0.45f };   // violet / toxic green
+            float sp[3] = { 1.0f, 0.95f, 0.75f };                         // pale spots
+            float gk = 0.8f + 0.25f * pulse;
+            if (i % 4 != 3) {                                             // bracket fungi: shelves out of the front face
+                float x = o[0] + 0.5f + (i * 2.37f + (h % 100) / 100.0f) - (float)((int)((i * 2.37f + (h % 100) / 100.0f) / 7.0f)) * 7.0f;
+                float y = 0.45f + ((h >> 8) % 280) / 100.0f, z = zf + 2 * BS - 0.05f;
+                float w = 0.26f + ((h >> 20) % 10) * 0.02f, d = 0.34f + ((h >> 16) % 8) * 0.02f;
+                boxLit(x - w, y - 0.07f, z, x + w, y + 0.05f, z + d, cc, gk);                     // the shelf
+                boxLit(x - w * 0.7f, y + 0.05f, z, x + w * 0.7f, y + 0.11f, z + d * 0.7f, cc, gk * 0.85f);   // a smaller shelf on it
+                boxLit(x - w * 0.25f, y + 0.051f, z + d * 0.75f, x - w * 0.05f, y + 0.07f, z + d * 0.9f, sp, 1.0f);
+                boxLit(x + w * 0.2f, y + 0.051f, z + d * 0.5f, x + w * 0.38f, y + 0.07f, z + d * 0.62f, sp, 1.0f);
+            } else {                                                      // toadstools on top
+                float x = o[0] + 0.6f + (h % 680) / 100.0f, z = o[2] + 0.6f + ((h >> 10) % 200) / 100.0f;
+                float sz = 0.24f + ((h >> 20) % 10) * 0.015f;
+                boxLit(x - sz * 0.3f, H, z - sz * 0.3f, x + sz * 0.3f, H + sz * 1.3f, z + sz * 0.3f, stem, 0);
+                boxLit(x - sz, H + sz * 1.3f, z - sz, x + sz, H + sz * 1.8f, z + sz, cc, gk);
+                boxLit(x - sz * 0.6f, H + sz * 1.8f, z - sz * 0.6f, x + sz * 0.6f, H + sz * 2.1f, z + sz * 0.6f, cc, gk);
+            }
+        }
+        for (int i = 0; i < n + 3; i++) {                                 // spores drifting off it
+            unsigned h = hsh((unsigned)i * 977u + 1u);
+            float t = fmodf(s->frame * 0.008f + (h % 1000) / 1000.0f, 1.0f);
+            float sc[3] = { 0.6f, 1.3f, 0.5f };
+            c3pSprite(MT_SPARK, o[0] + (h >> 10) % 800 / 100.0f + sinf(t * 6 + i) * 0.3f, 0.4f + t * 3.4f,
+                      o[2] + 1.0f + (h >> 20) % 300 / 100.0f, 0.06f * (1.0f - t), sc);
+        }
+        break;
+    }
+    case 4: {                                                             // Celestial: corona + starfall
+        float cx = o[0] + 4.0f, cy = H * 0.5f, z = zf + 2 * BS + 0.15f;
+        if (s->bossDark > 0.02f) {
+            float rc[3] = { 0.7f, 0.35f, 1.25f };
+            float k = s->bossDark * (0.8f + 0.3f * pulse) + (s->bossShrug > 0 ? s->bossShrug / 20.0f : 0.0f);
+            const int SEG = 24;
+            for (int i = 0; i < SEG; i++) {
+                float a0 = i * 2 * M_PI / SEG + s->frame * 0.01f, a1 = a0 + 2 * M_PI / SEG;
+                float r0 = 2.15f, r1 = 2.15f + 0.22f + 0.15f * sinf(i * 1.7f + s->frame * 0.2f);
+                float p[4][3] = { { cx + sinf(a0) * r1, cy + cosf(a0) * r1 * 0.9f, z }, { cx + sinf(a1) * r1, cy + cosf(a1) * r1 * 0.9f, z },
+                                  { cx + sinf(a1) * r0, cy + cosf(a1) * r0 * 0.9f, z }, { cx + sinf(a0) * r0, cy + cosf(a0) * r0 * 0.9f, z } };
+                float c[3] = { rc[0] * k, rc[1] * k, rc[2] * k };
+                meshQuad(TEX_MISC, p, WUV, c);
+            }
+        }
+        if (s->bossStar > 0.02f)
+            for (int i = 0; i < 14; i++) {                                // stars rain down onto it
+                unsigned h = hsh((unsigned)i * 389u + 17u);
+                float t = fmodf(s->frame * (0.025f + (h % 5) * 0.004f) + (h % 1000) / 1000.0f, 1.0f);
+                float x = o[0] + (h >> 10) % 800 / 100.0f, zz = zf + 2 * BS + 0.3f + (h >> 20) % 100 / 100.0f;
+                float y = H + 1.2f - t * (H + 1.0f);
+                float sc[3] = { 1.7f * s->bossStar, 1.45f * s->bossStar, 0.6f * s->bossStar };
+                c3pSprite(MT_SPARK, x, y, zz, 0.26f, sc);
+                for (int k = 1; k <= 3; k++)                               // its tail
+                    c3pSprite(MT_SPARK, x - 0.09f * k, y + 0.22f * k, zz, 0.2f - 0.05f * k, sc);
+            }
+        break;
+    }
+    }
+}
+
 void boss3dBuild(const C3State* s) {
     if (!s->bossActive) return;
     readyUV();
@@ -248,6 +440,8 @@ void boss3dBuild(const C3State* s) {
     pal[C_CRY][0] = cr; pal[C_CRY][1] = cg; pal[C_CRY][2] = cb; glw[C_CRY] = 0.95f + 0.15f * pulse;
     pal[C_CRYD][0] = cr * 0.75f; pal[C_CRYD][1] = cg * 0.75f; pal[C_CRYD][2] = cb * 0.75f; glw[C_CRYD] = 0.8f;
     pal[C_GLINT][0] = clamp1(cr + 0.35f); pal[C_GLINT][1] = clamp1(cg + 0.35f); pal[C_GLINT][2] = clamp1(cb + 0.35f); glw[C_GLINT] = 1.12f;
+
+    mechPalette(s, pal, glw);                                            // heat, ice, eclipse (chase #49)
 
     // the model, culled against the camera (the GPU draws both sides)
     for (int k = 0; k < bmesh.n; k++) {
@@ -280,6 +474,7 @@ void boss3dBuild(const C3State* s) {
         float wc[3] = { 1.4f, 1.4f, 1.4f };
         c3pSprite(MT_SPARK, o[0] + glint[i][0], o[1] + glint[i][1] * YS, o[2] + glint[i][2] + 0.03f, sz, wc);
     }
+    mechOverlay(s, o);                                                   // the world's mechanic on top
     // the aura: motes of its ore rising around it, brighter as it pulses
     for (int i = 0; i < 14; i++) {
         unsigned h = hsh((unsigned)i * 2654435761u + 99u);

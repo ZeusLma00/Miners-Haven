@@ -10,7 +10,7 @@
 #include "cave3d.h"
 
 #define DECO_ATLAS 128            // 128 x 128 RGBA, row 0 = top (just the medallion now)
-#define DECO_LOD_DIST 20.0f       // past this (world units) models use their half-resolution copy
+#define DECO_LOD_DIST 15.0f       // past this (world units) models use their half-resolution copy
 
 // The models anyone can place (deco3dPlace)
 enum { DECO_PROP0, DECO_PROP1, DECO_PROP2, DECO_TREE_BIG, DECO_TREE, DECO_TREE_SMALL, DECO_BUSH, DECO_LAMP };
@@ -24,3 +24,7 @@ void deco3dBuild(const C3State* s, const float eye[3]);
 void deco3dPlace(int model, float x, float y, float z, float scale, float yaw);
 // The props and lamp posts block walking.
 bool deco3dSolid(int world, float x, float z);
+
+// part: 0 = everything, 1 = only what never moves (baked into the static town layer), 2 = only what moves
+void deco3dBuildPart(const C3State* s, const float eye[3], int part);
+void deco3dForceLod(int lv);        // -1 = pick detail by distance (normal); 0..2 = always that level

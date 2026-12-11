@@ -160,6 +160,36 @@ static void drawBatch(int texId, bool blend) {
     }
 }
 
+// mesh3d's static town layer: the cells in view, class 0 times the outdoor light (like the GPU's TexEnv)
+static int staticQuadsDrawn;
+static void drawStatic(const C3State* s) {
+    Vtx3* v; int nq; unsigned ver;
+    meshStaticBuffer(&v, &nq, &ver);
+    staticQuadsDrawn = 0;
+    if (!meshStaticOn() || !v) return;
+    static int first[512], count[512];
+    for (int t = 0; t < NUM_TEX3; t++) {
+        if (t == TEX_SKYLINE || t == TEX_WATER || !tex[t].pix) continue;
+        for (int cls = 0; cls < 2; cls++) {
+            int n = meshStaticRuns(t, cls, first, count, 512);
+            if (getenv("STDBG")) { int c = 0; for (int r = 0; r < n; r++) c += count[r]; if (c) fprintf(stderr, "static tex %d cls %d: %d quads, %d runs\n", t, cls, c, n); }
+            for (int r = 0; r < n; r++)
+                for (int q = first[r]; q < first[r] + count[r]; q++) {
+                    Vtx3 w[4];
+                    for (int i = 0; i < 4; i++) {
+                        w[i] = v[q * 4 + i];
+                        if (cls == 0) { w[i].r *= s->outside[0]; w[i].g *= s->outside[1]; w[i].b *= s->outside[2]; }
+                    }
+                    const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
+                    const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
+                    drawTri(t0, &tex[t], false);
+                    drawTri(t1, &tex[t], false);
+                    staticQuadsDrawn++;
+                }
+        }
+    }
+}
+
 static void setCamera(const C3Camera* cam) {
     // view = Rx(-pitch) * Ry(-yaw) * T(-eye)   (same as gfx3d.c with citro3d)
     float cy = cosf(-cam->yaw), sy = sinf(-cam->yaw), cp = cosf(-cam->pitch), sp = sinf(-cam->pitch);
@@ -193,6 +223,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     fogOn = false; drawBatch(TEX_SKYLINE, false);
     fogOn = true;
     for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t, false);
+    drawStatic(s);
     drawBatch(TEX_WATER, true);
     // crosshair
     for (int i = -4; i <= 4; i++) { unsigned char* o = &fb[(120 * W + 200 + i) * 3]; o[0] = o[1] = o[2] = 255; o = &fb[((120 + i) * W + 200) * 3]; o[0] = o[1] = o[2] = 255; }
@@ -204,7 +235,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     fclose(f);
     int q = 0;
     for (int t = 0; t < NUM_TEX3; t++) q += meshQuadCount(t);
-    printf("%-28s sky rects %d, quads %d (ores %d, misc %d, facade %d, voxw %d)\n", name, skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE), meshQuadCount(TEX_VOXW));
+    printf("%-28s static %d/%d, sky rects %d, quads %d (ores %d, misc %d, facade %d, voxw %d)\n", name, staticQuadsDrawn, meshStaticQuads(), skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE), meshQuadCount(TEX_VOXW));
     for (int t = 0; t < NUM_TEX3; t++) if (meshQuadCount(t) >= MESH_CAP[t]) printf("   !! batch %d full (%d)\n", t, MESH_CAP[t]);
 }
 

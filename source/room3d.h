@@ -24,7 +24,7 @@
 #define R3_LEN       26.0f
 #define R3_HEIGHT    7.0f
 
-enum { R3_SPOT_NONE, R3_SPOT_GUIDE, R3_SPOT_DOOR };
+enum { R3_SPOT_NONE, R3_SPOT_GUIDE, R3_SPOT_DOOR, R3_SPOT_ALTAR };   // ALTAR = the Star Altar (rebirth modifier shop, chase #50)
 enum { R3_TALK_NONE, R3_TALK_ASK, R3_TALK_BROKE, R3_TALK_WAIT };
 
 // main.c: what the guide is doing (R3_TALK_*) and the rebirth explosion timer (0 = none)
@@ -56,7 +56,7 @@ void  r3Fog(float col[3], float* fogNear, float* fogFar);
 void  r3TexBake(uint32_t* pix);      // R3_ATLAS x R3_ATLAS, 0xRRGGBBAA, row 0 = top
 void  r3TileUV(int x, int y, int w, int h, float* u0, float* v0, float* u1, float* v1);
 enum { R3B_STATIC, R3B_DYNAMIC, R3B_GLOW, R3B_NUM };   // STATIC + DYNAMIC: alpha-tested; GLOW: additive, no depth write
-#define R3_CAP_STATIC  3200
+#define R3_CAP_STATIC  3800
 #define R3_CAP_DYNAMIC 1700
 #define R3_CAP_GLOW    1500
 Batch3* r3Batch(int which);

@@ -52,9 +52,12 @@ void drawPlayerSprite(float x, float feetY, int frame);
 // ---- Miner looks (Wardrobe) ----
 // Art lives in scenery.c; names and unlocks are in main.c (same order).
 #define NUM_CHARACTERS  7       // Max, Ruby, Brokk, Yuki, Spore, Bolt, Nova
-#define NUM_HATS       11       // Miner Helmet, No Hat, Cowboy, Beanie, Viking, Wizard, Fox Ears, Top Hat, Crown, Halo, Drip Cap
-#define NUM_OUTFITS    10       // Classic, Ranger, Fisher, Diamond, Ninja, Dragon, Speedrunner, Golden, Royal, Starweave
-#define NUM_PICKSKINS   9       // Iron, Golden, Candy Cane, Crystal, Flame, Bone, Eternium, Starfall, Prism
+#define NUM_HATS       14       // Miner Helmet, No Hat, Cowboy, Beanie, Viking, Wizard, Fox Ears, Top Hat, Crown, Halo, Drip Cap,
+                                // Bucket Hat, Pith Helmet, Team Bandana (V1.4.0)
+#define NUM_OUTFITS    13       // Classic, Ranger, Fisher, Diamond, Ninja, Dragon, Speedrunner, Golden, Royal, Starweave,
+                                // Drip Tracksuit, Keybearer Armor, Trader's Vest (V1.4.0)
+#define NUM_PICKSKINS  12       // Iron, Golden, Candy Cane, Crystal, Flame, Bone, Eternium, Starfall, Prism,
+                                // Fishbone, Skeleton Key, Couture (V1.4.0)
 void scenerySetLook(int character, int hat, int outfit, int pickSkin);   // what the miner wears everywhere
 void drawMinerPreview(float x, float feetY, int scale, int frame, int character, int hat, int outfit, int pickSkin);
 void drawPickSkinIcon(float x, float y, int scale, int pickSkin, int frame);   // 10x10 * scale, unlit
@@ -86,7 +89,7 @@ void drawRoomMate(int slot, float x, float y, float yaw, int frame, const int lo
 // 16 x 14 pixel sprites; pet ids match PETS[] in main.c
 #define PET_SPRITE_W     16
 #define PET_SPRITE_H     14
-#define NUM_PET_SPRITES   5
+#define NUM_PET_SPRITES  15
 // anim: 0/1 animation frame. lit: true = shaded by day/night (town)
 void drawPetSprite(int pet, float cx, float cy, int anim, bool faceLeft, bool lit);
 

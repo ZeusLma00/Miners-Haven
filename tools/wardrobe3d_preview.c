@@ -84,19 +84,19 @@ int main(int argc, char** argv) {
         snprintf(nm, sizeof nm, "char_%d_face", ch);  look(dir, nm, &f, 1, 0, 1.25f, 0, 1.25f, 3.14159f + 0.25f, 0.05f);
     }
     // ---- hats on Max (and a couple on others) ----
-    for (int h = 0; h < 11; h++) {
+    for (int h = 0; h < 14; h++) {
         Fig f = { { h == 6 ? 1 : 0, h, 0, pk0 }, 0, 0, 3.14159f, 0, 0, 0, 40 };
         snprintf(nm, sizeof nm, "hat_%d_front", h); look(dir, nm, &f, 1, 0, 1.3f, 0, 1.45f, 3.14159f + 0.55f, 0.2f);
         snprintf(nm, sizeof nm, "hat_%d_side", h);  look(dir, nm, &f, 1, 0, 1.3f, 0, 1.45f, -1.2f, 0.3f);
     }
     // ---- outfits on Max with the helmet; front 3/4 + back 3/4 ----
-    for (int o = 0; o < 10; o++) {
+    for (int o = 0; o < 13; o++) {
         Fig f = { { 0, 1, o, pk0 }, 0, 0, 3.14159f, 0, 0, 0, 40 };
         snprintf(nm, sizeof nm, "out_%d_front", o); look(dir, nm, &f, 1, 0, 0.76f, 0, 1.9f, 3.14159f + 0.5f, 0.12f);
         snprintf(nm, sizeof nm, "out_%d_back", o);  look(dir, nm, &f, 1, 0, 0.76f, 0, 1.9f, -0.55f, 0.02f);
     }
     // ---- pickaxes: side view in the hand, and first person (resting + mid-swing) ----
-    int npk = newModels ? 15 : 9;
+    int npk = newModels ? 18 : 9;
     for (int k = 0; k < npk; k++) {
         int code = !newModels ? k : k < 7 ? -(2 + k) : k - 6;       // pick model k as the game sends it
         Fig f = { { 0, 1, 0, code }, 0, 0, 3.14159f, 0, 0, 0, 40 };

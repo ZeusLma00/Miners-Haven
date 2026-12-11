@@ -51,3 +51,32 @@ int     meshQuadCount(int tex);
 void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[3]);
 void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);
 void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);   // already passed meshHidden
+
+// ---- Static layer: town geometry that never moves, baked once and drawn every frame ----
+// The town is cut into MESH_ST_CELL x MESH_ST_CELL cells; each frame only the cells in view are
+// drawn (no per-quad work on the CPU). The bake builds everything twice (meshStaticBegin(1) with
+// the outdoor light at full, meshStaticBegin(2) at half): quads whose color didn't change glow on
+// their own (class 1), the rest (class 0) are stored at full light and the GPU multiplies them by
+// the outdoor light, so day/night never needs a new bake.
+#define MESH_ST_X0   (-72.0f)
+#define MESH_ST_Z0   (-72.0f)
+#define MESH_ST_CELL 12.0f
+#define MESH_ST_NX   12
+#define MESH_ST_NZ   14
+#define MESH_ST_CELLS (MESH_ST_NX * MESH_ST_NZ)
+enum { MESH_ST_ALL, MESH_ST_NEAR, MESH_ST_FAR };   // always / only close by (full-detail models) / only far
+void meshStaticSetAlloc(void* (*alloc)(unsigned bytes), void (*fr)(void* p));   // GPU memory (default malloc)
+void meshStaticBegin(int pass);      // 1 = full light, 2 = half light: meshQuad* now go to the bake
+void meshStaticLod(int lod);         // which MESH_ST_* the next quads are
+bool meshStaticCapturing(void);
+bool meshStaticFinish(void);         // sort + store the bake (false: passes differed, nothing changed)
+void meshStaticDrop(void);
+int  meshStaticQuads(void);
+int  meshStaticCellOf(float x, float z);
+// Per frame, after meshSetView: which cells are seen (on = draw the layer at all this frame)
+void meshStaticFrame(bool on, const float eye[3], float nearDist, const float outside[3]);
+void meshStaticLight(float out[3]);  // the outdoor light class-0 quads are multiplied by (this frame)
+bool meshStaticOn(void);
+void meshStaticBuffer(Vtx3** v, int* quads, unsigned* version);
+// Runs of quads to draw for (tex, class): first/count in quads into the static buffer
+int  meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns);

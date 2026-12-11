@@ -45,7 +45,7 @@ APP_TITLE   :=  Miner's Haven 3D
 # APP_VERSION is the ONE place to bump the version: it feeds the app
 # description, the title-screen corner text and the CIA version.
 APP_VER_MAJOR := 1
-APP_VER_MINOR := 3
+APP_VER_MINOR := 4
 APP_VER_MICRO := 0
 APP_VERSION := V$(APP_VER_MAJOR).$(APP_VER_MINOR).$(APP_VER_MICRO)
 APP_DESCRIPTION := 3D version of Miner's Haven, a game where cave out floors inside a cave and sell ores for money. $(APP_VERSION)

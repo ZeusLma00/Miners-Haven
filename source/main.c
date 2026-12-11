@@ -36,6 +36,8 @@
 #include "actors3d.h"       // 3D miner, partner and pets (voxel models)
 #include "cart3d.h"         // the Mine Cart as one 3D cart on rails (shared in co-op)
 #include "boss3d.h"         // boss floors in 3D: the giant boss ore + the Boss Gong
+#include "bossmech.h"       // each world's boss fights its own way (chase #49)
+#include "rebmods.h"        // Rebirth Room modifiers + the Star Altar (chase #50)
 #include "gfx3d.h"
 #include "room3d.h"         // the 3D Rebirth Room (room3d.c) and its GPU side
 #include "room3d_gpu.h"
@@ -76,11 +78,25 @@
 #define REBIRTH_BASE_COST     100000
 #define REBIRTH_COST_GROWTH   1.65
 #define CRIMSON_HP_PCT        225
+#define FROST_HP_PCT          350
+#define FUNGAL_HP_PCT         550
+#define CELESTIAL_HP_PCT      800
 #else
 #define REBIRTH_BASE_COST     1500000  // about what you have when Haven's final boss drops its key (was $100k: 8-14x too little)
 #define REBIRTH_COST_GROWTH   1.35   // past the REBIRTH_COSTS table, each rebirth costs this many times the last (no cap).
                                      // Slower than income grows, so late runs get a little shorter (Dec 11 sim: 1.4 h -> 1.0 h relaxed)
 #define CRIMSON_HP_PCT        450    // was 225: under 1 tap per block, by far the easiest world
+// V1.4.0 per-world tools + pets: each world's own tool set and pets hit much harder than the old
+// 7 pickaxes / 5 pets, so the later worlds' blocks are tougher to keep the 12 h / 20 h pacing
+#ifndef FROST_HP_PCT
+#define FROST_HP_PCT          500    // was 350
+#endif
+#ifndef FUNGAL_HP_PCT
+#define FUNGAL_HP_PCT         880    // was 550
+#endif
+#ifndef CELESTIAL_HP_PCT
+#define CELESTIAL_HP_PCT      1600   // was 800
+#endif
 #endif
 #define REBIRTH_DMG_MULT      2      // permanent damage multiplier per rebirth
 #define UPGRADE_REBIRTH_PCT   175    // upgrade prices x(this %) per rebirth, compounding, so the Shop stays meaningful
@@ -89,7 +105,6 @@
 #define REBIRTH_HP_PCT        160    // block health grows this % per rebirth, compounding (Click Damage doubles, so each rebirth nets ~1.25x)
 #define REBIRTH_MONEY_PCT     150    // permanent sell value multiplier per rebirth (150 = 1.5x)
 #define REBIRTH_UNLOCK_FLOOR  100    // clearing this floor unlocks rebirthing
-#define REBIRTH_DECLINE_FLOOR 76     // saying "no" sends you back to this floor (if you were deeper)
 #define REBIRTH_KEEPS_POTIONS 1      // 1 = potions survive a rebirth, 0 = they reset too
 
 #define UPGRADE_SOFT_LEVEL      15   // past this level, upgrade prices grow slower...
@@ -245,9 +260,9 @@ static const CaveInfo CAVES[NUM_CAVES] = {
     //  name             min  max  depth  hp%  val%  tint  color
     { "Haven World",       1, 100,    0, 100, 100,  0,   0,   0,   0, 100 },
     { "Crimson World",     1, 150,    0, CRIMSON_HP_PCT, 175, 45, 150,   8,   8, 150 },   // dark red
-    { "Frost World",       1, 200,  100, 350, 225, 30, 120, 200, 255, 100 },   // icy blue  (depth 101-200)
-    { "Fungal World",      1, 250,  150, 550, 300, 30, 110, 230,  60, 100 },   // toxic green (depth 151-250)
-    { "Celestial World",   1, 300,  200, 800, 400, 25, 235, 200, 255, 100 },   // starlight (depth 201-300)
+    { "Frost World",       1, 200,  100, FROST_HP_PCT, 225, 30, 120, 200, 255, 100 },   // icy blue  (depth 101-200)
+    { "Fungal World",      1, 250,  150, FUNGAL_HP_PCT, 300, 30, 110, 230,  60, 100 },   // toxic green (depth 151-250)
+    { "Celestial World",   1, 300,  200, CELESTIAL_HP_PCT, 400, 25, 235, 200, 255, 100 },   // starlight (depth 201-300)
 };
 // Names the caves had in older saves (before they were called worlds), so those saves still load
 static const char* const CAVE_OLD_NAMES[NUM_CAVES] = {
@@ -374,6 +389,18 @@ static u8   worldKey[5];                // = NUM_CAVES
 static int  keyBanner;                  // frames left of the "you got the key" banner (top screen)
 static int  keyBannerWorld;
 static int  bossKeyWorld = -1;          // the boss on this floor dropped this world's key (cleared overlay)
+// Rebirth modifiers (chase #50, rebmods.c): pick one of three when you're reborn, it lasts the
+// whole run. The Star Altar in the Rebirth Room levels them up for Star Shards.
+static int  modLevel[NUM_MODS];         // 1..MOD_MAX_LVL (all start at 1)
+static int  runMod = -1;                // this run's modifier (-1 = none yet)
+static int  debugBossWorld __attribute__((unused));             // debug cheat: which world's boss mechanic to try next
+static int  pendingMod = -1;            // picked at the guide, takes effect at the rebirth
+static int  starShards;
+static int  modOffers[MOD_OFFER];       // the guide's offer for this rebirth...
+static int  modOfferRb = -1;            // ...rolled for this many rebirths (so leaving the room doesn't reroll it)
+static int  modSel, altarSel;           // cursor on the pick cards / the altar list
+static int  runModPct(int m) { return runMod == m ? modValue(m, modLevel[m]) : 100; }
+static int  runModCrit(void) { return runMod == MOD_LUCK ? modValue(MOD_LUCK, modLevel[MOD_LUCK]) : 0; }
 static bool cavesAllCheat = false;      // debug cheat: every cave is open in the Caves portal
 static int  potions[NUM_POTIONS];
 static int  potMult[NUM_PKINDS];       // active multiplier (0 = none)
@@ -387,7 +414,7 @@ static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current flo
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
        MENU_WARDROBE, MENU_PETS, MENU_TALK };   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
 enum { SCENE_TOWN, SCENE_ROOM };
-enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE };   // BROKE = short of the money or the world key
+enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
 static int   menu = MENU_NONE;
 static int   menuSel;
@@ -415,6 +442,9 @@ static bool  goldenFloor;              // every block on this floor is one valua
 static int   goldenOre;                // ...this one
 static bool  forceGolden;              // debug cheat: the next generateFloor() is golden
 static int   statGolden;               // golden floors found
+static int   statQuests;               // Quest Board rewards claimed (V1.4.0)
+static int   statCoopFloors;           // floors cleared in co-op with a teammate there (V1.4.0)
+static int   statTrades;               // co-op trades completed (V1.4.0)
 static float comboMeter;               // combo meter (each hit adds 1, fades over COMBO_TAU frames)
 static int   comboIdle = 999;          // frames since your last hit
 static bool  cartOn = true;            // Mine Cart auto-sell switch (Select)
@@ -437,11 +467,14 @@ static int  noticeTimer;
 static C2D_TextBuf textBuf;
 
 // ===================================================================
-//  Pickaxes: crafted in the Shop (Pickaxes tab) from ores in your
-//  backpack, one tier at a time. Each tier multiplies all of your
-//  damage and adds a perk, and you keep the perks of earlier tiers.
+//  Pickaxes and drills: every world has its own SET of tools, forged in
+//  the Shop (Pickaxes tab) from that world's ores. Haven and Crimson
+//  forge pickaxes, Frost forges ice pickaxes, Fungal and Celestial forge
+//  DRILLS. Inside a set you forge the tools in order; the sets don't wait
+//  on each other. You hold the strongest tool you own (its damage
+//  multiplier counts), and every tool you own adds its perk.
 // ===================================================================
-#define REBIRTH_KEEPS_PICKAXE (!BALANCE_V120)    // 1 = pickaxes survive a rebirth, 0 = back to Wooden (from Frost on, the ores for
+#define REBIRTH_KEEPS_PICKAXE (!BALANCE_V120)    // 1 = tools survive a rebirth, 0 = back to Wooden (from Frost on, the ores for
                                     // the early pickaxes don't spawn, so a reset left you on Wooden for good)
 #define REBIRTH_KEEPS_PETS    1     // 1 = pets survive a rebirth
 #define LUCK_PERK_PERMILLE    20    // Prospector perk: +2% lucky drops
@@ -450,54 +483,100 @@ static C2D_TextBuf textBuf;
 #define AUTO_MINE_FRAMES      120   // Auto-Miner perk: hits a random block this often (2s)
 #define SHOCKWAVE_PCT         25    // Shockwave perk: the 4 neighbors take this % of each tap
 #define DOUBLE_HAUL_PERMILLE  150   // Double Haul perk: chance a block drops 2 ore
+#define VOID_CRIT_PCT         25    // Void Edge (Voidsteel): crits hit this % harder
+#define FROSTBITE_SPLASH      1     // Frostbite (Frostite): a crit shatters this many more blocks
+#define COLDSNAP_SHOCK_PCT    35    // Cold Snap (Rimesteel): Shockwave chips this % instead
+#define PERMAFROST_PERMILLE   40    // Permafrost (Everfrost): +4% crit chance
+#define SPORE_HAUL_PERMILLE   100   // Spore Spread (Mycelite Drill): Double Haul +10%
+#define BLOOM_LUCK_PERMILLE   40    // Bloom (Bloomstone Drill): +4% lucky drops
+#define STARPULL_PET_PCT      25    // Star Pull (Astral Drill): pets hit this % harder
+#define SUPERNOVA_CRIT_PCT    50    // Supernova (Celestium Drill): crits hit this % harder
+#define FORGE_AUTO_FRAMES     45    // Starforge (Starforge Drill): the Auto-Miner hits every 0.75s
+#define OVERDRIVE_AUTO_PCT    75    // Overdrive (Venom Drill): the Auto-Miner waits this % as long
 #define ACH_VALUE_PCT         2     // every achievement adds this % to ore sell value
 #define DMG_CAP               60000000    // x30 crit still fits in an int
 
-enum { PERK_NONE, PERK_LUCK, PERK_CRIT, PERK_AUTO, PERK_SHOCK, PERK_DOUBLE, PERK_MASTER };
+enum { PERK_NONE, PERK_LUCK, PERK_CRIT, PERK_AUTO, PERK_SHOCK, PERK_DOUBLE, PERK_MASTER,
+       PERK_VOID, PERK_FROSTBITE, PERK_COLDSNAP, PERK_PERMAFROST,       // Crimson's middle pick, the Frost set
+       PERK_SPORE, PERK_OVERDRIVE, PERK_BLOOM,                          // Fungal drills
+       PERK_STARPULL, PERK_GRAVITY, PERK_SUPERNOVA, PERK_FORGE };       // Celestial drills
 
 typedef struct {
     const char* name;
     u8 r, g, b;
-    int dmgPct;          // damage multiplier, 100 = x1
+    int dmgPct;          // damage multiplier, 100 = x1 (only the tool you hold counts)
     int perk;
     const char* perkText;
     int ing[3][2];       // { ore, count } - unused slots have count 0
+    int world;           // the world (CAVES[]) whose set it belongs to; forged in order inside a set
+    bool drill;          // a drill (Fungal, Celestial): drawn + animated as one
 } PickInfo;
 
-#define NUM_PICKS 7
+// Same order as wardrobe3d.c's tool models (crafted tool i = model i). Names are save keys.
+#define NUM_PICKS 18
 static const PickInfo PICKS[NUM_PICKS] = {
-    { "Wooden Pickaxe",    150, 110,  60,  100, PERK_NONE,   "No perk",                          {{0, 0}, {0, 0}, {0, 0}} },
-    { "Copper Pickaxe",    215, 120,  50,  150, PERK_LUCK,   "Prospector: +2% lucky drops",      {{COPPER, 15}, {IRON, 20}, {0, 0}} },
-    { "Ardite Pickaxe",    210,  20,  20,  200, PERK_CRIT,   "Sharp Edge: +3% crit chance",      {{TIN, 25}, {LEAD, 20}, {ARDITE, 8}} },
-    { "Diamond Pickaxe",    90, 225, 235,  300, PERK_AUTO,   "Auto-Miner: hits a block every 2s", {{GOLD, 15}, {DIAMOND, 10}, {COBALT, 20}} },
-    { "Draconium Pickaxe", 200,  40, 160,  450, PERK_SHOCK,  "Shockwave: taps also hit neighbors", {{TITANIUM, 25}, {URANIUM, 15}, {DRACONIUM, 6}} },
-    { "Mithril Pickaxe",   110, 170, 255,  700, PERK_DOUBLE, "Double Haul: 15% chance of 2 ore",  {{MITHRIL, 20}, {ADAMANTITE, 15}, {ORICHALCUM, 15}} },
-    { "Eternium Pickaxe",  240, 240, 255, 1000, PERK_MASTER, "Master: Auto-Miner 2x, +5% crit",   {{STARMETAL, 20}, {VOIDSTONE, 12}, {ETERNIUM, 6}} },
+    // ---- Haven World ----
+    { "Wooden Pickaxe",    150, 110,  60,  100, PERK_NONE,   "No perk",                          {{0, 0}, {0, 0}, {0, 0}}, 0, false },
+    { "Copper Pickaxe",    215, 120,  50,  150, PERK_LUCK,   "Prospector: +2% lucky drops",      {{COPPER, 15}, {IRON, 20}, {0, 0}}, 0, false },
+    { "Ardite Pickaxe",    210,  20,  20,  200, PERK_CRIT,   "Sharp Edge: +3% crit chance",      {{TIN, 25}, {LEAD, 20}, {ARDITE, 8}}, 0, false },
+    { "Diamond Pickaxe",    90, 225, 235,  300, PERK_AUTO,   "Auto-Miner: hits a block every 2s", {{GOLD, 15}, {DIAMOND, 10}, {COBALT, 20}}, 0, false },
+    { "Draconium Pickaxe", 200,  40, 160,  450, PERK_SHOCK,  "Shockwave: taps also hit neighbors", {{TITANIUM, 25}, {URANIUM, 15}, {DRACONIUM, 6}}, 0, false },
+    // ---- Crimson World ----
+    { "Mithril Pickaxe",   110, 170, 255,  600, PERK_DOUBLE, "Double Haul: 15% chance of 2 ore",  {{MITHRIL, 20}, {ADAMANTITE, 15}, {ORICHALCUM, 15}}, 1, false },
+    { "Voidsteel Pickaxe",  90,  50, 150,  700, PERK_VOID,   "Void Edge: crits hit 25% harder",   {{STARMETAL, 20}, {VOIDSTONE, 12}, {ADAMANTITE, 20}}, 1, false },
+    { "Eternium Pickaxe",  240, 240, 255,  800, PERK_MASTER, "Master: Auto-Miner 2x, +5% crit",   {{VOIDSTONE, 15}, {ETERNIUM, 8}, {MITHRIL, 25}}, 1, false },
+    // ---- Frost World ----
+    { "Frostite Pickaxe",  180, 230, 255,  880, PERK_FROSTBITE, "Frostbite: crits shatter 1 more block",  {{FROSTITE, 30}, {GLACIUM, 20}, {CRYOLITE, 10}}, 2, false },
+    { "Rimesteel Pickaxe", 150, 170, 215,  960, PERK_COLDSNAP,  "Cold Snap: Shockwave chips 35%",         {{RIMESTEEL, 30}, {GLACIUM, 25}, {AURORIUM, 12}}, 2, false },
+    { "Everfrost Pickaxe",  80, 130, 255, 1040, PERK_PERMAFROST,"Permafrost: +4% crit chance",            {{AURORIUM, 20}, {EVERFROST, 10}, {CRYOLITE, 25}}, 2, false },
+    // ---- Fungal World: drills ----
+    { "Mycelite Drill",    205, 180, 145, 1120, PERK_SPORE,     "Spore Spread: Double Haul 25%",          {{MYCELITE, 30}, {SPORITE, 20}, {VENOMITE, 10}}, 3, true },
+    { "Venom Drill",       110, 200,  40, 1200, PERK_OVERDRIVE, "Overdrive: Auto-Miner 25% faster",       {{VENOMITE, 20}, {LUMINITE, 25}, {TOXIUM, 12}}, 3, true },
+    { "Bloomstone Drill",  255, 120, 200, 1280, PERK_BLOOM,     "Bloom: +4% lucky drops",                 {{TOXIUM, 20}, {BLOOMSTONE, 10}, {LUMINITE, 30}}, 3, true },
+    // ---- Celestial World: drills ----
+    { "Astral Drill",      180, 160, 255, 1360, PERK_STARPULL,  "Star Pull: pets hit 25% harder",         {{ASTRALITE, 30}, {SOLARIUM, 20}, {LUNARITE, 10}}, 4, true },
+    { "Nebula Drill",      255, 110, 220, 1440, PERK_GRAVITY,   "Gravity Well: Shockwave hits 8",          {{COSMIUM, 25}, {NEBULITE, 15}, {LUNARITE, 20}}, 4, true },
+    { "Celestium Drill",   255, 250, 200, 1520, PERK_SUPERNOVA, "Supernova: crits hit 50% harder",        {{NEBULITE, 20}, {CELESTIUM, 12}, {COSMIUM, 30}}, 4, true },
+    { "Starforge Drill",   255, 170,  90, 1650, PERK_FORGE,     "Starforge: Auto-Miner every 0.75s",      {{CELESTIUM, 40}, {NEBULITE, 60}, {SOLARIUM, 120}}, 4, true },
 };
 
 // ===================================================================
-//  Pets: adopted with money in the Shop (Pets tab). The active pet
-//  follows you around town and flies around the cave mining by itself.
+//  Pets: every world has its own three, adopted with money at that
+//  world's Pet Corner (Willow's pen holds the world's pets). Once yours,
+//  a pet follows you into every world.
 // ===================================================================
 typedef struct {
     const char* name;
     u8 r, g, b;
-    int cost;
+    long long cost;
     int interval;        // frames between hits
     int dmgPct;          // % of your single tap damage
     float speed;         // flying speed in pixels per frame
     bool flies;          // drawn with wings
     bool canCrit;
+    int world;           // the world whose Pet Corner sells it (CAVES[])
 } PetInfo;
 
-#define NUM_PETS 5
+// Order = pets3d.c DEFS[], scenery.c PET_SPRITES[], PET_ABILITY[] and the PAB_* ids. Names are save keys.
+#define NUM_PETS 15
+#define PETS_PER_WORLD 3
 #define PET_SLOT2_COST 5000000   // one-time Shop buy: a second pet can follow you
 static const PetInfo PETS[NUM_PETS] = {
-    { "Mole",        140, 100,  80,    2500, 180,  50, 1.0f, false, false },
-    { "Bat",          90,  70, 120,   30000, 120,  60, 2.0f, true,  false },
-    { "Rock Golem",  150, 150, 140,  300000,  90, 100, 0.8f, false, false },
-    { "Baby Dragon", 230,  90,  60, 3000000,  60, 150, 1.8f, true,  true  },
-    { "Crystal Fox", 120, 200, 255, 25000000, 45, 200, 2.4f, false, true  },
+    { "Mole",          140, 100,  80,          2500LL, 180,  50, 1.0f, false, false, 0 },
+    { "Bat",            90,  70, 120,         30000LL, 120,  60, 2.0f, true,  false, 0 },
+    { "Rock Golem",    150, 150, 140,        300000LL,  90, 100, 0.8f, false, false, 0 },
+    { "Baby Dragon",   230,  90,  60,       3000000LL,  60, 150, 1.8f, true,  true,  1 },
+    { "Magma Crab",    220,  80,  40,      10000000LL,  58, 160, 1.0f, false, false, 1 },
+    { "Cinder Imp",    255, 130,  50,      30000000LL,  54, 170, 2.2f, true,  true,  1 },
+    { "Crystal Fox",   120, 200, 255,     150000000LL,  48, 185, 2.4f, false, true,  2 },
+    { "Yeti Cub",      225, 240, 255,     400000000LL,  46, 200, 1.2f, false, false, 2 },
+    { "Snow Owl",      240, 245, 255,    1000000000LL,  44, 215, 2.2f, true,  true,  2 },
+    { "Shroomling",    230,  70,  70,    2500000000LL,  44, 230, 1.2f, false, false, 3 },
+    { "Spore Toad",    120, 180,  90,    5000000000LL,  42, 245, 1.6f, false, false, 3 },
+    { "Glow Moth",     190, 255, 150,   10000000000LL,  40, 260, 2.4f, true,  true,  3 },
+    { "Moon Rabbit",   235, 235, 250,   20000000000LL,  38, 275, 2.6f, false, true,  4 },
+    { "Star Whale",     90, 120, 230,   35000000000LL,  38, 290, 1.4f, true,  false, 4 },
+    { "Astral Phoenix",255, 200, 120,   60000000000LL,  36, 310, 2.6f, true,  true,  4 },
 };
 
 // ---- Pet levels: a following pet earns XP for every block you mine, and
@@ -512,14 +591,38 @@ static const PetInfo PETS[NUM_PETS] = {
 #define PET_ECHO_PCT       50    // Bat: the 4 neighbors take this % of each hit
 #define PET_SMASH_EVERY    4     // Rock Golem: every 4th hit...
 #define PET_SMASH_MULT     5     // ...deals 5x damage
-enum { PAB_CHESTS, PAB_ECHO, PAB_SMASH, PAB_FIRE, PAB_GEMS };   // = pet index in PETS[]
+#define PET_EMBER_EVERY    5     // Cinder Imp: every 5th hit rains embers...
+#define PET_EMBER_N        3     // ...on this many random blocks (full damage)
+#define PET_OWL_PERMILLE   30    // Snow Owl: +3% crit chance while it follows you
+#define PET_SPORE_PCT      50    // Shroomling: a block it breaks puffs spores, the 4 around take this %
+#define PET_TONGUE_EVERY   4     // Spore Toad: every 4th hit its tongue snaps a random block...
+#define PET_TONGUE_MULT    4     // ...for this many times its damage
+#define PET_GLOW_PCT       10    // Glow Moth: ore sells for +10% while it follows you
+#define PET_HOP_N          2     // Moon Rabbit: each hit also lands on this many random blocks
+#define PET_SONG_PCT       20    // Star Whale: your taps hit +20% while it follows you
+#define PET_NOVA_PCT       40    // Astral Phoenix: the 8 blocks around take this % of each hit
+enum { PAB_CHESTS, PAB_ECHO, PAB_SMASH,          // = pet index in PETS[]
+       PAB_FIRE, PAB_LAVA, PAB_EMBER,
+       PAB_GEMS, PAB_SNOWBALL, PAB_KEEN,
+       PAB_SPORES, PAB_TONGUE, PAB_GLOW,
+       PAB_HOP, PAB_SONG, PAB_NOVA };
 typedef struct { const char* name; const char* text; } PetAbility;
 static const PetAbility PET_ABILITY[NUM_PETS] = {   // same order as PETS[]
     { "Treasure Nose", "treasure chests show up twice as often" },
     { "Echo Screech",  "hits also chip the 4 blocks around it" },
     { "Boulder Smash", "every 4th hit deals 5x damage" },
     { "Fire Breath",   "hits also burn the blocks left and right" },
+    { "Lava Pinch",    "hits also melt the blocks above and below" },
+    { "Ember Rain",    "every 5th hit rains embers on 3 blocks" },
     { "Gem Sense",     "blocks it breaks drop 2 ore" },
+    { "Snowball",      "a block it breaks rolls into the next one" },
+    { "Keen Eyes",     "+3% crit chance while it follows you" },
+    { "Spore Pop",     "blocks it breaks puff spores on the 4 around" },
+    { "Tongue Snap",   "every 4th hit snaps a far block for 4x" },
+    { "Moonglow",      "ore sells for +10% while it follows you" },
+    { "Moon Hop",      "each hit also lands on 2 more blocks" },
+    { "Starsong",      "your taps hit 20% harder while it follows you" },
+    { "Phoenix Flame", "hits burn all 8 blocks around it" },
 };
 
 // ---- Treasure chests: a rare block that drops cash, a potion, or both ----
@@ -547,12 +650,18 @@ static const ChestRarity CHEST_RARITY[NUM_CHEST_RARITIES] = {
 };
 
 // ===================================================================
-//  Achievements. Each one unlocked adds ACH_VALUE_PCT% ore value.
+//  Achievements. Together they add up to ACH_BONUS_MAX_PCT% ore value (achBonusPct).
 //  To add one: add a row (the id is what the save file remembers, so
 //  never change an id once it's been released).
 // ===================================================================
 enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
-       ACH_PICK, ACH_PETS, ACH_REBIRTHS, ACH_FASTREB, ACH_BOSSES, ACH_PETMAX };   // ACH_PETMAX: pets at max level
+       ACH_PICK, ACH_PETS, ACH_REBIRTHS, ACH_FASTREB, ACH_BOSSES, ACH_PETMAX,    // ACH_PETMAX: pets at max level
+       // V1.4.0 (chase #51): fishing, world keys, co-op, Wardrobe and the Quest Board
+       ACH_FISH, ACH_DRIP, ACH_KEYS, ACH_COOP, ACH_TRADES, ACH_LOOKS, ACH_QUESTS,
+       ACH_TOOL };                                                              // ACH_TOOL: own PICKS[param]
+// chase (Dec 11): achievements add at most +50% ore value. The 50% is shared out over the solo
+// achievements (about +1.1% each); co-op ones count too, so a co-op player reaches 50% sooner.
+#define ACH_BONUS_MAX_PCT     50
 
 typedef struct {
     const char* id;
@@ -583,7 +692,7 @@ static const AchInfo ACHS[] = {
     { "potion_1",     "Apprentice Alchemist", "Craft a potion",                   ACH_POTIONS,  1,         0 },
     { "potion_25",    "Master Brewer",        "Craft 25 potions",                 ACH_POTIONS,  25,        0 },
     { "pick_1",       "Upgrade!",             "Craft your first pickaxe",         ACH_PICK,     1,         0 },
-    { "pick_max",     "Legendary Tool",       "Craft the Eternium Pickaxe",       ACH_PICK,     NUM_PICKS - 1, 0 },
+    { "pick_max",     "Legendary Tool",       "Craft the Eternium Pickaxe",       ACH_TOOL,     1,         7 },
     { "pet_1",        "Best Friend",          "Adopt a pet",                      ACH_PETS,     1,         0 },
     { "pet_all",      "Zookeeper",            "Adopt every pet",                  ACH_PETS,     NUM_PETS,  0 },
     { "reb_1",        "Born Again",           "Rebirth once",                     ACH_REBIRTHS, 1,         0 },
@@ -598,11 +707,29 @@ static const AchInfo ACHS[] = {
     { "petmax_1",     "Best in Show",         "Raise a pet to max level",         ACH_PETMAX,   1,         0 },
     { "petmax_all",   "Legendary Tamer",      "Raise every pet to max level",     ACH_PETMAX,   NUM_PETS,  0 },
     { "reb_15",       "Eternal Return",       "Rebirth 15 times",                 ACH_REBIRTHS, 15,        0 },
+    // V1.4.0 (chase #51). The co-op ones (ACH_COOP, ACH_TRADES) aren't needed for the Prism Pick.
+    { "fish_1",       "Gone Fishing",         "Catch your first fish",            ACH_FISH,     1,         0 },
+    { "fish_100",     "Seasoned Angler",      "Catch 100 fish",                   ACH_FISH,     100,       0 },
+    { "fish_500",     "Reel Legend",          "Catch 500 fish",                   ACH_FISH,     500,       0 },
+    { "drip_1",       "Dripped Out",          "Catch a Drip fish",                ACH_DRIP,     1,         0 },
+    { "drip_25",      "Drip Collector",       "Catch 25 Drip fish",               ACH_DRIP,     25,        0 },
+    { "key_1",        "Keymaster",            "Earn your first world key",        ACH_KEYS,     1,         0 },
+    { "key_all",      "Key Ring",             "Earn all 5 world keys",            ACH_KEYS,     NUM_CAVES, 0 },
+    { "coop_1",       "Better Together",      "Clear a floor in co-op",           ACH_COOP,     1,         0 },
+    { "coop_100",     "Dream Team",           "Clear 100 floors in co-op",        ACH_COOP,     100,       0 },
+    { "trade_1",      "Fair Trade",           "Trade with a teammate",            ACH_TRADES,   1,         0 },
+    { "trade_10",     "Trading Post",         "Complete 10 co-op trades",         ACH_TRADES,   10,        0 },
+    { "looks_15",     "Fashionista",          "Unlock 15 Wardrobe items",         ACH_LOOKS,    15,        0 },
+    { "looks_30",     "Style Icon",           "Unlock 30 Wardrobe items",         ACH_LOOKS,    30,        0 },
+    { "quest_1",      "Helping Hand",         "Claim a Quest Board reward",       ACH_QUESTS,   1,         0 },
+    { "quest_50",     "Quest Master",         "Claim 50 Quest Board rewards",     ACH_QUESTS,   50,        0 },
+    { "tools_all",    "Master Smith",         "Forge every pickaxe and drill",    ACH_PICK,     NUM_PICKS - 1, 0 },
 };
 #define NUM_ACH ((int)(sizeof(ACHS) / sizeof(ACHS[0])))
 
 // ---- Pickaxe, pet, achievement and stats state ----
-static int  pickTier;                  // index into PICKS (0 = Wooden)
+static int  pickTier;                  // the tool you hold: your strongest (index into PICKS, 0 = Wooden)
+static bool pickOwned[NUM_PICKS] = { true };   // tools you've forged (the Wooden Pickaxe is always yours)
 static bool petOwned[NUM_PETS];
 static int  petActive = -1;            // -1 = no pet out
 static int  petActive2 = -1;           // second pet (needs the Second Pet Slot)
@@ -664,9 +791,34 @@ static int   pet2TX = -1, pet2TY = -1, pet2Timer;
 static bool  petFaceL, pet2FaceL;               // which way the pets face in the cave
 
 static bool hasPerk(int perk) {
-    for (int i = 1; i <= pickTier && i < NUM_PICKS; i++)
-        if (PICKS[i].perk == perk) return true;
+    for (int i = 1; i < NUM_PICKS; i++)
+        if (pickOwned[i] && PICKS[i].perk == perk) return true;
     return false;
+}
+// After forging (or loading): hold the strongest tool you own
+static void pickRefresh(void) {
+    pickOwned[0] = true;
+    pickTier = 0;
+    for (int i = 0; i < NUM_PICKS; i++) if (pickOwned[i] && PICKS[i].dmgPct > PICKS[pickTier].dmgPct) pickTier = i;
+}
+static int picksOwnedCount(void) {     // forged tools (Wooden not counted)
+    int n = 0;
+    for (int i = 1; i < NUM_PICKS; i++) if (pickOwned[i]) n++;
+    return n;
+}
+// The next tool to forge in world w's set (-1 = the set is done). Sets go in order.
+static int nextPickIn(int w) {
+    for (int i = 0; i < NUM_PICKS; i++) if (PICKS[i].world == w && !pickOwned[i]) return i;
+    return -1;
+}
+static int pickWorldFirst(int w) {
+    for (int i = 0; i < NUM_PICKS; i++) if (PICKS[i].world == w) return i;
+    return 0;
+}
+static int pickWorldCount(int w) {
+    int n = 0;
+    for (int i = 0; i < NUM_PICKS; i++) if (PICKS[i].world == w) n++;
+    return n;
 }
 static int petXpFor(int lv) { return PET_XP_PER_LEVEL * (lv - 1) * (lv - 1); }
 static int petLevel(int id) {
@@ -679,10 +831,27 @@ static void petGainXp(int id, int xp);   // defined next to breakBlock()
 static bool petAbilityActive(int ab) {   // a following pet has learned this ability
     return (petActive == ab && petAbilityOn(ab)) || (petActive2 == ab && petAbilityOn(ab));
 }
+static int petWorldFirst(int w) { return w * PETS_PER_WORLD; }   // PETS[] lists each world's three together
 static int achCount(void) {
     int n = 0;
     for (int i = 0; i < NUM_ACH; i++) if (achDone[i]) n++;
     return n;
+}
+static bool achIsCoop(int i);
+static int achBonusPct(void) {
+#if BALANCE_V120
+    return achCount() * ACH_VALUE_PCT;                     // the V1.2.0 backup: 2% each, no cap
+#else
+    int solo = 0;
+    for (int i = 0; i < NUM_ACH; i++) if (!achIsCoop(i)) solo++;
+    int p = achCount() * ACH_BONUS_MAX_PCT / (solo > 0 ? solo : 1);
+    return p < ACH_BONUS_MAX_PCT ? p : ACH_BONUS_MAX_PCT;
+#endif
+}
+static int  looksUnlockedCount(void);
+static bool achAllSolo(void) {         // the Prism Pick: every achievement except the co-op ones
+    for (int i = 0; i < NUM_ACH; i++) if (!achDone[i] && !achIsCoop(i)) return false;
+    return true;
 }
 
 // ===================================================================
@@ -721,6 +890,9 @@ static const LookInfo LOOK_HATS[NUM_HATS] = {
     { "Royal Crown",   UL_ACH,    "boss_50", 0, "Defeat 50 bosses" },
     { "Halo",          UL_ACH,    "floor_300", 0, "Reach Celestial World floor 300" },
     { "Drip Cap",      UL_DRIP,   0, 6, "Catch 6 different Drip fish" },
+    { "Bucket Hat",    UL_ACH,    "fish_100", 0, "Catch 100 fish" },
+    { "Pith Helmet",   UL_ACH,    "quest_50", 0, "Claim 50 Quest Board rewards" },
+    { "Team Bandana",  UL_ACH,    "coop_1", 0, "Clear a floor in co-op" },
 };
 static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Classic Overalls",  UL_FREE,   0, 0, "" },
@@ -733,6 +905,9 @@ static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Golden Suit",       UL_GOLDEN, 0, 10, "Find 10 golden floors" },
     { "Royal Robes",       UL_ACH,    "reb_5", 0, "Rebirth 5 times" },
     { "Starweave",         UL_ACH,    "ore_celestium", 0, "Mine 25 Celestium" },
+    { "Drip Tracksuit",    UL_ACH,    "drip_25", 0, "Catch 25 Drip fish" },
+    { "Keybearer Armor",   UL_ACH,    "key_all", 0, "Earn all 5 world keys" },
+    { "Trader's Vest",     UL_ACH,    "trade_10", 0, "Complete 10 co-op trades" },
 };
 static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
     { "Crafted Pickaxe", UL_FREE,  0, 0, "" },        // you hold the pickaxe you crafted; the skins below need a rebirth too
@@ -743,7 +918,10 @@ static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
     { "Bone Pick",      UL_BOSSES, 0, 25, "Defeat 25 bosses" },
     { "Eternium Edge",  UL_ACH,    "pick_max", 0, "Craft the Eternium Pickaxe" },
     { "Starfall Pick",  UL_ACH,    "money_1t", 0, "Earn $1 trillion in total" },
-    { "Prism Pick",     UL_ALLACH, 0, 0, "Unlock every achievement" },
+    { "Prism Pick",     UL_ALLACH, 0, 0, "Unlock every solo achievement" },
+    { "Fishbone Pick",  UL_ACH,    "fish_500", 0, "Catch 500 fish" },
+    { "Skeleton Key",   UL_ACH,    "key_1", 0, "Earn your first world key" },
+    { "Couture Pick",   UL_ACH,    "looks_30", 0, "Unlock 30 Wardrobe items" },
 };
 static const LookInfo* const LOOKS[NUM_LOOK_SLOTS] = { LOOK_CHARS, LOOK_HATS, LOOK_OUTFITS, LOOK_PICKS };
 static const int LOOK_N[NUM_LOOK_SLOTS] = { NUM_CHARACTERS, NUM_HATS, NUM_OUTFITS, NUM_PICKSKINS };
@@ -764,10 +942,15 @@ static int maxFloor(void)      { return cave()->maxFloor; }
 static int backpackCap(void)   { return packCapAt(upgradeLevel[UP_PACK]); }
 static int critPermille(void)  {
     return critAt(upgradeLevel[UP_CRIT]) + (hasPerk(PERK_CRIT) ? CRIT_PERK_PERMILLE : 0)
-         + (hasPerk(PERK_MASTER) ? MASTER_CRIT_PERMILLE : 0);
+         + (hasPerk(PERK_MASTER) ? MASTER_CRIT_PERMILLE : 0) + (hasPerk(PERK_PERMAFROST) ? PERMAFROST_PERMILLE : 0)
+         + (petAbilityActive(PAB_KEEN) ? PET_OWL_PERMILLE : 0) + runModCrit();   // + Lucky Strike
 }
 
-static int critMult(void) { return CRIT_MULT + CRIT_POWER_PER * upgradeLevel[UP_CRITPOW]; }
+static int critMult(void) {
+    int m = CRIT_MULT + CRIT_POWER_PER * upgradeLevel[UP_CRITPOW];
+    int pct = 100 + (hasPerk(PERK_VOID) ? VOID_CRIT_PCT : 0) + (hasPerk(PERK_SUPERNOVA) ? SUPERNOVA_CRIT_PCT : 0);
+    return m * pct / 100;
+}
 
 static int damageMult(void) {
     long long m = 1;
@@ -780,7 +963,11 @@ static int scaleDmg(int base) {     // rebirth bonus and pickaxe applied to an u
     if (d < DMG_SCALE) d = DMG_SCALE;  // never below 1.0, so a fresh game still breaks Stone in one tap
     return d > DMG_CAP ? DMG_CAP : (int)d;
 }
-static int tapDamage(void)  { return scaleDmg(tapDmgAt(upgradeLevel[UP_DAMAGE])); }
+static int tapDamage(void)  {                   // + Iron Arms (pets build on this too)
+    long long d = (long long)scaleDmg(tapDmgAt(upgradeLevel[UP_DAMAGE])) * runModPct(MOD_ARMS) / 100;
+    if (petAbilityActive(PAB_SONG)) d = d * (100 + PET_SONG_PCT) / 100;   // Star Whale: Starsong
+    return d > DMG_CAP ? DMG_CAP : (int)d;
+}
 static int holdDamage(void) { return tapDamage(); }   // Click Damage covers held taps too
 
 static int potionMultOf(int kind) { return potFrames[kind] > 0 ? potMult[kind] : 1; }
@@ -825,7 +1012,9 @@ static long long baseValuePermille(void) { // permanent multipliers on ore value
     v = v * cave()->valuePct / 100;
     if (fishRewards & 4) v = v * (100 + ANGLER_VALUE_PCT) / 100;   // Master Angler
     if (dripRewards & 4) v = v * (100 + DRIP_VALUE_PCT) / 100;     // Drip Lord
-    v = v * (100 + ACH_VALUE_PCT * achCount()) / 100;
+    v = v * (100 + achBonusPct()) / 100;
+    v = v * runModPct(MOD_GOLD) / 100;                              // Gold Rush (rebirth modifier)
+    if (petAbilityActive(PAB_GLOW)) v = v * (100 + PET_GLOW_PCT) / 100;   // Glow Moth: Moonglow
     return v;
 }
 // Co-op Team Share: only the player who breaks a block gets its ore, and block health is x players,
@@ -1309,6 +1498,8 @@ static long long bossPayout;           // cash from the last boss (shown on the 
 static int       statBosses;           // bosses defeated
 static bool isBossFloor(int f) { return f % BOSS_EVERY == 0; }
 static int  bossHpMult(void)    { return floorNum >= maxFloor() ? BOSS_FINAL_MULT : 1; }
+// Boss health in "blocks of its ore": the world's mechanic tunes it so a steady player needs about as long as in V1.3.0
+static long long bossHpBlocks(void) { return (long long)BOSS_HP_BLOCKS * bossHpMult() * bmHpPct(curCave) / 100; }
 static void setupBossFloor(void);
 // Knocked back by a boss and still on the floor before it: the gong is out, A after a clear digs it again
 static bool bossRetryReady(void) {
@@ -1316,7 +1507,10 @@ static bool bossRetryReady(void) {
 }
 static void bossClockStart(void);
 static void questRefresh(bool rebirth);
-enum { Q_ORE, Q_BLOCKS, Q_FLOORS, Q_EARN, NUM_QKINDS };
+static void questEvent(int kind, int ore, long long amount);
+// (chase #51, V1.4.0: fishing, crits, chests, potions, bosses and co-op floors joined the board;
+//  new kinds go at the end, the save file stores the number)
+enum { Q_ORE, Q_BLOCKS, Q_FLOORS, Q_EARN, Q_FISH, Q_CRITS, Q_CHESTS, Q_POTIONS, Q_BOSS, Q_COOP, NUM_QKINDS };
 #define NUM_QUESTS        3
 #define QUEST_ORE_FLOORS  3     // "mine N <ore>" asks for about this many floors' worth of it
 #define QUEST_CASH_FLOORS 2     // cash rewards are worth about this many floors of ore
@@ -1560,7 +1754,8 @@ static bool buildSave(void) {
         putNamed("potFrames", KIND_NAMES[k], potFrames[k]);
     }
 
-    putLine("pickaxe=%s\n", PICKS[pickTier].name);
+    putLine("pickaxe=%s\n", PICKS[pickTier].name);                  // the tool in hand (older builds read only this)
+    for (int i = 1; i < NUM_PICKS; i++) if (pickOwned[i]) putNamed("pick", PICKS[i].name, 1);
     for (int i = 0; i < NUM_PETS; i++) if (petOwned[i]) putNamed("pet", PETS[i].name, 1);
     putLine("petActive=%s\n", petActive >= 0 ? PETS[petActive].name : "none");
     putLine("petActive2=%s\n", petActive2 >= 0 ? PETS[petActive2].name : "none");
@@ -1592,7 +1787,15 @@ static bool buildSave(void) {
     }
     putInt("stat.runTimed", runTimed);
     putInt("stat.bosses", statBosses);
+    putInt("mod.run", runMod);
+    putInt("mod.shards", starShards);
+    putInt("mod.offerRb", modOfferRb);
+    for (int i = 0; i < NUM_MODS; i++) { char k[24]; snprintf(k, sizeof k, "mod.lvl.%d", i); putInt(k, modLevel[i]); }
+    for (int i = 0; i < MOD_OFFER; i++) { char k[24]; snprintf(k, sizeof k, "mod.offer.%d", i); putInt(k, modOffers[i]); }
     putInt("stat.golden", statGolden);
+    putInt("stat.quests", statQuests);
+    putInt("stat.coopFloors", statCoopFloors);
+    putInt("stat.trades", statTrades);
     putInt("cartOn", cartOn);
     putInt("depthAuto", depthAuto);
     if (goldenFloor) putLine("goldenOre=%s\n", BLOCKS[goldenOre].name);
@@ -1940,8 +2143,12 @@ static void applySave(void) {
     }
 
     const char* pk = getStr("pickaxe");
-    pickTier = 0;
-    for (int i = 0; i < NUM_PICKS; i++) if (pk && strcmp(pk, PICKS[i].name) == 0) pickTier = i;
+    int heldOld = 0;                                   // saves from before the per-world sets: every tier up to the one in hand
+    for (int i = 0; i < NUM_PICKS; i++) if (pk && strcmp(pk, PICKS[i].name) == 0) heldOld = i;
+    bool anyNamed = false;
+    for (int i = 1; i < NUM_PICKS; i++) { pickOwned[i] = getNamed("pick", PICKS[i].name, 0) != 0; anyNamed |= pickOwned[i]; }
+    if (!anyNamed) for (int i = 1; i <= heldOld; i++) pickOwned[i] = true;   // old 7 tiers -> the same tools (+ Voidsteel)
+    pickRefresh();
     const char* pa = getStr("petActive");
     petActive = -1;
     for (int i = 0; i < NUM_PETS; i++) {
@@ -1965,13 +2172,19 @@ static void applySave(void) {
     statPetBlocks     = clampLL(getInt("stat.petBlocks", 0), 0, 1LL << 60);
     statPotions       = (int)clampLL(getInt("stat.potions", 0), 0, 2000000000);
     statPicks         = (int)clampLL(getInt("stat.picks", 0), 0, 2000000000);
-    statBestPick      = (int)clampLL(getInt("stat.bestPick", pickTier), pickTier, NUM_PICKS - 1);
+    statBestPick      = (int)clampLL(getInt("stat.bestPick", picksOwnedCount()), picksOwnedCount(), NUM_PICKS - 1);   // tools forged
     statFloors        = (int)clampLL(getInt("stat.floors", 0), 0, 2000000000);
     playFrames        = clampLL(getInt("stat.playFrames", 0), 0, 1LL << 60);
     runFrames         = clampLL(getInt("stat.runFrames", 0), 0, 1LL << 60);
     bestRebirthFrames = clampLL(getInt("stat.bestRebirth", 0), 0, 1LL << 60);
     runTimed          = getInt("stat.runTimed", 1) != 0;
     statBosses        = (int)clampLL(getInt("stat.bosses", 0), 0, 2000000000);
+    runMod            = (int)clampLL(getInt("mod.run", -1), -1, NUM_MODS - 1);
+    starShards        = (int)clampLL(getInt("mod.shards", 0), 0, 1000000);
+    modOfferRb        = (int)clampLL(getInt("mod.offerRb", -1), -1, 2000000000);
+    for (int i = 0; i < NUM_MODS; i++) { char k[24]; snprintf(k, sizeof k, "mod.lvl.%d", i); modLevel[i] = (int)clampLL(getInt(k, 1), 1, MOD_MAX_LVL); }
+    for (int i = 0; i < MOD_OFFER; i++) { char k[24]; snprintf(k, sizeof k, "mod.offer.%d", i); modOffers[i] = (int)clampLL(getInt(k, i), 0, NUM_MODS - 1); }
+    pendingMod = -1;
     for (int i = 0; i < NUM_LOOK_SLOTS; i++) {         // looks you no longer have fall back in looksTick()
         char k[24];
         snprintf(k, sizeof(k), "look.%d", i);
@@ -1981,6 +2194,9 @@ static void applySave(void) {
         lookSeen[i] = (u32)clampLL(getInt(k, 0), 0, 0xFFFFFFFFLL);
     }
     statGolden        = (int)clampLL(getInt("stat.golden", 0), 0, 2000000000);
+    statQuests        = (int)clampLL(getInt("stat.quests", 0), 0, 2000000000);
+    statCoopFloors    = (int)clampLL(getInt("stat.coopFloors", 0), 0, 2000000000);
+    statTrades        = (int)clampLL(getInt("stat.trades", 0), 0, 2000000000);
     cartOn            = getInt("cartOn", 1) != 0;
     depthAuto         = getInt("depthAuto", 1) != 0;
 
@@ -2037,7 +2253,7 @@ static void applySave(void) {
             bossMaxHp = getInt("boss.max", 0);
             bossHp = clampLL(getInt("boss.hp", 0), 0, bossMaxHp);
             bossClock = (int)clampLL(getInt("boss.clock", BOSS_TIME_SECS * 60), 5 * 60, BOSS_TIME_SECS * 60);
-            if (bossType >= 0 && bossHp > 0 && grid[BOSS_Y0][BOSS_X0] == bossType) bossActive = true;
+            if (bossType >= 0 && bossHp > 0 && grid[BOSS_Y0][BOSS_X0] == bossType) { bossActive = true; bmStart(curCave, floorNum); }
             else generateFloor();
         } else if (!isBossFloor(floorNum) && getInt("boss.max", 0) > 0) {
             generateFloor();
@@ -2242,7 +2458,7 @@ static void nextFloor(void) {
     if (floorNum < maxFloor()) floorNum++;
     caveFloor[curCave] = floorNum;
     generateFloor();
-    if (bossActive) setToast("BOSS FLOOR %d! A giant %s appears", floorNum, BLOCKS[bossType].name);
+    if (bossActive) setToast("BOSS FLOOR %d! Giant %s - %s", floorNum, BLOCKS[bossType].name, bmName(bmMechOf(curCave)));
     else if (goldenFloor) { setToast("GOLDEN FLOOR! Every block is %s", BLOCKS[goldenOre].name); playSfx(SFX_BUY); }
     // (plain floors: no toast here, the "Floor N" banner shows once when you walk into it)
     saveDirty = true;
@@ -2250,13 +2466,13 @@ static void nextFloor(void) {
 
 #if DEBUG_CHEATS
 // ---- Debug cheat menu (ZL) ----
-enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, NUM_CHEATS };
+enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, CH_SHARDS, CH_BOSSWORLD, NUM_CHEATS };
 static const char* const CHEAT_NAMES[NUM_CHEATS] = {
     "+$100,000", "Next floor", "+10 floors", "Skip to floor 100",
     "Spawn Rebirth Portals", "Unlock all worlds", "+20 potion ingredients", "Clock +1 minute",
     "Spawn treasure chest", "+1,000 pet XP", "Start a weather event", "Bring the merchant now", "Golden floor",
     "Unlock all looks", "Go to the next boss floor", "Boss clock: 5 seconds left",
-    "Get the rebirth key",
+    "Get the rebirth key", "+20 Star Shards", "Boss fight: next world's mechanic",
 };
 
 static void cheatJumpFloor(int f) {
@@ -2317,6 +2533,17 @@ static void runCheat(int id) {
             coopBossClockSync();
             setToast("Debug: 5 seconds left on the boss clock");
             break;
+        case CH_SHARDS:
+            starShards += 20;
+            setToast("Debug: +20 Star Shards (%d)", starShards);
+            saveDirty = true;
+            break;
+        case CH_BOSSWORLD:                     // try every world's boss mechanic without travelling
+            if (!bossActive) { setToast("Go to a boss floor first"); break; }
+            debugBossWorld = (debugBossWorld + 1) % BM_NUM;
+            bmStart(debugBossWorld, floorNum);
+            setToast("Debug: this boss now fights like %s (%s)", CAVES[debugBossWorld].name, bmName(debugBossWorld));
+            break;
         case CH_KEY:
             worldKey[rebirthKeyWorld()] = KEY_HELD;
             keyBanner = 360; keyBannerWorld = rebirthKeyWorld();
@@ -2375,12 +2602,14 @@ static void switchCave(int c) {
 //  Mining
 // ===================================================================
 static int luckyPermille(void) {
-    return (LUCKY_BASE_PERMILLE + LUCK_UP_PERMILLE * upgradeLevel[UP_LUCK] + (hasPerk(PERK_LUCK) ? LUCK_PERK_PERMILLE : 0)) * potionMultOf(PK_LUCK);
+    return (LUCKY_BASE_PERMILLE + LUCK_UP_PERMILLE * upgradeLevel[UP_LUCK] + (hasPerk(PERK_LUCK) ? LUCK_PERK_PERMILLE : 0)
+            + (hasPerk(PERK_BLOOM) ? BLOOM_LUCK_PERMILLE : 0)) * potionMultOf(PK_LUCK);
 }
 
 // Pet XP: every following pet learns a little from each block mined
 static void petGainXp(int id, int xp) {
     if (id < 0 || id >= NUM_PETS || xp <= 0) return;
+    xp = (int)((long long)xp * runModPct(MOD_PETS) / 100);          // Pet Pals (rebirth modifier)
     int before = petLevel(id);
     long long v = (long long)petXp[id] + xp, cap = petXpFor(PET_MAX_LEVEL);
     petXp[id] = (int)(v > cap ? cap : v);
@@ -2398,6 +2627,7 @@ static void petGainXp(int id, int xp) {
 // Treasure chest loot: cash, a potion, or both (more cash the rarer it is)
 static void openChest(int rarity) {
     const ChestRarity* cr = &CHEST_RARITY[rarity];
+    questEvent(Q_CHESTS, -1, 1);
     int roll = rand() % 100;
     bool potion = roll < CHEST_POTION_PCT + CHEST_BOTH_PCT || rarity >= CR_ELITE;
     bool cash = roll >= CHEST_POTION_PCT || rarity >= CR_ELITE;
@@ -2456,11 +2686,12 @@ static void setupBossFloor(void) {
         for (int x = BOSS_X0; x < BOSS_X0 + BOSS_CELLS; x++) { grid[y][x] = bossType; hp[y][x] = maxHp[y][x] = 1; }
     targetsLeft = BOSS_CELLS * BOSS_CELLS;
     chestX = chestY = -1;                       // no treasure chest on a boss floor
-    bossMaxHp = bossHp = blockHpOf(bossType) * BOSS_HP_BLOCKS * bossHpMult();
+    bossMaxHp = bossHp = blockHpOf(bossType) * bossHpBlocks();
     if (bossMaxHp > 1000000000000000LL) bossMaxHp = bossHp = 1000000000000000LL;
     bossActive = true;
     bossClock = BOSS_TIME_SECS * 60;            // a full clock that waits for you to walk up to it
     bossClockOn = false;
+    bmStart(curCave, floorNum);                 // its signature mechanic (bossmech.c)
 }
 
 // Shared by normal floors and bosses
@@ -2472,6 +2703,7 @@ static void onFloorCleared(void) {
     coopOnFloorCleared();
     saveDirty = true;
     questEvent(Q_FLOORS, -1, 1);
+    if (coopActive() && coopPartnerNearby()) { statCoopFloors++; questEvent(Q_COOP, -1, 1); }
     if (floorNum >= REBIRTH_UNLOCK_FLOOR && !rebirthUnlocked) {
         rebirthUnlocked = true;
         noticeTimer = 600;
@@ -2489,6 +2721,7 @@ static void defeatBoss(void) {
     addMoney(bossPayout);
     statEarned += bossPayout;
     statBosses++;
+    questEvent(Q_BOSS, -1, 1);
     petGainXp(petActive, BOSS_PET_XP);
     petGainXp(petActive2, BOSS_PET_XP);
     for (int y = BOSS_Y0; y < BOSS_Y0 + BOSS_CELLS; y++)
@@ -2502,6 +2735,7 @@ static void defeatBoss(void) {
         bossKeyWorld = curCave;
         if (worldKey[curCave] != KEY_HELD) {
             worldKey[curCave] = KEY_HELD;
+            starShards += SHARDS_PER_KEY;           // Star Shards for the Star Altar (rebirth modifiers)
             keyBanner = 360;
             keyBannerWorld = curCave;
             playSfx(SFX_POTION);
@@ -2511,10 +2745,24 @@ static void defeatBoss(void) {
 }
 
 // Returns true if this hit defeated the boss
+static int  bossHitCol = -1;          // the boss column (0..7) the hit landed on, -1 = not a cell hit
+static bool bossRawHit;               // spore bites: no mechanic, no modifier
+static int  bossShrug;                // frames of the "no damage" shimmer (eclipse)
 static bool hitBoss(int dmg, bool canCrit, bool quiet) {
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
     long long d = dmg;
-    if (crit) { d *= critMult(); statCrits++; critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
+    int col = bossHitCol;
+    bossHitCol = -1;
+    if (!bossRawHit) {                        // the world's mechanic + the Boss Hunter modifier
+        int pct = bmHitPct(col, quiet, crit, d);
+        if (pct <= 0) {                       // eclipse: it shrugs the hit off (co-op: nothing is sent)
+            if (!quiet && bossShrug <= 0) { playSfx(SFX_DENY); bossShrug = 20; }
+            return false;
+        }
+        d = d * pct / 100 * runModPct(MOD_BOSS) / 100;
+        if (d < 1) d = 1;
+    }
+    if (crit) { d *= critMult(); statCrits++; questEvent(Q_CRITS, -1, 1); critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
     if (coopActive()) coopLocalBossHit(&d, quiet); else bossHp -= d;   // co-op: shared boss health
     if (bossFlash < 6) bossFlash = quiet ? 3 : 6;
     if (bossHp <= 0) { defeatBoss(); return true; }
@@ -2536,7 +2784,7 @@ static void bossClockStart(void) {
     if (coopIsGuest()) { coopBossClockRequest(); return; }     // co-op: the host starts it for both of you
     bossClockOn = true;
     playSfx(SFX_BOSS_START);
-    setToast("FIGHT! Break the Giant %s in %d seconds!", BLOCKS[bossType].name, (bossClock + 59) / 60);
+    setToast("FIGHT! %s: %s", bmName(bmMechOf(curCave)), bmHint(bmMechOf(curCave)));
     coopBossClockSync();
 }
 
@@ -2643,6 +2891,18 @@ static void rollQuestTask(Quest* q, int kind) {
         q->goal = 300 + (rand() % 5) * 50;
     } else if (kind == Q_FLOORS) {
         q->goal = 3 + rand() % 3;
+    } else if (kind == Q_FISH) {
+        q->goal = 3 + rand() % 3;                   // a few minutes at the dock
+    } else if (kind == Q_CRITS) {
+        q->goal = 20 + (rand() % 4) * 5;            // only offered once you can crit (questKindOk)
+    } else if (kind == Q_CHESTS) {
+        q->goal = 2 + rand() % 2;                   // a chest shows up on about 1 floor in 3
+    } else if (kind == Q_POTIONS) {
+        q->goal = 1 + rand() % 2;
+    } else if (kind == Q_BOSS) {
+        q->goal = 1;                                // only offered with a boss a few floors ahead
+    } else if (kind == Q_COOP) {
+        q->goal = 3 + rand() % 3;                   // only offered in co-op
     } else {
         long long g = floorWorth() * 3;
         if (g < 100) g = 100;
@@ -2664,10 +2924,31 @@ static void rollQuestReward(Quest* q, bool ingredients) {
     }
 }
 
+// Can this kind be done right now? (no crit quests before you can crit, bosses only when one is near)
+static bool questKindOk(int kind) {
+    switch (kind) {
+        case Q_CRITS: return critPermille() >= 20;
+        case Q_BOSS: {
+            int next = (floorNum / BOSS_EVERY + 1) * BOSS_EVERY;
+            return next <= maxFloor() && next - floorNum <= 8;
+        }
+        case Q_COOP: return coopActive();
+    }
+    return true;
+}
+static int pickQuestKind(const int* kinds, int n) {
+    int ok[8], m = 0;
+    for (int i = 0; i < n && m < 8; i++) if (questKindOk(kinds[i])) ok[m++] = kinds[i];
+    return m ? ok[rand() % m] : kinds[0];
+}
+
 static void newQuests(void) {
+    // slot 0: mine an ore (ingredients). slot 1: a digging task (cash). slot 2: anything else.
+    static const int SLOT1[] = { Q_BLOCKS, Q_FLOORS, Q_CRITS, Q_CHESTS };
+    static const int SLOT2[] = { Q_EARN, Q_ORE, Q_FISH, Q_POTIONS, Q_BOSS, Q_COOP };
     rollQuestTask(&quests[0], Q_ORE);
-    rollQuestTask(&quests[1], (rand() % 2) ? Q_BLOCKS : Q_FLOORS);
-    rollQuestTask(&quests[2], (rand() % 2) ? Q_EARN : Q_ORE);
+    rollQuestTask(&quests[1], pickQuestKind(SLOT1, 4));
+    rollQuestTask(&quests[2], pickQuestKind(SLOT2, 6));
     if (quests[2].kind == Q_ORE && quests[2].ore == quests[0].ore) rollQuestTask(&quests[2], Q_EARN);
     rollQuestReward(&quests[0], true);
     rollQuestReward(&quests[1], false);
@@ -2689,12 +2970,13 @@ static void questRefresh(bool rebirth) {
     for (int i = 0; i < NUM_QUESTS; i++) {
         Quest* q = &quests[i];
         if (q->claimed || q->prog >= q->goal) continue;
-        bool stuck = rebirth && q->kind == Q_EARN;
+        bool stuck = (rebirth && q->kind == Q_EARN) || (q->kind == Q_BOSS && !questKindOk(Q_BOSS))
+                  || (q->kind == Q_COOP && !coopActive());
         if (q->kind == Q_ORE) {
             stuck = true;
             for (int f = floorNum; f <= maxFloor() && stuck; f++) if (orePct(q->ore, f) > 0) stuck = false;
         }
-        if (stuck) rollQuestTask(q, q->kind);
+        if (stuck) rollQuestTask(q, q->kind == Q_BOSS || q->kind == Q_COOP ? Q_EARN : q->kind);
     }
 }
 
@@ -2725,6 +3007,12 @@ static void describeQuest(const Quest* q, char* out, size_t n) {
         case Q_ORE:    snprintf(out, n, "Mine %s %s", g, BLOCKS[q->ore].name); break;
         case Q_BLOCKS: snprintf(out, n, "Break %s blocks", g); break;
         case Q_FLOORS: snprintf(out, n, "Clear %s floors", g); break;
+        case Q_FISH:   snprintf(out, n, "Catch %s fish at the river", g); break;
+        case Q_CRITS:  snprintf(out, n, "Land %s critical hits", g); break;
+        case Q_CHESTS: snprintf(out, n, "Open %s treasure chests", g); break;
+        case Q_POTIONS: snprintf(out, n, q->goal == 1 ? "Brew a potion" : "Brew %s potions", g); break;
+        case Q_BOSS:   snprintf(out, n, "Defeat a boss"); break;
+        case Q_COOP:   snprintf(out, n, "Clear %s floors with your team", g); break;
         default:       snprintf(out, n, "Earn $%s at the Marketplace", g); break;
     }
 }
@@ -2734,6 +3022,7 @@ static void claimQuest(int i) {
     if (q->claimed) { setToast("Already claimed. New quests tomorrow!"); playSfx(SFX_DENY); return; }
     if (q->prog < q->goal) { setToast("Not finished yet"); playSfx(SFX_DENY); return; }
     q->claimed = true;
+    statQuests++;
     if (q->cash > 0) {
         addMoney(q->cash);
         setToast("Quest reward: +$%s", moneyStr(q->cash));
@@ -2788,7 +3077,8 @@ static void breakBlock(int cx, int cy) {
         oreMined[drop]++;
         statBlocks++;
         questEvent(Q_ORE, drop, 1);
-        if (hasPerk(PERK_DOUBLE) && (rand() % 1000) < DOUBLE_HAUL_PERMILLE && backpackCount() < backpackCap()) {
+        if (hasPerk(PERK_DOUBLE) && (rand() % 1000) < DOUBLE_HAUL_PERMILLE + (hasPerk(PERK_SPORE) ? SPORE_HAUL_PERMILLE : 0)
+            && backpackCount() < backpackCap()) {
             inventory[drop]++;                    // Double Haul perk
             oreMined[drop]++;
         }
@@ -2804,12 +3094,15 @@ static void breakBlock(int cx, int cy) {
     if (targetsLeft <= 0) onFloorCleared();
 }
 
-// A critical hit also breaks up to CRIT_SPLASH random neighbors (as long as the backpack has room)
+// A critical hit also breaks up to CRIT_SPLASH random neighbors (as long as the backpack has room).
+// Frostbite (Frostite Pickaxe): the shatter takes FROSTBITE_SPLASH more blocks, nearest first.
 static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet);
 static void critSplash(int cx, int cy) {
-    int nx[8], ny[8], n = 0;
-    for (int dy = -1; dy <= 1; dy++)
-        for (int dx = -1; dx <= 1; dx++) {
+    int nx[24], ny[24], n = 0;
+    bool frost = hasPerk(PERK_FROSTBITE);
+    int r = frost ? 2 : 1, most = CRIT_SPLASH + (frost ? FROSTBITE_SPLASH : 0);
+    for (int dy = -r; dy <= r; dy++)
+        for (int dx = -r; dx <= r; dx++) {
             if (dx == 0 && dy == 0) continue;
             int x = cx + dx, y = cy + dy;
             if (x < 0 || x >= COLS || y < 0 || y >= ROWS) continue;
@@ -2822,7 +3115,12 @@ static void critSplash(int cx, int cy) {
         nx[i] = nx[j]; ny[i] = ny[j];
         nx[j] = tx;    ny[j] = ty;
     }
-    for (int i = 0; i < n && i < CRIT_SPLASH; i++) {
+    if (frost)                                  // the 8 touching blocks first, then the outer ring
+        for (int i = 1; i < n; i++)
+            for (int j = i; j > 0 && abs(nx[j] - cx) + abs(ny[j] - cy) < abs(nx[j - 1] - cx) + abs(ny[j - 1] - cy); j--) {
+                int tx = nx[j], ty = ny[j]; nx[j] = nx[j - 1]; ny[j] = ny[j - 1]; nx[j - 1] = tx; ny[j - 1] = ty;
+            }
+    for (int i = 0; i < n && i < most; i++) {
         if (backpackCount() >= backpackCap()) break;
         if (coopActive()) {
             // co-op: health scales with the number of players, so a splash is one
@@ -2840,11 +3138,11 @@ static void critSplash(int cx, int cy) {
 static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return false;
     if (grid[cy][cx] == EMPTY) return false;
-    if (inBoss(cx, cy)) return hitBoss(dmg, canCrit, quiet);   // boss: no backpack room needed
+    if (inBoss(cx, cy)) { bossHitCol = cx - BOSS_X0; return hitBoss(dmg, canCrit, quiet); }   // boss: no backpack room needed
     if (backpackCount() >= backpackCap() && !coopAssistMode()) return false;   // backpack full: sell first (co-op: you can still help)
 
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
-    if (crit) { dmg = (int)((long long)dmg * critMult() > 2000000000LL ? 2000000000LL : (long long)dmg * critMult()); statCrits++; }
+    if (crit) { dmg = (int)((long long)dmg * critMult() > 2000000000LL ? 2000000000LL : (long long)dmg * critMult()); statCrits++; questEvent(Q_CRITS, -1, 1); }
 
     bool broke = false;
     if (coopActive()) coopLocalHit(cx, cy, &dmg, quiet); else hp[cy][cx] -= dmg;   // co-op: shared health
@@ -2861,12 +3159,14 @@ static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
 static void hitBlock(int cx, int cy, int dmg) { hitBlockEx(cx, cy, dmg, true, false); }
 
 // Shockwave perk: each of your taps also chips the 4 blocks around it
+// (Cold Snap: harder chips; Gravity Well: the 4 corners too, at half the chip)
 static void shockwave(int cx, int cy, int dmg) {
     if (!hasPerk(PERK_SHOCK) || bossActive) return;     // the boss is one block: no extra chips
-    int d = dmg * SHOCKWAVE_PCT / 100;
+    int d = (int)((long long)dmg * (hasPerk(PERK_COLDSNAP) ? COLDSNAP_SHOCK_PCT : SHOCKWAVE_PCT) / 100);
     if (d < 1) d = 1;
-    static const int ox[4] = { 1, -1, 0, 0 }, oy[4] = { 0, 0, 1, -1 };
-    for (int k = 0; k < 4; k++) hitBlockEx(cx + ox[k], cy + oy[k], d, false, true);
+    static const int ox[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, oy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+    int n = hasPerk(PERK_GRAVITY) ? 8 : 4;
+    for (int k = 0; k < n; k++) hitBlockEx(cx + ox[k], cy + oy[k], k < 4 ? d : (d + 1) / 2, false, true);   // Gravity Well: the corners take half
 }
 
 // ---- Combo meter: every tap that lands fills it, it drains on its own,
@@ -3002,7 +3302,8 @@ void mhcLoadFloor(const CoopFloor* f) {
             mhcSetCellHp(x, y, f->frac[y][x] ? f->frac[y][x] : 1);
         }
     if (bossActive) {
-        bossMaxHp = blockHpAt(bossType, floorNum, curCave) * BOSS_HP_BLOCKS * bossHpMult() * mult;
+        bossMaxHp = blockHpAt(bossType, floorNum, curCave) * bossHpBlocks() * mult;
+        bmStart(curCave, floorNum);
         if (bossMaxHp > 1000000000000000LL) bossMaxHp = 1000000000000000LL;
         bossHp = bossMaxHp;
         mhcSetBossHp(f->bossFrac ? f->bossFrac : 1);
@@ -3129,6 +3430,7 @@ void mhcSfx(int which) {
     if (which >= 0 && which < 6) playSfx(MAP[which]);
 }
 void mhcSaveSoon(void) { saveDirty = true; }
+void mhcTradeDone(void) { statTrades++; saveDirty = true; }      // achievements: Fair Trade / Trading Post
 u8 mhcCartState(void) {                          // the one shared 3D Mine Cart (cart3d.c): your side of it
     if (upgradeLevel[UP_CART] <= 0) return 0;
     int cap = backpackCap(), fill = cap > 0 ? backpackCount() * 7 / cap : 0;
@@ -3151,7 +3453,7 @@ void mhcBossSync(bool on, int left, int backFloor) {
     bossClock = left;
     if (on && !bossClockOn) {
         playSfx(SFX_BOSS_START);
-        setToast("FIGHT! Break the Giant %s in %d seconds!", BLOCKS[bossType].name, (bossClock + 59) / 60);
+        setToast("FIGHT! %s: %s", bmName(bmMechOf(curCave)), bmHint(bmMechOf(curCave)));
     }
     bossClockOn = on;
 }
@@ -3217,8 +3519,8 @@ static void sellAll(void) {
 // Select = on/off.
 static int cartPct(void) { return CART_BASE_PCT + 5 * upgradeLevel[UP_CART]; }
 static int cartKeep(int t, bool potionsToo) {
-    int keep = 0, tier = pickTier + 1;
-    if (tier < NUM_PICKS)
+    int keep = 0, tier = nextPickIn(curCave);        // this world's next tool
+    if (tier >= 0)
         for (int j = 0; j < 3; j++)
             if (PICKS[tier].ing[j][1] > 0 && PICKS[tier].ing[j][0] == t) keep = PICKS[tier].ing[j][1];
     if (potionsToo)
@@ -3378,6 +3680,7 @@ static void craftPotion(int id) {
         if (RECIPES[id].ing[j][1] > 0) inventory[RECIPES[id].ing[j][0]] -= RECIPES[id].ing[j][1];
     potions[id]++;
     statPotions++;
+    questEvent(Q_POTIONS, -1, 1);
     playSfx(SFX_POTION);
     setToast("Crafted: %s", RECIPES[id].name);
     saveDirty = true;
@@ -3395,6 +3698,7 @@ static void drinkPotion(int id) {
 }
 
 static void doRebirth(void) {
+    long long paid = rebirthCost();                // (Head Start gives back a share of it)
     worldKey[rebirthKeyWorld()] = KEY_USED;    // the key opens the way (after the 5th rebirth, a used Celestial Key still counts)
     rebirths++;
     bossBackFloor = 0;                 // a fresh run: no boss is waiting for a rematch
@@ -3403,7 +3707,8 @@ static void doRebirth(void) {
     runFrames = 0;
     runTimed = true;
 #if !REBIRTH_KEEPS_PICKAXE
-    pickTier = 0;
+    for (int i = 1; i < NUM_PICKS; i++) pickOwned[i] = false;
+    pickRefresh();
 #endif
 #if !REBIRTH_KEEPS_PETS
     for (int i = 0; i < NUM_PETS; i++) petOwned[i] = false;
@@ -3432,6 +3737,10 @@ static void doRebirth(void) {
     depthScroll = 1.0f;
     generateFloor();
     questRefresh(true);
+    starShards += SHARDS_PER_REBIRTH;
+    runMod = pendingMod;                           // the modifier picked at the guide lasts this whole run
+    pendingMod = -1;
+    if (runMod == MOD_START) money = paid * modValue(MOD_START, modLevel[MOD_START]) / 100;
     if (rebirths < NUM_CAVES) setToast("REBORN! Welcome to %s", CAVES[rebirths].name);
     else setToast("REBORN! Rebirth #%d", rebirths);
     saveDirty = true;
@@ -3448,27 +3757,19 @@ static void startRebirth(void) {
     }
 }
 
+// Saying "No" just closes the prompt: you stay in the Rebirth Room and keep
+// your floor (chase, item 45; it used to drop you back to floor 76).
 static void declineRebirth(void) {
     roomPrompt = PROMPT_NONE;
-    scene = SCENE_TOWN;
-    int back = REBIRTH_DECLINE_FLOOR;
-    if (back < cave()->minFloor) back = cave()->minFloor;
-    if (floorNum > back) {
-        floorNum = back;
-        caveFloor[curCave] = floorNum;
-        generateFloor();
-        setToast("Sent back to floor %d", floorNum);
-    } else {
-        setToast("Maybe next time");
-    }
-    saveDirty = true;
+    playSfx(SFX_TAB);
 }
 
 // ===================================================================
 //  Pickaxes, pets, achievements (logic)
 // ===================================================================
+// A tool can be forged once it's the next one of its world's set and the ores are in your backpack
 static bool canCraftPick(int tier) {
-    if (tier != pickTier + 1 || tier >= NUM_PICKS) return false;
+    if (tier < 1 || tier >= NUM_PICKS || nextPickIn(PICKS[tier].world) != tier) return false;
     for (int j = 0; j < 3; j++)
         if (PICKS[tier].ing[j][1] > 0 && inventory[PICKS[tier].ing[j][0]] < PICKS[tier].ing[j][1]) return false;
     return true;
@@ -3476,16 +3777,21 @@ static bool canCraftPick(int tier) {
 
 static void craftPick(int tier) {
     if (tier < 1 || tier >= NUM_PICKS) return;
-    if (tier <= pickTier)    { setToast("You already have this pickaxe"); return; }
-    if (tier > pickTier + 1) { setToast("Craft the %s first", PICKS[pickTier + 1].name); return; }
+    const char* kind = PICKS[tier].drill ? "drill" : "pickaxe";
+    if (pickOwned[tier]) { setToast("You already have this %s", kind); return; }
+    int nx = nextPickIn(PICKS[tier].world);
+    if (nx != tier && nx >= 0) { setToast("Forge the %s first", PICKS[nx].name); return; }
     if (!canCraftPick(tier)) { setToast("Missing ores"); playSfx(SFX_DENY); return; }
     for (int j = 0; j < 3; j++)
         if (PICKS[tier].ing[j][1] > 0) inventory[PICKS[tier].ing[j][0]] -= PICKS[tier].ing[j][1];
-    pickTier = tier;
+    int held = pickTier;
+    pickOwned[tier] = true;
+    pickRefresh();
     statPicks++;
-    if (tier > statBestPick) statBestPick = tier;
+    if (picksOwnedCount() > statBestPick) statBestPick = picksOwnedCount();
     playSfx(SFX_POTION);
-    setToast("Crafted the %s!", PICKS[tier].name);
+    if (pickTier != held) setToast("Forged the %s! It's in your hand", PICKS[tier].name);
+    else                  setToast("Forged the %s! (perk added)", PICKS[tier].name);
     saveDirty = true;
 }
 
@@ -3591,15 +3897,24 @@ static long long achValue(int i) {
         case ACH_ORE:      return oreMined[ACHS[i].param];
         case ACH_CRITS:    return statCrits;
         case ACH_POTIONS:  return statPotions;
-        case ACH_PICK:     return statBestPick;
+        case ACH_PICK:     return picksOwnedCount() > statBestPick ? picksOwnedCount() : statBestPick;
+        case ACH_TOOL:     return ACHS[i].param >= 0 && ACHS[i].param < NUM_PICKS && pickOwned[ACHS[i].param] ? 1 : 0;
         case ACH_PETS:     return petsOwned();
         case ACH_REBIRTHS: return rebirths;
         case ACH_FASTREB:  return bestRebirthFrames > 0 && bestRebirthFrames <= ACHS[i].target * 3600 ? 1 : 0;
         case ACH_BOSSES:   return statBosses;
         case ACH_PETMAX:   { int n = 0; for (int p = 0; p < NUM_PETS; p++) if (petOwned[p] && petLevel(p) >= PET_MAX_LEVEL) n++; return n; }
+        case ACH_FISH:     return statFish;
+        case ACH_DRIP:     return statDrip;
+        case ACH_KEYS:     { int n = 0; for (int c = 0; c < NUM_CAVES; c++) if (worldKey[c] != KEY_NONE) n++; return n; }
+        case ACH_COOP:     return statCoopFloors;
+        case ACH_TRADES:   return statTrades;
+        case ACH_LOOKS:    return looksCheat ? 0 : looksUnlockedCount();   // the debug "unlock all looks" cheat doesn't count
+        case ACH_QUESTS:   return statQuests;
     }
     return 0;
 }
+static bool achIsCoop(int i) { return ACHS[i].kind == ACH_COOP || ACHS[i].kind == ACH_TRADES; }
 static long long achGoal(int i) { return ACHS[i].kind == ACH_FASTREB ? 1 : ACHS[i].target; }
 
 static bool lookUnlocked(int slot, int i) {
@@ -3615,7 +3930,7 @@ static bool lookUnlocked(int slot, int i) {
         case UL_BOSSES: return statBosses >= L->n;
         case UL_GOLDEN: return statGolden >= L->n;
         case UL_FISH:   return statFish >= L->n;
-        case UL_ALLACH: return achCount() >= NUM_ACH;
+        case UL_ALLACH: return achAllSolo();
         case UL_DRIP:   return dripSpecies() >= L->n;
     }
     return false;
@@ -3659,7 +3974,7 @@ static void checkAchievements(void) {
     for (int i = 0; i < NUM_ACH; i++)
         if (achDone[i] && !achShown[i]) {
             achShown[i] = true;
-            setToast("Achievement: %s! (+%d%% ore value)", ACHS[i].name, ACH_VALUE_PCT);
+            setToast("Achievement: %s! (ore value +%d%% in all)", ACHS[i].name, achBonusPct());
             playSfx(SFX_POTION);
             return;
         }
@@ -3677,7 +3992,8 @@ static bool randomBlock(int* cx, int* cy) {
 
 static void autoMineTick(void) {
     if (!hasPerk(PERK_AUTO) || floorCleared) { autoTimer = 0; return; }
-    int iv = hasPerk(PERK_MASTER) ? AUTO_MINE_FRAMES / 2 : AUTO_MINE_FRAMES;
+    int iv = hasPerk(PERK_FORGE) ? FORGE_AUTO_FRAMES : hasPerk(PERK_MASTER) ? AUTO_MINE_FRAMES / 2 : AUTO_MINE_FRAMES;
+    if (hasPerk(PERK_OVERDRIVE)) iv = iv * OVERDRIVE_AUTO_PCT / 100;
     if (++autoTimer < iv) return;
     autoTimer = 0;
     int cx, cy;
@@ -3698,21 +4014,50 @@ static bool petHit(int id, int cx, int cy, int dmg, bool canCrit) {
 static void petStrike(int id, int cx, int cy) {
     const PetInfo* p = &PETS[id];
     long long dmg = (long long)tapDamage() * p->dmgPct / 100 * (100 + PET_DMG_PER_LEVEL * (petLevel(id) - 1)) / 100
-                    * (100 + PET_TRAIN_PCT * upgradeLevel[UP_PETDMG]) / 100;
+                    * (100 + PET_TRAIN_PCT * upgradeLevel[UP_PETDMG] + (hasPerk(PERK_STARPULL) ? STARPULL_PET_PCT : 0)) / 100
+                    * runModPct(MOD_PETS) / 100;                        // Pet Pals (rebirth modifier)
     bool ab = petAbilityOn(id);
     if (ab && id == PAB_SMASH && ++petHits[id] >= PET_SMASH_EVERY) { petHits[id] = 0; dmg *= PET_SMASH_MULT; }
     if (dmg < 1) dmg = 1;
     if (dmg > DMG_CAP) dmg = DMG_CAP;
-    petHit(id, cx, cy, (int)dmg, p->canCrit);
+    int bt = grid[cy][cx];
+    bool broke = petHit(id, cx, cy, (int)dmg, p->canCrit);
     if (!ab) return;
-    if (id == PAB_ECHO) {
-        int d = (int)(dmg * PET_ECHO_PCT / 100);
+    static const int ox[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, oy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+    int pct = 0, n = 0;                                  // splash on the blocks around (pct of the hit, n of ox/oy)
+    switch (id) {
+    case PAB_ECHO:  pct = PET_ECHO_PCT; n = 4; break;
+    case PAB_FIRE:  petHit(id, cx - 1, cy, (int)dmg, false); petHit(id, cx + 1, cy, (int)dmg, false); break;
+    case PAB_LAVA:  petHit(id, cx, cy - 1, (int)dmg, false); petHit(id, cx, cy + 1, (int)dmg, false); break;
+    case PAB_SPORES: if (broke) { pct = PET_SPORE_PCT; n = 4; } break;
+    case PAB_NOVA:  pct = PET_NOVA_PCT; n = 8; break;
+    case PAB_SNOWBALL:                                   // rolls on into the next block of the row
+        if (broke && bt != EMPTY) {
+            int dir = (cx < COLS / 2) ? 1 : -1;
+            for (int x = cx + dir; x >= 0 && x < COLS; x += dir)
+                if (grid[cy][x] != EMPTY) { petHit(id, x, cy, (int)dmg, false); break; }
+        }
+        break;
+    case PAB_EMBER: case PAB_TONGUE: {
+        int every = id == PAB_EMBER ? PET_EMBER_EVERY : PET_TONGUE_EVERY;
+        if (++petHits[id] < every) break;
+        petHits[id] = 0;
+        int k = id == PAB_EMBER ? PET_EMBER_N : 1, rx, ry;
+        long long d = id == PAB_EMBER ? dmg : dmg * PET_TONGUE_MULT;
+        if (d > DMG_CAP) d = DMG_CAP;
+        while (k-- > 0) if (randomBlock(&rx, &ry)) petHit(id, rx, ry, (int)d, false);
+        break;
+    }
+    case PAB_HOP: {
+        int rx, ry;
+        for (int k = 0; k < PET_HOP_N; k++) if (randomBlock(&rx, &ry)) petHit(id, rx, ry, (int)dmg, false);
+        break;
+    }
+    }
+    if (pct > 0) {
+        int d = (int)(dmg * pct / 100);
         if (d < 1) d = 1;
-        static const int ox[4] = { 1, -1, 0, 0 }, oy[4] = { 0, 0, 1, -1 };
-        for (int k = 0; k < 4; k++) petHit(id, cx + ox[k], cy + oy[k], d, false);
-    } else if (id == PAB_FIRE) {
-        petHit(id, cx - 1, cy, (int)dmg, false);
-        petHit(id, cx + 1, cy, (int)dmg, false);
+        for (int k = 0; k < n; k++) petHit(id, cx + ox[k], cy + oy[k], d, false);
     }
 }
 
@@ -4014,6 +4359,7 @@ static void landFish(void) {
     const char* nm = hookedName();
     int mult = fishDrip ? DRIP_ORE_MULT : 1;
     statFish++;
+    questEvent(Q_FISH, -1, 1);
     fishNew = fishCaught[fishType] == 0;
     if (fishCaught[fishType] < 2000000000) fishCaught[fishType]++;   // a Drip fish still counts for its species
     dripNew = false;
@@ -4378,8 +4724,8 @@ static void enterRoom(void) {
 
 static int menuRowCount(void) {
     if (menu == MENU_WARDROBE) return NUM_LOOK_SLOTS;
-    if (menu == MENU_PETS) return NUM_PETS + 1;                      // + Second Pet Slot row
-    if (menu == MENU_SHOP && shopTab == 1) return NUM_PICKS - 1;
+    if (menu == MENU_PETS) return PETS_PER_WORLD + 1;                // this world's pets + the Second Pet Slot row
+    if (menu == MENU_SHOP && shopTab == 1) return pickWorldCount(curCave);   // this world's set
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
     if (menu == MENU_QUEST) return NUM_QUESTS;
     if (menu == MENU_SHOP) {
@@ -4462,6 +4808,13 @@ static void fill3d(void) {
     s->chestX = chestX; s->chestY = chestY; s->chestRarity = chestRarity;
     s->bossActive = bossActive; s->bossType = bossType;
     s->bossX0 = BOSS_X0; s->bossY0 = BOSS_Y0; s->bossCells = BOSS_CELLS; s->bossFlash = bossFlash;
+    {   // the world's boss mechanic, for boss3d.c (weak vein, heat, ice, spores, eclipse)
+        BossMechVis v;
+        bmVisual(&v);
+        s->bossMech = v.mech; s->bossWeakCol = v.weakCol; s->bossWeakFresh = v.weakFresh;
+        s->bossHeat = v.heat; s->bossIce = v.ice; s->bossSpores = v.spores; s->bossDark = v.dark; s->bossStar = v.star;
+        s->bossShrug = bossShrug;
+    }
     s->golden = goldenFloor && !floorCleared;
     s->cleared = floorCleared;
     s->portalOpen = cavesPortalOpen();
@@ -4633,7 +4986,19 @@ static bool nearGong3(void) {
 static void bossClockTick(void) {
     if (bossTimeUpFx > 0) bossTimeUpFx--;
     if (gongRingAge < 999) gongRingAge++;
+    if (bossShrug > 0) bossShrug--;
     if (!bossActive) { bossClockOn = false; return; }
+    bmTick(bossClockOn, BOSS_TIME_SECS * 60 - bossClock);       // the world's mechanic (bossmech.c)
+    {
+        long long sd = bmSporeDamage();                         // Fungal: the spores keep eating it
+        if (sd > 0) {
+            sd = sd * runModPct(MOD_BOSS) / 100;
+            bossRawHit = true;
+            hitBoss(sd > 2000000000LL ? 2000000000 : (int)sd, false, true);
+            bossRawHit = false;
+            if (!bossActive) return;
+        }
+    }
     if (!bossClockOn) {                                // it starts when you walk up to the boss (or hit it)
         if (scene == SCENE_TOWN && gfx3dReady() && c3InCave() && c3Room() == ROOM_NONE && c3PlayerFloor(&g3) == floorNum)
             bossClockStart();
@@ -4972,13 +5337,22 @@ static void boostX(char* out, size_t n, double v) {
 }
 static void fmtTime(char* out, size_t n, long long frames);
 static void boards3dFeed(void) {
-    static int pickInfoTier = -1;
-    if (pickInfoTier != pickTier) {                     // the pickaxe rack in the Shop
-        unsigned char rgb[NUM_PICKS][3];
-        for (int i = 0; i < NUM_PICKS; i++) { rgb[i][0] = PICKS[i].r; rgb[i][1] = PICKS[i].g; rgb[i][2] = PICKS[i].b; }
-        places3dSetShopInfo(NUM_PICKS, (const unsigned char (*)[3])rgb, pickTier);
-        pickInfoTier = pickTier;
+    static int pickInfoKey = -1;
+    int key = pickTier * 64 + curCave * 8 + picksOwnedCount();
+    if (pickInfoKey != key) {                           // the Shop: your tool on the counter, this world's set on the rack
+        unsigned char rgb[8][3];
+        int f = pickWorldFirst(curCave), n = pickWorldCount(curCave), mask = 1;
+        if (n > 7) n = 7;
+        rgb[0][0] = PICKS[pickTier].r; rgb[0][1] = PICKS[pickTier].g; rgb[0][2] = PICKS[pickTier].b;
+        for (int i = 0; i < n; i++) {
+            const PickInfo* p = &PICKS[f + i];
+            rgb[i + 1][0] = p->r; rgb[i + 1][1] = p->g; rgb[i + 1][2] = p->b;
+            if (pickOwned[f + i]) mask |= 1 << (i + 1);
+        }
+        places3dSetShopInfo(n + 1, (const unsigned char (*)[3])rgb, mask, PICKS[f].drill);
+        pickInfoKey = key;
     }
+    places3dSetPenPets(petWorldFirst(curCave), PETS_PER_WORLD);   // Willow's pen: this world's pets
     {   // the sign over the cave mouth names the current world: "FUNGAL" / "CAVE"
         char wn[24]; int k = 0;
         for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
@@ -5023,7 +5397,7 @@ static void boards3dFeed(void) {
     fmtNum(m, sizeof m, statPotions);             BST("Potions crafted", "%s", m);
     fmtNum(m, sizeof m, statPicks);               BST("Pickaxes crafted", "%s", m);
     fmtNum(m, sizeof m, statPetBlocks);           BST("Mined by pets", "%s", m);
-                                                  BST("Achievement bonus", "+%d%%", achCount() * ACH_VALUE_PCT);
+                                                  BST("Achievement bonus", "+%d%%", achBonusPct());
     in.stats[in.nStats - 1].gold = true;
 #undef BST
     snprintf(in.statsFoot, sizeof in.statsFoot, "A: ore collection + more");
@@ -5104,6 +5478,7 @@ static void update3dWorld(void) {
     places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
     boards3dFeed();                                    // the Stats + Quest Boards' writing
     if (roomFade > 0) roomFade--;
+    c3Detail = gSettings.detail;        // Settings > Graphics detail (chase #48)
     c3Build(&g3, &cam3, gfx3dFacRects());
 
     // co-op: where you are and what you aim at
@@ -5131,8 +5506,73 @@ static void roomTalk(void) {
     playSfx(SFX_TAB);
 }
 
+// ---- Rebirth modifiers (chase #50): the guide's pick, the Star Altar's shop ----
+#define MODCARD_X(i) (8 + (i) * 104)
+#define MODCARD_Y    34
+#define MODCARD_W    96
+#define MODCARD_H    142
+#define ALTAR_ROW_Y(i) (34 + (i) * 27)
+#define ALTAR_ROW_H  25
+static void openModPick(void) {
+    if (modOfferRb != rebirths) {                         // one offer per rebirth: walking out doesn't reroll it
+        modOffer((unsigned)rand() ^ (unsigned)(rebirths * 2654435761u), modOffers);
+        modOfferRb = rebirths;
+        saveDirty = true;
+    }
+    modSel = 0;
+    for (int i = 0; i < MOD_OFFER; i++) if (modOffers[i] == runMod) modSel = i;   // start on last run's pick if offered
+    roomPrompt = PROMPT_MOD;
+    playSfx(SFX_ALCH_OPEN);
+}
+static void buyModLevel(int m) {
+    int c = modCost(modLevel[m]);
+    if (c < 0) { setToast("%s is already at its best", modName(m)); playSfx(SFX_DENY); return; }
+    if (starShards < c) { setToast("Not enough Star Shards (%d needed)", c); playSfx(SFX_DENY); return; }
+    starShards -= c;
+    modLevel[m]++;
+    char e[48];
+    modEffect(m, modLevel[m], e, sizeof e);
+    setToast("%s is now level %d: %s", modName(m), modLevel[m], e);
+    playSfx(SFX_BUY);
+    saveDirty = true;
+}
+static void updateModPick(u32 kDown, touchPosition touch) {
+    if (kDown & (KEY_DLEFT | KEY_CPAD_LEFT))  { modSel = (modSel + MOD_OFFER - 1) % MOD_OFFER; playSfx(SFX_CURSOR); }
+    if (kDown & (KEY_DRIGHT | KEY_CPAD_RIGHT)) { modSel = (modSel + 1) % MOD_OFFER; playSfx(SFX_CURSOR); }
+    bool pick = (kDown & KEY_A) != 0;
+    if (kDown & KEY_TOUCH)
+        for (int i = 0; i < MOD_OFFER; i++)
+            if (inRect(touch, MODCARD_X(i), MODCARD_Y, MODCARD_W, MODCARD_H)) {
+                if (modSel == i) pick = true; else { modSel = i; playSfx(SFX_CURSOR); }   // tap to choose, tap again to take it
+            }
+    if ((kDown & KEY_TOUCH) && inRect(touch, 100, 196, 120, 34)) pick = true;
+    if (kDown & KEY_B) { roomPrompt = PROMPT_NONE; playSfx(SFX_TAB); return; }
+    if (!pick) return;
+    if (coopActive() && !coopAllInScene(2)) {
+        roomPrompt = PROMPT_NONE;
+        setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+        playSfx(SFX_DENY);
+        return;
+    }
+    pendingMod = modOffers[modSel];
+    startRebirth();                                       // co-op: records your vote; everyone's vote = all reborn
+}
+static void updateAltar(u32 kDown, touchPosition touch) {
+    if (kDown & (KEY_DUP | KEY_CPAD_UP))     { altarSel = (altarSel + NUM_MODS - 1) % NUM_MODS; playSfx(SFX_CURSOR); }
+    if (kDown & (KEY_DDOWN | KEY_CPAD_DOWN)) { altarSel = (altarSel + 1) % NUM_MODS; playSfx(SFX_CURSOR); }
+    if (kDown & KEY_A) buyModLevel(altarSel);
+    if (kDown & KEY_TOUCH) {
+        for (int i = 0; i < NUM_MODS; i++)
+            if (inRect(touch, 8, ALTAR_ROW_Y(i), 304, ALTAR_ROW_H)) {
+                if (altarSel == i) buyModLevel(i); else { altarSel = i; playSfx(SFX_CURSOR); }
+            }
+        if (inRect(touch, 250, 204, 62, 30)) { roomPrompt = PROMPT_NONE; playSfx(SFX_TAB); return; }
+    }
+    if (kDown & KEY_B) { roomPrompt = PROMPT_NONE; playSfx(SFX_TAB); }
+}
+
 static int roomTalkState(void) {
-    if (roomPrompt == PROMPT_ASK) return R3_TALK_ASK;
+    if (roomPrompt == PROMPT_ASK || roomPrompt == PROMPT_MOD) return R3_TALK_ASK;
     if (roomPrompt == PROMPT_BROKE) return R3_TALK_BROKE;
     if (coopActive() && (coopLocalReady() || coopPartnerReady())) return R3_TALK_WAIT;
     return R3_TALK_NONE;
@@ -5147,11 +5587,13 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
                 roomPrompt = PROMPT_NONE;
                 setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
                 playSfx(SFX_DENY);
-            } else startRebirth();                             // co-op: records your vote; everyone's vote = all reborn
+            } else openModPick();                              // pick this run's modifier, then the rebirth (chase #50)
         }
         else if (no) declineRebirth();
         return;
     }
+    if (roomPrompt == PROMPT_MOD)   { updateModPick(kDown, touch); return; }
+    if (roomPrompt == PROMPT_ALTAR) { updateAltar(kDown, touch); return; }
     if (roomPrompt == PROMPT_BROKE) {
         if ((kDown & (KEY_A | KEY_B)) || ((kDown & KEY_TOUCH) && inRect(touch, OK_X, PBTN_Y, PBTN_W, PBTN_H)))
             roomPrompt = PROMPT_NONE;
@@ -5182,6 +5624,7 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
 
     int sp = r3Spot(c3p.x, c3p.z);
     if ((kDown & KEY_A) && sp == R3_SPOT_GUIDE) roomTalk();
+    if ((kDown & KEY_A) && sp == R3_SPOT_ALTAR) { roomPrompt = PROMPT_ALTAR; playSfx(SFX_ALCH_OPEN); }
     if (((kDown & KEY_X) && sp == R3_SPOT_DOOR) || r3InPortal(c3p.x, c3p.z)) leaveRoom();
 }
 
@@ -5312,13 +5755,13 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
                 menuSel = 0;
             } else if (kDown & KEY_A) {
                 if (shopTab == 0) buyUpgrade(shopUpgradeAt(menuSel));
-                else              craftPick(menuSel + 1);
+                else              craftPick(pickWorldFirst(curCave) + menuSel);
             }
         } else if (menu == MENU_WARDROBE) {                  // Wardrobe: A/R next look, Y/L previous
             int step = (kDown & (KEY_A | KEY_R)) ? 1 : (kDown & (KEY_Y | KEY_L)) ? -1 : 0;
             if (step) wardrobeStep(menuSel, step);
         } else if (menu == MENU_PETS) {                      // Willow's Pet Corner
-            if (kDown & KEY_A) petAction(menuSel);
+            if (kDown & KEY_A) petAction(menuSel < PETS_PER_WORLD ? petWorldFirst(curCave) + menuSel : NUM_PETS);
         } else if (menu == MENU_STATS) {
             if ((kDown & (KEY_DLEFT | KEY_DRIGHT)) && statsTab != 1) {   // board: stats <-> ores
                 statsTab = statsTab == 0 ? 2 : 0;
@@ -5612,7 +6055,7 @@ static void upgradeIcon(int id, float x, float y) {
 }
 
 static void drawShopTabs(void) {
-    static const char* const names[2] = { "UPGRADES", "PICKAXES" };
+    const char* const names[2] = { "UPGRADES", PICKS[pickWorldFirst(curCave)].drill ? "DRILLS" : "PICKAXES" };
     for (int i = 0; i < 2; i++) {
         float x = 22 + i * 68;
         bool sel = (i == shopTab);
@@ -5626,21 +6069,35 @@ static void drawShopTabs(void) {
     }
 }
 
+// A little tool icon in its metal color: a pickaxe, or a drill (grip, motor, cone)
+static void drawToolIcon(float x, float y, const PickInfo* pk) {
+    if (!pk->drill) {
+        rect(x, y + 2, 10, 3, pk->r, pk->g, pk->b, 255);
+        rect(x, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
+        rect(x + 8, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
+        rect(x + 4, y + 5, 2, 12, 150, 100, 56, 255);
+        return;
+    }
+    rect(x + 1, y + 11, 4, 6, 70, 54, 44, 255);                    // grip
+    rect(x, y + 6, 6, 6, 110, 106, 120, 255);                       // motor
+    rect(x, y + 8, 6, 1, pk->r, pk->g, pk->b, 255);                 // stripe
+    for (int k = 0; k < 4; k++) rect(x + 6 + k * 1.5f, y + 5 + k, 2, 8 - 2 * k, pk->r, pk->g, pk->b, 255);   // the cone bit
+}
+
 static void drawPickTab(void) {
-    for (int i = 1; i < NUM_PICKS; i++) {
-        int row = i - 1;
+    int w = curCave, f = pickWorldFirst(w), n = pickWorldCount(w);
+    drawTextf(AL_RIGHT, 372, 20, 0.36f, grey(), "%s set", CAVES[w].name);
+    for (int row = 0; row < n; row++) {
+        int i = f + row;
         float y = 42 + row * 28;
         bool sel = (row == menuSel);
         const PickInfo* pk = &PICKS[i];
         shopRow(y, 26, sel);
-        rect(29, y + 2, 10, 3, pk->r, pk->g, pk->b, 255);            // little pickaxe in its metal color
-        rect(29, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
-        rect(37, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
-        rect(33, y + 5, 2, 12, 150, 100, 56, 255);
+        drawToolIcon(29, y, pk);
 
-        bool owned = i <= pickTier, next = i == pickTier + 1;
-        float w = drawTextf(AL_LEFT, 44, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
-        drawTextf(AL_LEFT, 50 + w, y + 1, 0.34f, owned ? green() : grey(), "%s", pk->perkText);
+        bool owned = pickOwned[i], next = nextPickIn(w) == i;
+        float tw = drawTextf(AL_LEFT, 44, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
+        drawTextf(AL_LEFT, 50 + tw, y + 1, 0.34f, owned ? green() : grey(), "%s", pk->perkText);
 
         float x = 44;
         x += drawTextf(AL_LEFT, x, y + 11, 0.37f, gold(), "Damage x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100) + 10;
@@ -5654,10 +6111,29 @@ static void drawPickTab(void) {
         }
         if (i == pickTier)  drawTextf(AL_RIGHT, 368, y + 3, 0.45f, green(), "IN HAND");
         else if (owned)     drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(185, 185, 195, 255), "OWNED");
-        else if (next)      drawTextf(AL_RIGHT, 368, y + 3, 0.45f, canCraftPick(i) ? green() : red(), "CRAFT");
+        else if (next)      drawTextf(AL_RIGHT, 368, y + 3, 0.45f, canCraftPick(i) ? green() : red(), "FORGE");
         else                drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(145, 145, 165, 255), "LOCKED");
     }
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   Up/Down: select   A: craft   B: close");
+    {   // the tool in hand + every world's set at a glance
+        float y = 44 + n * 28;
+        if (PICKS[pickTier].world != w) {
+            drawTextf(AL_LEFT, 26, y, 0.36f, grey(), "In hand:");
+            drawToolIcon(70, y - 3, &PICKS[pickTier]);
+            drawTextf(AL_LEFT, 84, y, 0.36f, green(), "%s (x%d.%02d)", PICKS[pickTier].name, PICKS[pickTier].dmgPct / 100, PICKS[pickTier].dmgPct % 100);
+            y += 14;
+        }
+        float x = 26;
+        for (int c = 0; c < NUM_CAVES; c++) {
+            int have = 0, all = pickWorldCount(c), cf = pickWorldFirst(c);
+            for (int k = 0; k < all; k++) if (pickOwned[cf + k]) have++;
+            char nm[16]; int k = 0;
+            for (const char* q = CAVES[c].name; *q && *q != ' ' && k < 15; q++) nm[k++] = *q;
+            nm[k] = 0;
+            x += drawTextf(AL_LEFT, x, y, 0.33f, c == w ? gold() : have == all ? green() : grey(), "%s %d/%d", nm, have, all) + 10;
+        }
+        drawTextf(AL_LEFT, 26, y + 11, 0.31f, grey(), "Each world forges its own set from its own ores. Every tool's perk counts.");
+    }
+    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   Up/Down: select   A: forge   B: close");
 }
 
 // Pet sprites (16 x 14 pixel art) live in scenery.c. Flyers flap all the
@@ -5696,9 +6172,12 @@ static void drawPetBottom(void) {
 }
 
 static void drawPetTab(void) {
-    for (int i = 0; i < NUM_PETS; i++) {
-        float y = 40 + i * 26;
-        bool sel = (i == menuSel);
+    drawTextf(AL_RIGHT, 372, 20, 0.36f, grey(), "Raised in %s", CAVES[curCave].name);
+    int f = petWorldFirst(curCave);
+    for (int i = f; i < f + PETS_PER_WORLD; i++) {
+        int row = i - f;
+        float y = 40 + row * 26;
+        bool sel = (row == menuSel);
         const PetInfo* p = &PETS[i];
         shopRow(y, 24, sel);
         drawPetAt(38, y + 11, i, 1.0f);
@@ -5725,14 +6204,12 @@ static void drawPetTab(void) {
         if (petActive == i || petActive2 == i) drawTextf(AL_RIGHT, 368, y + 3, 0.45f, green(), "FOLLOWING");
         else if (petOwned[i])  drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(185, 185, 195, 255), "RESTING");
         else {
-            char c[24];
-            fmtNum(c, sizeof(c), p->cost);
-            drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= p->cost ? green() : red(), "$%s", c);
+            drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= p->cost ? green() : red(), "$%s", moneyStr(p->cost));
         }
     }
     {   // one-time upgrade: Second Pet Slot
-        float y = 40 + NUM_PETS * 26;
-        bool sel = (menuSel == NUM_PETS);
+        float y = 40 + PETS_PER_WORLD * 26;
+        bool sel = (menuSel == PETS_PER_WORLD);
         shopRow(y, 24, sel);
         rect(31, y + 3, 6, 12, 120, 110, 150, 255);              // two little leash tags
         rect(39, y + 5, 6, 12, 255, 210, 90, 255);
@@ -5745,9 +6222,22 @@ static void drawPetTab(void) {
             drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= PET_SLOT2_COST ? green() : red(), "$%s", c);
         }
     }
-    if (menuSel >= 0 && menuSel < NUM_PETS && PET_ABILITY[menuSel].name)
-        drawTextf(AL_CENTER, 200, 197, 0.38f, petLevel(menuSel) >= PET_ABILITY_LEVEL && petOwned[menuSel] ? green() : grey(),
-                  "%s (Lv %d): %s", PET_ABILITY[menuSel].name, PET_ABILITY_LEVEL, PET_ABILITY[menuSel].text);
+    {   // every world's pets at a glance: the other worlds' pets are raised at their own Pet Corner
+        float x = 26, y = 40 + (PETS_PER_WORLD + 1) * 26 + 2;
+        x += drawTextf(AL_LEFT, x, y, 0.33f, grey(), "Adopted:") + 8;
+        for (int c = 0; c < NUM_CAVES; c++) {
+            int have = 0;
+            for (int k = 0; k < PETS_PER_WORLD; k++) if (petOwned[petWorldFirst(c) + k]) have++;
+            char nm[16]; int k = 0;
+            for (const char* q = CAVES[c].name; *q && *q != ' ' && k < 15; q++) nm[k++] = *q;
+            nm[k] = 0;
+            x += drawTextf(AL_LEFT, x, y, 0.33f, c == curCave ? gold() : have == PETS_PER_WORLD ? green() : grey(), "%s %d/%d", nm, have, PETS_PER_WORLD) + 9;
+        }
+    }
+    int sp = menuSel < PETS_PER_WORLD ? f + menuSel : -1;
+    if (sp >= 0 && PET_ABILITY[sp].name)
+        drawTextf(AL_CENTER, 200, 197, 0.38f, petLevel(sp) >= PET_ABILITY_LEVEL && petOwned[sp] ? green() : grey(),
+                  "%s (Lv %d): %s", PET_ABILITY[sp].name, PET_ABILITY_LEVEL, PET_ABILITY[sp].text);
     else
         drawTextf(AL_CENTER, 200, 197, 0.38f, grey(), petSlot2 ? "Pets mine on their own. Two can follow you at once."
                                                                : "Pets mine on their own. One can follow you at a time.");
@@ -5802,7 +6292,7 @@ static void drawStats(void) {
         fmtNum(v, sizeof(v), statPotions);            statLine(208, y + 3 * d, "Potions crafted", v);
         fmtNum(v, sizeof(v), statPicks);              statLine(208, y + 4 * d, "Pickaxes crafted", v);
         fmtNum(v, sizeof(v), statPetBlocks);          statLine(208, y + 5 * d, "Mined by pets", v);
-        snprintf(v, sizeof(v), "+%d%%", achCount() * ACH_VALUE_PCT);
+        snprintf(v, sizeof(v), "+%d%%", achBonusPct());
                                                       statLine(208, y + 6 * d, "Achievement bonus", v);
 
         const PickInfo* pk = &PICKS[pickTier];
@@ -6537,6 +7027,13 @@ static void drawBossHud3(void) {
     } else {
         drawTextf(AL_CENTER, 200, 53, 0.36f, grey(), "%d:%02d on the clock - it starts when you reach the boss", secs / 60, secs % 60);
     }
+    // the world's signature mechanic: what to do right now (bossmech.c)
+    char ml[80];
+    int mk = bmStatus(ml, sizeof ml);
+    if (!bossClockOn) snprintf(ml, sizeof ml, "%s: %s", bmName(bmMechOf(curCave)), bmHint(bmMechOf(curCave)));
+    u32 mc = mk == 1 && bossClockOn ? ((frameCount / 8) % 2 ? gold() : white())
+           : mk == 2 && bossClockOn ? C2D_Color32(170, 200, 255, 255) : C2D_Color32(255, 205, 170, 255);
+    drawTextf(AL_CENTER, 200, 70, 0.4f, mc, "%s", ml);
 }
 
 static void drawTownHud(void) {
@@ -6890,14 +7387,14 @@ static void drawWorldOverlay3(float iod) {
 static void drawRoomHud3(float iod) {
     int sp = r3Spot(c3p.x, c3p.z);
     if (gSettings.showNames)
-        for (int k = R3_SPOT_GUIDE; k <= R3_SPOT_DOOR; k++) {
+        for (int k = R3_SPOT_GUIDE; k <= R3_SPOT_ALTAR; k++) {
             float p[3], sx, sy;
             r3SpotLabel(k, p);
             if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
             bool here = sp == k && roomPrompt == PROMPT_NONE;
-            const char* name = k == R3_SPOT_GUIDE ? "THE GUIDE" : "EXIT";
+            const char* name = k == R3_SPOT_GUIDE ? "THE GUIDE" : k == R3_SPOT_ALTAR ? "STAR ALTAR" : "EXIT";
             drawTextf(AL_CENTER, sx, sy - 8, here ? 0.5f : 0.42f, here ? gold() : purple(), "%s", name);
-            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : "X: Leave");
+            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : k == R3_SPOT_ALTAR ? "A: Upgrade modifiers" : "X: Leave");
         }
     drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
     // the guide speaks (the choice itself is on the touch screen too)
@@ -6905,8 +7402,19 @@ static void drawRoomHud3(float iod) {
         rect(24, 150, 352, 64, 10, 4, 20, 225);
         rect(24, 150, 352, 2, 200, 160, 80, 255);
         rect(24, 212, 352, 2, 200, 160, 80, 255);
-        drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE GUIDE");
-        if (roomPrompt == PROMPT_ASK) {
+        if (roomPrompt != PROMPT_ALTAR) drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE GUIDE");
+        if (roomPrompt == PROMPT_MOD) {
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Choose a gift to carry into your next life.");
+            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "%s: pick it on the touch screen   A: Take   B: Not yet", modName(modOffers[modSel]));
+        } else if (roomPrompt == PROMPT_ALTAR) {
+            char e[48];
+            modEffect(altarSel, modLevel[altarSel], e, sizeof e);
+            drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE STAR ALTAR");
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "%s, level %d: %s", modName(altarSel), modLevel[altarSel], e);
+            int c = modCost(modLevel[altarSel]);
+            if (c < 0) drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "At its best. Star Shards: %d       B: Close", starShards);
+            else drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Next level: %d shards (you have %d)    A: Buy   B: Close", c, starShards);
+        } else if (roomPrompt == PROMPT_ASK) {
             drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "You have dug deep, miner. Will you be reborn?");
             drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Cost $%s + the %s     A: Yes   B: No", moneyStr(rebirthCost()), KEY_NAMES[rebirthKeyWorld()]);
         } else if (roomPrompt == PROMPT_BROKE && !hasRebirthKey()) {
@@ -6925,6 +7433,7 @@ static void drawRoomHud3(float iod) {
         }
     } else if (gSettings.showControls) {
         const char* h = sp == R3_SPOT_GUIDE ? "A: Speak to the guide" : sp == R3_SPOT_DOOR ? "X: Leave the Rebirth Room"
+                      : sp == R3_SPOT_ALTAR ? "A: The Star Altar (modifier upgrades)"
                                             : "Walk up the carpet to the guide";
         drawTextf(AL_CENTER, 200, 220, 0.42f, grey(), "%s", h);
     }
@@ -7042,6 +7551,7 @@ static void drawTop(C3D_RenderTarget* top, C3D_RenderTarget* topR, bool stereo) 
 // ===================================================================
 //  Bottom screen
 // ===================================================================
+static void drawShard(float x, float y, float sc, u8 a);
 static void drawRoomBottom(void) {
     if (!gfx3dReady()) {                    // no 3D: the original 2D room
         drawRebirthRoomBottom(frameCount);  // floor, walls, torches, dais, carpet, the guide (scenery.c)
@@ -7072,6 +7582,11 @@ static void drawRoomBottom(void) {
         drawTextf(AL_CENTER, 270, 100, 0.36f, purple(), "NEXT");
         drawTextf(AL_CENTER, 270, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
         drawTextf(AL_CENTER, 270, 136, 0.32f, white(), "Ore x%d.%02d", next / 100, next % 100);
+        drawTextf(AL_CENTER, 270, 152, 0.3f, purple(), "+ a gift");
+        rect(224, 170, 92, 40, 8, 4, 16, 220);                   // this run's modifier + your Star Shards
+        drawTextf(AL_CENTER, 270, 173, 0.28f, grey(), "This run: %s", runMod >= 0 ? modName(runMod) : "none");
+        drawShard(256, 196, 1.0f, 255);
+        drawTextf(AL_LEFT, 264, 190, 0.32f, white(), "%d", starShards);
     }
     if (coopActive() && (coopLocalReady() || coopPartnerReady())) {   // co-op rebirth votes (the old co-op strip had them)
         rect(0, 222, 320, 18, 8, 4, 16, 220);
@@ -7080,7 +7595,112 @@ static void drawRoomBottom(void) {
     }
 }
 
+// A small four-point star (Star Shards)
+static void drawShard(float x, float y, float sc, u8 a) {
+    rect(x - 1 * sc, y - 4 * sc, 2 * sc, 8 * sc, 190, 150, 255, a);
+    rect(x - 4 * sc, y - 1 * sc, 8 * sc, 2 * sc, 190, 150, 255, a);
+    rect(x - 1 * sc, y - 1 * sc, 2 * sc, 2 * sc, 255, 245, 255, a);
+}
+// Level pips: filled up to lvl
+static void drawModPips(float x, float y, int lvl, const unsigned char c[3]) {
+    for (int i = 0; i < MOD_MAX_LVL; i++) {
+        rect(x + i * 9, y, 7, 5, 20, 12, 34, 255);
+        if (i < lvl) rect(x + i * 9 + 1, y + 1, 5, 3, c[0], c[1], c[2], 255);
+    }
+}
+// Each modifier's emblem, drawn from little rects (12 x 12 around x, y)
+static void drawModIcon(int m, float x, float y) {
+    switch (m) {
+        case MOD_GOLD:  rect(x - 5, y - 1, 10, 6, 200, 150, 40, 255); rect(x - 3, y - 4, 6, 3, 255, 210, 80, 255);
+                        rect(x - 4, y, 8, 1, 255, 235, 140, 255); break;                                  // a gold nugget pile
+        case MOD_ARMS:  rect(x - 5, y - 5, 10, 3, 170, 175, 190, 255); rect(x - 1, y - 3, 2, 9, 140, 90, 50, 255);
+                        rect(x - 5, y - 5, 2, 5, 170, 175, 190, 255); rect(x + 3, y - 5, 2, 5, 170, 175, 190, 255); break;   // a pickaxe
+        case MOD_BOSS:  rect(x - 5, y - 5, 10, 10, 110, 60, 60, 255); rect(x - 3, y - 2, 2, 2, 255, 90, 70, 255);
+                        rect(x + 1, y - 2, 2, 2, 255, 90, 70, 255); rect(x - 3, y + 2, 6, 1, 40, 10, 10, 255); break;      // an angry boss rock
+        case MOD_PETS:  rect(x - 2, y - 1, 5, 5, 120, 220, 140, 255); rect(x - 5, y - 5, 3, 3, 120, 220, 140, 255);
+                        rect(x - 1, y - 6, 3, 3, 120, 220, 140, 255); rect(x + 3, y - 5, 3, 3, 120, 220, 140, 255); break; // a paw
+        case MOD_LUCK:  rect(x - 1, y - 6, 2, 12, 140, 210, 255, 255); rect(x - 6, y - 1, 12, 2, 140, 210, 255, 255);
+                        rect(x - 3, y - 3, 6, 6, 220, 245, 255, 255); break;                              // a crit spark
+        default:        rect(x - 5, y - 3, 10, 7, 90, 150, 80, 255); rect(x - 1, y - 2, 2, 5, 230, 230, 150, 255);
+                        rect(x - 3, y - 1, 6, 1, 230, 230, 150, 255); break;                              // a cash bundle
+    }
+}
+// Word-wrapped text in a box (very small helper for the modifier cards)
+static void drawWrapped(float x, float y, float w, float sc, u32 col, const char* text) {
+    char line[64]; int n = 0; const char* p = text;
+    while (*p) {
+        const char* e = p; while (*e && *e != ' ') e++;
+        char test[64];
+        snprintf(test, sizeof test, "%.*s%s%.*s", n, line, n ? " " : "", (int)(e - p), p);
+        if (n && fontWidth(test, sc) > w) { line[n] = 0; drawTextf(AL_CENTER, x + w / 2, y, sc, col, "%s", line); y += 11; n = 0; continue; }
+        snprintf(line, sizeof line, "%s", test); n = (int)strlen(line);
+        p = *e ? e + 1 : e;
+    }
+    if (n) { line[n] = 0; drawTextf(AL_CENTER, x + w / 2, y, sc, col, "%s", line); }
+}
+static void drawModPick(void) {
+    rect(0, 0, 320, 240, 8, 4, 16, 235);
+    drawTextf(AL_CENTER, 160, 6, 0.5f, purple(), "Choose your gift for the next life");
+    drawTextf(AL_CENTER, 160, 21, 0.32f, grey(), "It lasts the whole run. Upgrade them at the Star Altar.");
+    for (int i = 0; i < MOD_OFFER; i++) {
+        int m = modOffers[i];
+        unsigned char c[3]; modColor(m, c);
+        float x = MODCARD_X(i), y = MODCARD_Y;
+        bool sel = i == modSel;
+        float lift = sel ? -3 + sinf(frameCount * 0.1f) : 0;
+        if (sel) rect(x - 2, y - 2 + lift, MODCARD_W + 4, MODCARD_H + 4, c[0], c[1], c[2], 255);
+        rect(x, y + lift, MODCARD_W, MODCARD_H, 26, 16, 44, 255);
+        rect(x, y + lift, MODCARD_W, 4, c[0], c[1], c[2], 255);
+        rect(x + MODCARD_W / 2 - 14, y + 10 + lift, 28, 28, 14, 8, 26, 255);
+        drawModIcon(m, x + MODCARD_W / 2, y + 24 + lift);
+        drawTextf(AL_CENTER, x + MODCARD_W / 2, y + 44 + lift, 0.42f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
+        char e[48]; modEffect(m, modLevel[m], e, sizeof e);
+        drawWrapped(x + 4, y + 64 + lift, MODCARD_W - 8, 0.34f, white(), e);
+        drawWrapped(x + 4, y + 92 + lift, MODCARD_W - 8, 0.3f, grey(), modBlurb(m));
+        drawModPips(x + MODCARD_W / 2 - 22, y + 126 + lift, modLevel[m], c);
+        if (m == runMod) drawTextf(AL_CENTER, x + MODCARD_W / 2, y + 134 + lift, 0.26f, grey(), "last run");
+    }
+    rect(100, 196, 120, 34, 40, 140, 70, 255);
+    drawTextf(AL_CENTER, 160, 203, 0.5f, white(), "Take it (A)");
+    drawTextf(AL_LEFT, 8, 214, 0.3f, grey(), "B: not yet");
+    drawShard(268, 219, 1.2f, 255);
+    drawTextf(AL_LEFT, 276, 213, 0.34f, white(), "%d", starShards);
+}
+static void drawAltar(void) {
+    rect(0, 0, 320, 240, 8, 4, 16, 240);
+    drawTextf(AL_CENTER, 160, 6, 0.52f, purple(), "The Star Altar");
+    drawShard(112, 26, 1.0f, 255);
+    drawTextf(AL_LEFT, 120, 20, 0.34f, white(), "Star Shards: %d", starShards);
+    for (int i = 0; i < NUM_MODS; i++) {
+        unsigned char c[3]; modColor(i, c);
+        float y = ALTAR_ROW_Y(i);
+        bool sel = i == altarSel;
+        rect(8, y, 304, ALTAR_ROW_H, sel ? 52 : 26, sel ? 34 : 16, sel ? 84 : 44, 255);
+        rect(8, y, 3, ALTAR_ROW_H, c[0], c[1], c[2], 255);
+        drawModIcon(i, 24, y + ALTAR_ROW_H / 2);
+        drawTextf(AL_LEFT, 38, y + 2, 0.38f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(i));
+        char e[48]; modEffect(i, modLevel[i], e, sizeof e);
+        drawTextf(AL_LEFT, 38, y + 14, 0.3f, white(), "%s", e);
+        drawModPips(150, y + 10, modLevel[i], c);
+        int cost = modCost(modLevel[i]);
+        if (cost < 0) drawTextf(AL_RIGHT, 306, y + 7, 0.36f, gold(), "MAX");
+        else {
+            char ne[48]; modEffect(i, modLevel[i] + 1, ne, sizeof ne);
+            drawTextf(AL_RIGHT, 306, y + 2, 0.34f, starShards >= cost ? white() : red(), "%d", cost);
+            drawShard(250, y + 8, 0.9f, 255);
+            drawTextf(AL_RIGHT, 306, y + 14, 0.26f, grey(), "next: %s", ne);
+        }
+        if (i == runMod) drawTextf(AL_LEFT, 200, y + 2, 0.26f, green(), "THIS RUN");
+    }
+    drawTextf(AL_LEFT, 8, 212, 0.3f, grey(), "A / tap twice: buy a level   B: close");
+    drawTextf(AL_LEFT, 8, 224, 0.28f, grey(), "Shards: %d per rebirth, %d per world key", SHARDS_PER_REBIRTH, SHARDS_PER_KEY);
+    rect(250, 204, 62, 30, 70, 80, 130, 255);
+    drawTextf(AL_CENTER, 281, 211, 0.45f, white(), "Close");
+}
+
 static void drawRoomPrompt(void) {
+    if (roomPrompt == PROMPT_MOD)   { drawModPick(); return; }
+    if (roomPrompt == PROMPT_ALTAR) { drawAltar(); return; }
     rect(20, 92, 280, 136, 8, 4, 16, 240);
     if (roomPrompt == PROMPT_ASK) {
         drawTextf(AL_CENTER, 160, 98, 0.6f, purple(), "Ready to be reborn?");
@@ -7421,12 +8041,25 @@ static void drawQuestsPage(void) {
 #define PET_REST_X  227
 #define PET_BTN_W   40
 #define PET_BTN_H   21
+#define PET_SCROLL_X 34          // the page's up / down arrows (next to the title) when the rows don't fit
+#define PET_SCROLL_W 30
+static int petScroll;           // adopted pets scrolled past at the top of the list
 static bool petOut(int i) { return i == petActive || (petSlot2 && i == petActive2); }
-// the y of pet i's row (-1 = not shown: not adopted, or no room)
+static int petRowsFit(void) { return (infoBottom() - PET_ROW_Y + 2) / PET_ROW_H; }
+static int petScrollMax(void) {
+    int n = 0;
+    for (int k = 0; k < NUM_PETS; k++) if (petOwned[k]) n++;
+    return n > petRowsFit() ? n - petRowsFit() : 0;
+}
+// the y of pet i's row (-1 = not shown: not adopted, scrolled away, or no room)
 static float petRowY(int i) {
+    if (petScroll > petScrollMax()) petScroll = petScrollMax();
+    if (petScroll < 0) petScroll = 0;
     float y = PET_ROW_Y;
+    int skip = petScroll;
     for (int k = 0; k < NUM_PETS; k++) {
         if (!petOwned[k]) continue;
+        if (skip > 0) { if (k == i) return -1; skip--; continue; }
         if (y + PET_ROW_H - 2 > infoBottom()) return -1;
         if (k == i) return y;
         y += PET_ROW_H;
@@ -7447,6 +8080,16 @@ static void drawPetsPage(void) {
     int owned = 0;
     for (int i = 0; i < NUM_PETS; i++) if (petOwned[i]) owned++;
     drawTextf(AL_RIGHT, RAIL_X - 5, 5, 0.32f, grey(), "%d of %d adopted", owned, NUM_PETS);
+    if (petScrollMax() > 0) {                           // more pets than rows: scroll arrows by the title
+        petRowY(0);                                     // (clamps petScroll)
+        for (int d = 0; d < 2; d++) {
+            bool on = d ? petScroll < petScrollMax() : petScroll > 0;
+            float x = PET_SCROLL_X + d * (PET_SCROLL_W + 4);
+            rect(x, 2, PET_SCROLL_W, 16, on ? 120 : 52, on ? 86 : 46, on ? 50 : 42, 255);
+            rect(x, 2, PET_SCROLL_W, 2, on ? 220 : 90, on ? 170 : 80, on ? 100 : 70, 255);
+            drawTextf(AL_CENTER, x + PET_SCROLL_W / 2.0f, 3, 0.36f, on ? white() : grey(), d ? "v" : "^");
+        }
+    }
     // Mining / Following
     drawTextf(AL_LEFT, 6, PM_Y + 5, 0.32f, gold(), "MODE");
     for (int m = 0; m < 2; m++) {
@@ -7486,6 +8129,14 @@ static void drawPetsPage(void) {
 
 // Pets page touches: the mode switch, Call and Rest. True if a button was hit.
 static bool petsPageTouch(touchPosition t) {
+    if (petScrollMax() > 0)
+        for (int d = 0; d < 2; d++)
+            if (inRect(t, PET_SCROLL_X + d * (PET_SCROLL_W + 4), 2, PET_SCROLL_W, 16)) {
+                petScroll += d ? 1 : -1;
+                petRowY(0);
+                playSfx(SFX_CURSOR);
+                return true;
+            }
     for (int m = 0; m < 2; m++)
         if (inRect(t, m ? PM_FOLLOW_X : PM_MINE_X, PM_Y, PM_W, PM_H)) {
             if (petMode != m) {
@@ -7619,6 +8270,27 @@ static void drawBottom(C3D_RenderTarget* bot) {
         float frac = bossMaxHp > 0 ? (float)bossHp / (float)bossMaxHp : 0;
         drawBossOre(FIELD_X + (BOSS_X0 + BOSS_CELLS / 2.0f) * BLOCK, (BOSS_Y0 + BOSS_CELLS / 2.0f) * BLOCK,
                     BOSS_CELLS * BLOCK, r, g, b, frac, frameCount, bossFlash);
+        {   // the world's signature mechanic on the 2D boss too (bossmech.c)
+            BossMechVis v;
+            bmVisual(&v);
+            float bx = FIELD_X + BOSS_X0 * BLOCK, by = BOSS_Y0 * BLOCK, bs = BOSS_CELLS * BLOCK;
+            if (v.weakCol >= 0) {
+                int a = 150 + (int)(90 * sinf(frameCount * 0.16f));
+                rect(bx + v.weakCol * BLOCK + 3, by + 2, BLOCK - 6, bs - 4, 255, 225, 110, (u8)a);
+                rect(bx + v.weakCol * BLOCK + 6, by + 2, BLOCK - 12, bs - 4, 255, 255, 220, (u8)a);
+            }
+            if (v.heat > 0.05f) rect(bx, by, bs, bs, 255, 90, 20, (u8)(v.heat * 110));
+            if (v.ice > 0.02f)  rect(bx, by, bs, bs, 180, 225, 255, (u8)(v.ice * 150));
+            if (v.dark > 0.02f) rect(bx, by, bs, bs, 12, 4, 30, (u8)(v.dark * 190));
+            if (v.star > 0.02f) rect(bx, by, bs, bs, 255, 220, 110, (u8)(v.star * 70));
+            for (int i = 0; i < (int)(v.spores * 12 + 0.5f); i++) {
+                u32 h = (u32)(i * 2654435761u) ^ 0x9e37u;
+                h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+                float sx = bx + 6 + h % (u32)(bs - 12), sy = by + 6 + (h >> 12) % (u32)(bs - 12);
+                rect(sx - 3, sy - 2, 7, 3, (h & 1) ? 160 : 90, (h & 1) ? 80 : 220, (h & 1) ? 220 : 110, 255);   // cap
+                rect(sx - 1, sy + 1, 2, 3, 230, 220, 190, 255);                                                 // stem
+            }
+        }
         C2D_ViewReset();
         drawTextf(AL_CENTER, 160, 8, 0.5f, C2D_Color32(255, 150, 120, 255), "BOSS: Giant %s", BLOCKS[bossType].name);
         rect(FIELD_X + 16, 30, COLS * BLOCK - 32, 12, 10, 6, 8, 255);

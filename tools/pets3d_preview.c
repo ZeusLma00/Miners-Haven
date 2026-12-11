@@ -49,8 +49,11 @@ int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
     c3Init(); blockArtInit(); C3State s; fakeMs = 300ull * 1000; setupWorld(0, &s); fixTex();
     char nm[128]; snprintf(nm, sizeof nm, "%s/quads.txt", dir); qlog = fopen(nm, "w");
-    static const char* NM[5] = { "mole", "bat", "golem", "dragon", "fox" };
-    for (int p = 0; p < 5; p++) {
+    static const char* NM[PETS3D_N] = { "mole", "bat", "golem", "dragon", "crab", "imp", "fox", "yeti", "owl",
+                                        "shroom", "toad", "moth", "rabbit", "whale", "phoenix" };
+    int only = argc > 2 ? atoi(argv[2]) : -1;
+    for (int p = 0; p < PETS3D_N; p++) {
+        if (only >= 0 && p / 3 != only) continue;
         fprintf(qlog, "%s built hi %d lo %d reach %.2f\n", NM[p], pets3dQuads(p, false), pets3dQuads(p, true), pets3dReach(p));
         float y = pets3dFlies(p) ? 0.35f : 0;
         PF f = { p, 0, y, 0, 3.14159f, 0, 0, 40 };
@@ -66,10 +69,25 @@ int main(int argc, char** argv) {
         f.walk = 0;
         snprintf(nm, sizeof nm, "%s_far", NM[p]); look(dir, nm, &f, 1, 0, y + 0.4f, 0, 7.5f, 3.14159f + 0.55f, 1.2f);
     }
-    PF g[5];
-    for (int i = 0; i < 5; i++) { g[i].pet = i; g[i].x = (i - 2) * 1.05f; g[i].y = pets3dFlies(i) ? 0.45f : 0; g[i].z = fabsf(i - 2.0f) * 0.2f; g[i].yaw = 3.14159f + (i - 2) * 0.15f; g[i].walk = 0; g[i].strike = 0; g[i].frame = 30 + i * 11; }
-    look(dir, "group_front", g, 5, 0, 0.45f, 0.2f, 3.6f, 3.14159f + 0.12f, 0.9f);
-    look(dir, "group_side", g, 5, 0, 0.45f, 0.2f, 3.9f, 3.14159f + 0.75f, 1.0f);
+    for (int w = 0; w < 5; w++) {                     // each world's three pets
+        PF g[3];
+        for (int i = 0; i < 3; i++) { int p = w * 3 + i; g[i].pet = p; g[i].x = (i - 1) * 1.1f; g[i].y = pets3dFlies(p) ? 0.45f : 0; g[i].z = fabsf(i - 1.0f) * 0.2f; g[i].yaw = 3.14159f + (i - 1) * 0.25f; g[i].walk = 0; g[i].strike = 0; g[i].frame = 30 + i * 11; }
+        snprintf(nm, sizeof nm, "group_w%d", w); look(dir, nm, g, 3, 0, 0.45f, 0.2f, 2.9f, 3.14159f + 0.35f, 0.8f);
+    }
+    PF g[PETS3D_N];
+    for (int i = 0; i < PETS3D_N; i++) { g[i].pet = i; g[i].x = (i % 5 - 2) * 1.05f; g[i].y = pets3dFlies(i) ? 0.45f : 0; g[i].z = (i / 5) * 1.3f; g[i].yaw = 3.14159f; g[i].walk = 0; g[i].strike = 0; g[i].frame = 30 + i * 11; }
+    look(dir, "group_all", g, PETS3D_N, 0, 0.45f, 1.3f, 5.6f, 3.14159f + 0.12f, 2.4f);
+    // animation strips: 8 frames of walking / flying and 8 of a strike, per pet
+    for (int p = 0; p < PETS3D_N; p++) {
+        if (only >= 0 && p / 3 != only) continue;
+        float y = pets3dFlies(p) ? 0.35f : 0;
+        for (int k = 0; k < 8; k++) {
+            PF f = { p, 0, y, 0, 3.14159f, 0.05f + k * 0.045f, 0, 40 + k * 3 };
+            snprintf(nm, sizeof nm, "%s_aw%d", NM[p], k); look(dir, nm, &f, 1, 0, y + 0.4f, 0, 1.9f, 3.14159f + 1.0f, 0.3f);
+            PF s2 = { p, 0, y, 0, 3.14159f, 0, 14 - k * 2 < 1 ? 1 : 14 - k * 2, 40 + k * 2 };
+            snprintf(nm, sizeof nm, "%s_as%d", NM[p], k); look(dir, nm, &s2, 1, 0, y + 0.4f, 0, 1.9f, 3.14159f + 1.2f, 0.3f);
+        }
+    }
     fclose(qlog);
     return 0;
 }

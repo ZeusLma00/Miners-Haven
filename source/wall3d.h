@@ -10,7 +10,7 @@
 #pragma once
 #include <stdbool.h>
 
-#define WALL3D_MAX_MOTES 28
+#define WALL3D_MAX_MOTES 40
 
 // Animate one wall corner's light (c = lit color, changed in place).
 // section = blockart.h SEC_*, x/y/z = the corner, frame = game frame (60 / s).

@@ -14,10 +14,10 @@ static bool open_;
 static int  sel;
 static int  flash;                 // frames of the "Saved" note after Defaults
 
-enum { ST_CAMERA, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_FPS, ST_DEFAULTS, NUM_ST };
+enum { ST_CAMERA, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_DETAIL, ST_FPS, ST_DEFAULTS, NUM_ST };
 static const char* const NAMES[NUM_ST] = {
     "Camera view", "Show controls", "Building names", "Ore pop-ups", "Crosshair", "Screen shake",
-    "Look speed", "Invert look", "3D depth", "Music volume", "Sound volume", "Show FPS", "Reset to defaults",
+    "Look speed", "Invert look", "3D depth", "Music volume", "Sound volume", "Graphics detail", "Show FPS", "Reset to defaults",
 };
 static const char* const HELP[NUM_ST] = {
     "3rd person: camera behind you. 1st person: through your miner's eyes.",
@@ -31,6 +31,7 @@ static const char* const HELP[NUM_ST] = {
     "How strong the 3D effect is with the 3D slider all the way up.",
     "Music loudness.",
     "Loudness of mining, selling, menus and everything else.",
+    "Low runs smoother on an Old 3DS: simpler trees and props, fewer particles.",
     "Frames per second and how long each frame takes (CPU / GPU), top right.",
     "Put every setting back the way it started.",
 };
@@ -39,6 +40,9 @@ static void defaults(Settings* s) {
     s->showControls = true; s->showNames = true; s->showPops = true; s->crosshair = true; s->shake = true;
     s->invertY = false; s->lookSpeed = 3; s->depthPct = 100; s->musicVol = 8; s->sfxVol = 10;
     s->showFps = false; s->thirdPerson = true;
+    bool n3ds = false;
+    APT_CheckNew3DS(&n3ds);
+    s->detail = n3ds ? 2 : 0;          // New 3DS: High, Old 3DS: Low
 }
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -62,6 +66,7 @@ void settingsInit(void) {
         else if (!strcmp(key, "sfx")) gSettings.sfxVol = clampi(v, 0, 10);
         else if (!strcmp(key, "fps")) gSettings.showFps = v != 0;
         else if (!strcmp(key, "camera")) gSettings.thirdPerson = v != 0;
+        else if (!strcmp(key, "detail")) gSettings.detail = clampi(v, 0, 2);
     }
     fclose(f);
 }
@@ -72,9 +77,9 @@ void settingsSave(void) {
     FILE* f = fopen(SETTINGS_PATH, "wb");
     if (!f) return;
     const Settings* s = &gSettings;
-    fprintf(f, "controls=%d\nnames=%d\npops=%d\ncrosshair=%d\nshake=%d\ninvert=%d\nlook=%d\ndepth=%d\nmusic=%d\nsfx=%d\nfps=%d\ncamera=%d\n",
+    fprintf(f, "controls=%d\nnames=%d\npops=%d\ncrosshair=%d\nshake=%d\ninvert=%d\nlook=%d\ndepth=%d\nmusic=%d\nsfx=%d\nfps=%d\ncamera=%d\ndetail=%d\n",
             s->showControls, s->showNames, s->showPops, s->crosshair, s->shake, s->invertY,
-            s->lookSpeed, s->depthPct, s->musicVol, s->sfxVol, s->showFps, s->thirdPerson);
+            s->lookSpeed, s->depthPct, s->musicVol, s->sfxVol, s->showFps, s->thirdPerson, s->detail);
     fclose(f);
 }
 
@@ -105,13 +110,14 @@ static bool change(int row, int dir) {
     case ST_DEPTH: before = s->depthPct;  s->depthPct = clampi(s->depthPct + dir * 25, 50, 150); return before != s->depthPct;
     case ST_MUSIC: before = s->musicVol;  s->musicVol = clampi(s->musicVol + dir, 0, 10); return before != s->musicVol;
     case ST_SFX:   before = s->sfxVol;    s->sfxVol = clampi(s->sfxVol + dir, 0, 10); return before != s->sfxVol;
+    case ST_DETAIL: before = s->detail;   s->detail = clampi(s->detail + dir, 0, 2); return before != s->detail;
     case ST_DEFAULTS: defaults(s); flash = 90; return true;
     }
     return false;
 }
 
 #define ROW_Y0  28
-#define ROW_H   16
+#define ROW_H   15              // 14 rows: 28 + 14 * 15 = 238
 #define ARROW_L 196             // "<" and ">" touch areas on the bottom screen
 #define ARROW_R 290
 
@@ -132,6 +138,7 @@ void settingsInput(u32 kDown, u32 kHeld, touchPosition t, void (*sfx)(int)) {
         else if (sel == ST_DEPTH && s->depthPct == 150) { s->depthPct = 50; dir = 0; if (sfx) sfx(SFX_TAB); }
         else if (sel == ST_MUSIC && s->musicVol == 10) { s->musicVol = 0; dir = 0; if (sfx) sfx(SFX_TAB); }
         else if (sel == ST_SFX && s->sfxVol == 10) { s->sfxVol = 0; dir = 0; if (sfx) sfx(SFX_TAB); }
+        else if (sel == ST_DETAIL && s->detail == 2) { s->detail = 0; dir = 0; if (sfx) sfx(SFX_TAB); }
     }
     if (sel == ST_DEFAULTS && dir != 0 && !(kDown & KEY_A)) dir = 0;       // only A resets
     if (kDown & KEY_TOUCH) {
@@ -165,6 +172,7 @@ static void valueText(int row, char* out, size_t n) {
     case ST_DEPTH: snprintf(out, n, "%d%%", s->depthPct); break;
     case ST_MUSIC: snprintf(out, n, "%d", s->musicVol); break;
     case ST_SFX:   snprintf(out, n, "%d", s->sfxVol); break;
+    case ST_DETAIL: { static const char* const D[3] = { "Low", "Medium", "High" }; snprintf(out, n, "%s", D[s->detail < 0 ? 0 : s->detail > 2 ? 2 : s->detail]); break; }
     default:       out[0] = 0; break;
     }
 }

@@ -60,6 +60,13 @@ typedef struct {
     bool  fishing;             // fishing from their dock spot (holds the rod; fish3d.c draws the rod, line and bobber)
 } C3Mate;
 
+// Graphics detail (Settings > Graphics detail, chase #48): how much optional
+// eye candy the 3D world builds each frame. Low is for the Old 3DS (fewer voxel
+// decorations and trees at full detail, fewer particles, cheaper living walls,
+// and the Pet Corner pets only up close). main.c copies gSettings.detail here.
+enum { C3_DETAIL_LOW, C3_DETAIL_MED, C3_DETAIL_HIGH };
+extern int c3Detail;
+
 typedef struct {
     // game state (filled by main.c every frame)
     int  cave, floor, minFloor, maxFloor, frame;
@@ -105,6 +112,9 @@ typedef struct {
     bool  bossGong;            // a boss knocked you back: the Boss Gong stands in front of this floor
     int   bossGongRing;        // frames since the gong was rung (big = still)
     bool  bossGongVoted;       // co-op: you rang it and wait for your partner (it glows steady)
+    // the world's boss mechanic (bossmech.c, chase #49): 0 weak spot, 1 molten, 2 freeze, 3 spores, 4 eclipse
+    int   bossMech, bossWeakCol, bossShrug;   // weak column 0..7 (-1 none); frames of the eclipse "no damage" shimmer
+    float bossWeakFresh, bossHeat, bossIce, bossSpores, bossDark, bossStar;   // 0..1 each
 } C3State;
 
 typedef struct {

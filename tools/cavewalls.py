@@ -532,6 +532,131 @@ def bw_horizon(G, rnd):
     noise(G, rnd, "a", 20, on=("1", "2"))
 
 
+# V1.3.1 (chase: every wall must follow its world): Frost's first cave was plain blue bricks and
+# Celestial's Moonstone Halls grey bricks. Now a frozen boulder field with drifting snowflakes, and
+# a cratered moonscape with little ringed planets and twinkling stars.
+def snowflake(G, cx, cy, r):
+    """A small 6-armed flake: arms 'a', tips and center 'A' (blockart.c lets the flakes drift down)."""
+    for k in range(6):
+        a = k * math.pi / 3 + 0.26
+        for i in range(1, r + 1):
+            G.set(int(round(cx + math.cos(a) * i)), int(round(cy + math.sin(a) * i)), "a")
+        G.set(int(round(cx + math.cos(a) * (r + 1))), int(round(cy + math.sin(a) * (r + 1))), "A")
+    G.set(cx, cy, "A")
+
+
+def bw_frostrock(G, rnd):
+    voronoi(G, rnd, 11, fill="2", edge="0", lit="3", shades=["1", "2", "2", "3"], edgew=1.2)
+    for y in range(T):          # frost settled on the top of every boulder
+        for x in range(T):
+            if G.get(x, y) in "123" and G.get(x, y - 1) == "0":
+                G.set(x, y, "4")
+                if rnd.random() < 0.5:
+                    G.set(x, y + 1, "4")
+    noise(G, rnd, "34", 220, on=("1", "2"))
+    spots = []
+    while len(spots) < 9:       # snowflakes, well apart (each one drifts on its own)
+        x, y = rnd.randrange(T), rnd.randrange(T)
+        if all(wrapd(x, y, a, b) > 15 for a, b in spots):
+            spots.append((x, y))
+    for i, (x, y) in enumerate(spots):
+        snowflake(G, x, y, 2 if i % 3 else 3)
+    for _ in range(18):         # fine snow specks
+        x, y = rnd.randrange(T), rnd.randrange(T)
+        if all(wrapd(x, y, a, b) > 6 for a, b in spots):
+            G.set(x, y, "A" if rnd.random() < 0.3 else "a")
+
+
+def bw_moonscape(G, rnd):
+    for y in range(T):          # grey regolith in soft bands
+        for x in range(T):
+            v = math.sin((x + y * 0.4) * 2 * math.pi / T * 2) + 0.6 * math.sin(y * 2 * math.pi / T * 3)
+            G.set(x, y, "2" if v > -0.4 else "1")
+    noise(G, rnd, "13", 700)
+    for _ in range(12):         # craters: dark bowl, lit rim at the bottom right
+        cx, cy, r = rnd.uniform(0, T), rnd.uniform(0, T), rnd.uniform(2.0, 5.0)
+        for yy in range(int(cy - r - 2), int(cy + r + 3)):
+            for xx in range(int(cx - r - 2), int(cx + r + 3)):
+                d = math.hypot(xx + 0.5 - cx, yy + 0.5 - cy)
+                if d < r - 1:
+                    G.set(xx, yy, "0" if (xx - cx) + (yy - cy) < 0 else "1")
+                elif d < r + 0.3:
+                    G.set(xx, yy, "4" if (xx - cx) + (yy - cy) > 0 else "3")
+    spots = []
+    for (r, ring) in ((3.5, True), (2.5, False), (2.0, True)):   # little planets (they slowly circle)
+        while True:
+            x, y = rnd.uniform(6, T - 6), rnd.uniform(6, T - 6)
+            if all(wrapd(x, y, a, b) > 18 for a, b in spots):
+                break
+        spots.append((x, y))
+        if ring:                # the ring first, straight through: the planet is drawn over its middle
+            for i in range(-int(r + 3), int(r + 4)):
+                G.set(int(x + i), int(y + i * 0.3), "a")
+        for yy in range(int(y - r - 1), int(y + r + 2)):
+            for xx in range(int(x - r - 1), int(x + r + 2)):
+                d = math.hypot(xx + 0.5 - x, yy + 0.5 - y)
+                if d < r:
+                    G.set(xx, yy, "A" if (xx - x) + (yy - y) < -r * 0.6 else "a")
+    for _ in range(26):         # stars glinting in the dust
+        x, y = rnd.randrange(T), rnd.randrange(T)
+        if all(wrapd(x, y, a, b) > 7 for a, b in spots):
+            G.set(x, y, "A")
+
+
+# V1.3.1: small moving details for the walls that had none (chase: "did you do this for ALL walls?").
+# Each shape is put on plain rock, clear of the wall's own glowing veins (so blockart.c lifts it off
+# as its own moving shape: blockart.c FMODE says how it moves).
+SHAPES = {
+    "mote":   [(0, 0, "A")],
+    "speck":  [(0, 0, "a"), (1, 0, "A")],
+    "drop":   [(0, 0, "a"), (0, 1, "a"), (0, 2, "A")],
+    "bubble": [(0, 0, "a"), (1, 0, "a"), (0, 1, "a"), (1, 1, "A")],
+    "ring":   [(1, 0, "a"), (0, 1, "a"), (2, 1, "a"), (1, 2, "A")],
+    "star":   [(1, 0, "a"), (0, 1, "a"), (1, 1, "A"), (2, 1, "a"), (1, 2, "a")],
+    "flare":  [(0, 2, "a"), (1, 1, "a"), (1, 0, "A"), (2, 1, "a")],
+}
+DETAILS = {  # name: [(shape, count), ...]
+    "Stone Layer":       [("drop", 10)],
+    "Crimson Depths":    [("bubble", 9), ("speck", 8)],
+    "Bloodstone Hollow": [("speck", 12), ("mote", 6)],
+    "Obsidian Fault":    [("star", 9), ("mote", 6)],
+    "Hellforge Core":    [("bubble", 8), ("speck", 6)],
+    "Aurora Vault":      [("mote", 16), ("speck", 6)],
+    "Rootwood Tangle":   [("mote", 12), ("speck", 4)],
+    "Hive Chambers":     [("drop", 10)],
+    "Rot Marrow":        [("ring", 8), ("mote", 8)],
+    "Mother Mycelium":   [("speck", 10), ("mote", 8)],
+    "Prism Spire":       [("star", 10)],
+    "Gravity Well":      [("speck", 10), ("mote", 8)],
+    "Solar Furnace":     [("flare", 8), ("mote", 8)],
+    "Cosmic Reef":       [("bubble", 8), ("ring", 5)],
+    "Event Horizon":     [("mote", 12), ("star", 4)],
+}
+
+
+def add_details(G, name, rnd):
+    if name not in DETAILS:
+        return
+    glow = {(x, y) for y in range(T) for x in range(T) if G.get(x, y) in "aA"}
+    placed = []
+    for shape, count in DETAILS[name]:
+        pts = SHAPES[shape]
+        for _ in range(count):
+            for _try in range(300):
+                x, y = rnd.randrange(T), rnd.randrange(T)
+                cells = [((x + dx) % T, (y + dy) % T) for dx, dy, _ in pts]
+                # 4+ px clear of any glowing pixel (blockart.c joins pixels up to 2 apart), 7+ from other details
+                clear = 4.5 if _try < 150 else 3.1    # (busy walls like Prism Spire: squeeze in, still apart)
+                if any(wrapd(cx, cy, gx, gy) < clear for cx, cy in cells for gx, gy in glow):
+                    continue
+                if any(wrapd(x, y, px, py) < 7 for px, py in placed):
+                    continue
+                for (dx, dy, c) in pts:
+                    G.set(x + dx, y + dy, c)
+                placed.append((x, y))
+                break
+
+
 PAINTERS = {k[3:]: v for k, v in dict(globals()).items() if k.startswith("bw_")}
 
 # Texture animations (blockart.c, BWA_*): what the glow pixels (a/A) do
@@ -553,7 +678,7 @@ SECTIONS = [
     ("The Void",         [(3, 1, 8), (7, 3, 15), (12, 6, 24), (18, 10, 34), (26, 16, 46)], (110, 60, 170), (210, 150, 255), "void", 510, TWINKLE),
     ("Hellforge Core",   [(18, 8, 6), (30, 14, 10), (42, 20, 14), (56, 28, 18), (72, 38, 24)], (240, 110, 20), (255, 220, 90), "hexlava", 1004, FLOW),
     # Frost World (1-200)
-    ("Frozen Deep",      [(10, 18, 28), (16, 28, 42), (24, 40, 58), (34, 54, 76), (48, 72, 98)], (120, 180, 220), (210, 240, 255), "icebricks", 611, DRIP),
+    ("Frozen Deep",      [(10, 18, 28), (16, 28, 42), (24, 40, 58), (34, 54, 76), (48, 72, 98)], (120, 180, 220), (210, 240, 255), "frostrock", 611, DRIP),
     ("Snowdrift Grotto", [(30, 40, 56), (46, 58, 76), (64, 78, 98), (84, 100, 122), (110, 128, 150)], (150, 210, 255), (240, 250, 255), "snowdrift", 1005, TWINKLE),
     ("Icicle Gallery",   [(8, 16, 30), (14, 26, 46), (24, 40, 64), (40, 62, 90), (70, 100, 130)], (110, 190, 240), (220, 245, 255), "icicles", 1006, DRIP),
     ("Glacier Heart",    [(4, 10, 30), (8, 18, 46), (14, 28, 64), (22, 40, 84), (34, 58, 110)], (80, 150, 230), (170, 230, 255), "glacier", 712, TWINKLE),
@@ -574,7 +699,7 @@ SECTIONS = [
     ("Mother Mycelium",  [(6, 8, 6), (12, 14, 12), (18, 22, 18), (26, 30, 26), (36, 42, 36)], (200, 255, 210), (255, 255, 255), "mycelweb", 1018, FLOW),
     # Celestial World (1-300)
     ("Celestial Rift",   [(3, 3, 12), (6, 6, 20), (10, 10, 30), (16, 15, 42), (24, 22, 56)], (160, 160, 230), (255, 255, 255), "starsky", 1015 - 0 if False else 1015, TWINKLE),
-    ("Moonstone Halls",  [(30, 32, 40), (46, 48, 58), (64, 66, 78), (84, 86, 100), (108, 110, 126)], (150, 190, 255), (230, 240, 255), "moonstone", 1019, PULSE),
+    ("Moonstone Halls",  [(30, 32, 40), (46, 48, 58), (64, 66, 78), (84, 86, 100), (108, 110, 126)], (150, 190, 255), (230, 240, 255), "moonscape", 1019, PULSE),
     ("Comet Trail",      [(4, 4, 12), (10, 10, 24), (18, 18, 36), (40, 44, 70), (70, 76, 110)], (130, 220, 255), (255, 255, 255), "comets", 1020, FLOW),
     ("Starforge",        [(8, 4, 16), (16, 8, 30), (26, 12, 44), (38, 20, 58), (54, 30, 76)], (200, 160, 70), (255, 230, 140), "nebula", 1116, TWINKLE),
     ("Prism Spire",      [(12, 10, 24), (22, 18, 40), (34, 28, 58), (48, 42, 78), (66, 60, 100)], (255, 120, 200), (120, 230, 255), "prism", 1021, SHIFT),

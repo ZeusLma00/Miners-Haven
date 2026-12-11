@@ -61,7 +61,8 @@ typedef struct {
     u16 used, cap;
     u8  eligible, ready, rebirths, cart;   // cart: Mine Cart byte (COOP_CART_*, coop.h)
     s8  look[4];
-    u8  bossVote, petMask;                 // petMask: pets owned (bit = PETS[] index in main.c)
+    u8  bossVote, pad0;
+    u16 petMask;                           // pets owned (bit = PETS[] index in main.c; proto 9: 16 bits, 15 pets)
     s8  petOut[2];                         // pets following (-1 = none)
     u8  petLv[COOP_PETS];
     long long money, worth;                // their money and what their backpack sells for (Co-op tab)
@@ -157,7 +158,8 @@ typedef struct {
     u8    color;                           // PCOL_*: host blue, joiners red / green / purple (the host decides)
     int   heardAt;                         // frame of their last message (the Co-op page's signal bars)
     long long money, worth;                // from their status: money, backpack worth
-    u8    petMask, petLv[COOP_PETS];
+    u16   petMask;
+    u8    petLv[COOP_PETS];
     s8    petOut[2];
     bool  statusSeen;
     CoopFish fish;                         // their fishing game (fishPos / zonePos / progress smoothed toward fishT)
@@ -369,7 +371,7 @@ static void sendStatus(void) {
     for (int i = 0; i < 4; i++) s.look[i] = (s8)look[i];
     int np = mhcPetCount();
     for (int i = 0; i < np && i < COOP_PETS; i++) {
-        if (mhcPetOwned(i)) s.petMask |= (u8)(1 << i);
+        if (mhcPetOwned(i)) s.petMask |= (u16)(1 << i);
         s.petLv[i] = (u8)mhcPetLevel(i);
     }
     s.petOut[0] = (s8)mhcPetOut(0); s.petOut[1] = (s8)mhcPetOut(1);
@@ -459,14 +461,14 @@ static void showMessage(const char* title, const char* text) {
 #define TRADE_ORES 64                      // ore ids (main.c NUM_TYPES is 41)
 #define TRADE_LIST 16                      // most kinds of ore in one offer
 enum { TR_OPEN, TR_OFFER, TR_READY, TR_CANCEL, TR_BUSY };
-typedef struct { u8 kind, target, rev, seen, n, pets, pad[2]; u8 ore[TRADE_LIST]; u16 cnt[TRADE_LIST]; u32 petXp[COOP_PETS]; } MsgTrade;
+typedef struct { u8 kind, target, rev, seen, n, pad; u16 pets; u8 ore[TRADE_LIST]; u16 cnt[TRADE_LIST]; u32 petXp[COOP_PETS]; } MsgTrade;
 
 static bool trOn;                          // trading with trWith
 static bool trWindow;                      // the trade window is open on the Co-op tab
 static bool trNew;                         // they opened it and you haven't looked yet
 static u8   trWith;
 static u16  trMine[TRADE_ORES], trTheirs[TRADE_ORES];
-static u8   trMinePets, trTheirsPets;      // pets on the table (bit = pet id)
+static u16  trMinePets, trTheirsPets;      // pets on the table (bit = pet id)
 static u32  trTheirsPetXp[COOP_PETS];      // their pets' XP (the level comes with the pet)
 static u8   trMyRev, trTheirRev;
 static bool trMyReady, trTheirReady;
@@ -494,7 +496,7 @@ static void tradeSend(u8 kind) {
 }
 static int offerCount(const u16* o) { int n = 0; for (int i = 0; i < TRADE_ORES; i++) n += o[i]; return n; }
 static int offerKinds(const u16* o) { int n = 0; for (int i = 0; i < TRADE_ORES; i++) n += o[i] > 0; return n; }
-static int petBits(u8 m) { int n = 0; for (; m; m &= (u8)(m - 1)) n++; return n; }
+static int petBits(u16 m) { int n = 0; for (; m; m &= (u16)(m - 1)) n++; return n; }
 static bool tableEmpty(void) { return !offerCount(trMine) && !offerCount(trTheirs) && !trMinePets && !trTheirsPets; }
 static const char* trName(void) { Mate* m = findMate(trWith); return m ? m->name : "your teammate"; }
 // Room your accepted trade still needs: while your accept stands, the ore coming in is held free
@@ -547,8 +549,8 @@ static bool tradeTogglePet(int id, bool on) {
         mhcSfx(3);
         return false;
     }
-    u8 bit = (u8)(1 << id), was = trMinePets;
-    trMinePets = on ? (u8)(trMinePets | bit) : (u8)(trMinePets & ~bit);
+    u16 bit = (u16)(1 << id), was = trMinePets;
+    trMinePets = on ? (u16)(trMinePets | bit) : (u16)(trMinePets & ~bit);
     if (trMinePets == was) return false;
     tradeChanged();
     return true;
@@ -565,6 +567,7 @@ static void tradeTryFinish(void) {
         if ((trTheirsPets & (1 << i)) && !mhcPetOwned(i)) mhcPetTake(i, (int)trTheirsPetXp[i]);
     }
     toastf("Traded with %s!", trName());
+    mhcTradeDone();
     mhcSfx(2);
     mhcSaveSoon();
     tradeReset();
@@ -580,7 +583,7 @@ static void tradeAccept(void) {
         if (trMine[o] > have) { trMine[o] = (u16)have; fixed = true; }
     }
     for (int i = 0; i < COOP_PETS; i++)
-        if ((trMinePets & (1 << i)) && !mhcPetOwned(i)) { trMinePets &= (u8)~(1 << i); fixed = true; }
+        if ((trMinePets & (1 << i)) && !mhcPetOwned(i)) { trMinePets &= (u16)~(1 << i); fixed = true; }
     if (fixed) { tradeChanged(); mhcToast("You carry less ore now: your offer changed"); mhcSfx(3); return; }
     int used, cap;
     mhcPack(&used, &cap);
@@ -2117,19 +2120,25 @@ static void drawInfoPanel(void) {
     moneyText(m1, sizeof m1, worth);
     text(m1, INFO_X + INFO_W - 6 - fontWidth(m1, 0.34f), PANEL_Y + 30, 0.34f, CREAM);
     text("PETS", INFO_X + 6, PANEL_Y + 45, 0.3f, BRASS);
-    int np = mhcPetCount(), shown = 0;
-    for (int i = 0; i < np && i < COOP_PETS; i++) {
-        bool owned = m ? (m->petMask & (1 << i)) != 0 : mhcPetOwned(i);
-        if (!owned) continue;
-        int lv = m ? m->petLv[i] : mhcPetLevel(i);
-        bool out = m ? (m->petOut[0] == i || m->petOut[1] == i) : (mhcPetOut(0) == i || mhcPetOut(1) == i);
-        float cx = INFO_X + 17 + shown * 28, cy = PANEL_Y + 66;
-        if (out) rect(cx - 12, cy - 10, 24, 22, rgb(46, 70, 40));     // following you right now
-        mhcDrawPet(i, cx, cy);
-        snprintf(buf, sizeof(buf), "Lv%d", lv);
-        textC(buf, cx, PANEL_Y + 79, 0.26f, out ? GREEN : CREAM);
-        shown++;
-    }
+    int np = mhcPetCount(), shown = 0, owned = 0;
+    for (int i = 0; i < np && i < COOP_PETS; i++) if (m ? (m->petMask & (1 << i)) != 0 : mhcPetOwned(i)) owned++;
+    int room = owned > 5 ? 4 : 5;                       // 15 pets now: the ones out first, then the newest, "+N"
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = (pass ? np - 1 : 0); pass ? i >= 0 : i < np; i += pass ? -1 : 1) {
+            if (i >= COOP_PETS || shown >= room) continue;
+            bool have = m ? (m->petMask & (1 << i)) != 0 : mhcPetOwned(i);
+            if (!have) continue;
+            bool out = m ? (m->petOut[0] == i || m->petOut[1] == i) : (mhcPetOut(0) == i || mhcPetOut(1) == i);
+            if (out != !pass) continue;
+            int lv = m ? m->petLv[i] : mhcPetLevel(i);
+            float cx = INFO_X + 17 + shown * 28, cy = PANEL_Y + 66;
+            if (out) rect(cx - 12, cy - 10, 24, 22, rgb(46, 70, 40));     // following you right now
+            mhcDrawPet(i, cx, cy);
+            snprintf(buf, sizeof(buf), "Lv%d", lv);
+            textC(buf, cx, PANEL_Y + 79, 0.26f, out ? GREEN : CREAM);
+            shown++;
+        }
+    if (owned > shown) { snprintf(buf, sizeof(buf), "+%d", owned - shown); textC(buf, INFO_X + 17 + shown * 28, PANEL_Y + 62, 0.34f, CREAM); }
     if (!shown) text("No pets yet", INFO_X + 40, PANEL_Y + 45, 0.3f, DIM);
 }
 

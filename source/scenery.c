@@ -1220,6 +1220,9 @@ static const u8 OUTFITS[NUM_OUTFITS][5][3] = {
     { { 250, 212, 70 }, { 210, 165, 40 }, { 240, 196, 60 }, { 190, 150, 40 }, { 140, 100, 30 } },  // Golden Suit
     { { 125, 55, 175 }, { 92, 38, 135 },  { 232, 192, 64 }, { 182, 142, 42 }, { 92, 38, 135 } },   // Royal Robes
     { { 42, 42, 115 },  { 30, 30, 84 },   { 64, 44, 136 },  { 46, 32, 104 },  { 245, 225, 125 } }, // Starweave
+    { { 34, 32, 40 },   { 22, 20, 28 },   { 30, 28, 36 },   { 245, 200, 60 },  { 245, 245, 245 } }, // Drip Tracksuit
+    { { 176, 182, 196 }, { 130, 136, 152 }, { 90, 94, 108 }, { 232, 190, 70 },  { 150, 156, 170 } }, // Keybearer Armor
+    { { 140, 84, 44 },  { 104, 60, 30 },  { 96, 72, 52 },   { 240, 200, 70 },  { 70, 46, 30 } },    // Trader's Vest
 };
 
 // Hats: 14 wide x 6 tall, drawn 1 px left of and 2 px above the body,
@@ -1264,6 +1267,15 @@ static const HatArt HATS[NUM_HATS] = {
     {   // Drip Cap (Drip Log reward): black snapback, gold brim and a diamond badge
         { "..............", "..............", "....KKKKKK....", "...KKKKKKKK...", "...KKKKKdKK...", "...KKKKggggggg" },
         { { 'K', 34, 30, 44, false }, { 'g', 245, 200, 60, false }, { 'd', 170, 240, 255, true } }, 3 },
+    {   // Bucket Hat (Seasoned Angler): olive bucket hat, sloped brim, a red-and-white lure pinned on
+        { "..............", "..............", "....OOOOOO....", "...OOOOOOOOrw.", "...bbbbbbbbw..", "..oooooooooo.." },
+        { { 'O', 120, 130, 80, false }, { 'o', 90, 98, 58, false }, { 'b', 70, 60, 44, false }, { 'r', 220, 50, 50, false }, { 'w', 245, 245, 240, false } }, 5 },
+    {   // Pith Helmet (Quest Master): khaki explorer's helmet, green band, brass vent on top
+        { "......kk......", ".....HHHH.....", "....HHhHHH....", "...HHHhHHHH...", "...gggggggg...", ".hhhhhhhhhhhh." },
+        { { 'H', 214, 196, 150, false }, { 'h', 176, 158, 112, false }, { 'g', 96, 110, 70, false }, { 'k', 200, 160, 70, false } }, 4 },
+    {   // Team Bandana (Better Together): red with white dots, knotted at the back, tails hanging
+        { "..............", "..............", "....RRwRRR....", "...RwRRRwRR...", ".RRrrrrrrrr...", ".R............" },
+        { { 'R', 200, 40, 48, false }, { 'r', 150, 28, 36, false }, { 'w', 245, 240, 235, false } }, 3 },
 };
 
 // Pickaxes: 10 x 10, held with the grip at the bottom-left (row 9, col 0).
@@ -1294,8 +1306,11 @@ static const PickSkin PICKSKINS[NUM_PICKSKINS] = {
     { { 70, 60, 90 },   { 50, 42, 66 },   { 215, 160, 255 }, { 160, 100, 230 }, { 255, 255, 255 }, true },   // Eternium
     { { 56, 56, 120 },  { 38, 38, 90 },   { 255, 225, 120 }, { 230, 180, 70 },  { 255, 255, 230 }, true },   // Starfall
     { { 240, 240, 250 }, { 190, 190, 205 }, { 255, 0, 0 },   { 0, 0, 255 },     { 255, 255, 255 }, true },   // Prism (head cycles colors)
+    { { 150, 130, 100 }, { 110, 94, 70 }, { 236, 230, 210 }, { 196, 188, 166 }, { 255, 255, 255 }, false },  // Fishbone
+    { { 90, 60, 40 },   { 64, 42, 28 },   { 236, 192, 70 },  { 190, 146, 40 },  { 120, 220, 255 }, false },  // Skeleton Key
+    { { 245, 240, 245 }, { 210, 200, 215 }, { 240, 120, 180 }, { 200, 80, 140 }, { 200, 250, 255 }, false }, // Couture
 };
-#define PICKSKIN_PRISM (NUM_PICKSKINS - 1)
+#define PICKSKIN_PRISM 8                    // new skins go after it
 
 static int lookChar, lookHat, lookOutfit, lookPick;
 
@@ -2112,6 +2127,356 @@ static const char* const PET_FOX[2][14] = {
     },
 };
 static const PalEntry PET_FOX_PAL[] = { { 'k', 20, 24, 40, false }, { 'W', 220, 240, 255, false }, { 'w', 168, 200, 236, false }, { 'B', 120, 170, 230, false }, { 'b', 84, 128, 200, false }, { 'X', 150, 240, 255, true }, { 'x', 80, 200, 240, true }, { 'e', 30, 30, 60, false }, { 'n', 40, 40, 70, false } };
+static const char* const PET_CRAB[2][14] = {
+    {
+        "................",
+        "....w.....w.....",
+        "...wew...wew....",
+        "....k.....k.....",
+        ".RR.k.....k.RR..",
+        "RrRkkkkkkkkkRrR.",
+        "RR.kDDLDDDDk.RR.",
+        ".RkDDDDDLDDDkR..",
+        "..kDLDDDDDLDk...",
+        "..kOOOOOOOOOk...",
+        ".k.kOOmmmOOk.k..",
+        "k.k.kkkkkkk.k.k.",
+        "..k.k.....k.k...",
+        "................",
+    },
+    {
+        "....w.....w.....",
+        "...wew...wew....",
+        "RR..k.....k..RR.",
+        "RrR.k.....k.RrR.",
+        ".RRkkkkkkkkkRR..",
+        "..RkDDLDDDDkR...",
+        "...kDDDDDLDDk...",
+        "..kDDDDDDDDDk...",
+        "..kDLDDDDDLDk...",
+        "..kOOOOOOOOOk...",
+        "..kkOOmmmOOkk...",
+        ".k.kkkkkkkkk.k..",
+        "k.k.k.....k.k.k.",
+        "................",
+    },
+};
+static const PalEntry PET_CRAB_PAL[] = { { 'k', 40, 22, 22, false }, { 'D', 70, 48, 48, false }, { 'L', 255, 128, 40, true }, { 'O', 214, 92, 52, false }, { 'R', 204, 66, 40, false }, { 'r', 128, 40, 28, false }, { 'w', 255, 255, 255, false }, { 'e', 20, 12, 12, false }, { 'm', 92, 30, 30, false } };
+static const char* const PET_IMP[2][14] = {
+    {
+        "......F..F......",
+        ".....FfFFfF.....",
+        "....kHfffffHk...",
+        "....kRRRRRRRk...",
+        "....kReRRReRk...",
+        "....kRRRRRRRk...",
+        "WW..kRggggRRk.WW",
+        "WWw.kRRRRRRRkwWW",
+        ".Wwk.kRbbbRk.wW.",
+        "..w.kRRbbbRRkw..",
+        ".....kRRRRRk..t.",
+        ".....kRk.kRkttT.",
+        ".....kk...kk....",
+        "................",
+    },
+    {
+        ".....F...F......",
+        "....FfF.FfF.....",
+        "....kHfffffHk...",
+        "W...kRRRRRRRk..W",
+        "WW..kReRRReRk.WW",
+        "WWw.kRRRRRRRkwWW",
+        ".Ww.kRggggRRkwW.",
+        "..wwkRRRRRRRkw..",
+        ".....kRbbbRk....",
+        "....kRRbbbRRk...",
+        ".....kRRRRRk..T.",
+        ".....kRk.kRkttt.",
+        ".....kk...kk....",
+        "................",
+    },
+};
+static const PalEntry PET_IMP_PAL[] = { { 'k', 40, 12, 12, false }, { 'F', 255, 214, 80, true }, { 'f', 255, 118, 30, true }, { 'H', 62, 40, 40, false }, { 'R', 192, 52, 40, false }, { 'e', 255, 240, 120, true }, { 'g', 52, 10, 10, false }, { 'b', 244, 152, 92, false }, { 'W', 110, 30, 40, false }, { 'w', 150, 40, 40, false }, { 't', 160, 44, 36, false }, { 'T', 255, 118, 30, true } };
+static const char* const PET_YETI[2][14] = {
+    {
+        "................",
+        "....h......h....",
+        "...kWkkkkkkWk...",
+        "..kWWWWWWWWWWk..",
+        "..kWbbbbbbbbWk..",
+        "..kWbebbbbebWk..",
+        "..kWpbbnnbbpWk..",
+        ".kWWWbbmmbbWWWk.",
+        "kWWWWWWWWWWWWWWk",
+        "kbkWWwwwwwwWWkbk",
+        ".kkWWwwwwwwWWkk.",
+        "...kWWWWWWWWk...",
+        "..kbbbk..kbbbk..",
+        "..kkkkk..kkkkk..",
+    },
+    {
+        "................",
+        "................",
+        "....h......h....",
+        "...kWkkkkkkWk...",
+        "..kWWWWWWWWWWk..",
+        "..kWbbbbbbbbWk..",
+        "..kWbebbbbebWk..",
+        ".kWWpbbnnbbpWWk.",
+        "kWWWWbbmmbbWWWWk",
+        "kbkWWWWWWWWWWkbk",
+        ".kkWWwwwwwwWWkk.",
+        "...kWWwwwwWWk...",
+        "..kbbbkkkkbbbk..",
+        "..kkkkk..kkkkk..",
+    },
+};
+static const PalEntry PET_YETI_PAL[] = { { 'k', 84, 104, 150, false }, { 'W', 240, 245, 252, false }, { 'w', 210, 220, 236, false }, { 'b', 150, 188, 228, false }, { 'e', 30, 34, 60, false }, { 'n', 60, 70, 110, false }, { 'm', 90, 110, 160, false }, { 'h', 240, 230, 200, false }, { 'p', 238, 150, 170, false } };
+static const char* const PET_OWL[2][14] = {
+    {
+        "................",
+        "..kk.......kk...",
+        "..kgk.....kgk...",
+        "..kWWkkkkkWWk...",
+        ".kWWWWWWWWWWWk..",
+        ".kWYYYWWWYYYWk..",
+        ".kWYeYWbWYeYWk..",
+        ".kWWWWWbWWWWWk..",
+        "kgWWsWWWWWsWWgk.",
+        "kggWWWsWWWWWggk.",
+        "kgWWsWWWWsWWWgk.",
+        ".kgWWWWWWWWWgk..",
+        "..kkkTkkkTkkk...",
+        "....T.....T.....",
+    },
+    {
+        "..kk.......kk...",
+        "..kgk.....kgk...",
+        "..kWWkkkkkWWk...",
+        ".kWWWWWWWWWWWk..",
+        ".kWYYYWWWYYYWk..",
+        ".kWYeYWbWYeYWk..",
+        "kkWWWWWbWWWWWkk.",
+        "gggWsWWWWWsWggg.",
+        "kggWWWsWWWWWggk.",
+        ".kgWsWWWWsWWWk..",
+        "..kWWWWWWWWWk...",
+        "..kkkTkkkTkkk...",
+        "....T.....T.....",
+        "................",
+    },
+};
+static const PalEntry PET_OWL_PAL[] = { { 'k', 70, 76, 92, false }, { 'W', 240, 242, 250, false }, { 'g', 186, 192, 206, false }, { 's', 120, 126, 140, false }, { 'Y', 255, 204, 60, true }, { 'e', 20, 20, 26, false }, { 'b', 232, 160, 60, false }, { 'T', 60, 54, 50, false } };
+static const char* const PET_SHROOM[2][14] = {
+    {
+        "................",
+        ".....kkkkkk.....",
+        "...kkPPPgPPkk...",
+        "..kPPgPPgGgPPk..",
+        ".kPgGgPPPgPPPPk.",
+        ".kPPgPPPPPPPgPk.",
+        "kddddddddddddddk",
+        ".kkkCCCCCCCCkkk.",
+        "....kCeCCeCk....",
+        "...kCCpmmpCCk...",
+        "...kCCCCCCCCk...",
+        "....kCCCCCCk....",
+        "....kbbkkbbk....",
+        "....kkk..kkk....",
+    },
+    {
+        "................",
+        "................",
+        ".....kkkkkk.....",
+        "...kkPPPgPPkk...",
+        "..kPPgPPgGgPPk..",
+        ".kPgGgPPPgPPPPk.",
+        "kddddddddddddddk",
+        ".kkkCCCCCCCCkkk.",
+        "....kCeCCeCk....",
+        "..kkCCpmmpCCkk..",
+        "..kCCCCCCCCCCk..",
+        "....kCCCCCCk....",
+        "...kbbk..kbbk...",
+        "...kkk....kkk...",
+    },
+};
+static const PalEntry PET_SHROOM_PAL[] = { { 'k', 52, 26, 64, false }, { 'P', 152, 72, 176, false }, { 'g', 120, 255, 196, true }, { 'G', 220, 255, 232, true }, { 'd', 214, 184, 204, false }, { 'C', 238, 226, 202, false }, { 'e', 26, 18, 34, false }, { 'p', 244, 156, 176, false }, { 'm', 98, 42, 66, false }, { 'b', 150, 112, 84, false } };
+static const char* const PET_TOAD[2][14] = {
+    {
+        "................",
+        "................",
+        "................",
+        "......kk..kk....",
+        ".....kYYk.kYYk..",
+        "....kkYek.kYekk.",
+        "...kGGGGGGGGGGk.",
+        "..kGGsGGGGsGGGGk",
+        "..kGlGGGGGGGGGk.",
+        ".kGGGGmmmmmmmmk.",
+        "kGGGGBBBBBBBBk..",
+        "kGGkkBBBBBBBk...",
+        "kffk.kfk.kfk....",
+        "kkk..kk..kk.....",
+    },
+    {
+        "................",
+        "................",
+        "......kk..kk....",
+        ".....kYYk.kYYk..",
+        "....kkYek.kYekk.",
+        "...kGGGGGGGGGGk.",
+        "..kGGsGGGGsGGGGk",
+        "..kGlGGGGGGGGGk.",
+        ".kGGGGmmmmmmmmk.",
+        "kGGGGBBBBBBBBk..",
+        "kGGGGBBBBBBBBk..",
+        "kGGkkBBBBBBBk...",
+        "kffk.kfk.kfk....",
+        "kkk..kk..kk.....",
+    },
+};
+static const PalEntry PET_TOAD_PAL[] = { { 'k', 30, 52, 36, false }, { 'G', 96, 146, 98, false }, { 's', 196, 255, 120, true }, { 'l', 132, 84, 156, false }, { 'Y', 250, 206, 80, false }, { 'e', 18, 18, 22, false }, { 'm', 48, 30, 40, false }, { 'B', 220, 216, 164, false }, { 'f', 204, 182, 132, false } };
+static const char* const PET_MOTH[2][14] = {
+    {
+        "................",
+        "...a........a...",
+        "....a......a....",
+        ".....a.kk.a.....",
+        "MMM...kffk...MMM",
+        "MmmM.kfeefk.MmmM",
+        "MmOmMkffffkMmOmM",
+        "MmmmMMkffkMMmmmM",
+        ".MmmmMkbbkMmmmM.",
+        "..MMMMkbbkMMMM..",
+        "...MmMkbbkMmM...",
+        "...MMM.kLk.MMM..",
+        "..MM....k....MM.",
+        "................",
+    },
+    {
+        "................",
+        "...a........a...",
+        "MM..a......a..MM",
+        "MmM..a.kk.a..MmM",
+        "MmOM..kffk..MOmM",
+        "MmmmMkfeefkMmmmM",
+        ".MmmmMffffMmmmM.",
+        "..MMMMkffkMMMM..",
+        "....MMkbbkMM....",
+        "...MmMkbbkMmM...",
+        "...MMMkbbkMMM...",
+        "...M...kLk...M..",
+        "........k.......",
+        "................",
+    },
+};
+static const PalEntry PET_MOTH_PAL[] = { { 'k', 90, 80, 70, false }, { 'a', 206, 172, 118, false }, { 'f', 234, 224, 204, false }, { 'e', 30, 30, 52, false }, { 'b', 140, 196, 166, false }, { 'L', 180, 255, 210, true }, { 'M', 70, 120, 140, false }, { 'm', 150, 220, 200, false }, { 'O', 255, 214, 100, true } };
+static const char* const PET_RABBIT[2][14] = {
+    {
+        "......kk.kk.....",
+        ".....kWkkWk.....",
+        ".....kpkkpk.....",
+        ".....kpkkWkk....",
+        ".....kWkkkWWk...",
+        "....kWWYYWWWk...",
+        "...kWWeWWWeWk...",
+        "...kWWWWnWWWk...",
+        "....kWWcWcWk....",
+        "...knnnnnnnk....",
+        "..kWWWmWWWWWk.T.",
+        "..kWWWWWWWWWWkT.",
+        "..kffWWWkWWffk..",
+        "..kkkkkk.kkkkk..",
+    },
+    {
+        "................",
+        "......kk.kk.....",
+        ".....kWkkWk.....",
+        ".....kpkkpk.....",
+        ".....kpkkWkk....",
+        "....kWWYYWWWk...",
+        "...kWWeWWWeWk...",
+        "...kWWWWnWWWk...",
+        "....kWWcWcWk....",
+        "...knnnnnnnk....",
+        "..kWWWmWWWWWk.T.",
+        "..kWWWWWWWWWWkT.",
+        ".kffWWWWkWWWffk.",
+        ".kkkkkkk.kkkkkk.",
+    },
+};
+static const PalEntry PET_RABBIT_PAL[] = { { 'k', 90, 84, 130, false }, { 'W', 234, 230, 248, false }, { 'p', 242, 172, 204, false }, { 'Y', 255, 236, 140, true }, { 'e', 64, 78, 168, false }, { 'n', 50, 58, 124, false }, { 'c', 238, 128, 168, false }, { 'm', 255, 236, 140, true }, { 'f', 232, 184, 206, false }, { 'T', 255, 255, 255, false } };
+static const char* const PET_WHALE[2][14] = {
+    {
+        "................",
+        "................",
+        "................",
+        "kk.....kkkkk....",
+        "kBk..kkBBsBBkk..",
+        ".kBkkBBBBBBBsBk.",
+        "..kBBBsBBBBBBBk.",
+        ".kBkBBBBBBBBeBBk",
+        "kBk.kBBBBBBBBBBk",
+        "kk..kWWWWWWWWWBk",
+        ".....kWWWWWWWWk.",
+        "......kkfkkkkk..",
+        ".........fk.....",
+        "................",
+    },
+    {
+        "................",
+        "................",
+        "................",
+        ".......kkkkk....",
+        ".....kkBBsBBkk..",
+        "kk..kBBBBBBBsBk.",
+        "kBkkBBBsBBBBBBk.",
+        ".kBkBBBBBBBBeBBk",
+        "..kBBBBBBBBBBBBk",
+        ".kBkkWWWWWWWWWBk",
+        "kBk..kWWWWWWWWk.",
+        "kk....kkkfkkkk..",
+        "........fk......",
+        "................",
+    },
+};
+static const PalEntry PET_WHALE_PAL[] = { { 'k', 20, 24, 60, false }, { 'B', 52, 66, 146, false }, { 's', 255, 248, 196, true }, { 'W', 194, 206, 238, false }, { 'e', 255, 255, 255, false }, { 'f', 84, 104, 194, false } };
+static const char* const PET_PHOENIX[2][14] = {
+    {
+        ".........Y.y....",
+        "........kYyk....",
+        ".......kPPPk....",
+        "......kPPePOb...",
+        "......kPPPPkbb..",
+        "..y...kPPPk.....",
+        ".yOy.kPPPPPk....",
+        "yOrPPPPpPPPPk...",
+        ".yrPPPPppPPPk...",
+        "..yOPPPPpPPk....",
+        "...yyPPPPPk.....",
+        "..cOrr.kgkg.....",
+        ".cCOy...g.g.....",
+        "..c.............",
+    },
+    {
+        "........Y.y.....",
+        "........kYyk....",
+        "..yy...kPPPk....",
+        ".yOrr.kPPePOb...",
+        "yOrrPPkPPPPkbb..",
+        ".yOrPPPPPPk.....",
+        "..yPPPPPPPPk....",
+        "...PPPPpPPPPk...",
+        "....PPPppPPPk...",
+        ".....OPPPpPPk...",
+        "...yyPPPPPk.....",
+        "..cOrr.kgkg.....",
+        ".cCOy...g.g.....",
+        "..c.............",
+    },
+};
+static const PalEntry PET_PHOENIX_PAL[] = { { 'k', 50, 26, 80, false }, { 'Y', 255, 250, 226, true }, { 'y', 255, 204, 84, true }, { 'P', 132, 72, 204, false }, { 'p', 232, 112, 204, false }, { 'e', 255, 255, 255, false }, { 'O', 255, 132, 64, true }, { 'b', 244, 194, 84, false }, { 'r', 232, 112, 204, false }, { 'c', 120, 232, 255, true }, { 'C', 255, 250, 226, true }, { 'g', 244, 194, 84, false } };
 static const char* const GUIDE_SPR[1][24] = {
     {
         "......kkkk......",
@@ -2145,7 +2510,11 @@ static const PalEntry GUIDE_SPR_PAL[] = { { 'k', 16, 8, 26, false }, { 'P', 112,
 typedef struct { const char* const (*frames)[PET_SPRITE_H]; const PalEntry* pal; int nPal; } PetSprite;
 #define PETSPR(n) { n, n##_PAL, (int)(sizeof(n##_PAL) / sizeof(n##_PAL[0])) }
 static const PetSprite PET_SPRITES[NUM_PET_SPRITES] = {
-    PETSPR(PET_MOLE), PETSPR(PET_BAT), PETSPR(PET_GOLEM), PETSPR(PET_DRAGON), PETSPR(PET_FOX),
+    PETSPR(PET_MOLE), PETSPR(PET_BAT), PETSPR(PET_GOLEM),              // Haven       (order = main.c PETS[])
+    PETSPR(PET_DRAGON), PETSPR(PET_CRAB), PETSPR(PET_IMP),             // Crimson
+    PETSPR(PET_FOX), PETSPR(PET_YETI), PETSPR(PET_OWL),                // Frost
+    PETSPR(PET_SHROOM), PETSPR(PET_TOAD), PETSPR(PET_MOTH),            // Fungal
+    PETSPR(PET_RABBIT), PETSPR(PET_WHALE), PETSPR(PET_PHOENIX),        // Celestial
 };
 
 void drawPetSprite(int pet, float cx, float cy, int anim, bool faceLeft, bool lit) {
@@ -2602,19 +2971,23 @@ void drawRebirthRoomMap3d(int frame) {
     int pr = 150 + (int)(80 * sinf(frame * 0.06f));
     rmRing(ccx, ccy, CR * RMAP_S - 2, pr, 80, 240, 255, 64);
     rmRing(ccx, ccy, CR * RMAP_S * 0.62f, pr, 90, 245, 200, 40);
-    for (int k = 0; k < 8; k++) {                             // runes between the rings
-        float t = k * 0.785398f + frame * 0.004f;
-        float rr = CR * RMAP_S * 0.81f;
-        E((float)(int)(ccx + cosf(t) * rr) - 1, (float)(int)(ccy + sinf(t) * rr) - 2, 3, 4, 220, 150, 255, 140 + pr / 3);
+    for (int k = 0; k < 10; k++) {                            // runes between the rings: the same 10 runes, angle,
+        float t = k * 0.6283f + frame * 0.004f;               // radius, turning direction and pulse as room3d.c buildCircleFx
+        float rr = CR * RMAP_S * 0.745f;
+        int ra = 140 + (int)(115 * sinf(frame * 0.08f + k));
+        E((float)(int)(ccx + sinf(t) * rr) - 1, (float)(int)(ccy + cosf(t) * rr) - 2, 3, 4, 220, 150, 255, ra);
     }
     glow(ccx, ccy, 12, 200, 140, 255, 70 + pr / 4);
-    for (int k = 0; k < 3; k++) {
-        float t = frame * 0.02f + k * 2.0944f;
-        float qx = ccx + cosf(t) * CR * RMAP_S * 0.35f, qy = ccy + sinf(t) * CR * RMAP_S * 0.35f;
-        glow(qx, qy, 6, 220, 140, 255, 90);
-        E((float)(int)qx - 1, (float)(int)qy - 3, 3, 6, 236, 190, 255, 255);
+    for (int k = 0; k < 3; k++) {                             // the three floating crystals: in a row across the circle,
+        float qx = ccx + (-1.4f + k * 1.4f) * RMAP_S, qy = ccy;   // each spinning in place (room3d.c buildCircleFx)
+        float spin = frame * 0.02f + k * 1.3f;
+        int wid = fabsf(cosf(spin)) > 0.5f ? 4 : 2;           // seen from above, the turning gem narrows and widens
+        int bob = 70 + (int)(40 * sinf(frame * 0.05f + k * 2.0f));
+        glow(qx, qy, 6, 220, 140, 255, bob);
+        E((float)(int)qx - wid / 2, (float)(int)qy - 3, wid, 6, 236, 190, 255, 255);
         E((float)(int)qx, (float)(int)qy - 2, 1, 2, 255, 255, 255, 255);
     }
+
 
     // the dais: two stone steps, rune line on the upper step's front
     const float D1HW = 4.6f, D2HW = 3.8f;
@@ -2680,6 +3053,24 @@ void drawRebirthRoomMap3d(int frame) {
         float t = frame * 0.08f + k * 1.5708f;
         E((float)(int)(pxc + cosf(t) * 9), (float)(int)(pyc + sinf(t) * 2), 1, 1, 255, 230, 255, 255);
     }
+    // the Star Altar against the left wall, drawn last so the banner never hides it
+    // (room3d.c ALTAR_X/ALTAR_Z: keep in step): stone steps, gold-rimmed bowl, star crystal, a soft glow
+    {
+        const float AX = -5.2f, AZ = -10.25f;
+        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f) + 2, 1.65f * RMAP_S + 1, 1.9f * RMAP_S, 0, 0, 0, 90);      // shadow
+        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f), 1.65f * RMAP_S, 1.9f * RMAP_S, 70, 54, 96, 255);          // lower step
+        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f), 1.65f * RMAP_S, 1, 104, 84, 136, 255);
+        E(RM_X(AX - 0.7f), RM_Y(AZ - 0.78f), 1.38f * RMAP_S, 1.56f * RMAP_S, 88, 70, 118, 255);        // upper step
+        E(RM_X(AX - 0.7f), RM_Y(AZ - 0.78f), 1.38f * RMAP_S, 1, 120, 100, 150, 255);
+        discE(RM_X(AX), RM_Y(AZ), (int)(0.78f * RMAP_S), 220, 180, 90, 255);   // gold rim
+        discE(RM_X(AX), RM_Y(AZ), (int)(0.62f * RMAP_S), 70, 52, 96, 255);
+        int ap = 150 + (int)(90 * sinf(frame * 0.09f));
+        glow(RM_X(AX), RM_Y(AZ), 9, 200, 150, 255, ap / 3);
+        E(RM_X(AX) - 1, RM_Y(AZ) - 4, 2, 8, 210, 180, 255, ap);
+        E(RM_X(AX) - 4, RM_Y(AZ) - 1, 8, 2, 210, 180, 255, ap);
+        E(RM_X(AX) - 1, RM_Y(AZ) - 1, 2, 2, 255, 250, 255, 255);
+    }
+
 }
 
 // A co-op teammate on the room map: their own Wardrobe look (character, hat,

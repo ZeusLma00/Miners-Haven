@@ -26,6 +26,8 @@ typedef struct {
     int  sfxVol;            // 0 .. 10
     bool showFps;           // performance meter on the top screen (FPS, CPU + GPU time per frame)
     bool thirdPerson;       // camera view: true = 3rd person (behind you), false = 1st person
+    int  detail;            // graphics detail: 0 Low (Old 3DS), 1 Medium, 2 High (cave3d.h C3_DETAIL_*);
+                            // a new settings file starts on High on a New 3DS, Low on an Old 3DS
 } Settings;
 
 extern Settings gSettings;
