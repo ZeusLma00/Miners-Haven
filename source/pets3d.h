@@ -12,7 +12,9 @@
 #pragma once
 #include <stdbool.h>
 
-#define PETS3D_N 5          // = main.c NUM_PETS (0 Mole, 1 Bat, 2 Rock Golem, 3 Baby Dragon, 4 Crystal Fox)
+#define PETS3D_N 15         // = main.c NUM_PETS, 3 per world: Haven Mole/Bat/Rock Golem, Crimson Baby Dragon/
+                            // Magma Crab/Cinder Imp, Frost Crystal Fox/Yeti Cub/Snow Owl, Fungal Shroomling/
+                            // Spore Toad/Glow Moth, Celestial Moon Rabbit/Star Whale/Astral Phoenix
 
 bool  pets3dFlies(int pet);        // hovers instead of walking
 float pets3dHover(int pet);        // flying pets: how high above your feet they follow

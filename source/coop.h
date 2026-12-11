@@ -231,7 +231,7 @@ const char* mhcOreName(int ore);
 long long mhcOreWorth(int ore, int count);        // what you'd sell them for now
 void      mhcDrawOre(int ore, float x, float y);  // 15x15 ore icon on the bottom screen
 // what teammates see on the Co-op tab, and pets in trades (pet ids = main.c PETS[], at most COOP_PETS)
-#define   COOP_PETS 8
+#define   COOP_PETS 16          // 15 pets since the per-world pets (masks are 16 bits)
 long long mhcMoney(void);
 long long mhcBagWorth(void);
 int       mhcPetCount(void);

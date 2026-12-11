@@ -97,6 +97,19 @@ static void minerAt(VoxXf* out, const VoxXf* parent, const MinerModel* M, int pa
     *out = *parent; voxXfTrans(out, M->w.part[part].pv[0], M->w.part[part].pv[1], M->w.part[part].pv[2]);
 }
 
+// A drill in the right hand (arm = the arm's transform): pitched at the grip, pushed along its
+// own axis, shaken, and the bit turned round its axis
+static void drawDrill(MinerModel* M, const VoxXf* arm, float pitch, float thrust, float jx, float jy, float spin, const float L[3]) {
+    VoxXf t = *arm, b;
+    voxXfTrans(&t, jx, M->w.handY + jy, 0);
+    voxXfRotX(&t, pitch);
+    voxXfTrans(&t, 0, -M->w.handY, -thrust);
+    minerPart(M, MP_PICK, &t, L);
+    b = t;
+    voxXfTrans(&b, 0, M->w.bitAxisY, 0); voxXfRotZ(&b, spin); voxXfTrans(&b, 0, -M->w.bitAxisY, 0);
+    minerPart(M, MP_BIT, &b, L);
+}
+
 // One figure. armOnly: just the right arm + pickaxe (first-person view), with base = camera space
 static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bool armOnly) {
     for (int i = 0; i < 3; i++) if (M->w.prismKeys[i]) hueRgb(p->frame * 0.05f + i * 2.0f, &M->w.pal[M->w.prismKeys[i]]);
@@ -104,7 +117,9 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     float ph = p->walk * 6.9f;
     float legA = sinf(ph) * 0.65f * st;
     bool hasPick = M->look[3] != -1;
-    float restR = hasPick ? 0.55f : 0.0f;
+    bool drill = M->w.drill;
+    float restR = hasPick ? (drill ? 0.25f : 0.55f) : 0.0f;
+    float toolP = 0, thrust = 0, jx = 0, jy = 0, spin = 0;      // drills: tool pitch at the grip, push, shake, bit angle
     float armR = restR + legA * 0.35f, armL = -legA * 0.8f, spreadL = -0.08f, spreadR = 0.08f;
     float bob = 2.0f * (fabsf(sinf(ph)) * 0.7f * st + sinf(p->frame * 0.05f) * 0.25f * (1 - st));
     float twist = 0, lean = 0;
@@ -117,6 +132,18 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
         armAt(M, MP_ARM_R, F3_HAND_RIGHT + 0.03f, F3_HAND_UP, -F3_HAND_FWD, &armR, &spreadR);
         armAt(M, MP_ARM_L, F3_HAND_RIGHT - 0.12f, F3_HAND_UP + 0.05f, -F3_HAND_FWD - 0.10f, &armL, &spreadL);
         armR += sway * 0.2f; armL += sway * 0.2f;
+    } else if (drill && hasPick) {
+        // a drill: held level at the hip; mining, it's raised to point where you look, shakes,
+        // pushes in on every tap and the bit spins (the left hand comes up to steady it)
+        float b = smooth01(p->busy), sw = p->swing;
+        float up = 1.2f, aim = clampf(p->headPitch * 2.0f, -0.55f, 0.8f);
+        armR = lerpf(armR, up, b);
+        toolP = lerpf(-restR - 0.12f, aim - up, b);
+        thrust = sw > 0 ? 3.2f * sinf(clampf(sw / 0.55f, 0, 1) * (float)M_PI * 0.5f) * (sw < 0.55f ? 1.0f : 1.0f - smooth01((sw - 0.55f) / 0.45f)) : 0;
+        jx = b * 0.35f * sinf(p->frame * 2.7f); jy = b * 0.3f * sinf(p->frame * 3.9f + 1.0f);
+        spin = p->frame * (0.05f + 0.75f * b);
+        armL = lerpf(armL, 0.95f, b); spreadL = lerpf(spreadL, 0.35f, b);
+        twist = -0.12f * b; lean = 0.06f * b;
     } else if (p->swing > 0 && hasPick) {
         float sw = p->swing;
         armR = swingArm(sw, restR, p->headPitch * 2.0f);
@@ -131,7 +158,8 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
         minerAt(&xf, base, M, MP_ARM_R);
         voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
         minerPart(M, MP_ARM_R, &xf, L);
-        minerPart(M, MP_PICK, &xf, L);
+        if (drill) drawDrill(M, &xf, toolP, thrust, jx, jy, spin, L);
+        else minerPart(M, MP_PICK, &xf, L);
         return;
     }
     // legs
@@ -162,7 +190,8 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     minerPart(M, MP_ARM_L, &xf, L);
     minerAt(&xf, &upper, M, MP_ARM_R); voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
     minerPart(M, MP_ARM_R, &xf, L);
-    if (hasPick) minerPart(M, MP_PICK, &xf, L);                  // put away while fishing
+    if (hasPick && drill) drawDrill(M, &xf, toolP, thrust, jx, jy, spin, L);
+    else if (hasPick) minerPart(M, MP_PICK, &xf, L);             // put away while fishing
 }
 
 // First person: the right arm and pickaxe in the corner of the screen (bob = up/down sway while walking)
@@ -172,13 +201,15 @@ void actors3dDrawArm(const Miner3dPose* p, const float eye[3], float yaw, float 
     VoxXf base; voxXfIdent(&base);
     voxXfTrans(&base, eye[0], eye[1], eye[2]);
     voxXfRotY(&base, yaw); voxXfRotX(&base, pitch);
-    voxXfTrans(&base, 0.36f, -0.31f, -0.46f);
-    voxXfRotY(&base, 0.85f);
+    bool drill = M->w.drill;                      // a drill points at the crosshair, a pickaxe angles in from the side
+    voxXfTrans(&base, drill ? 0.34f : 0.36f, drill ? -0.38f : -0.31f, drill ? -0.52f : -0.46f);
+    voxXfRotY(&base, drill ? 0.72f : 0.85f);
     voxXfScale(&base, W3_PX * 0.72f);
     voxXfTrans(&base, -M->w.part[MP_ARM_R].pv[0], -M->w.part[MP_ARM_R].pv[1], -M->w.part[MP_ARM_R].pv[2]);
     Miner3dPose vp = *p;
     vp.stride = 0;
     vp.headPitch = 0;
+    if (M->w.drill && vp.busy < 0.6f) vp.busy = 0.6f;   // a drill stays up in view, half raised, between digs
     base.t[1] += bob;
     minerDraw(M, &vp, &base, true);
 }
@@ -248,7 +279,7 @@ void actors3dSetLook(const int look[4], const int partnerLook[4]) {
     if (partnerLook) memcpy(lookPartner, partnerLook, sizeof lookPartner);
 }
 
-typedef struct { float yaw, stride, swing, lastX, lastZ; int lastSwing, sinceSwing; bool init; } Walker;
+typedef struct { float yaw, stride, swing, busy, lastX, lastZ; int lastSwing, sinceSwing; bool init; } Walker;
 static Walker you, mate[C3_MATES];
 
 // faceCam: first-person view, the body always turns with the camera (chase: the
@@ -260,6 +291,7 @@ static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing,
     if (newSwing && (w->swing <= 0 || w->swing >= 0.55f)) w->swing = 0.001f;
     if (w->swing > 0) { w->swing += 1.0f / 11.0f; if (w->swing >= 1.0f) w->swing = 0; }
     if (newSwing) w->sinceSwing = 0; else if (w->sinceSwing < 999) w->sinceSwing++;
+    w->busy += ((w->sinceSwing < 30 ? 1.0f : 0.0f) - w->busy) * (w->sinceSwing < 30 ? 0.3f : 0.08f);
     float want = w->yaw;
     if (faceCam || w->sinceSwing < 40) want = camYaw;           // FPV / mining: face where you look
     else if (d > 0.004f) want = atan2f(-dx, -dz);               // walking: face the way you go
@@ -511,25 +543,39 @@ void actors3dPetHit(int slot) {
     Pet3* p = &pets3[slot & 1];
     p->strike = 14;
     if (!live3d() || p->pet < 0) return;
-    if (p->pet == 3) {                                             // Baby Dragon: a puff of fire
-        float fx = -sinf(p->yaw), fz = -cosf(p->yaw);
-        for (int i = 0; i < 6; i++) {
-            float o[3] = { p->x + fx * 0.6f, p->y + 0.62f, p->z + fz * 0.6f };
-            float sp = 0.035f + i * 0.006f, v[3] = { fx * sp + (i - 2.5f) * 0.004f, 0.006f * (i & 1), fz * sp };
-            addSpark(o, v, 16 + i, 0.07f, -0.001f, 1.0f, i & 1 ? 0.75f : 0.45f, 0.15f);
+    if (p->pet >= N_PETS) return;
+    // each pet's hit effect: n sparks dist blocks in front at height h; fwd = a stream that flies
+    // forward (breath / thrown embers), else a burst off the block face; grav < 0 floats up (spores)
+    typedef struct { int n, life; float dist, h, fwd, up, grav, size, r, g, b; } PetFx;
+    static const PetFx PFX[N_PETS] = {
+        { 0, 0,  0, 0, 0, 0, 0, 0, 0, 0, 0 },                                    // Mole
+        { 0, 0,  0, 0, 0, 0, 0, 0, 0, 0, 0 },                                    // Bat
+        { 5, 20, 0.50f, 0.30f, 0,      0.030f,  0.0020f, 0.05f, 0.75f, 0.74f, 0.70f },   // Rock Golem: dust
+        { 6, 16, 0.60f, 0.62f, 0.035f, 0.006f, -0.0010f, 0.07f, 1.00f, 0.60f, 0.15f },   // Baby Dragon: fire
+        { 5, 18, 0.70f, 0.30f, 0,      0.032f,  0.0022f, 0.05f, 1.00f, 0.50f, 0.12f },   // Magma Crab: lava spatter
+        { 6, 18, 0.40f, 0.70f, 0.030f, 0.012f,  0.0015f, 0.05f, 1.00f, 0.70f, 0.20f },   // Cinder Imp: embers
+        { 4, 18, 0.75f, 0.45f, 0,      0.025f,  0.0015f, 0.04f, 0.60f, 0.95f, 1.00f },   // Crystal Fox: glints
+        { 6, 22, 0.60f, 0.50f, 0,      0.030f,  0.0020f, 0.05f, 0.95f, 0.98f, 1.00f },   // Yeti Cub: snow
+        { 3, 20, 0.60f, 0.60f, 0,      0.018f,  0.0008f, 0.04f, 0.92f, 0.94f, 1.00f },   // Snow Owl: feathers
+        { 6, 30, 0.60f, 0.50f, 0,      0.014f, -0.0004f, 0.045f, 0.50f, 1.00f, 0.75f },  // Shroomling: spores
+        { 5, 26, 0.90f, 0.30f, 0,      0.016f, -0.0003f, 0.045f, 0.75f, 1.00f, 0.45f },  // Spore Toad: spores
+        { 5, 26, 0.60f, 0.60f, 0,      0.012f, -0.0003f, 0.04f, 0.70f, 1.00f, 0.85f },   // Glow Moth: glow dust
+        { 5, 20, 0.50f, 0.15f, 0,      0.030f,  0.0020f, 0.05f, 1.00f, 0.93f, 0.55f },   // Moon Rabbit: moon dust
+        { 6, 22, 0.70f, 0.50f, 0,      0.025f,  0.0010f, 0.045f, 0.60f, 0.85f, 1.00f },  // Star Whale: stardust
+        { 6, 18, 0.60f, 0.60f, 0.030f, 0.010f, -0.0008f, 0.065f, 1.00f, 0.75f, 0.30f },  // Astral Phoenix: flame
+    };
+    const PetFx* e = &PFX[p->pet];
+    float fx = -sinf(p->yaw), fz = -cosf(p->yaw);
+    for (int i = 0; i < e->n; i++) {
+        float o[3] = { p->x + fx * e->dist, p->y + e->h, p->z + fz * e->dist }, v[3];
+        if (e->fwd > 0) {
+            float sp = e->fwd + i * 0.006f;
+            v[0] = fx * sp + (i - e->n * 0.5f) * 0.004f; v[1] = e->up * (i & 1); v[2] = fz * sp;
+        } else {
+            v[0] = (i - (e->n - 1) * 0.5f) * 0.012f; v[1] = e->up; v[2] = (i & 1) * 0.01f - 0.005f;
         }
-    } else if (p->pet == 2) {                                      // Rock Golem: dust where the fists land
-        float fx = -sinf(p->yaw), fz = -cosf(p->yaw);
-        for (int i = 0; i < 5; i++) {
-            float o[3] = { p->x + fx * 0.5f, p->y + 0.3f, p->z + fz * 0.5f }, v[3] = { (i - 2) * 0.012f, 0.03f, (i & 1) * 0.01f };
-            addSpark(o, v, 20, 0.05f, 0.002f, 0.75f, 0.74f, 0.7f);
-        }
-    } else if (p->pet == 4) {                                      // Crystal Fox: crystal glints off the block
-        float fx = -sinf(p->yaw), fz = -cosf(p->yaw);
-        for (int i = 0; i < 4; i++) {
-            float o[3] = { p->x + fx * 0.75f, p->y + 0.45f, p->z + fz * 0.75f }, v[3] = { (i - 1.5f) * 0.012f, 0.025f, (i & 1) * 0.008f - 0.004f };
-            addSpark(o, v, 18, 0.04f, 0.0015f, 0.6f, 0.95f, 1.0f);
-        }
+        float k = (e->fwd > 0 && (i & 1)) ? 0.75f : 1.0f;            // flames: alternate a hotter / redder spark
+        addSpark(o, v, e->life + (e->fwd > 0 ? i : 0), e->size, e->grav, e->r, e->g * k, e->b);
     }
 }
 
@@ -550,7 +596,7 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     pose.walk = c3p.walk; pose.stride = c3p.riding ? 0 : you.stride; pose.air = !c3p.ground;
     pose.fishing = s->fishing;                                     // the rod in both hands, the pickaxe put away
     if (pose.fishing) { pose.stride = 0; pose.air = false; pose.yaw = c3p.yaw; pose.swing = 0; }
-    pose.swing = you.swing;
+    pose.swing = you.swing; pose.busy = you.busy;
     memcpy(pose.look, lookYou, sizeof pose.look);
     pose.headPitch = c3p.pitch * 0.5f;
     pose.frame = s->frame;
@@ -581,8 +627,8 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
             Miner3dPose mp;
             memset(&mp, 0, sizeof mp);
             mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : m->y + c3DeckLift(s, m->x, m->z); mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
-            mp.walk = mateWalk[i]; mp.stride = m->riding ? 0 : w->stride; mp.swing = w->swing;
-            if (m->fishing) { mp.fishing = true; mp.stride = 0; mp.swing = 0; mp.yaw = m->yaw; }   // fishing off their dock spot
+            mp.walk = mateWalk[i]; mp.stride = m->riding ? 0 : w->stride; mp.swing = w->swing; mp.busy = w->busy;
+            if (m->fishing) { mp.fishing = true; mp.stride = 0; mp.swing = 0; mp.busy = 0; mp.yaw = m->yaw; }   // fishing off their dock spot
             memcpy(mp.look, m->look, sizeof mp.look);
             mp.frame = s->frame + 50 + i * 23;
             c3pLight(mp.x, mp.y + 0.9f, mp.z, 1.0f, mp.light);

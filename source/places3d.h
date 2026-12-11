@@ -26,8 +26,9 @@ void  places3dEnterShop(void);                // inside, just past the door, fac
 void  places3dLeaveShop(void);                // back in the plaza, in front of the Shop door
 void  places3dTick(const C3State* s);         // NPCs turn to you, wave, pets play (every frame)
 void  places3dSetTalking(int npc, bool talking);
-// Shop shelves: the pickaxe tiers on the display rack (rgb per tier, how many you've crafted)
-void  places3dSetShopInfo(int numPicks, const unsigned char (*pickRgb)[3], int pickTier);
+// Shop: pickRgb[0] = the tool you hold (on the counter), pickRgb[1..numPicks-1] = this world's set on
+// the wall rack; bit i of ownedMask = pickRgb[i] is forged (in color). drills: the set is drills.
+void  places3dSetShopInfo(int numPicks, const unsigned char (*pickRgb)[3], int ownedMask, bool drills);
 // A speech bubble over an NPC's head: false if they're quiet. pos = world point above the head.
 bool  places3dBubble(int npc, float pos[3], const char** text, int* age);
 void  places3dSay(int npc, const char* text);  // pop a bubble now
@@ -35,6 +36,7 @@ void  places3dSay(int npc, const char* text);  // pop a bubble now
 // actors3d.c: state 1 = still walking (don't show it as a follower yet), 2 = it reached you:
 // take it over from (x, y, z, yaw) and call places3dAdoptDone(). 0 = nothing going on for that pet.
 void  places3dAdoptPet(int pet);
+void  places3dSetPenPets(int firstPet, int n);   // the pen holds this world's pets (main.c PETS[] ids first..first+n-1)
 int   places3dAdoptState(int pet, float* x, float* y, float* z, float* yaw);
 void  places3dAdoptDone(void);
 // The NPC's 8 x 8 face (dialogue portrait): rows of palette letters, palette lookup

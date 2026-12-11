@@ -480,7 +480,7 @@ static const char* const WILLOW_LINES[] = {
     "Hi there! Looking for a digging buddy?",
     "My pets love to dig. Want one?",
     "Pets mine right next to you!",
-    "Psst... the Crystal Fox is my favorite.",
+    "Every world has its own three pets!",
 };
 void places3dSay(int who, const char* text) {
     if (who < 0 || who >= NUM_NPCS || !text) return;
@@ -501,8 +501,17 @@ static void npcLook(Npc* n, float x, float z, float yaw, float maxTurn) {
 
 // Pets in the pen: wander between random points
 typedef struct { float x, z, tx, tz, yaw, walk; int wait; } PenPet;
-static PenPet pen[5];
+#define PEN_MAX 5
+static PenPet pen[PEN_MAX];
 static bool penInit;
+static int penFirst, penN = 3;            // the pen holds pets penFirst .. penFirst + penN - 1 (this world's)
+void places3dSetPenPets(int first, int n) {
+    if (n > PEN_MAX) n = PEN_MAX;
+    if (n < 0) n = 0;
+    if (first != penFirst || n != penN) penInit = false;   // a new world's pets: spread them out again
+    penFirst = first; penN = n;
+}
+static int penSlot(int pet) { return pet >= penFirst && pet < penFirst + penN ? pet - penFirst : -1; }
 
 // A pet you just adopted (chase #26): it trots to the gate, the gate swings open, it walks out and
 // over to you, and only then becomes your following pet (actors3d.c asks places3dAdoptState).
@@ -512,11 +521,12 @@ static Adopt adopt = { -1, AD_NONE, 0, 0, 0, 0, 0, 0, 0 };
 static float gateOpen;                     // 0 shut .. 1 wide open
 
 void places3dAdoptPet(int pet) {
-    if (pet < 0 || pet >= 5 || !penInit) return;
+    int k = penSlot(pet);
+    if (k < 0 || !penInit) return;
     float mx = (PEN_X0 + PEN_X1) * 0.5f - c3p.x, mz = (PEN_Z0 + PEN_Z1) * 0.5f - c3p.z;
     if (mx * mx + mz * mz > 20.0f * 20.0f) return;            // not at the Pet Corner: it just pops out by you
     adopt.pet = pet; adopt.phase = AD_TO_GATE; adopt.t = 0; adopt.hop = 0;
-    adopt.x = pen[pet].x; adopt.z = pen[pet].z; adopt.yaw = pen[pet].yaw; adopt.walk = pen[pet].walk;
+    adopt.x = pen[k].x; adopt.z = pen[k].z; adopt.yaw = pen[k].yaw; adopt.walk = pen[k].walk;
     adopt.y = actors3dPetFlies(pet) ? 0.75f : 0.0f;
 }
 int places3dAdoptState(int pet, float* x, float* y, float* z, float* yaw) {
@@ -529,10 +539,11 @@ int places3dAdoptState(int pet, float* x, float* y, float* z, float* yaw) {
 }
 void places3dAdoptDone(void) {
     if (adopt.phase == AD_NONE) return;
-    if (adopt.pet >= 0 && adopt.pet < 5) {                      // back in the pen for the next time it rests
-        pen[adopt.pet].x = pen[adopt.pet].tx = PEN_X0 + 0.8f;
-        pen[adopt.pet].z = pen[adopt.pet].tz = PEN_Z0 + 1.7f;   // by the doghouse
-        pen[adopt.pet].wait = 120;
+    int k = penSlot(adopt.pet);
+    if (k >= 0) {                                               // back in the pen for the next time it rests
+        pen[k].x = pen[k].tx = PEN_X0 + 0.8f;
+        pen[k].z = pen[k].tz = PEN_Z0 + 1.7f;                   // by the doghouse
+        pen[k].wait = 120;
     }
     adopt.phase = AD_NONE; adopt.pet = -1;
 }
@@ -618,7 +629,7 @@ void places3dTick(const C3State* s) {
         }
         // pets in the pen
         if (!penInit) {
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < PEN_MAX; i++) {
                 pen[i].x = pen[i].tx = PEN_X0 + 0.6f + hf(i * 3 + 1) * (PEN_X1 - PEN_X0 - 1.2f);
                 pen[i].z = pen[i].tz = PEN_Z0 + 0.6f + hf(i * 3 + 2) * (PEN_Z1 - PEN_Z0 - 1.2f);
                 pen[i].wait = 30 * i;
@@ -626,7 +637,7 @@ void places3dTick(const C3State* s) {
             penInit = true;
         }
         adoptTick(s);
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < penN; i++) {
             PenPet* p = &pen[i];
             float dx = p->tx - p->x, dz = p->tz - p->z, d = sqrtf(dx * dx + dz * dz);
             if (d < 0.05f) {
@@ -869,13 +880,14 @@ static void buildPetCorner(const C3State* s) {
         // animate and draw them once you're close enough to see them properly
         float pdx = eye[0] - (PEN_X0 + PEN_X1) * 0.5f, pdz = eye[2] - (PEN_Z0 + PEN_Z1) * 0.5f;
         bool penNear = pdx * pdx + pdz * pdz < PEN_PETS_DIST * PEN_PETS_DIST;
-        for (int i = 0; i < 5 && penNear; i++) {
-            if (i == s->pets[0] || i == s->pets[1]) continue;    // out with you (or walking out to you, below)
-            bool flies = actors3dPetFlies(i);
+        for (int i = 0; i < penN && penNear; i++) {
+            int pet = penFirst + i;
+            if (pet == s->pets[0] || pet == s->pets[1]) continue;    // out with you (or walking out to you, below)
+            bool flies = actors3dPetFlies(pet);
             float y = flies ? 0.75f : 0.0f, L[3];
             c3pLight(pen[i].x, y + 0.3f, pen[i].z, 1.0f, L);
             bool moving = pen[i].wait <= 0 || fabsf(pen[i].tx - pen[i].x) + fabsf(pen[i].tz - pen[i].z) > 0.05f;
-            actors3dDrawPet(i, pen[i].x, y, pen[i].z, pen[i].yaw, moving ? pen[i].walk + 0.001f : 0.0f, 0, s->frame, L, eye);
+            actors3dDrawPet(pet, pen[i].x, y, pen[i].z, pen[i].yaw, moving ? pen[i].walk + 0.001f : 0.0f, 0, s->frame, L, eye);
         }
         if (adopt.phase != AD_NONE && adopt.phase != AD_ARRIVED) {   // the pet you just adopted, on its way out to you
             float L[3];
@@ -1188,13 +1200,15 @@ void places3dBuildTown(const C3State* s) {
 //  The Shop room
 // ===================================================================
 static const C3State* RS;                  // state of the frame being built
-static int  shopPicks = 7, shopTier;
+static int  shopPicks = 5, shopTier = 1;  // rack slots + 1, owned bit mask (bit i = shopPickRgb[i])
+static bool shopDrills;
 static unsigned char shopPickRgb[8][3] = { { 150, 110, 60 }, { 215, 120, 50 }, { 210, 20, 20 }, { 90, 225, 235 }, { 200, 40, 160 }, { 110, 170, 255 }, { 240, 240, 255 } };
 
-void places3dSetShopInfo(int numPicks, const unsigned char (*rgb)[3], int tier) {
+void places3dSetShopInfo(int numPicks, const unsigned char (*rgb)[3], int ownedMask, bool drills) {
     if (numPicks > 8) numPicks = 8;
     shopPicks = numPicks;
-    shopTier = tier;
+    shopTier = ownedMask;
+    shopDrills = drills;
     for (int i = 0; i < numPicks; i++) memcpy(shopPickRgb[i], rgb[i], 3);
 }
 
@@ -1241,6 +1255,19 @@ static void wallPick(float wx, float side, float y, float z, const unsigned char
     cbox(fminf(wx, wx + d * 3), y + 0.08f, z - 0.27f, fmaxf(wx, wx + d * 3), y + 0.18f, z + 0.27f, hr, hg, hb);
     cbox(fminf(wx, wx + d * 3), y + 0.02f, z - 0.3f, fmaxf(wx, wx + d * 3), y + 0.1f, z - 0.22f, hr, hg, hb);
     cbox(fminf(wx, wx + d * 3), y + 0.02f, z + 0.22f, fmaxf(wx, wx + d * 3), y + 0.1f, z + 0.3f, hr, hg, hb);
+}
+// a drill on the rack: grip, motor body and a stepped cone bit, pointing up
+static void wallDrill(float wx, float side, float y, float z, const unsigned char rgb[3], bool owned) {
+    float d = side * 0.04f;
+    int hr = owned ? rgb[0] : rgb[0] / 4 + 30, hg = owned ? rgb[1] : rgb[1] / 4 + 30, hb = owned ? rgb[2] : rgb[2] / 4 + 34;
+    int mr = owned ? 96 : 46, mg = owned ? 92 : 44, mb = owned ? 104 : 50;
+    cbox(fminf(wx, wx + d * 2), y - 0.42f, z - 0.04f, fmaxf(wx, wx + d * 2), y - 0.18f, z + 0.04f, owned ? 60 : 34, owned ? 44 : 30, owned ? 36 : 28);   // grip
+    cbox(fminf(wx, wx + d * 3), y - 0.2f, z - 0.09f, fmaxf(wx, wx + d * 3), y + 0.02f, z + 0.09f, mr, mg, mb);                                     // motor
+    cbox(fminf(wx, wx + d * 3), y - 0.16f, z - 0.1f, fmaxf(wx, wx + d * 3), y - 0.1f, z + 0.1f, hr, hg, hb);                                      // stripe
+    for (int k = 0; k < 4; k++) {                                                                                                                 // the bit
+        float w = 0.075f - k * 0.017f;
+        cbox(fminf(wx, wx + d * 2), y + 0.02f + k * 0.06f, z - w, fmaxf(wx, wx + d * 2), y + 0.08f + k * 0.06f, z + w, hr, hg, hb);
+    }
 }
 // plaster wall split into small tiles so the lantern light falls smoothly
 static void plaster(const float o[3], const float U[3], const float V[3], float shade) {
@@ -1438,14 +1465,13 @@ static void shopBuild(const C3State* s, const C3Camera* cam) {
             float lo[3] = { -2.45f, 1.113f, COUNTER_Z0 + 0.27f + l * 0.08f }, lU[3] = { 0.85f, 0, 0 }, lV[3] = { 0, 0, 0.015f };
             crect(lo, lU, lV, 120, 104, 90, 1.0f);
         }
-        int t = shopTier < 0 ? 0 : shopTier >= shopPicks ? shopPicks - 1 : shopTier;
-        cbox(-0.1f, 1.1f, COUNTER_Z0 + 0.5f, 0.9f, 1.15f, COUNTER_Z0 + 0.56f, 140, 96, 56);
-        cbox(0.75f, 1.1f, COUNTER_Z0 + 0.3f, 0.85f, 1.17f, COUNTER_Z0 + 0.78f, shopPickRgb[t][0], shopPickRgb[t][1], shopPickRgb[t][2]);
+        cbox(-0.1f, 1.1f, COUNTER_Z0 + 0.5f, 0.9f, 1.15f, COUNTER_Z0 + 0.56f, 140, 96, 56);   // the tool you hold, on the counter
+        cbox(0.75f, 1.1f, COUNTER_Z0 + 0.3f, 0.85f, 1.17f, COUNTER_Z0 + 0.78f, shopPickRgb[0][0], shopPickRgb[0][1], shopPickRgb[0][2]);
     }
     // Barnaby behind the counter
     tbox(TEX_DARKWOOD, -1.2f, 0, BARNABY_Z - 0.55f, 1.2f, BARNABY_STEP, COUNTER_Z0, 0.7f);   // the step he stands on
     drawBarnaby(0.0f, BARNABY_Z, (float)M_PI);
-    // east wall: the pickaxe rack (crafted tiers in color, the rest dark)
+    // east wall: the rack holds this world's set (forged tools in color, the rest dark)
     {
         tbox(TEX_DARKWOOD, X1 - 0.12f, 1.2f, 295.9f, X1, 2.95f, 300.1f, 0.6f);
         float o[3] = { X1 - 0.125f, 2.85f, 296.0f }, U[3] = { 0, 0, 4.0f }, V[3] = { 0, -1.55f, 0 };
@@ -1453,7 +1479,8 @@ static void shopBuild(const C3State* s, const C3Camera* cam) {
         int n = shopPicks - 1;
         for (int i = 0; i < n; i++) {
             float z = 296.4f + i * (3.2f / (n > 1 ? n - 1 : 1));
-            wallPick(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], i + 1 <= shopTier);
+            if (shopDrills) wallDrill(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], (shopTier >> (i + 1)) & 1);
+            else            wallPick(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], (shopTier >> (i + 1)) & 1);
         }
         float lo[3] = { X1 - 0.14f, 3.25f, 297.35f }, lU[3] = { 0, 0, 1.3f }, lV[3] = { 0, -0.32f, 0 };
         boardFace(SIGN_PICKAXES, lo, lU, lV, 0.5f, false);

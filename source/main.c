@@ -76,11 +76,25 @@
 #define REBIRTH_BASE_COST     100000
 #define REBIRTH_COST_GROWTH   1.65
 #define CRIMSON_HP_PCT        225
+#define FROST_HP_PCT          350
+#define FUNGAL_HP_PCT         550
+#define CELESTIAL_HP_PCT      800
 #else
 #define REBIRTH_BASE_COST     1500000  // about what you have when Haven's final boss drops its key (was $100k: 8-14x too little)
 #define REBIRTH_COST_GROWTH   1.35   // past the REBIRTH_COSTS table, each rebirth costs this many times the last (no cap).
                                      // Slower than income grows, so late runs get a little shorter (Dec 11 sim: 1.4 h -> 1.0 h relaxed)
 #define CRIMSON_HP_PCT        450    // was 225: under 1 tap per block, by far the easiest world
+// V1.4.0 per-world tools + pets: each world's own tool set and pets hit much harder than the old
+// 7 pickaxes / 5 pets, so the later worlds' blocks are tougher to keep the 12 h / 20 h pacing
+#ifndef FROST_HP_PCT
+#define FROST_HP_PCT          500    // was 350
+#endif
+#ifndef FUNGAL_HP_PCT
+#define FUNGAL_HP_PCT         880    // was 550
+#endif
+#ifndef CELESTIAL_HP_PCT
+#define CELESTIAL_HP_PCT      1600   // was 800
+#endif
 #endif
 #define REBIRTH_DMG_MULT      2      // permanent damage multiplier per rebirth
 #define UPGRADE_REBIRTH_PCT   175    // upgrade prices x(this %) per rebirth, compounding, so the Shop stays meaningful
@@ -245,9 +259,9 @@ static const CaveInfo CAVES[NUM_CAVES] = {
     //  name             min  max  depth  hp%  val%  tint  color
     { "Haven World",       1, 100,    0, 100, 100,  0,   0,   0,   0, 100 },
     { "Crimson World",     1, 150,    0, CRIMSON_HP_PCT, 175, 45, 150,   8,   8, 150 },   // dark red
-    { "Frost World",       1, 200,  100, 350, 225, 30, 120, 200, 255, 100 },   // icy blue  (depth 101-200)
-    { "Fungal World",      1, 250,  150, 550, 300, 30, 110, 230,  60, 100 },   // toxic green (depth 151-250)
-    { "Celestial World",   1, 300,  200, 800, 400, 25, 235, 200, 255, 100 },   // starlight (depth 201-300)
+    { "Frost World",       1, 200,  100, FROST_HP_PCT, 225, 30, 120, 200, 255, 100 },   // icy blue  (depth 101-200)
+    { "Fungal World",      1, 250,  150, FUNGAL_HP_PCT, 300, 30, 110, 230,  60, 100 },   // toxic green (depth 151-250)
+    { "Celestial World",   1, 300,  200, CELESTIAL_HP_PCT, 400, 25, 235, 200, 255, 100 },   // starlight (depth 201-300)
 };
 // Names the caves had in older saves (before they were called worlds), so those saves still load
 static const char* const CAVE_OLD_NAMES[NUM_CAVES] = {
@@ -437,11 +451,14 @@ static int  noticeTimer;
 static C2D_TextBuf textBuf;
 
 // ===================================================================
-//  Pickaxes: crafted in the Shop (Pickaxes tab) from ores in your
-//  backpack, one tier at a time. Each tier multiplies all of your
-//  damage and adds a perk, and you keep the perks of earlier tiers.
+//  Pickaxes and drills: every world has its own SET of tools, forged in
+//  the Shop (Pickaxes tab) from that world's ores. Haven and Crimson
+//  forge pickaxes, Frost forges ice pickaxes, Fungal and Celestial forge
+//  DRILLS. Inside a set you forge the tools in order; the sets don't wait
+//  on each other. You hold the strongest tool you own (its damage
+//  multiplier counts), and every tool you own adds its perk.
 // ===================================================================
-#define REBIRTH_KEEPS_PICKAXE (!BALANCE_V120)    // 1 = pickaxes survive a rebirth, 0 = back to Wooden (from Frost on, the ores for
+#define REBIRTH_KEEPS_PICKAXE (!BALANCE_V120)    // 1 = tools survive a rebirth, 0 = back to Wooden (from Frost on, the ores for
                                     // the early pickaxes don't spawn, so a reset left you on Wooden for good)
 #define REBIRTH_KEEPS_PETS    1     // 1 = pets survive a rebirth
 #define LUCK_PERK_PERMILLE    20    // Prospector perk: +2% lucky drops
@@ -450,54 +467,100 @@ static C2D_TextBuf textBuf;
 #define AUTO_MINE_FRAMES      120   // Auto-Miner perk: hits a random block this often (2s)
 #define SHOCKWAVE_PCT         25    // Shockwave perk: the 4 neighbors take this % of each tap
 #define DOUBLE_HAUL_PERMILLE  150   // Double Haul perk: chance a block drops 2 ore
+#define VOID_CRIT_PCT         25    // Void Edge (Voidsteel): crits hit this % harder
+#define FROSTBITE_SPLASH      1     // Frostbite (Frostite): a crit shatters this many more blocks
+#define COLDSNAP_SHOCK_PCT    35    // Cold Snap (Rimesteel): Shockwave chips this % instead
+#define PERMAFROST_PERMILLE   40    // Permafrost (Everfrost): +4% crit chance
+#define SPORE_HAUL_PERMILLE   100   // Spore Spread (Mycelite Drill): Double Haul +10%
+#define BLOOM_LUCK_PERMILLE   40    // Bloom (Bloomstone Drill): +4% lucky drops
+#define STARPULL_PET_PCT      25    // Star Pull (Astral Drill): pets hit this % harder
+#define SUPERNOVA_CRIT_PCT    50    // Supernova (Celestium Drill): crits hit this % harder
+#define FORGE_AUTO_FRAMES     45    // Starforge (Starforge Drill): the Auto-Miner hits every 0.75s
+#define OVERDRIVE_AUTO_PCT    75    // Overdrive (Venom Drill): the Auto-Miner waits this % as long
 #define ACH_VALUE_PCT         2     // every achievement adds this % to ore sell value
 #define DMG_CAP               60000000    // x30 crit still fits in an int
 
-enum { PERK_NONE, PERK_LUCK, PERK_CRIT, PERK_AUTO, PERK_SHOCK, PERK_DOUBLE, PERK_MASTER };
+enum { PERK_NONE, PERK_LUCK, PERK_CRIT, PERK_AUTO, PERK_SHOCK, PERK_DOUBLE, PERK_MASTER,
+       PERK_VOID, PERK_FROSTBITE, PERK_COLDSNAP, PERK_PERMAFROST,       // Crimson's middle pick, the Frost set
+       PERK_SPORE, PERK_OVERDRIVE, PERK_BLOOM,                          // Fungal drills
+       PERK_STARPULL, PERK_GRAVITY, PERK_SUPERNOVA, PERK_FORGE };       // Celestial drills
 
 typedef struct {
     const char* name;
     u8 r, g, b;
-    int dmgPct;          // damage multiplier, 100 = x1
+    int dmgPct;          // damage multiplier, 100 = x1 (only the tool you hold counts)
     int perk;
     const char* perkText;
     int ing[3][2];       // { ore, count } - unused slots have count 0
+    int world;           // the world (CAVES[]) whose set it belongs to; forged in order inside a set
+    bool drill;          // a drill (Fungal, Celestial): drawn + animated as one
 } PickInfo;
 
-#define NUM_PICKS 7
+// Same order as wardrobe3d.c's tool models (crafted tool i = model i). Names are save keys.
+#define NUM_PICKS 18
 static const PickInfo PICKS[NUM_PICKS] = {
-    { "Wooden Pickaxe",    150, 110,  60,  100, PERK_NONE,   "No perk",                          {{0, 0}, {0, 0}, {0, 0}} },
-    { "Copper Pickaxe",    215, 120,  50,  150, PERK_LUCK,   "Prospector: +2% lucky drops",      {{COPPER, 15}, {IRON, 20}, {0, 0}} },
-    { "Ardite Pickaxe",    210,  20,  20,  200, PERK_CRIT,   "Sharp Edge: +3% crit chance",      {{TIN, 25}, {LEAD, 20}, {ARDITE, 8}} },
-    { "Diamond Pickaxe",    90, 225, 235,  300, PERK_AUTO,   "Auto-Miner: hits a block every 2s", {{GOLD, 15}, {DIAMOND, 10}, {COBALT, 20}} },
-    { "Draconium Pickaxe", 200,  40, 160,  450, PERK_SHOCK,  "Shockwave: taps also hit neighbors", {{TITANIUM, 25}, {URANIUM, 15}, {DRACONIUM, 6}} },
-    { "Mithril Pickaxe",   110, 170, 255,  700, PERK_DOUBLE, "Double Haul: 15% chance of 2 ore",  {{MITHRIL, 20}, {ADAMANTITE, 15}, {ORICHALCUM, 15}} },
-    { "Eternium Pickaxe",  240, 240, 255, 1000, PERK_MASTER, "Master: Auto-Miner 2x, +5% crit",   {{STARMETAL, 20}, {VOIDSTONE, 12}, {ETERNIUM, 6}} },
+    // ---- Haven World ----
+    { "Wooden Pickaxe",    150, 110,  60,  100, PERK_NONE,   "No perk",                          {{0, 0}, {0, 0}, {0, 0}}, 0, false },
+    { "Copper Pickaxe",    215, 120,  50,  150, PERK_LUCK,   "Prospector: +2% lucky drops",      {{COPPER, 15}, {IRON, 20}, {0, 0}}, 0, false },
+    { "Ardite Pickaxe",    210,  20,  20,  200, PERK_CRIT,   "Sharp Edge: +3% crit chance",      {{TIN, 25}, {LEAD, 20}, {ARDITE, 8}}, 0, false },
+    { "Diamond Pickaxe",    90, 225, 235,  300, PERK_AUTO,   "Auto-Miner: hits a block every 2s", {{GOLD, 15}, {DIAMOND, 10}, {COBALT, 20}}, 0, false },
+    { "Draconium Pickaxe", 200,  40, 160,  450, PERK_SHOCK,  "Shockwave: taps also hit neighbors", {{TITANIUM, 25}, {URANIUM, 15}, {DRACONIUM, 6}}, 0, false },
+    // ---- Crimson World ----
+    { "Mithril Pickaxe",   110, 170, 255,  600, PERK_DOUBLE, "Double Haul: 15% chance of 2 ore",  {{MITHRIL, 20}, {ADAMANTITE, 15}, {ORICHALCUM, 15}}, 1, false },
+    { "Voidsteel Pickaxe",  90,  50, 150,  700, PERK_VOID,   "Void Edge: crits hit 25% harder",   {{STARMETAL, 20}, {VOIDSTONE, 12}, {ADAMANTITE, 20}}, 1, false },
+    { "Eternium Pickaxe",  240, 240, 255,  800, PERK_MASTER, "Master: Auto-Miner 2x, +5% crit",   {{VOIDSTONE, 15}, {ETERNIUM, 8}, {MITHRIL, 25}}, 1, false },
+    // ---- Frost World ----
+    { "Frostite Pickaxe",  180, 230, 255,  880, PERK_FROSTBITE, "Frostbite: crits shatter 1 more block",  {{FROSTITE, 30}, {GLACIUM, 20}, {CRYOLITE, 10}}, 2, false },
+    { "Rimesteel Pickaxe", 150, 170, 215,  960, PERK_COLDSNAP,  "Cold Snap: Shockwave chips 35%",         {{RIMESTEEL, 30}, {GLACIUM, 25}, {AURORIUM, 12}}, 2, false },
+    { "Everfrost Pickaxe",  80, 130, 255, 1040, PERK_PERMAFROST,"Permafrost: +4% crit chance",            {{AURORIUM, 20}, {EVERFROST, 10}, {CRYOLITE, 25}}, 2, false },
+    // ---- Fungal World: drills ----
+    { "Mycelite Drill",    205, 180, 145, 1120, PERK_SPORE,     "Spore Spread: Double Haul 25%",          {{MYCELITE, 30}, {SPORITE, 20}, {VENOMITE, 10}}, 3, true },
+    { "Venom Drill",       110, 200,  40, 1200, PERK_OVERDRIVE, "Overdrive: Auto-Miner 25% faster",       {{VENOMITE, 20}, {LUMINITE, 25}, {TOXIUM, 12}}, 3, true },
+    { "Bloomstone Drill",  255, 120, 200, 1280, PERK_BLOOM,     "Bloom: +4% lucky drops",                 {{TOXIUM, 20}, {BLOOMSTONE, 10}, {LUMINITE, 30}}, 3, true },
+    // ---- Celestial World: drills ----
+    { "Astral Drill",      180, 160, 255, 1360, PERK_STARPULL,  "Star Pull: pets hit 25% harder",         {{ASTRALITE, 30}, {SOLARIUM, 20}, {LUNARITE, 10}}, 4, true },
+    { "Nebula Drill",      255, 110, 220, 1440, PERK_GRAVITY,   "Gravity Well: Shockwave hits 8",          {{COSMIUM, 25}, {NEBULITE, 15}, {LUNARITE, 20}}, 4, true },
+    { "Celestium Drill",   255, 250, 200, 1520, PERK_SUPERNOVA, "Supernova: crits hit 50% harder",        {{NEBULITE, 20}, {CELESTIUM, 12}, {COSMIUM, 30}}, 4, true },
+    { "Starforge Drill",   255, 170,  90, 1650, PERK_FORGE,     "Starforge: Auto-Miner every 0.75s",      {{CELESTIUM, 40}, {NEBULITE, 60}, {SOLARIUM, 120}}, 4, true },
 };
 
 // ===================================================================
-//  Pets: adopted with money in the Shop (Pets tab). The active pet
-//  follows you around town and flies around the cave mining by itself.
+//  Pets: every world has its own three, adopted with money at that
+//  world's Pet Corner (Willow's pen holds the world's pets). Once yours,
+//  a pet follows you into every world.
 // ===================================================================
 typedef struct {
     const char* name;
     u8 r, g, b;
-    int cost;
+    long long cost;
     int interval;        // frames between hits
     int dmgPct;          // % of your single tap damage
     float speed;         // flying speed in pixels per frame
     bool flies;          // drawn with wings
     bool canCrit;
+    int world;           // the world whose Pet Corner sells it (CAVES[])
 } PetInfo;
 
-#define NUM_PETS 5
+// Order = pets3d.c DEFS[], scenery.c PET_SPRITES[], PET_ABILITY[] and the PAB_* ids. Names are save keys.
+#define NUM_PETS 15
+#define PETS_PER_WORLD 3
 #define PET_SLOT2_COST 5000000   // one-time Shop buy: a second pet can follow you
 static const PetInfo PETS[NUM_PETS] = {
-    { "Mole",        140, 100,  80,    2500, 180,  50, 1.0f, false, false },
-    { "Bat",          90,  70, 120,   30000, 120,  60, 2.0f, true,  false },
-    { "Rock Golem",  150, 150, 140,  300000,  90, 100, 0.8f, false, false },
-    { "Baby Dragon", 230,  90,  60, 3000000,  60, 150, 1.8f, true,  true  },
-    { "Crystal Fox", 120, 200, 255, 25000000, 45, 200, 2.4f, false, true  },
+    { "Mole",          140, 100,  80,          2500LL, 180,  50, 1.0f, false, false, 0 },
+    { "Bat",            90,  70, 120,         30000LL, 120,  60, 2.0f, true,  false, 0 },
+    { "Rock Golem",    150, 150, 140,        300000LL,  90, 100, 0.8f, false, false, 0 },
+    { "Baby Dragon",   230,  90,  60,       3000000LL,  60, 150, 1.8f, true,  true,  1 },
+    { "Magma Crab",    220,  80,  40,      10000000LL,  58, 160, 1.0f, false, false, 1 },
+    { "Cinder Imp",    255, 130,  50,      30000000LL,  54, 170, 2.2f, true,  true,  1 },
+    { "Crystal Fox",   120, 200, 255,     150000000LL,  48, 185, 2.4f, false, true,  2 },
+    { "Yeti Cub",      225, 240, 255,     400000000LL,  46, 200, 1.2f, false, false, 2 },
+    { "Snow Owl",      240, 245, 255,    1000000000LL,  44, 215, 2.2f, true,  true,  2 },
+    { "Shroomling",    230,  70,  70,    2500000000LL,  44, 230, 1.2f, false, false, 3 },
+    { "Spore Toad",    120, 180,  90,    5000000000LL,  42, 245, 1.6f, false, false, 3 },
+    { "Glow Moth",     190, 255, 150,   10000000000LL,  40, 260, 2.4f, true,  true,  3 },
+    { "Moon Rabbit",   235, 235, 250,   20000000000LL,  38, 275, 2.6f, false, true,  4 },
+    { "Star Whale",     90, 120, 230,   35000000000LL,  38, 290, 1.4f, true,  false, 4 },
+    { "Astral Phoenix",255, 200, 120,   60000000000LL,  36, 310, 2.6f, true,  true,  4 },
 };
 
 // ---- Pet levels: a following pet earns XP for every block you mine, and
@@ -512,14 +575,38 @@ static const PetInfo PETS[NUM_PETS] = {
 #define PET_ECHO_PCT       50    // Bat: the 4 neighbors take this % of each hit
 #define PET_SMASH_EVERY    4     // Rock Golem: every 4th hit...
 #define PET_SMASH_MULT     5     // ...deals 5x damage
-enum { PAB_CHESTS, PAB_ECHO, PAB_SMASH, PAB_FIRE, PAB_GEMS };   // = pet index in PETS[]
+#define PET_EMBER_EVERY    5     // Cinder Imp: every 5th hit rains embers...
+#define PET_EMBER_N        3     // ...on this many random blocks (full damage)
+#define PET_OWL_PERMILLE   30    // Snow Owl: +3% crit chance while it follows you
+#define PET_SPORE_PCT      50    // Shroomling: a block it breaks puffs spores, the 4 around take this %
+#define PET_TONGUE_EVERY   4     // Spore Toad: every 4th hit its tongue snaps a random block...
+#define PET_TONGUE_MULT    4     // ...for this many times its damage
+#define PET_GLOW_PCT       10    // Glow Moth: ore sells for +10% while it follows you
+#define PET_HOP_N          2     // Moon Rabbit: each hit also lands on this many random blocks
+#define PET_SONG_PCT       20    // Star Whale: your taps hit +20% while it follows you
+#define PET_NOVA_PCT       40    // Astral Phoenix: the 8 blocks around take this % of each hit
+enum { PAB_CHESTS, PAB_ECHO, PAB_SMASH,          // = pet index in PETS[]
+       PAB_FIRE, PAB_LAVA, PAB_EMBER,
+       PAB_GEMS, PAB_SNOWBALL, PAB_KEEN,
+       PAB_SPORES, PAB_TONGUE, PAB_GLOW,
+       PAB_HOP, PAB_SONG, PAB_NOVA };
 typedef struct { const char* name; const char* text; } PetAbility;
 static const PetAbility PET_ABILITY[NUM_PETS] = {   // same order as PETS[]
     { "Treasure Nose", "treasure chests show up twice as often" },
     { "Echo Screech",  "hits also chip the 4 blocks around it" },
     { "Boulder Smash", "every 4th hit deals 5x damage" },
     { "Fire Breath",   "hits also burn the blocks left and right" },
+    { "Lava Pinch",    "hits also melt the blocks above and below" },
+    { "Ember Rain",    "every 5th hit rains embers on 3 blocks" },
     { "Gem Sense",     "blocks it breaks drop 2 ore" },
+    { "Snowball",      "a block it breaks rolls into the next one" },
+    { "Keen Eyes",     "+3% crit chance while it follows you" },
+    { "Spore Pop",     "blocks it breaks puff spores on the 4 around" },
+    { "Tongue Snap",   "every 4th hit snaps a far block for 4x" },
+    { "Moonglow",      "ore sells for +10% while it follows you" },
+    { "Moon Hop",      "each hit also lands on 2 more blocks" },
+    { "Starsong",      "your taps hit 20% harder while it follows you" },
+    { "Phoenix Flame", "hits burn all 8 blocks around it" },
 };
 
 // ---- Treasure chests: a rare block that drops cash, a potion, or both ----
@@ -552,7 +639,8 @@ static const ChestRarity CHEST_RARITY[NUM_CHEST_RARITIES] = {
 //  never change an id once it's been released).
 // ===================================================================
 enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
-       ACH_PICK, ACH_PETS, ACH_REBIRTHS, ACH_FASTREB, ACH_BOSSES, ACH_PETMAX };   // ACH_PETMAX: pets at max level
+       ACH_PICK, ACH_PETS, ACH_REBIRTHS, ACH_FASTREB, ACH_BOSSES, ACH_PETMAX,   // ACH_PETMAX: pets at max level
+       ACH_TOOL };                                                              // ACH_TOOL: own PICKS[param]
 
 typedef struct {
     const char* id;
@@ -583,7 +671,7 @@ static const AchInfo ACHS[] = {
     { "potion_1",     "Apprentice Alchemist", "Craft a potion",                   ACH_POTIONS,  1,         0 },
     { "potion_25",    "Master Brewer",        "Craft 25 potions",                 ACH_POTIONS,  25,        0 },
     { "pick_1",       "Upgrade!",             "Craft your first pickaxe",         ACH_PICK,     1,         0 },
-    { "pick_max",     "Legendary Tool",       "Craft the Eternium Pickaxe",       ACH_PICK,     NUM_PICKS - 1, 0 },
+    { "pick_max",     "Legendary Tool",       "Craft the Eternium Pickaxe",       ACH_TOOL,     1,         7 },
     { "pet_1",        "Best Friend",          "Adopt a pet",                      ACH_PETS,     1,         0 },
     { "pet_all",      "Zookeeper",            "Adopt every pet",                  ACH_PETS,     NUM_PETS,  0 },
     { "reb_1",        "Born Again",           "Rebirth once",                     ACH_REBIRTHS, 1,         0 },
@@ -598,11 +686,13 @@ static const AchInfo ACHS[] = {
     { "petmax_1",     "Best in Show",         "Raise a pet to max level",         ACH_PETMAX,   1,         0 },
     { "petmax_all",   "Legendary Tamer",      "Raise every pet to max level",     ACH_PETMAX,   NUM_PETS,  0 },
     { "reb_15",       "Eternal Return",       "Rebirth 15 times",                 ACH_REBIRTHS, 15,        0 },
+    { "tools_all",    "Master Smith",         "Forge every pickaxe and drill",    ACH_PICK,     NUM_PICKS - 1, 0 },
 };
 #define NUM_ACH ((int)(sizeof(ACHS) / sizeof(ACHS[0])))
 
 // ---- Pickaxe, pet, achievement and stats state ----
-static int  pickTier;                  // index into PICKS (0 = Wooden)
+static int  pickTier;                  // the tool you hold: your strongest (index into PICKS, 0 = Wooden)
+static bool pickOwned[NUM_PICKS] = { true };   // tools you've forged (the Wooden Pickaxe is always yours)
 static bool petOwned[NUM_PETS];
 static int  petActive = -1;            // -1 = no pet out
 static int  petActive2 = -1;           // second pet (needs the Second Pet Slot)
@@ -664,9 +754,34 @@ static int   pet2TX = -1, pet2TY = -1, pet2Timer;
 static bool  petFaceL, pet2FaceL;               // which way the pets face in the cave
 
 static bool hasPerk(int perk) {
-    for (int i = 1; i <= pickTier && i < NUM_PICKS; i++)
-        if (PICKS[i].perk == perk) return true;
+    for (int i = 1; i < NUM_PICKS; i++)
+        if (pickOwned[i] && PICKS[i].perk == perk) return true;
     return false;
+}
+// After forging (or loading): hold the strongest tool you own
+static void pickRefresh(void) {
+    pickOwned[0] = true;
+    pickTier = 0;
+    for (int i = 0; i < NUM_PICKS; i++) if (pickOwned[i] && PICKS[i].dmgPct > PICKS[pickTier].dmgPct) pickTier = i;
+}
+static int picksOwnedCount(void) {     // forged tools (Wooden not counted)
+    int n = 0;
+    for (int i = 1; i < NUM_PICKS; i++) if (pickOwned[i]) n++;
+    return n;
+}
+// The next tool to forge in world w's set (-1 = the set is done). Sets go in order.
+static int nextPickIn(int w) {
+    for (int i = 0; i < NUM_PICKS; i++) if (PICKS[i].world == w && !pickOwned[i]) return i;
+    return -1;
+}
+static int pickWorldFirst(int w) {
+    for (int i = 0; i < NUM_PICKS; i++) if (PICKS[i].world == w) return i;
+    return 0;
+}
+static int pickWorldCount(int w) {
+    int n = 0;
+    for (int i = 0; i < NUM_PICKS; i++) if (PICKS[i].world == w) n++;
+    return n;
 }
 static int petXpFor(int lv) { return PET_XP_PER_LEVEL * (lv - 1) * (lv - 1); }
 static int petLevel(int id) {
@@ -679,6 +794,7 @@ static void petGainXp(int id, int xp);   // defined next to breakBlock()
 static bool petAbilityActive(int ab) {   // a following pet has learned this ability
     return (petActive == ab && petAbilityOn(ab)) || (petActive2 == ab && petAbilityOn(ab));
 }
+static int petWorldFirst(int w) { return w * PETS_PER_WORLD; }   // PETS[] lists each world's three together
 static int achCount(void) {
     int n = 0;
     for (int i = 0; i < NUM_ACH; i++) if (achDone[i]) n++;
@@ -764,10 +880,15 @@ static int maxFloor(void)      { return cave()->maxFloor; }
 static int backpackCap(void)   { return packCapAt(upgradeLevel[UP_PACK]); }
 static int critPermille(void)  {
     return critAt(upgradeLevel[UP_CRIT]) + (hasPerk(PERK_CRIT) ? CRIT_PERK_PERMILLE : 0)
-         + (hasPerk(PERK_MASTER) ? MASTER_CRIT_PERMILLE : 0);
+         + (hasPerk(PERK_MASTER) ? MASTER_CRIT_PERMILLE : 0) + (hasPerk(PERK_PERMAFROST) ? PERMAFROST_PERMILLE : 0)
+         + (petAbilityActive(PAB_KEEN) ? PET_OWL_PERMILLE : 0);
 }
 
-static int critMult(void) { return CRIT_MULT + CRIT_POWER_PER * upgradeLevel[UP_CRITPOW]; }
+static int critMult(void) {
+    int m = CRIT_MULT + CRIT_POWER_PER * upgradeLevel[UP_CRITPOW];
+    int pct = 100 + (hasPerk(PERK_VOID) ? VOID_CRIT_PCT : 0) + (hasPerk(PERK_SUPERNOVA) ? SUPERNOVA_CRIT_PCT : 0);
+    return m * pct / 100;
+}
 
 static int damageMult(void) {
     long long m = 1;
@@ -780,7 +901,11 @@ static int scaleDmg(int base) {     // rebirth bonus and pickaxe applied to an u
     if (d < DMG_SCALE) d = DMG_SCALE;  // never below 1.0, so a fresh game still breaks Stone in one tap
     return d > DMG_CAP ? DMG_CAP : (int)d;
 }
-static int tapDamage(void)  { return scaleDmg(tapDmgAt(upgradeLevel[UP_DAMAGE])); }
+static int tapDamage(void)  {
+    int d = scaleDmg(tapDmgAt(upgradeLevel[UP_DAMAGE]));
+    if (petAbilityActive(PAB_SONG)) { long long s = (long long)d * (100 + PET_SONG_PCT) / 100; d = s > DMG_CAP ? DMG_CAP : (int)s; }   // Star Whale: Starsong
+    return d;
+}
 static int holdDamage(void) { return tapDamage(); }   // Click Damage covers held taps too
 
 static int potionMultOf(int kind) { return potFrames[kind] > 0 ? potMult[kind] : 1; }
@@ -826,6 +951,7 @@ static long long baseValuePermille(void) { // permanent multipliers on ore value
     if (fishRewards & 4) v = v * (100 + ANGLER_VALUE_PCT) / 100;   // Master Angler
     if (dripRewards & 4) v = v * (100 + DRIP_VALUE_PCT) / 100;     // Drip Lord
     v = v * (100 + ACH_VALUE_PCT * achCount()) / 100;
+    if (petAbilityActive(PAB_GLOW)) v = v * (100 + PET_GLOW_PCT) / 100;   // Glow Moth: Moonglow
     return v;
 }
 // Co-op Team Share: only the player who breaks a block gets its ore, and block health is x players,
@@ -1560,7 +1686,8 @@ static bool buildSave(void) {
         putNamed("potFrames", KIND_NAMES[k], potFrames[k]);
     }
 
-    putLine("pickaxe=%s\n", PICKS[pickTier].name);
+    putLine("pickaxe=%s\n", PICKS[pickTier].name);                  // the tool in hand (older builds read only this)
+    for (int i = 1; i < NUM_PICKS; i++) if (pickOwned[i]) putNamed("pick", PICKS[i].name, 1);
     for (int i = 0; i < NUM_PETS; i++) if (petOwned[i]) putNamed("pet", PETS[i].name, 1);
     putLine("petActive=%s\n", petActive >= 0 ? PETS[petActive].name : "none");
     putLine("petActive2=%s\n", petActive2 >= 0 ? PETS[petActive2].name : "none");
@@ -1940,8 +2067,12 @@ static void applySave(void) {
     }
 
     const char* pk = getStr("pickaxe");
-    pickTier = 0;
-    for (int i = 0; i < NUM_PICKS; i++) if (pk && strcmp(pk, PICKS[i].name) == 0) pickTier = i;
+    int heldOld = 0;                                   // saves from before the per-world sets: every tier up to the one in hand
+    for (int i = 0; i < NUM_PICKS; i++) if (pk && strcmp(pk, PICKS[i].name) == 0) heldOld = i;
+    bool anyNamed = false;
+    for (int i = 1; i < NUM_PICKS; i++) { pickOwned[i] = getNamed("pick", PICKS[i].name, 0) != 0; anyNamed |= pickOwned[i]; }
+    if (!anyNamed) for (int i = 1; i <= heldOld; i++) pickOwned[i] = true;   // old 7 tiers -> the same tools (+ Voidsteel)
+    pickRefresh();
     const char* pa = getStr("petActive");
     petActive = -1;
     for (int i = 0; i < NUM_PETS; i++) {
@@ -1965,7 +2096,7 @@ static void applySave(void) {
     statPetBlocks     = clampLL(getInt("stat.petBlocks", 0), 0, 1LL << 60);
     statPotions       = (int)clampLL(getInt("stat.potions", 0), 0, 2000000000);
     statPicks         = (int)clampLL(getInt("stat.picks", 0), 0, 2000000000);
-    statBestPick      = (int)clampLL(getInt("stat.bestPick", pickTier), pickTier, NUM_PICKS - 1);
+    statBestPick      = (int)clampLL(getInt("stat.bestPick", picksOwnedCount()), picksOwnedCount(), NUM_PICKS - 1);   // tools forged
     statFloors        = (int)clampLL(getInt("stat.floors", 0), 0, 2000000000);
     playFrames        = clampLL(getInt("stat.playFrames", 0), 0, 1LL << 60);
     runFrames         = clampLL(getInt("stat.runFrames", 0), 0, 1LL << 60);
@@ -2375,7 +2506,8 @@ static void switchCave(int c) {
 //  Mining
 // ===================================================================
 static int luckyPermille(void) {
-    return (LUCKY_BASE_PERMILLE + LUCK_UP_PERMILLE * upgradeLevel[UP_LUCK] + (hasPerk(PERK_LUCK) ? LUCK_PERK_PERMILLE : 0)) * potionMultOf(PK_LUCK);
+    return (LUCKY_BASE_PERMILLE + LUCK_UP_PERMILLE * upgradeLevel[UP_LUCK] + (hasPerk(PERK_LUCK) ? LUCK_PERK_PERMILLE : 0)
+            + (hasPerk(PERK_BLOOM) ? BLOOM_LUCK_PERMILLE : 0)) * potionMultOf(PK_LUCK);
 }
 
 // Pet XP: every following pet learns a little from each block mined
@@ -2788,7 +2920,8 @@ static void breakBlock(int cx, int cy) {
         oreMined[drop]++;
         statBlocks++;
         questEvent(Q_ORE, drop, 1);
-        if (hasPerk(PERK_DOUBLE) && (rand() % 1000) < DOUBLE_HAUL_PERMILLE && backpackCount() < backpackCap()) {
+        if (hasPerk(PERK_DOUBLE) && (rand() % 1000) < DOUBLE_HAUL_PERMILLE + (hasPerk(PERK_SPORE) ? SPORE_HAUL_PERMILLE : 0)
+            && backpackCount() < backpackCap()) {
             inventory[drop]++;                    // Double Haul perk
             oreMined[drop]++;
         }
@@ -2804,12 +2937,15 @@ static void breakBlock(int cx, int cy) {
     if (targetsLeft <= 0) onFloorCleared();
 }
 
-// A critical hit also breaks up to CRIT_SPLASH random neighbors (as long as the backpack has room)
+// A critical hit also breaks up to CRIT_SPLASH random neighbors (as long as the backpack has room).
+// Frostbite (Frostite Pickaxe): the shatter takes FROSTBITE_SPLASH more blocks, nearest first.
 static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet);
 static void critSplash(int cx, int cy) {
-    int nx[8], ny[8], n = 0;
-    for (int dy = -1; dy <= 1; dy++)
-        for (int dx = -1; dx <= 1; dx++) {
+    int nx[24], ny[24], n = 0;
+    bool frost = hasPerk(PERK_FROSTBITE);
+    int r = frost ? 2 : 1, most = CRIT_SPLASH + (frost ? FROSTBITE_SPLASH : 0);
+    for (int dy = -r; dy <= r; dy++)
+        for (int dx = -r; dx <= r; dx++) {
             if (dx == 0 && dy == 0) continue;
             int x = cx + dx, y = cy + dy;
             if (x < 0 || x >= COLS || y < 0 || y >= ROWS) continue;
@@ -2822,7 +2958,12 @@ static void critSplash(int cx, int cy) {
         nx[i] = nx[j]; ny[i] = ny[j];
         nx[j] = tx;    ny[j] = ty;
     }
-    for (int i = 0; i < n && i < CRIT_SPLASH; i++) {
+    if (frost)                                  // the 8 touching blocks first, then the outer ring
+        for (int i = 1; i < n; i++)
+            for (int j = i; j > 0 && abs(nx[j] - cx) + abs(ny[j] - cy) < abs(nx[j - 1] - cx) + abs(ny[j - 1] - cy); j--) {
+                int tx = nx[j], ty = ny[j]; nx[j] = nx[j - 1]; ny[j] = ny[j - 1]; nx[j - 1] = tx; ny[j - 1] = ty;
+            }
+    for (int i = 0; i < n && i < most; i++) {
         if (backpackCount() >= backpackCap()) break;
         if (coopActive()) {
             // co-op: health scales with the number of players, so a splash is one
@@ -2861,12 +3002,14 @@ static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
 static void hitBlock(int cx, int cy, int dmg) { hitBlockEx(cx, cy, dmg, true, false); }
 
 // Shockwave perk: each of your taps also chips the 4 blocks around it
+// (Cold Snap: harder chips; Gravity Well: the 4 corners too, at half the chip)
 static void shockwave(int cx, int cy, int dmg) {
     if (!hasPerk(PERK_SHOCK) || bossActive) return;     // the boss is one block: no extra chips
-    int d = dmg * SHOCKWAVE_PCT / 100;
+    int d = (int)((long long)dmg * (hasPerk(PERK_COLDSNAP) ? COLDSNAP_SHOCK_PCT : SHOCKWAVE_PCT) / 100);
     if (d < 1) d = 1;
-    static const int ox[4] = { 1, -1, 0, 0 }, oy[4] = { 0, 0, 1, -1 };
-    for (int k = 0; k < 4; k++) hitBlockEx(cx + ox[k], cy + oy[k], d, false, true);
+    static const int ox[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, oy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+    int n = hasPerk(PERK_GRAVITY) ? 8 : 4;
+    for (int k = 0; k < n; k++) hitBlockEx(cx + ox[k], cy + oy[k], k < 4 ? d : (d + 1) / 2, false, true);   // Gravity Well: the corners take half
 }
 
 // ---- Combo meter: every tap that lands fills it, it drains on its own,
@@ -3217,8 +3360,8 @@ static void sellAll(void) {
 // Select = on/off.
 static int cartPct(void) { return CART_BASE_PCT + 5 * upgradeLevel[UP_CART]; }
 static int cartKeep(int t, bool potionsToo) {
-    int keep = 0, tier = pickTier + 1;
-    if (tier < NUM_PICKS)
+    int keep = 0, tier = nextPickIn(curCave);        // this world's next tool
+    if (tier >= 0)
         for (int j = 0; j < 3; j++)
             if (PICKS[tier].ing[j][1] > 0 && PICKS[tier].ing[j][0] == t) keep = PICKS[tier].ing[j][1];
     if (potionsToo)
@@ -3403,7 +3546,8 @@ static void doRebirth(void) {
     runFrames = 0;
     runTimed = true;
 #if !REBIRTH_KEEPS_PICKAXE
-    pickTier = 0;
+    for (int i = 1; i < NUM_PICKS; i++) pickOwned[i] = false;
+    pickRefresh();
 #endif
 #if !REBIRTH_KEEPS_PETS
     for (int i = 0; i < NUM_PETS; i++) petOwned[i] = false;
@@ -3467,8 +3611,9 @@ static void declineRebirth(void) {
 // ===================================================================
 //  Pickaxes, pets, achievements (logic)
 // ===================================================================
+// A tool can be forged once it's the next one of its world's set and the ores are in your backpack
 static bool canCraftPick(int tier) {
-    if (tier != pickTier + 1 || tier >= NUM_PICKS) return false;
+    if (tier < 1 || tier >= NUM_PICKS || nextPickIn(PICKS[tier].world) != tier) return false;
     for (int j = 0; j < 3; j++)
         if (PICKS[tier].ing[j][1] > 0 && inventory[PICKS[tier].ing[j][0]] < PICKS[tier].ing[j][1]) return false;
     return true;
@@ -3476,16 +3621,21 @@ static bool canCraftPick(int tier) {
 
 static void craftPick(int tier) {
     if (tier < 1 || tier >= NUM_PICKS) return;
-    if (tier <= pickTier)    { setToast("You already have this pickaxe"); return; }
-    if (tier > pickTier + 1) { setToast("Craft the %s first", PICKS[pickTier + 1].name); return; }
+    const char* kind = PICKS[tier].drill ? "drill" : "pickaxe";
+    if (pickOwned[tier]) { setToast("You already have this %s", kind); return; }
+    int nx = nextPickIn(PICKS[tier].world);
+    if (nx != tier && nx >= 0) { setToast("Forge the %s first", PICKS[nx].name); return; }
     if (!canCraftPick(tier)) { setToast("Missing ores"); playSfx(SFX_DENY); return; }
     for (int j = 0; j < 3; j++)
         if (PICKS[tier].ing[j][1] > 0) inventory[PICKS[tier].ing[j][0]] -= PICKS[tier].ing[j][1];
-    pickTier = tier;
+    int held = pickTier;
+    pickOwned[tier] = true;
+    pickRefresh();
     statPicks++;
-    if (tier > statBestPick) statBestPick = tier;
+    if (picksOwnedCount() > statBestPick) statBestPick = picksOwnedCount();
     playSfx(SFX_POTION);
-    setToast("Crafted the %s!", PICKS[tier].name);
+    if (pickTier != held) setToast("Forged the %s! It's in your hand", PICKS[tier].name);
+    else                  setToast("Forged the %s! (perk added)", PICKS[tier].name);
     saveDirty = true;
 }
 
@@ -3591,7 +3741,8 @@ static long long achValue(int i) {
         case ACH_ORE:      return oreMined[ACHS[i].param];
         case ACH_CRITS:    return statCrits;
         case ACH_POTIONS:  return statPotions;
-        case ACH_PICK:     return statBestPick;
+        case ACH_PICK:     return picksOwnedCount() > statBestPick ? picksOwnedCount() : statBestPick;
+        case ACH_TOOL:     return ACHS[i].param >= 0 && ACHS[i].param < NUM_PICKS && pickOwned[ACHS[i].param] ? 1 : 0;
         case ACH_PETS:     return petsOwned();
         case ACH_REBIRTHS: return rebirths;
         case ACH_FASTREB:  return bestRebirthFrames > 0 && bestRebirthFrames <= ACHS[i].target * 3600 ? 1 : 0;
@@ -3677,7 +3828,8 @@ static bool randomBlock(int* cx, int* cy) {
 
 static void autoMineTick(void) {
     if (!hasPerk(PERK_AUTO) || floorCleared) { autoTimer = 0; return; }
-    int iv = hasPerk(PERK_MASTER) ? AUTO_MINE_FRAMES / 2 : AUTO_MINE_FRAMES;
+    int iv = hasPerk(PERK_FORGE) ? FORGE_AUTO_FRAMES : hasPerk(PERK_MASTER) ? AUTO_MINE_FRAMES / 2 : AUTO_MINE_FRAMES;
+    if (hasPerk(PERK_OVERDRIVE)) iv = iv * OVERDRIVE_AUTO_PCT / 100;
     if (++autoTimer < iv) return;
     autoTimer = 0;
     int cx, cy;
@@ -3698,21 +3850,49 @@ static bool petHit(int id, int cx, int cy, int dmg, bool canCrit) {
 static void petStrike(int id, int cx, int cy) {
     const PetInfo* p = &PETS[id];
     long long dmg = (long long)tapDamage() * p->dmgPct / 100 * (100 + PET_DMG_PER_LEVEL * (petLevel(id) - 1)) / 100
-                    * (100 + PET_TRAIN_PCT * upgradeLevel[UP_PETDMG]) / 100;
+                    * (100 + PET_TRAIN_PCT * upgradeLevel[UP_PETDMG] + (hasPerk(PERK_STARPULL) ? STARPULL_PET_PCT : 0)) / 100;
     bool ab = petAbilityOn(id);
     if (ab && id == PAB_SMASH && ++petHits[id] >= PET_SMASH_EVERY) { petHits[id] = 0; dmg *= PET_SMASH_MULT; }
     if (dmg < 1) dmg = 1;
     if (dmg > DMG_CAP) dmg = DMG_CAP;
-    petHit(id, cx, cy, (int)dmg, p->canCrit);
+    int bt = grid[cy][cx];
+    bool broke = petHit(id, cx, cy, (int)dmg, p->canCrit);
     if (!ab) return;
-    if (id == PAB_ECHO) {
-        int d = (int)(dmg * PET_ECHO_PCT / 100);
+    static const int ox[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, oy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+    int pct = 0, n = 0;                                  // splash on the blocks around (pct of the hit, n of ox/oy)
+    switch (id) {
+    case PAB_ECHO:  pct = PET_ECHO_PCT; n = 4; break;
+    case PAB_FIRE:  petHit(id, cx - 1, cy, (int)dmg, false); petHit(id, cx + 1, cy, (int)dmg, false); break;
+    case PAB_LAVA:  petHit(id, cx, cy - 1, (int)dmg, false); petHit(id, cx, cy + 1, (int)dmg, false); break;
+    case PAB_SPORES: if (broke) { pct = PET_SPORE_PCT; n = 4; } break;
+    case PAB_NOVA:  pct = PET_NOVA_PCT; n = 8; break;
+    case PAB_SNOWBALL:                                   // rolls on into the next block of the row
+        if (broke && bt != EMPTY) {
+            int dir = (cx < COLS / 2) ? 1 : -1;
+            for (int x = cx + dir; x >= 0 && x < COLS; x += dir)
+                if (grid[cy][x] != EMPTY) { petHit(id, x, cy, (int)dmg, false); break; }
+        }
+        break;
+    case PAB_EMBER: case PAB_TONGUE: {
+        int every = id == PAB_EMBER ? PET_EMBER_EVERY : PET_TONGUE_EVERY;
+        if (++petHits[id] < every) break;
+        petHits[id] = 0;
+        int k = id == PAB_EMBER ? PET_EMBER_N : 1, rx, ry;
+        long long d = id == PAB_EMBER ? dmg : dmg * PET_TONGUE_MULT;
+        if (d > DMG_CAP) d = DMG_CAP;
+        while (k-- > 0) if (randomBlock(&rx, &ry)) petHit(id, rx, ry, (int)d, false);
+        break;
+    }
+    case PAB_HOP: {
+        int rx, ry;
+        for (int k = 0; k < PET_HOP_N; k++) if (randomBlock(&rx, &ry)) petHit(id, rx, ry, (int)dmg, false);
+        break;
+    }
+    }
+    if (pct > 0) {
+        int d = (int)(dmg * pct / 100);
         if (d < 1) d = 1;
-        static const int ox[4] = { 1, -1, 0, 0 }, oy[4] = { 0, 0, 1, -1 };
-        for (int k = 0; k < 4; k++) petHit(id, cx + ox[k], cy + oy[k], d, false);
-    } else if (id == PAB_FIRE) {
-        petHit(id, cx - 1, cy, (int)dmg, false);
-        petHit(id, cx + 1, cy, (int)dmg, false);
+        for (int k = 0; k < n; k++) petHit(id, cx + ox[k], cy + oy[k], d, false);
     }
 }
 
@@ -4378,8 +4558,8 @@ static void enterRoom(void) {
 
 static int menuRowCount(void) {
     if (menu == MENU_WARDROBE) return NUM_LOOK_SLOTS;
-    if (menu == MENU_PETS) return NUM_PETS + 1;                      // + Second Pet Slot row
-    if (menu == MENU_SHOP && shopTab == 1) return NUM_PICKS - 1;
+    if (menu == MENU_PETS) return PETS_PER_WORLD + 1;                // this world's pets + the Second Pet Slot row
+    if (menu == MENU_SHOP && shopTab == 1) return pickWorldCount(curCave);   // this world's set
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
     if (menu == MENU_QUEST) return NUM_QUESTS;
     if (menu == MENU_SHOP) {
@@ -4972,13 +5152,22 @@ static void boostX(char* out, size_t n, double v) {
 }
 static void fmtTime(char* out, size_t n, long long frames);
 static void boards3dFeed(void) {
-    static int pickInfoTier = -1;
-    if (pickInfoTier != pickTier) {                     // the pickaxe rack in the Shop
-        unsigned char rgb[NUM_PICKS][3];
-        for (int i = 0; i < NUM_PICKS; i++) { rgb[i][0] = PICKS[i].r; rgb[i][1] = PICKS[i].g; rgb[i][2] = PICKS[i].b; }
-        places3dSetShopInfo(NUM_PICKS, (const unsigned char (*)[3])rgb, pickTier);
-        pickInfoTier = pickTier;
+    static int pickInfoKey = -1;
+    int key = pickTier * 64 + curCave * 8 + picksOwnedCount();
+    if (pickInfoKey != key) {                           // the Shop: your tool on the counter, this world's set on the rack
+        unsigned char rgb[8][3];
+        int f = pickWorldFirst(curCave), n = pickWorldCount(curCave), mask = 1;
+        if (n > 7) n = 7;
+        rgb[0][0] = PICKS[pickTier].r; rgb[0][1] = PICKS[pickTier].g; rgb[0][2] = PICKS[pickTier].b;
+        for (int i = 0; i < n; i++) {
+            const PickInfo* p = &PICKS[f + i];
+            rgb[i + 1][0] = p->r; rgb[i + 1][1] = p->g; rgb[i + 1][2] = p->b;
+            if (pickOwned[f + i]) mask |= 1 << (i + 1);
+        }
+        places3dSetShopInfo(n + 1, (const unsigned char (*)[3])rgb, mask, PICKS[f].drill);
+        pickInfoKey = key;
     }
+    places3dSetPenPets(petWorldFirst(curCave), PETS_PER_WORLD);   // Willow's pen: this world's pets
     {   // the sign over the cave mouth names the current world: "FUNGAL" / "CAVE"
         char wn[24]; int k = 0;
         for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
@@ -5312,13 +5501,13 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
                 menuSel = 0;
             } else if (kDown & KEY_A) {
                 if (shopTab == 0) buyUpgrade(shopUpgradeAt(menuSel));
-                else              craftPick(menuSel + 1);
+                else              craftPick(pickWorldFirst(curCave) + menuSel);
             }
         } else if (menu == MENU_WARDROBE) {                  // Wardrobe: A/R next look, Y/L previous
             int step = (kDown & (KEY_A | KEY_R)) ? 1 : (kDown & (KEY_Y | KEY_L)) ? -1 : 0;
             if (step) wardrobeStep(menuSel, step);
         } else if (menu == MENU_PETS) {                      // Willow's Pet Corner
-            if (kDown & KEY_A) petAction(menuSel);
+            if (kDown & KEY_A) petAction(menuSel < PETS_PER_WORLD ? petWorldFirst(curCave) + menuSel : NUM_PETS);
         } else if (menu == MENU_STATS) {
             if ((kDown & (KEY_DLEFT | KEY_DRIGHT)) && statsTab != 1) {   // board: stats <-> ores
                 statsTab = statsTab == 0 ? 2 : 0;
@@ -5612,7 +5801,7 @@ static void upgradeIcon(int id, float x, float y) {
 }
 
 static void drawShopTabs(void) {
-    static const char* const names[2] = { "UPGRADES", "PICKAXES" };
+    const char* const names[2] = { "UPGRADES", PICKS[pickWorldFirst(curCave)].drill ? "DRILLS" : "PICKAXES" };
     for (int i = 0; i < 2; i++) {
         float x = 22 + i * 68;
         bool sel = (i == shopTab);
@@ -5626,21 +5815,35 @@ static void drawShopTabs(void) {
     }
 }
 
+// A little tool icon in its metal color: a pickaxe, or a drill (grip, motor, cone)
+static void drawToolIcon(float x, float y, const PickInfo* pk) {
+    if (!pk->drill) {
+        rect(x, y + 2, 10, 3, pk->r, pk->g, pk->b, 255);
+        rect(x, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
+        rect(x + 8, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
+        rect(x + 4, y + 5, 2, 12, 150, 100, 56, 255);
+        return;
+    }
+    rect(x + 1, y + 11, 4, 6, 70, 54, 44, 255);                    // grip
+    rect(x, y + 6, 6, 6, 110, 106, 120, 255);                       // motor
+    rect(x, y + 8, 6, 1, pk->r, pk->g, pk->b, 255);                 // stripe
+    for (int k = 0; k < 4; k++) rect(x + 6 + k * 1.5f, y + 5 + k, 2, 8 - 2 * k, pk->r, pk->g, pk->b, 255);   // the cone bit
+}
+
 static void drawPickTab(void) {
-    for (int i = 1; i < NUM_PICKS; i++) {
-        int row = i - 1;
+    int w = curCave, f = pickWorldFirst(w), n = pickWorldCount(w);
+    drawTextf(AL_RIGHT, 372, 20, 0.36f, grey(), "%s set", CAVES[w].name);
+    for (int row = 0; row < n; row++) {
+        int i = f + row;
         float y = 42 + row * 28;
         bool sel = (row == menuSel);
         const PickInfo* pk = &PICKS[i];
         shopRow(y, 26, sel);
-        rect(29, y + 2, 10, 3, pk->r, pk->g, pk->b, 255);            // little pickaxe in its metal color
-        rect(29, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
-        rect(37, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
-        rect(33, y + 5, 2, 12, 150, 100, 56, 255);
+        drawToolIcon(29, y, pk);
 
-        bool owned = i <= pickTier, next = i == pickTier + 1;
-        float w = drawTextf(AL_LEFT, 44, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
-        drawTextf(AL_LEFT, 50 + w, y + 1, 0.34f, owned ? green() : grey(), "%s", pk->perkText);
+        bool owned = pickOwned[i], next = nextPickIn(w) == i;
+        float tw = drawTextf(AL_LEFT, 44, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
+        drawTextf(AL_LEFT, 50 + tw, y + 1, 0.34f, owned ? green() : grey(), "%s", pk->perkText);
 
         float x = 44;
         x += drawTextf(AL_LEFT, x, y + 11, 0.37f, gold(), "Damage x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100) + 10;
@@ -5654,10 +5857,29 @@ static void drawPickTab(void) {
         }
         if (i == pickTier)  drawTextf(AL_RIGHT, 368, y + 3, 0.45f, green(), "IN HAND");
         else if (owned)     drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(185, 185, 195, 255), "OWNED");
-        else if (next)      drawTextf(AL_RIGHT, 368, y + 3, 0.45f, canCraftPick(i) ? green() : red(), "CRAFT");
+        else if (next)      drawTextf(AL_RIGHT, 368, y + 3, 0.45f, canCraftPick(i) ? green() : red(), "FORGE");
         else                drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(145, 145, 165, 255), "LOCKED");
     }
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   Up/Down: select   A: craft   B: close");
+    {   // the tool in hand + every world's set at a glance
+        float y = 44 + n * 28;
+        if (PICKS[pickTier].world != w) {
+            drawTextf(AL_LEFT, 26, y, 0.36f, grey(), "In hand:");
+            drawToolIcon(70, y - 3, &PICKS[pickTier]);
+            drawTextf(AL_LEFT, 84, y, 0.36f, green(), "%s (x%d.%02d)", PICKS[pickTier].name, PICKS[pickTier].dmgPct / 100, PICKS[pickTier].dmgPct % 100);
+            y += 14;
+        }
+        float x = 26;
+        for (int c = 0; c < NUM_CAVES; c++) {
+            int have = 0, all = pickWorldCount(c), cf = pickWorldFirst(c);
+            for (int k = 0; k < all; k++) if (pickOwned[cf + k]) have++;
+            char nm[16]; int k = 0;
+            for (const char* q = CAVES[c].name; *q && *q != ' ' && k < 15; q++) nm[k++] = *q;
+            nm[k] = 0;
+            x += drawTextf(AL_LEFT, x, y, 0.33f, c == w ? gold() : have == all ? green() : grey(), "%s %d/%d", nm, have, all) + 10;
+        }
+        drawTextf(AL_LEFT, 26, y + 11, 0.31f, grey(), "Each world forges its own set from its own ores. Every tool's perk counts.");
+    }
+    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   Up/Down: select   A: forge   B: close");
 }
 
 // Pet sprites (16 x 14 pixel art) live in scenery.c. Flyers flap all the
@@ -5696,9 +5918,12 @@ static void drawPetBottom(void) {
 }
 
 static void drawPetTab(void) {
-    for (int i = 0; i < NUM_PETS; i++) {
-        float y = 40 + i * 26;
-        bool sel = (i == menuSel);
+    drawTextf(AL_RIGHT, 372, 20, 0.36f, grey(), "Raised in %s", CAVES[curCave].name);
+    int f = petWorldFirst(curCave);
+    for (int i = f; i < f + PETS_PER_WORLD; i++) {
+        int row = i - f;
+        float y = 40 + row * 26;
+        bool sel = (row == menuSel);
         const PetInfo* p = &PETS[i];
         shopRow(y, 24, sel);
         drawPetAt(38, y + 11, i, 1.0f);
@@ -5725,14 +5950,12 @@ static void drawPetTab(void) {
         if (petActive == i || petActive2 == i) drawTextf(AL_RIGHT, 368, y + 3, 0.45f, green(), "FOLLOWING");
         else if (petOwned[i])  drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(185, 185, 195, 255), "RESTING");
         else {
-            char c[24];
-            fmtNum(c, sizeof(c), p->cost);
-            drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= p->cost ? green() : red(), "$%s", c);
+            drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= p->cost ? green() : red(), "$%s", moneyStr(p->cost));
         }
     }
     {   // one-time upgrade: Second Pet Slot
-        float y = 40 + NUM_PETS * 26;
-        bool sel = (menuSel == NUM_PETS);
+        float y = 40 + PETS_PER_WORLD * 26;
+        bool sel = (menuSel == PETS_PER_WORLD);
         shopRow(y, 24, sel);
         rect(31, y + 3, 6, 12, 120, 110, 150, 255);              // two little leash tags
         rect(39, y + 5, 6, 12, 255, 210, 90, 255);
@@ -5745,9 +5968,22 @@ static void drawPetTab(void) {
             drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= PET_SLOT2_COST ? green() : red(), "$%s", c);
         }
     }
-    if (menuSel >= 0 && menuSel < NUM_PETS && PET_ABILITY[menuSel].name)
-        drawTextf(AL_CENTER, 200, 197, 0.38f, petLevel(menuSel) >= PET_ABILITY_LEVEL && petOwned[menuSel] ? green() : grey(),
-                  "%s (Lv %d): %s", PET_ABILITY[menuSel].name, PET_ABILITY_LEVEL, PET_ABILITY[menuSel].text);
+    {   // every world's pets at a glance: the other worlds' pets are raised at their own Pet Corner
+        float x = 26, y = 40 + (PETS_PER_WORLD + 1) * 26 + 2;
+        x += drawTextf(AL_LEFT, x, y, 0.33f, grey(), "Adopted:") + 8;
+        for (int c = 0; c < NUM_CAVES; c++) {
+            int have = 0;
+            for (int k = 0; k < PETS_PER_WORLD; k++) if (petOwned[petWorldFirst(c) + k]) have++;
+            char nm[16]; int k = 0;
+            for (const char* q = CAVES[c].name; *q && *q != ' ' && k < 15; q++) nm[k++] = *q;
+            nm[k] = 0;
+            x += drawTextf(AL_LEFT, x, y, 0.33f, c == curCave ? gold() : have == PETS_PER_WORLD ? green() : grey(), "%s %d/%d", nm, have, PETS_PER_WORLD) + 9;
+        }
+    }
+    int sp = menuSel < PETS_PER_WORLD ? f + menuSel : -1;
+    if (sp >= 0 && PET_ABILITY[sp].name)
+        drawTextf(AL_CENTER, 200, 197, 0.38f, petLevel(sp) >= PET_ABILITY_LEVEL && petOwned[sp] ? green() : grey(),
+                  "%s (Lv %d): %s", PET_ABILITY[sp].name, PET_ABILITY_LEVEL, PET_ABILITY[sp].text);
     else
         drawTextf(AL_CENTER, 200, 197, 0.38f, grey(), petSlot2 ? "Pets mine on their own. Two can follow you at once."
                                                                : "Pets mine on their own. One can follow you at a time.");
@@ -7421,12 +7657,25 @@ static void drawQuestsPage(void) {
 #define PET_REST_X  227
 #define PET_BTN_W   40
 #define PET_BTN_H   21
+#define PET_SCROLL_X 34          // the page's up / down arrows (next to the title) when the rows don't fit
+#define PET_SCROLL_W 30
+static int petScroll;           // adopted pets scrolled past at the top of the list
 static bool petOut(int i) { return i == petActive || (petSlot2 && i == petActive2); }
-// the y of pet i's row (-1 = not shown: not adopted, or no room)
+static int petRowsFit(void) { return (infoBottom() - PET_ROW_Y + 2) / PET_ROW_H; }
+static int petScrollMax(void) {
+    int n = 0;
+    for (int k = 0; k < NUM_PETS; k++) if (petOwned[k]) n++;
+    return n > petRowsFit() ? n - petRowsFit() : 0;
+}
+// the y of pet i's row (-1 = not shown: not adopted, scrolled away, or no room)
 static float petRowY(int i) {
+    if (petScroll > petScrollMax()) petScroll = petScrollMax();
+    if (petScroll < 0) petScroll = 0;
     float y = PET_ROW_Y;
+    int skip = petScroll;
     for (int k = 0; k < NUM_PETS; k++) {
         if (!petOwned[k]) continue;
+        if (skip > 0) { if (k == i) return -1; skip--; continue; }
         if (y + PET_ROW_H - 2 > infoBottom()) return -1;
         if (k == i) return y;
         y += PET_ROW_H;
@@ -7447,6 +7696,16 @@ static void drawPetsPage(void) {
     int owned = 0;
     for (int i = 0; i < NUM_PETS; i++) if (petOwned[i]) owned++;
     drawTextf(AL_RIGHT, RAIL_X - 5, 5, 0.32f, grey(), "%d of %d adopted", owned, NUM_PETS);
+    if (petScrollMax() > 0) {                           // more pets than rows: scroll arrows by the title
+        petRowY(0);                                     // (clamps petScroll)
+        for (int d = 0; d < 2; d++) {
+            bool on = d ? petScroll < petScrollMax() : petScroll > 0;
+            float x = PET_SCROLL_X + d * (PET_SCROLL_W + 4);
+            rect(x, 2, PET_SCROLL_W, 16, on ? 120 : 52, on ? 86 : 46, on ? 50 : 42, 255);
+            rect(x, 2, PET_SCROLL_W, 2, on ? 220 : 90, on ? 170 : 80, on ? 100 : 70, 255);
+            drawTextf(AL_CENTER, x + PET_SCROLL_W / 2.0f, 3, 0.36f, on ? white() : grey(), d ? "v" : "^");
+        }
+    }
     // Mining / Following
     drawTextf(AL_LEFT, 6, PM_Y + 5, 0.32f, gold(), "MODE");
     for (int m = 0; m < 2; m++) {
@@ -7486,6 +7745,14 @@ static void drawPetsPage(void) {
 
 // Pets page touches: the mode switch, Call and Rest. True if a button was hit.
 static bool petsPageTouch(touchPosition t) {
+    if (petScrollMax() > 0)
+        for (int d = 0; d < 2; d++)
+            if (inRect(t, PET_SCROLL_X + d * (PET_SCROLL_W + 4), 2, PET_SCROLL_W, 16)) {
+                petScroll += d ? 1 : -1;
+                petRowY(0);
+                playSfx(SFX_CURSOR);
+                return true;
+            }
     for (int m = 0; m < 2; m++)
         if (inRect(t, m ? PM_FOLLOW_X : PM_MINE_X, PM_Y, PM_W, PM_H)) {
             if (petMode != m) {

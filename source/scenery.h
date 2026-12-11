@@ -86,7 +86,7 @@ void drawRoomMate(int slot, float x, float y, float yaw, int frame, const int lo
 // 16 x 14 pixel sprites; pet ids match PETS[] in main.c
 #define PET_SPRITE_W     16
 #define PET_SPRITE_H     14
-#define NUM_PET_SPRITES   5
+#define NUM_PET_SPRITES  15
 // anim: 0/1 animation frame. lit: true = shaded by day/night (town)
 void drawPetSprite(int pet, float cx, float cy, int anim, bool faceLeft, bool lit);
 

@@ -29,6 +29,7 @@ typedef struct {
     float stride;              // 0 = standing still .. 1 = full walk cycle (ease it, so legs settle when stopping)
     bool  air;                 // jumping / falling pose
     float swing;               // 0 = idle, 0..1 = pickaxe swing progress (0.55 = the hit)
+    float busy;                // 0..1: mining right now (eased). Drills hold up, thrust and spin their bit with it
     int   look[4];             // character, hat, outfit, pickaxe code (wardrobe3d.h: -1 = empty hands, e.g. NPCs; -(2+tier) = crafted; 1.. = skin)
     float light[3];            // lighting multiplier (c3LightAt, or 1,1,1 for full light)
     float headPitch;           // radians, + looks up

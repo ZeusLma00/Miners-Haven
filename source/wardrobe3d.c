@@ -860,7 +860,10 @@ typedef struct {
     unsigned char c[12][3];         // H h M m L a b c d e f g
     unsigned short glow;            // bit per color that lights itself
 } PickDef;
-static const PickDef PICKDEF[W3_NUM_PICKS] = {
+// Profiles: the 11 crafted pickaxes (models 0..10), then the 8 Wardrobe skins. The drills
+// (models 11..17) are built in 3D below (DRILLDEF); pickDefOf() maps a model to its profile.
+#define W3_PROFILE_PICKS 11
+static const PickDef PICKDEF[W3_PROFILE_PICKS + 8] = {
     { // 0 Wooden
       { ".....mLm",
         "....mLMMm",
@@ -987,7 +990,28 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         "......LMm",
         ".......LMm" },
       "4444662", { {228,228,238}, {184,184,200}, {110,170,255}, {68,118,212}, {196,228,255}, {234,192,80}, {0,0,0}, {0,0,0}, {0,0,0}, {160,228,255}, {0,0,0}, {0,0,0} }, 0x200 },
-    { // 6 Eternium
+    { // 6 Voidsteel (Crimson): dark violet steel, a glowing void core, purple-lit edges
+      { "......cM",
+        ".....cMMm",
+        "....cMMmm",
+        "...cLMMm",
+        "...LMMm",
+        "..cLMm",
+        "..LMMm",
+        "..aaaaaa",
+        ".aMbbbMa",
+        ".aMbdbMaHHHhHHHHhHHaHHHhHH",
+        ".aMbbbMaHhHHHHhHHHaHhHHHHh",
+        ".aMMbMMa",
+        "..aaaaaa",
+        "..LMMm",
+        "..cLMm",
+        "...LMMm",
+        "...cLMMm",
+        "....cMMmm",
+        ".....cMMm" },
+      "6626662", { {40,30,52}, {26,18,36}, {76,54,128}, {46,30,86}, {140,108,210}, {58,52,70}, {170,80,255}, {200,120,255}, {255,230,255}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x1c0 },
+    { // 7 Eternium
       { ".........b",
         "........bL",
         ".......bLM",
@@ -1008,7 +1032,69 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         ".......bLM",
         "........bL" },
       "4444662", { {236,236,246}, {188,190,210}, {242,242,255}, {186,192,220}, {255,255,255}, {234,196,90}, {150,240,255}, {90,210,255}, {0,0,0}, {90,210,255}, {176,184,214}, {0,0,0} }, 0x2c0 },
-    { // 7 Golden (skin)
+    { // 8 Frostite (Frost): ice blades with crystal spikes, a frosted silver collar, a cold cyan gem
+      { "....d...d",
+        "...dLd.dL",
+        "...LMd.LM",
+        "..dLMMLMm",
+        "...LMMMm",
+        "...LMMm",
+        "..LMMMm",
+        "..aaaaaa",
+        "..abccba",
+        "..abccbaHHeHHHHHeHHHHHeHHH",
+        "..abccbaHheHHHHHeHHHHHeHHh",
+        "..aaaaaa",
+        "..LMMMm",
+        "...LMMm",
+        "...LMMMm",
+        "..dLMMLMm",
+        "...LMd.LM",
+        "...dLd.dL",
+        "....d...d" },
+      "6462362", { {64,76,104}, {42,50,74}, {150,215,245}, {95,165,215}, {225,248,255}, {196,206,222}, {110,180,230}, {140,240,255}, {235,250,255}, {238,244,250}, {0,0,0}, {0,0,0} }, 0x180 },
+    { // 9 Rimesteel (Frost): a steel-blue pick over a heavy rime-crusted hammer, aurora glass in the collar
+      { ".......Lm",
+        "......LMm",
+        ".....LMMm",
+        "....dLMm",
+        "....LMMm",
+        "...dLMm",
+        "...LMMm",
+        "..ffffff",
+        "..fbeebf",
+        "..fbeebfHHHaHHHHaHHHHaHHHH",
+        "..fbeebfHhHaHhHHaHhHHaHhHh",
+        "..ffffff",
+        "..MMMMMMm",
+        "..LMMMMMm",
+        "..dMMMMMm",
+        "..LMMMMmm",
+        "..dmdmdmd",
+        "...d.d.d" },
+      "3444462", { {72,64,62}, {50,44,44}, {150,170,215}, {100,118,165}, {205,220,245}, {226,232,244}, {54,62,88}, {0,0,0}, {236,246,255}, {110,255,190}, {72,82,112}, {0,0,0} }, 0x200 },
+    { // 10 Everfrost (Frost): a royal-blue crescent, glowing frost runes, an icicle spear on top
+      { "........c",
+        ".......cLc",
+        "......cLMm",
+        ".....cLMMm",
+        "....bLMMm",
+        "...bLMMm",
+        "..bLMMMm",
+        "..aaaaaaa",
+        "..aeeeeea",
+        "..aeffeeaHHgHHHHgHHHHgHHHc",
+        "..aeeffeaHhgHhHHgHhHHgHHHc",
+        "..aaaaaaa",
+        "..bLMMMm",
+        "...bLMMm",
+        "....bLMMm",
+        "....c.LMMm",
+        "...c...LMm",
+        "........LM",
+        ".........c" },
+      "6424663", { {44,54,96}, {30,38,72}, {80,130,255}, {50,86,190}, {170,205,255}, {200,210,230}, {30,50,120}, {190,240,255}, {0,0,0}, {120,190,255}, {230,250,255}, {200,210,230} }, 0x680 },
+    { // Golden (skin)
       { "......Lm",
         ".....LMm",
         "....LLMm",
@@ -1029,7 +1115,7 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         "....mMm",
         ".....mm" },
       "4644862", { {124,74,42}, {90,52,30}, {252,212,72}, {202,152,40}, {255,250,200}, {236,190,60}, {206,156,44}, {0,0,0}, {0,0,0}, {225,40,64}, {0,0,0}, {0,0,0} }, 0x200 },
-    { // 8 Candy Cane (skin)
+    { // Candy Cane (skin)
       { "....mmMM",
         "...mm..MM",
         "..MM....mm",
@@ -1049,7 +1135,7 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         "...mm",
         "....M" },
       "6644662", { {245,245,245}, {222,50,56}, {245,245,245}, {222,50,56}, {255,255,255}, {80,200,120}, {50,150,90}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
-    { // 9 Crystal (skin)
+    { // Crystal (skin)
       { ".....c",
         "....cL.c",
         "....cLcL",
@@ -1070,7 +1156,7 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         "....cmL.c",
         ".....c" },
       "6624662", { {112,92,142}, {80,64,104}, {120,235,255}, {70,170,230}, {230,255,255}, {80,64,104}, {150,130,190}, {190,150,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x09c },
-    { // 10 Flame (skin)
+    { // Flame (skin)
       { "....f..e",
         "...fe.ef",
         "...eLef",
@@ -1091,7 +1177,7 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         "...fe.ef",
         "....f..e" },
       "6444222", { {62,42,36}, {40,28,24}, {255,170,40}, {255,90,30}, {255,246,160}, {80,50,40}, {0,0,0}, {0,0,0}, {0,0,0}, {230,60,20}, {255,200,60}, {255,120,40} }, 0xe1c },
-    { // 11 Bone (skin)
+    { // Bone (skin)
       { "......MM",
         ".....MMm",
         ".....Mm",
@@ -1112,7 +1198,7 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         ".....MMm",
         "......MM" },
       "4444662", { {228,220,200}, {188,178,158}, {242,236,220}, {196,188,168}, {255,255,248}, {56,46,46}, {250,250,240}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
-    { // 12 Eternium Edge (skin)
+    { // Eternium Edge (skin)
       { "..L",
         "..LM",
         "..LMm",
@@ -1130,7 +1216,7 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         ".....LMm",
         "......Lm" },
       "6644662", { {70,60,90}, {50,42,66}, {120,96,160}, {84,66,120}, {215,160,255}, {40,34,52}, {160,100,230}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x050 },
-    { // 13 Starfall (skin)
+    { // Starfall (skin)
       { ".......cb",
         "......cbb",
         ".....cbb",
@@ -1151,7 +1237,7 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         ".......cb",
         "........c" },
       "4224662", { {56,56,120}, {38,38,90}, {255,225,120}, {230,180,70}, {255,255,230}, {236,196,90}, {200,220,255}, {130,160,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x0dc },
-    { // 14 Prism (skin)
+    { // Prism (skin)
       { ".......L",
         "......LM",
         ".....LMm",
@@ -1174,14 +1260,181 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
       "6644662", { {240,240,250}, {190,190,205}, {255,80,80}, {80,255,80}, {80,120,255}, {200,200,215}, {255,255,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x05c },
 };
 
+// ===================================================================
+//  Drills (Fungal + Celestial sets). Built in 3D, not from a profile: a
+//  wrapped pistol grip in the hand, a rounded motor housing above it with a
+//  colored band, a chuck collar, and a long conical bit with two helical
+//  flutes (its own part, MP_BIT, so actors3d.c can spin it). Each drill has
+//  its own trimmings (mushrooms, a venom tank, petals, star gems, a nebula
+//  swirl and orbit ring, gold filigree and a halo, forge vents and stacks).
+//  Relative to the hand: x across, y up, -z forward; the bit's axis runs
+//  along z at (0, DAXIS) (between voxels, so it's round).
+//  Palette: 0 grip, 1 grip band, 2 housing, 3 housing shade, 4 housing light,
+//  5 dark metal, 6 band / accent, 7 glow, 8 trim, 9 bit, 10 bit groove, 11 bit edge.
+// ===================================================================
+enum { DS_MYCELITE, DS_VENOM, DS_BLOOM, DS_ASTRAL, DS_NEBULA, DS_CELESTIUM, DS_STARFORGE };
+typedef struct { unsigned char c[12][3]; unsigned short glow; } DrillDef;
+static const DrillDef DRILLDEF[7] = {
+    { { {92,64,46}, {150,112,72}, {205,180,145}, {158,132,100}, {236,218,188}, {96,84,74}, {196,112,60}, {255,214,140}, {176,62,46}, {214,188,148}, {132,100,70}, {250,234,204} }, 0x080 },   // Mycelite
+    { { {40,48,36}, {84,112,52}, {62,98,54}, {38,64,34}, {98,142,78}, {44,46,50}, {186,232,60}, {120,255,80}, {200,240,214}, {112,200,42}, {40,88,22}, {204,255,124} }, 0x880 },         // Venom
+    { { {66,96,48}, {132,174,82}, {240,204,218}, {198,150,170}, {255,234,242}, {112,80,100}, {92,170,82}, {255,240,140}, {255,122,200}, {255,128,204}, {168,58,128}, {255,212,240} }, 0x880 },  // Bloomstone
+    { { {52,46,84}, {152,142,204}, {202,198,236}, {140,132,192}, {242,240,255}, {72,64,112}, {150,112,255}, {255,240,170}, {184,164,255}, {182,162,255}, {88,70,172}, {240,232,255} }, 0x880 }, // Astral
+    { { {40,24,56}, {124,62,152}, {92,42,124}, {56,24,82}, {152,84,194}, {40,30,62}, {255,112,222}, {255,150,240}, {112,204,255}, {255,112,222}, {88,50,182}, {164,222,255} }, 0x980 },     // Nebula
+    { { {240,232,204}, {214,170,70}, {246,243,232}, {200,196,182}, {255,255,250}, {222,176,72}, {242,202,92}, {255,250,200}, {255,240,160}, {255,242,184}, {200,160,82}, {255,255,232} }, 0x980 }, // Celestium
+    { { {40,36,36}, {124,72,40}, {66,62,66}, {40,38,42}, {112,106,110}, {30,28,30}, {255,140,40}, {255,170,60}, {255,232,120}, {255,152,52}, {150,52,22}, {255,242,152} }, 0xb80 },        // Starforge
+};
 static int HX, HYc;                         // the hand's middle (model voxels)
+#define DAXIS 7                             // drills: the bit's axis, voxels above the hand
+static void DV(int x, int y, int z, int k) { V(HX + x, HYc + y, z, KP(k)); }
+// distance of voxel (x, y) from the bit's axis
+static float dAx(int x, int y) { float dx = x + 0.5f, dy = y + 0.5f - DAXIS; return sqrtf(dx * dx + dy * dy); }
+// a ring / disc round the axis (x-y plane) at z
+static void dRing(int z, float r0, float r1, int k) {
+    for (int y = DAXIS - 7; y < DAXIS + 7; y++) for (int x = -7; x < 7; x++) { float d = dAx(x, y); if (d >= r0 && d <= r1) DV(x, y, z, k); }
+}
+static void buildDrillBody(int style) {
+    // the grip, wrapped, with a trigger and a pommel
+    for (int y = -4; y < 4; y++) for (int z = -1; z < 3; z++) for (int x = -2; x < 2; x++) {
+        bool corner = (x == -2 || x == 1) && (z == -1 || z == 2);
+        if (corner) continue;
+        DV(x, y, z, (y & 1) && y < 2 ? 1 : 0);
+    }
+    for (int x = -2; x < 2; x++) for (int z = -2; z < 4; z++) if (!((x == -2 || x == 1) && (z == -2 || z == 3))) DV(x, -5, z, 5);   // pommel
+    for (int y = 0; y < 3; y++) { DV(-1, y, -3, 5); DV(0, y, -3, 5); }                  // trigger guard + trigger
+    DV(-1, 3, -3, 5); DV(0, 3, -3, 5); DV(-1, 1, -2, 6); DV(0, 1, -2, 6);
+    // the motor housing: a rounded box, light on top, shaded underneath
+    for (int y = 3; y < 11; y++) for (int z = -9; z < 4; z++) for (int x = -4; x < 4; x++) {
+        int ex = x + 4 < 3 - x ? x + 4 : 3 - x, ey = y - 3 < 10 - y ? y - 3 : 10 - y, ez = z + 9 < 3 - z ? z + 9 : 3 - z;
+        if ((ex == 0) + (ey == 0) + (ez == 0) >= 2) continue;
+        if (ex <= 1 && ey <= 1 && ez <= 1 && (ex + ey + ez) < 2) continue;
+        DV(x, y, z, y >= 9 ? 4 : y <= 4 ? 3 : 2);
+    }
+    for (int z = -8; z < 3; z++) for (int y = 6; y < 8; y++) { DV(-5, y, z, 6); DV(4, y, z, 6); }   // the band down each side
+    for (int x = -3; x < 3; x++) for (int y = 6; y < 8; y++) DV(x, y, -10, 6);
+    for (int y = 4; y < 10; y++) for (int x = -3; x < 3; x++) DV(x, y, 4, 5);           // back cap
+    for (int y = 5; y < 9; y++) for (int x = -2; x < 2; x++) DV(x, y, 5, 5);
+    // the chuck: a stepped collar round the axis
+    for (int z = -12; z < -9; z++) dRing(z, 0, z == -11 ? 3.7f : 3.2f, 5);
+    dRing(-11, 3.0f, 3.7f, style == DS_STARFORGE || style == DS_NEBULA ? 7 : 6);
+    // trimmings (housing: x -4..3, y 3..10, z -9..3; its top is y 10, its sides x -5 / 4)
+    switch (style) {
+    case DS_MYCELITE:
+        for (int m = 0; m < 2; m++) {                                     // two mushrooms growing out of the top
+            int mz = m ? 0 : -6, mx0 = m ? 1 : -3, h = m ? 2 : 3;
+            for (int y = 11; y < 11 + h; y++) DV(mx0, y, mz, 4);
+            for (int z = mz - 2; z <= mz + 2; z++) for (int x = mx0 - 2; x <= mx0 + 2; x++) {
+                int ax = abs(x - mx0), az = abs(z - mz);
+                if (ax + az <= 3) DV(x, 11 + h, z, 8);
+                if (ax + az <= 1) DV(x, 12 + h, z, 8);
+            }
+            DV(mx0 - 1, 12 + h, mz, 4); DV(mx0 + 1, 11 + h, mz + 1, 4); DV(mx0, 12 + h, mz - 1, 4);   // cap spots
+        }
+        for (int z = -8; z < 3; z += 3) { DV(-5, 8, z, 4); DV(-5, 9, z + 1, 4); DV(4, 8, z + 1, 4); DV(4, 9, z + 2, 4); }   // mycelium threads
+        DV(-5, 5, -7, 7); DV(4, 5, -3, 7); DV(-5, 9, 1, 7); DV(4, 9, -7, 7);      // glowing spores
+        break;
+    case DS_VENOM:
+        for (int z = -7; z < 2; z++) for (int x = -3; x < 3; x++) for (int y = 11; y < 15; y++) {   // the venom tank
+            bool edge = x == -3 || x == 2 || z == -7 || z == 1 || y == 14;
+            bool post = (x == -3 || x == 2) && (z == -7 || z == 1);
+            if (post || (y == 14 && edge)) DV(x, y, z, 5);
+            else if (edge) DV(x, y, z, y < 13 ? 7 : 8);
+            else if (y < 13) DV(x, y, z, 7);
+        }
+        for (int z = -8; z < 3; z += 2) { DV(-5, 6, z, 5); DV(4, 7, z, 5); }    // hazard stripes in the band
+        DV(-1, 15, -3, 5); DV(0, 15, -3, 5); DV(-1, 16, -3, 6); DV(0, 16, -3, 6);   // the cap
+        break;
+    case DS_BLOOM:
+        for (int k = 0; k < 6; k++) {                                     // a ring of petals round the chuck
+            float a = k * 1.0472f + 0.3f, cx = cosf(a), cy = sinf(a);
+            for (int t = 4; t <= 6; t++) {
+                int x = (int)floorf(cx * t), y = (int)floorf(DAXIS + cy * t);
+                DV(x, y, -11, 8); if (t < 6) DV(x, y, -10, 8);
+                if (t == 5) DV((int)floorf(cx * t - cy), (int)floorf(DAXIS + cy * t + cx), -11, 8);
+            }
+        }
+        for (int z = -8; z < 2; z += 4) {                                 // leaves climbing the housing
+            DV(-5, 8, z, 6); DV(-6, 8, z + 1, 6); DV(-6, 9, z + 1, 6); DV(-5, 9, z + 2, 1);
+            DV(4, 9, z + 2, 6); DV(5, 9, z + 3, 6); DV(5, 10, z + 3, 6); DV(4, 10, z + 4, 1);
+        }
+        for (int z = -3; z < 0; z++) for (int x = -2; x < 2; x++) DV(x, 11, z, 8);   // a flower on top
+        DV(-2, 12, -2, 8); DV(1, 12, -2, 8); DV(-1, 12, -4, 8); DV(-1, 12, 0, 8); DV(-1, 12, -2, 7); DV(0, 12, -2, 7);
+        break;
+    case DS_ASTRAL:
+        for (int s = 0; s < 2; s++) {                                     // a four-point star gem on each side
+            int x = s ? 4 : -5, cz = -3, cy = 7;
+            DV(x, cy, cz, 7); DV(x, cy + 1, cz, 7); DV(x, cy - 1, cz, 7); DV(x, cy + 2, cz, 8); DV(x, cy - 2, cz, 8);
+            DV(x, cy, cz - 1, 7); DV(x, cy, cz + 1, 7); DV(x, cy, cz - 2, 8); DV(x, cy, cz + 2, 8);
+            DV(s ? 5 : -6, cy, cz, 7);
+        }
+        for (int s = 0; s < 2; s++) for (int t = 0; t < 4; t++) {         // swept tail fins
+            int x = s ? 3 + t / 2 : -4 - t / 2;
+            for (int y = 10; y < 12 + t / 2; y++) DV(x, y, 1 + t, 8);
+        }
+        DV(-2, 11, -7, 7); DV(1, 11, -4, 7); DV(-1, 11, -1, 7);           // star specks on top
+        break;
+    case DS_NEBULA:
+        for (int s = 0; s < 2; s++) for (int i = 0; i < 16; i++) {        // a swirl painted on each side
+            float a = i * 0.6f, r = 0.5f + i * 0.2f;
+            int y = (int)floorf(6.5f + sinf(a) * r), z = (int)floorf(-3 + cosf(a) * r * 1.4f);
+            if (y > 3 && y < 10 && z > -9 && z < 3) DV(s ? 4 : -5, y, z, i & 1 ? 8 : 6);
+        }
+        for (int z = -6; z < 0; z++) for (int x = -2; x < 2; x++) DV(x, 11, z, z == -6 || z == -1 || x == -2 || x == 1 ? 5 : 7);   // core window
+        dRing(-10, 4.8f, 5.7f, 8);                                        // the orbit ring
+        break;
+    case DS_CELESTIUM:
+        for (int z = -8; z < 3; z++) { DV(-5, 4, z, 5); DV(4, 4, z, 5); DV(-5, 9, z, 5); DV(4, 9, z, 5); }   // gold filigree
+        for (int s = 0; s < 2; s++) {                                     // a sun emblem on each side
+            int x = s ? 5 : -6;
+            for (int y = 5; y < 9; y++) for (int z = -5; z < -1; z++) { float dy = y - 6.5f, dz = z + 2.5f; if (dy * dy + dz * dz < 3.3f) DV(x, y, z, 7); }
+            DV(x, 10, -3, 8); DV(x, 3, -4, 8); DV(x, 7, -7, 8); DV(x, 6, 0, 8);
+        }
+        dRing(-13, 4.6f, 5.5f, 8);                                        // a halo round the bit
+        for (int z = -8; z < 2; z += 4) DV(-1, 11, z, 5), DV(0, 11, z, 5);
+        break;
+    case DS_STARFORGE:
+        for (int s = 0; s < 2; s++) for (int z = -7; z < 3; z += 3)       // glowing vents
+            for (int y = 7; y < 10; y++) DV(s ? 4 : -5, y, z, 7);
+        for (int s = 0; s < 2; s++) {                                     // two exhaust stacks with hot tips
+            int x = s ? 1 : -3;
+            for (int y = 10; y < 15; y++) for (int dz = 0; dz < 2; dz++) DV(x, y, dz, 5), DV(x + 1, y, dz, 5);
+            DV(x, 15, 0, 8); DV(x + 1, 15, 1, 8); DV(x, 15, 1, 7); DV(x + 1, 15, 0, 7);
+        }
+        for (int z = -8; z < 3; z += 4) { DV(-5, 4, z, 4); DV(4, 4, z, 4); DV(-5, 9, z, 4); DV(4, 9, z, 4); }   // rivets
+        break;
+    }
+}
+static void buildDrillBit(int style) {
+    const int Z0 = -12, LEN = 14;
+    for (int i = 0; i < LEN; i++) {
+        int z = Z0 - i;
+        float t = (float)i / (LEN - 1), r = 3.1f * (1.0f - t) + 0.35f;
+        for (int y = DAXIS - 5; y < DAXIS + 5; y++) for (int x = -5; x < 5; x++) {
+            float d = dAx(x, y);
+            if (d > r) continue;
+            float th = atan2f(y + 0.5f - DAXIS, x + 0.5f);
+            float f = th / 6.2832f * 2.0f + i * 0.16f;
+            f -= floorf(f);
+            int k = f < 0.28f ? 11 : f < 0.42f ? 10 : 9;                  // two flutes: a bright edge, a dark groove
+            if (i >= LEN - 2) k = 11;                                     // the tip
+            DV(x, y, z, k);
+        }
+    }
+    if (style == DS_VENOM) { DV(-1, DAXIS - 2, Z0 - LEN + 2, 7); DV(-1, DAXIS - 3, Z0 - LEN + 2, 7); }   // a drip of venom
+}
+
 static char pickAt(const PickDef* d, int r, int c) {
     if (r < 0 || r >= PICK_ROWS || c < 0 || !d->row[r]) return '.';
     for (int i = 0; i <= c; i++) if (!d->row[r][i]) return '.';
     return d->row[r][c];
 }
+static const PickDef* pickDefOf(int pk) {   // NULL for the drills
+    if (pk < W3_FIRST_DRILL) return &PICKDEF[pk];
+    if (pk < W3_PICK_TIERS) return NULL;
+    return &PICKDEF[pk - (W3_PICK_TIERS - W3_PROFILE_PICKS)];
+}
 static void buildPick(int pk) {
-    const PickDef* d = &PICKDEF[pk];
+    const PickDef* d = pickDefOf(pk);
+    if (!d) return;
     for (int r = 0; r < PICK_ROWS; r++)
         for (int c = 0; c < PICK_COLS; c++) {
             char ch = pickAt(d, r, c);
@@ -1209,7 +1462,7 @@ static void buildPick(int pk) {
             int y = HYc + 9 - r, z = c - PICK_HAND;
             for (int x = -w / 2; x < w - w / 2; x++) V(HX + x, y, z, KP(idx));
         }
-    if (pk == 6)                                          // Eternium: a glowing ring floats round the head
+    if (pk == 7)                                          // Eternium: a glowing ring floats round the head
         for (int i = 0; i < 24; i++) {
             float a = i * 0.2618f;
             int y = (int)floorf(cosf(a) * 6.5f), x = (int)floorf(sinf(a) * 4.5f);
@@ -1280,7 +1533,12 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     };
     for (int i = 0; i < 6; i++) pc(KH(i), HATDEF[HAT].c[i][0], HATDEF[HAT].c[i][1], HATDEF[HAT].c[i][2], (HATDEF[HAT].glow >> i) & 1);
     if (HAT == 8) { pc(KH(5), 250, 246, 236, 0); pc(KH(6), 90, 170, 255, 1); }   // Crown: pearls, and a blue gem
-    if (pk >= 0) for (int i = 0; i < 12; i++) pc(KP(i), PICKDEF[pk].c[i][0], PICKDEF[pk].c[i][1], PICKDEF[pk].c[i][2], (PICKDEF[pk].glow >> i) & 1);
+    if (pk >= 0) {
+        const PickDef* pd = pickDefOf(pk);
+        const unsigned char (*cc)[3] = pd ? pd->c : DRILLDEF[pk - W3_FIRST_DRILL].c;
+        unsigned short gl = pd ? pd->glow : DRILLDEF[pk - W3_FIRST_DRILL].glow;
+        for (int i = 0; i < 12; i++) pc(KP(i), cc[i][0], cc[i][1], cc[i][2], (gl >> i) & 1);
+    }
     if (pk == W3_PICK_PRISM) { o->prismKeys[0] = KP(2); o->prismKeys[1] = KP(3); o->prismKeys[2] = KP(4); }
 
     // ---- head (pivot at the neck) ----
@@ -1313,7 +1571,19 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
         partEnd(&o->part[s ? MP_ARM_R : MP_ARM_L], s ? TW + 2.0f : -TW - 2.0f, NECK - 2.0f, 0);
     }
     HX = TW + 2; HYc = HIP + 1;
-    if (pk >= 0) {
+    o->part[MP_BIT].q0 = o->part[MP_BIT].q1 = m->n;
+    o->drill = pk >= W3_FIRST_DRILL && pk < W3_PICK_TIERS;
+    if (o->drill) {
+        int st = pk - W3_FIRST_DRILL;
+        partBegin(HX - 7, HYc - 6, -15, HX + 7, HYc + 17, 7);
+        buildDrillBody(st);
+        partEnd(&o->part[MP_PICK], TW + 2.0f, NECK - 2.0f, 0);
+        partBegin(HX - 5, HYc + DAXIS - 5, -27, HX + 5, HYc + DAXIS + 5, -11);
+        buildDrillBit(st);
+        partEnd(&o->part[MP_BIT], TW + 2.0f, NECK - 2.0f, 0);
+        o->handY = (float)HYc - (NECK - 2.0f);
+        o->bitAxisY = (float)(HYc + DAXIS) - (NECK - 2.0f);
+    } else if (pk >= 0) {
         partBegin(HX - 5, HYc - 11, -PICK_HAND - 1, HX + 5, HYc + 11, PICK_COLS - PICK_HAND + 1);
         buildPick(pk);
         partEnd(&o->part[MP_PICK], TW + 2.0f, NECK - 2.0f, 0);
