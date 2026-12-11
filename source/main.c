@@ -3,7 +3,7 @@
 // Bottom screen: the cave you mine with the stylus (or the Rebirth Room).
 
 #ifndef APP_VERSION_STR
-#define APP_VERSION_STR "V1.1.2"   // fallback; the Makefile passes the real one
+#define APP_VERSION_STR "V1.1.3"   // fallback; the Makefile passes the real one
 #endif
 #include <3ds.h>
 #include <citro2d.h>
