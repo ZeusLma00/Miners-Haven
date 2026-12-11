@@ -145,8 +145,19 @@ static bool townSolid(const C3State* s, float x, float z) {
     if (deco3dSolid(s->cave, x, z)) return true;                   // each world's bigger decorations (deco3d.c)
     return false;
 }
-// Can the player's feet be here? (y is the feet height, for the cave cells)
-static bool pointSolid(const C3State* s, float x, float z) {
+// Block collision: the body spans heights [y + STEP_EPS, y + PLAYER_H). STEP_EPS lets
+// you stand on a block's top (and pop up onto it if you land a hair short).
+#define STEP_EPS 0.06f
+// Any of the current floor's blocks in the voxel column at (x3, z3) between heights y0..y1?
+static bool colSolid(const C3State* s, int x3, int z3, float y0, float y1) {
+    int a = (int)floorf(y0), b = (int)ceilf(y1) - 1;
+    if (a < 0) a = 0;
+    if (b > CHUNK_H - 1) b = CHUNK_H - 1;
+    for (int y3 = a; y3 <= b; y3++) if (vox(s, x3, y3, z3)) return true;
+    return false;
+}
+// Can the player's body be here? (y = the feet height; only the cave's blocks care)
+static bool pointSolid(const C3State* s, float x, float z, float y) {
     if (s->room) { const C3Room* rm = roomOf(s); return rm && rm->solid ? rm->solid(s, x, z) : false; }
     if (z >= 0.0f) return townSolid(s, x, z);
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.02f;    // the entrance tunnel
@@ -158,12 +169,38 @@ static bool pointSolid(const C3State* s, float x, float z) {
     if (s->bossGong && boss3dGongSolid(s, x, z)) return true;       // the Boss Gong's frame (boss3d.c)
     if (k < fi) return false;
     int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
-    return vox(s, x3, 0, z3) || vox(s, x3, 1, z3);                  // body height covers the 2 lower cells
+    return colSolid(s, x3, z3, y + STEP_EPS, y + PLAYER_H);         // blocks your body overlaps (feet to head)
 }
+// The top of the highest block under (x, z) at or below the feet height y (0 = the cave floor)
+static float groundAt(const C3State* s, float x, float z, float y) {
+    if (s->room || z >= -ENTRY_LEN) return 0.0f;
+    float d = -ENTRY_LEN - z;
+    int k = (int)(d / CHUNK_D);
+    if (k != floorIdx(s) || fabsf(x) > CHUNK_W * 0.5f) return 0.0f;
+    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
+    for (int y3 = (int)floorf(y + STEP_EPS) - 1; y3 >= 0; y3--)
+        if (y3 < CHUNK_H && vox(s, x3, y3, z3)) return (float)(y3 + 1);
+    return 0.0f;
+}
+static float groundUnder(const C3State* s, float x, float z, float y) {   // the player's 4 footprint corners
+    const float r = 0.28f;
+    float g = groundAt(s, x - r, z - r, y), t;
+    if ((t = groundAt(s, x + r, z - r, y)) > g) g = t;
+    if ((t = groundAt(s, x - r, z + r, y)) > g) g = t;
+    if ((t = groundAt(s, x + r, z + r, y)) > g) g = t;
+    return g;
+}
+static bool blockedAt(const C3State* s, float x, float z, float y) {
+    const float r = 0.28f;
+    return pointSolid(s, x - r, z - r, y) || pointSolid(s, x + r, z - r, y) ||
+           pointSolid(s, x - r, z + r, y) || pointSolid(s, x + r, z + r, y);
+}
+// The tunnel's roof over (x, z): the 3-tall entrance, the 4-tall floors, the sky in town
+static float roofAt(float z) { return z >= 0.0f ? 99.0f : z >= -ENTRY_LEN ? ENTRY_H : (float)CHUNK_H; }
 static bool blocked(const C3State* s, float x, float z) {
     const float r = 0.28f;
-    if (pointSolid(s, x - r, z - r) || pointSolid(s, x + r, z - r) ||
-        pointSolid(s, x - r, z + r) || pointSolid(s, x + r, z + r)) return true;
+    if (blockedAt(s, x, z, c3p.y)) return true;
+    if (c3p.y + PLAYER_H > roofAt(z - r) + 0.01f || c3p.y + PLAYER_H > roofAt(z + r) + 0.01f) return true;   // standing on blocks: the low entrance
     // the Mine Cart is solid too (unless you're already overlapping it: walk out freely)
     return cart3dHit(s, x, z, r) && !cart3dHit(s, c3p.x, c3p.z, r);
 }
@@ -177,8 +214,7 @@ static void cartPushOut(const C3State* s) {
     float best = 1e9f; int bi = -1;
     for (int i = 0; i < 4; i++) {
         float d = fabsf(cand[i][0] - c3p.x) + fabsf(cand[i][1] - c3p.z);
-        if (d < best && !pointSolid(s, cand[i][0] - r, cand[i][1] - r) && !pointSolid(s, cand[i][0] + r, cand[i][1] - r) &&
-            !pointSolid(s, cand[i][0] - r, cand[i][1] + r) && !pointSolid(s, cand[i][0] + r, cand[i][1] + r)) { best = d; bi = i; }
+        if (d < best && !blockedAt(s, cand[i][0], cand[i][1], c3p.y)) { best = d; bi = i; }
     }
     if (bi < 0) return;
     c3p.x += (cand[bi][0] - c3p.x) * 0.5f;           // a quick shove over two or three frames
@@ -200,7 +236,7 @@ static bool camSolid(const C3State* s, float x, float y, float z) {
         }
         return false;
     }
-    if (y < 0.15f || y > 2.85f) return true;
+    if (y < 0.15f || y > roofAt(z) - 0.15f) return true;
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.25f;
     float d = -ENTRY_LEN - z;
     int k = (int)(d / CHUNK_D);
@@ -372,15 +408,26 @@ float c3Move(const C3State* s, float fwd, float strafe, bool jump, bool sprint) 
     if (across < -0.01f) c3p.faceLeft = true;
     else if (across > 0.01f) c3p.faceLeft = false;
 
-    // jump (just for fun, like the 2D town)
+    // jump: high enough (about 1.15 blocks) to hop up onto a block you left standing
     if (jump && c3p.ground) { c3p.vy = 0.16f; c3p.ground = false; }
+    float under = groundUnder(s, c3p.x, c3p.z, c3p.y);
+    if (c3p.ground && under < c3p.y - 0.01f) { c3p.ground = false; c3p.vy = 0.0f; }   // walked off a block (or it was mined)
     if (!c3p.ground) {
-        c3p.y += c3p.vy;
+        float ny = c3p.y + c3p.vy;
         c3p.vy -= 0.011f;
-        float ceil = c3p.z < 0 ? 3.0f - 1.6f : 99.0f;
-        if (c3p.y > ceil) { c3p.y = ceil; if (c3p.vy > 0) c3p.vy = 0; }
-        if (c3p.y <= 0) { c3p.y = 0; c3p.vy = 0; c3p.ground = true; }
-    }
+        if (ny > c3p.y) {                                         // going up: bump your head on blocks + the roof
+            float roof = roofAt(c3p.z);
+            if (ny + PLAYER_H > roof) { ny = roof - PLAYER_H; if (c3p.vy > 0) c3p.vy = 0; }
+            if (blockedAt(s, c3p.x, c3p.z, ny)) {
+                float top = floorf(ny + PLAYER_H);                // the bottom of the block row you hit
+                ny = top - PLAYER_H - 0.001f;
+                if (ny < c3p.y) ny = c3p.y;
+                if (c3p.vy > 0) c3p.vy = 0;
+            }
+        }
+        c3p.y = ny;
+        if (c3p.y <= under) { c3p.y = under; c3p.vy = 0; c3p.ground = true; }   // landed (on the floor or a block)
+    } else if (under > c3p.y) c3p.y = under;                      // popped up onto a block's top
     return moved;
 }
 
@@ -407,7 +454,7 @@ bool c3Raycast(const C3State* s, int* cx, int* cy, float* dist) {
     for (float t = 0.0f; t < tMax; t += 0.04f) {
         float x = o[0] + f[0] * t, y = o[1] + f[1] * t, z = o[2] + f[2] * t;
         if ((x - ex) * (x - ex) + (y - ey) * (y - ey) + (z - ez) * (z - ez) > 4.6f * 4.6f && t > c3p.camDist) return false;
-        if (z < 0.0f && (y < 0.0f || y >= 3.0f)) return false;      // floor / ceiling
+        if (z < 0.0f && (y < 0.0f || y >= roofAt(z))) return false; // floor / ceiling
         if (z > 0.0f) continue;                                     // still outside
         if (z >= -ENTRY_LEN) { if (fabsf(x) > ENTRY_HALF_W) return false; continue; }
         if (fabsf(x) >= CHUNK_W * 0.5f) return false;               // side wall
@@ -897,7 +944,7 @@ static void buildChunkShell(int k, bool current) {
                 voxFace(F_PY, wx, -1, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, u0, v0, u1, v1, 0.62f);
             }
-            if (!current || !vox(s, x3, 2, z3) || bossHere) {      // ceiling
+            if (!current || !vox(s, x3, CHUNK_H - 1, z3) || bossHere) {   // ceiling
                 wallUV(sec, x3 + 2, bz + 1, &u0, &v0, &u1, &v1);
                 voxFace(F_NY, wx, CHUNK_H, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, u0, v0, u1, v1, 0.45f);
@@ -926,12 +973,13 @@ static void buildChunkShell(int k, bool current) {
             }
     }
     if (k >= 1) {                                                  // support beam + lanterns between floors
-        box(TEX_DARKWOOD, -7.0f, 0.0f, z0 - 0.15f, -6.72f, 3.0f, z0 + 0.15f, 0.5f, 0);
-        box(TEX_DARKWOOD, 6.72f, 0.0f, z0 - 0.15f, 7.0f, 3.0f, z0 + 0.15f, 0.5f, 0);
-        box(TEX_DARKWOOD, -7.0f, 2.74f, z0 - 0.16f, 7.0f, 3.0f, z0 + 0.16f, 0.5f, 0);
+        const float H = (float)CHUNK_H;
+        box(TEX_DARKWOOD, -7.0f, 0.0f, z0 - 0.15f, -6.72f, H, z0 + 0.15f, 0.5f, 0);
+        box(TEX_DARKWOOD, 6.72f, 0.0f, z0 - 0.15f, 7.0f, H, z0 + 0.15f, 0.5f, 0);
+        box(TEX_DARKWOOD, -7.0f, H - 0.26f, z0 - 0.16f, 7.0f, H, z0 + 0.16f, 0.5f, 0);
         float lc[3] = { 1.3f, 1.2f, 1.0f };
-        spriteMisc(MT_LANTERN, -6.45f, 2.15f, z0, 0.42f, lc);
-        spriteMisc(MT_LANTERN, 6.45f, 2.15f, z0, 0.42f, lc);
+        spriteMisc(MT_LANTERN, -6.45f, H - 0.85f, z0, 0.42f, lc);
+        spriteMisc(MT_LANTERN, 6.45f, H - 0.85f, z0, 0.42f, lc);
     }
     if (cart3dShown(s) && !current) railRun(z0 - CHUNK_D, z0);     // the Mine Cart's rails (cart3d.c)
 }
@@ -1057,9 +1105,9 @@ static void buildEntrance(void) {
         }
     }
     // the first floor chunk's front wall around the opening
-    for (int y = 0; y < 3; y++)
+    for (int y = 0; y < CHUNK_H; y++)
         for (int x = -7; x < 7; x++) {
-            if (x >= -2 && x < 2) continue;
+            if (x >= -2 && x < 2 && y < (int)ENTRY_H) continue;      // the opening (the floors are taller: wall over it)
             wallUV(sec, x, y, &u0, &v0, &u1, &v1);
             voxFace(F_PZ, (float)x, (float)y, -ENTRY_LEN - 1, 1, o, U, V);
             wallFace(sec, o, U, V, u0, v0, u1, v1, 0.68f);

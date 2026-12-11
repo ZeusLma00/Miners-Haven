@@ -8,20 +8,22 @@
 //   Town ground is y = 0. The cliff face (with the cave mouth) is at z = 0.
 //
 // The cave: a 4-wide entrance tunnel (ENTRY_LEN long), then one chunk per
-// floor, 14 wide x 3 tall x 5 deep. Each floor's 2D grid (15 rows x 14 cols)
-// fills its chunk: col = x, row r -> height 2 - r % 3, depth r / 3. So the
+// floor, 14 wide x 4 tall x 4 deep. Each floor's 2D grid (16 rows x 14 cols)
+// fills its chunk: col = x, row r -> height 3 - r % 4, depth r / 4. So the
 // whole 2D game (pets, crits, bosses, chests, saves) works unchanged, and
-// every floor you clear makes the tunnel 5 blocks longer: the deeper you go,
+// every floor you clear makes the tunnel 4 blocks longer: the deeper you go,
 // the further you walk to get back to town.
 #pragma once
 #include <stdbool.h>
 #include "mesh3d.h"
 
 #define C3_COLS      14
-#define C3_ROWS      15
+#define C3_ROWS      16                 // = CHUNK_H * CHUNK_D (= ROWS in main.c)
 #define CHUNK_W      14
-#define CHUNK_H      3
-#define CHUNK_D      5
+#define CHUNK_H      4                  // the dig face is 4 blocks tall
+#define CHUNK_D      4
+#define ENTRY_H      3.0f               // the entrance tunnel (cave mouth) stays 3 tall
+#define PLAYER_H     1.6f               // feet to the top of the head (block collision)
 #define ENTRY_LEN    6.0f
 #define ENTRY_HALF_W 2.0f
 #define PX_TO_UNIT   (1.0f / 14.0f)       // 2D art pixels -> world units
@@ -29,9 +31,9 @@
 
 // Grid cell <-> chunk voxel
 static inline int c3CellX(int cx)  { return cx; }
-static inline int c3CellY(int cy)  { return 2 - cy % 3; }
-static inline int c3CellZ(int cy)  { return cy / 3; }
-static inline int c3Row(int y, int z) { return z * 3 + (2 - y); }
+static inline int c3CellY(int cy)  { return CHUNK_H - 1 - cy % CHUNK_H; }
+static inline int c3CellZ(int cy)  { return cy / CHUNK_H; }
+static inline int c3Row(int y, int z) { return z * CHUNK_H + (CHUNK_H - 1 - y); }
 
 // Places you can use with A / X / Y
 enum { SPOT_NONE, SPOT_MARKET, SPOT_SHOP, SPOT_ALCH, SPOT_PORTAL, SPOT_TEMPLE, SPOT_COOP,
@@ -49,6 +51,7 @@ enum { ROOM_NONE, ROOM_SHOP, ROOM_REBIRTH, NUM_ROOMS };
 typedef struct {
     bool  on;                  // in the same place as you (town + cave, or the same room)
     float x, z, yaw;
+    float y;                   // feet height (standing on a block in the cave)
     int   anim;                // bit 2 (4) = riding the Mine Cart
     int   cx, cy;              // block they aim at (-1 = none)
     int   look[4];             // Wardrobe look
@@ -90,7 +93,7 @@ typedef struct {
     bool  partnerCart, partnerCartOn, partnerRiding;   // a teammate owns the cart / has it on / one rides it now
     float partnerCartFill;     // the fullest teammate backpack among carts switched on
     int   partnerCartTrips;    // every teammate auto-sell added up (any change = a trip)
-    // boss floors (boss3d.c): the giant ore fills cells bossX0.. x the 3 depth slices of rows bossY0..
+    // boss floors (boss3d.c): the giant ore fills cells bossX0.. x the depth slices of rows bossY0..
     unsigned char bossRgb[3];  // the boss ore's color (world tint applied)
     float bossHpFrac;          // boss health left, 1 = full (its cracks spread as it drops)
     bool  bossGong;            // a boss knocked you back: the Boss Gong stands in front of this floor

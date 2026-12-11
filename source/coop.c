@@ -50,7 +50,7 @@ typedef struct { u8 n, pad[3]; u8 id[COOP_MAX_PLAYERS]; u8 col[COOP_MAX_PLAYERS]
 typedef struct { u8 cx, cy, flags, pad; u32 frac; } HitEntry;
 typedef struct { u16 floorId; u8 n, pad; HitEntry e[HIT_BATCH]; } MsgHits;
 
-typedef struct { float x, z, yaw; u8 anim; s8 aimX, aimY; u8 scene; } MsgPose;
+typedef struct { float x, z, yaw; u8 anim; s8 aimX, aimY; u8 scene; float y; } MsgPose;   // y = feet height (standing on blocks)
 
 typedef struct {
     u32 tapFrac;
@@ -115,6 +115,7 @@ typedef struct {
     int   look[4];
     int   rebirths;
     float pX, pZ, pYaw, tX, tZ, tYaw;
+    float pY, tY;                          // feet height (standing on a block)
     bool  poseSeen;
     int   anim, scene, aimX, aimY;
     u32   tap;
@@ -135,7 +136,7 @@ static Mate   mates[COOP_MATES];
 static int    mateTrips;                   // every teammate auto-sell added up (the shared cart's trips)
 
 // local
-static float  myX, myZ, myYaw;
+static float  myX, myZ, myYaw, myY;
 static int    myAnim, myScene, myAimX = -1, myAimY = -1;
 static bool   myReady;
 static int    myReadyAge;
@@ -848,8 +849,8 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
     case M_POSE: {
         if (len < sizeof(MsgPose) || !m) return;
         const MsgPose* p = data;
-        m->tX = p->x; m->tZ = p->z; m->tYaw = p->yaw;
-        if (!m->poseSeen || m->scene != p->scene) { m->pX = m->tX; m->pZ = m->tZ; m->pYaw = m->tYaw; m->poseSeen = true; }
+        m->tX = p->x; m->tZ = p->z; m->tYaw = p->yaw; m->tY = p->y;
+        if (!m->poseSeen || m->scene != p->scene) { m->pX = m->tX; m->pZ = m->tZ; m->pYaw = m->tYaw; m->pY = m->tY; m->poseSeen = true; }
         m->anim = p->anim; m->scene = p->scene; m->aimX = p->aimX; m->aimY = p->aimY;
         break;
     }
@@ -1081,6 +1082,8 @@ void coopOpenLobby(void) {
 }
 
 void coopSetLocalPose(float x, float z, float yaw, int anim) { myX = x; myZ = z; myYaw = yaw; myAnim = anim; }
+void coopSetLocalY(float y) { myY = y; }
+float coopMateY(int i) { const Mate* m = slotMate(i); return m && m->poseSeen ? m->pY : 0.0f; }
 void coopSetLocalAim(int cx, int cy) { myAimX = cx; myAimY = cy; }
 void coopSetLocalScene(int scene) { myScene = scene; }
 
@@ -1340,6 +1343,7 @@ void coopTick(void) {
         if (!m->poseSeen) continue;
         m->pX += (m->tX - m->pX) * 0.35f;
         m->pZ += (m->tZ - m->pZ) * 0.35f;
+        m->pY += (m->tY - m->pY) * 0.35f;
         float d = m->tYaw - m->pYaw;
         while (d > 3.14159265f) d -= 6.2831853f;
         while (d < -3.14159265f) d += 6.2831853f;
@@ -1359,7 +1363,7 @@ void coopTick(void) {
 
     flushHits();
     if (frame % POSE_EVERY == 0) {
-        MsgPose p = { myX, myZ, myYaw, (u8)myAnim, (s8)myAimX, (s8)myAimY, (u8)myScene };
+        MsgPose p = { myX, myZ, myYaw, (u8)myAnim, (s8)myAimX, (s8)myAimY, (u8)myScene, myY };
         netSend(M_POSE, &p, sizeof(p), false);
     }
     if (frame % STATUS_EVERY == 0) sendStatus();

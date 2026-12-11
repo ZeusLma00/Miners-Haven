@@ -104,8 +104,9 @@
 // ===================================================================
 #define BLOCK   16
 #define COLS    14                       // 20 - 3 - 3
-#define ROWS    15
+#define ROWS    16                                      // = C3_ROWS: 4 tall x 4 deep in 3D (cave3d.h)
 #define FIELD_X (((320 / BLOCK) - COLS) / 2 * BLOCK)   // = 48 pixels
+#define FIELD_SY (240.0f / (ROWS * BLOCK))            // the Floor page squeezes the 16 rows (256 px) into the 240 px screen
 
 // ===================================================================
 //  Block / ore types. To add a new ore: add it to the enum (before
@@ -1178,7 +1179,7 @@ static void placeChest(bool force) {
 #define BOSS_EVERY        25    // every 25th floor is a boss floor: one giant ore with a health bar
 #define BOSS_CELLS        8     // the boss covers 8 x 8 cells in the middle of the field
 #define BOSS_X0           3
-#define BOSS_Y0           4
+#define BOSS_Y0           6     // rows 6-13 = depth slices 1-3 of the 4-tall chunk (3D)
 #define BOSS_HP_BLOCKS    120   // boss health = this many normal blocks of its ore
 #define BOSS_PAYOUT_ORES  250   // defeating it pays cash worth this many of its ore (all bonuses apply)
 #define BOSS_PET_XP       150   // pet XP for a boss kill
@@ -2978,8 +2979,8 @@ static void holdTapBlock(int cx, int cy) {
 static bool touchCell(touchPosition t, int* cx, int* cy) {
     if (t.px < FIELD_X) return false;
     *cx = (t.px - FIELD_X) / BLOCK;
-    *cy = t.py / BLOCK;
-    return true;
+    *cy = (int)(t.py / (BLOCK * FIELD_SY));
+    return *cy >= 0 && *cy < ROWS;
 }
 
 // ===================================================================
@@ -4246,6 +4247,7 @@ static void fill3d(void) {
         m->cx = m->cy = -1;
         if (!coopActive() || i >= COOP_MATES || !coopMateNearby(i)) continue;
         if (!coopMatePose(i, &m->x, &m->z, &m->yaw, &m->anim, m->look)) continue;
+        m->y = coopMateY(i);
         m->on = true;
         m->riding = (i == rider);
         int cx, cy;
@@ -4779,6 +4781,7 @@ static void update3dWorld(void) {
     // co-op: where you are and what you aim at
     coopSetLocalPose(c3p.x, c3p.z, c3p.yaw, (c3p.swing > 0 ? (c3p.swing > 4 ? 2 : 3) : ((int)(c3p.walk * 2.2f) & 1))
                                            | (c3p.riding ? COOP_ANIM_RIDING : 0));   // riding the shared Mine Cart
+    coopSetLocalY(c3p.y);
     coopSetLocalAim(aim3Cx, aim3Cy);
     coopSetLocalScene(scene == SCENE_ROOM ? 2 : c3Room() == ROOM_SHOP ? 3 : 0);   // town and cave are one 3D world; the Shop is its own room
 }
@@ -6403,7 +6406,7 @@ static void drawWorldOverlay3(float iod) {
     // co-op teammates: name (in their tag color), quick-chat bubble
     for (int m = 0; m < C3_MATES; m++) {
         if (!g3.mate[m].on) continue;
-        float p[3] = { g3.mate[m].x, 2.25f + (g3.mate[m].riding ? 0.4f : 0.0f), g3.mate[m].z };
+        float p[3] = { g3.mate[m].x, 2.25f + g3.mate[m].y + (g3.mate[m].riding ? 0.4f : 0.0f), g3.mate[m].z };
         float sx, sy;
         if (gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) {
             drawTextf(AL_CENTER, sx, sy - 10, 0.38f, coopMateColor(m), "%s", coopMateName(m));
@@ -6550,10 +6553,11 @@ static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
 
 // Bottom screen extras: the grid is a map of the floor's 3D chunk
 static void drawMap3d(void) {
-    for (int r = 3; r < ROWS; r += 3)                  // every 3 rows: one step deeper into the rock
+    C2D_ViewScale(1.0f, FIELD_SY);                     // the grid's 16 rows fit the screen (FIELD_SY)
+    for (int r = CHUNK_H; r < ROWS; r += CHUNK_H)      // every 4 rows: one step deeper into the rock
         rect(FIELD_X, r * BLOCK - 1, COLS * BLOCK, 2, 0, 0, 0, 170);
     bool here = atDigFace3();
-    if (floorCleared) return;
+    if (floorCleared) { C2D_ViewReset(); return; }
     if (here)                                          // blocks you can't reach yet are shaded
         for (int y = 0; y < ROWS; y++)
             for (int x = 0; x < COLS; x++)
@@ -6577,6 +6581,7 @@ static void drawMap3d(void) {
             outline(FIELD_X + cx * BLOCK - 2, cy * BLOCK - 2, BLOCK + 4, BLOCK + 4, r, g, b, 255);
         }
     }
+    C2D_ViewReset();
     if (!here) {
         float face = ENTRY_LEN + CHUNK_D * (float)(floorNum - cave()->minFloor);
         int left = (int)(c3InCave() ? face - c3DistToTown() : face + c3p.z);
@@ -7088,6 +7093,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
         rect(FIELD_X - 2, 0, COLS * BLOCK + 4, 240, p, p * 4 / 5, 40, 255);
     }
 
+    C2D_ViewScale(1.0f, FIELD_SY);                         // 16 rows x 16 px squeezed into 240 px
     for (int y = 0; y < ROWS; y++)
         for (int x = 0; x < COLS; x++) {
             int t = grid[y][x];
@@ -7128,6 +7134,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
         float frac = bossMaxHp > 0 ? (float)bossHp / (float)bossMaxHp : 0;
         drawBossOre(FIELD_X + (BOSS_X0 + BOSS_CELLS / 2.0f) * BLOCK, (BOSS_Y0 + BOSS_CELLS / 2.0f) * BLOCK,
                     BOSS_CELLS * BLOCK, r, g, b, frac, frameCount, bossFlash);
+        C2D_ViewReset();
         drawTextf(AL_CENTER, 160, 8, 0.5f, C2D_Color32(255, 150, 120, 255), "BOSS: Giant %s", BLOCKS[bossType].name);
         rect(FIELD_X + 16, 30, COLS * BLOCK - 32, 12, 10, 6, 8, 255);
         rect(FIELD_X + 18, 32, (COLS * BLOCK - 36) * frac, 8, 220, 50, 40, 255);
@@ -7135,7 +7142,10 @@ static void drawBottom(C3D_RenderTarget* bot) {
         drawTextf(AL_CENTER, 160, 44, 0.38f, white(), "%d%%", (int)(frac * 100 + 0.99f));
     }
 
-    drawPetBottom();
+    C2D_ViewReset();
+    C2D_ViewScale(1.0f, FIELD_SY);
+    drawPetBottom();                                       // pets fly to row * BLOCK: same squeeze
+    C2D_ViewReset();
     drawMap3d();                                           // 3D: reach, aim, depth slices, co-op marks
     drawMineStats();
 

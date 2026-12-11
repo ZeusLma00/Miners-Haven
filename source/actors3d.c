@@ -750,11 +750,11 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
         if (dx * dx + dz * dz < (cam->fogFar + 3) * (cam->fogFar + 3)) {
             Miner3dPose mp;
             memset(&mp, 0, sizeof mp);
-            mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : 0.0f; mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
+            mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : m->y; mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
             mp.walk = mateWalk[i]; mp.stride = m->riding ? 0 : w->stride; mp.swing = w->swing;
             memcpy(mp.look, m->look, sizeof mp.look);
             mp.frame = s->frame + 50 + i * 23;
-            c3pLight(mp.x, 0.9f, mp.z, 1.0f, mp.light);
+            c3pLight(mp.x, mp.y + 0.9f, mp.z, 1.0f, mp.light);
             actors3dDrawMiner(&mp, cam->eye);
         }
     }

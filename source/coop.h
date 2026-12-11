@@ -34,7 +34,7 @@
 #define COOP 1
 
 #define COOP_COLS        14          // = COLS in main.c
-#define COOP_ROWS        15          // = ROWS in main.c
+#define COOP_ROWS        16          // = ROWS in main.c
 #define COOP_FRAC_ONE    (1u << 24)  // full health as a fraction (Q24)
 #define COOP_MAX_PLAYERS 4           // local wireless: host + up to 3 others (net.c NET_MAX_PLAYERS)
 #define COOP_MATES       (COOP_MAX_PLAYERS - 1)   // teammate slots (everyone but you)
@@ -78,6 +78,8 @@ void coopDrawPage(void);                   // player cards (names, backpacks, si
 bool coopTouchPage(touchPosition t);       // call while the touch screen is held (new taps and held +/-); true = used
 bool coopPageAlert(void);                  // a teammate wants to trade / accepted, or voted for something you haven't
 void coopSetLocalPose(float x, float z, float yaw, int anim);
+void coopSetLocalY(float y);                     // your feet height (standing on a block in the cave)
+float coopMateY(int i);                          // a teammate's feet height (0 = on the ground)
 void coopSetLocalAim(int cx, int cy);      // block you're aiming at (-1 = none), for pings
 void coopSetLocalScene(int scene);         // 0 town + cave, 2 Rebirth Room
 
@@ -177,6 +179,7 @@ typedef struct {
     u8  bossClockOn;                     // ...and whether it runs
     u8  bossPad[3];
 } CoopFloor;
+_Static_assert(sizeof(CoopFloor) <= 1200, "a floor must fit one net message (NET_MSG_MAX)");
 
 int       mhcCellType(int cx, int cy);           // -1 out of range, 0 = empty
 long long mhcCellMaxHp(int cx, int cy);          // local full health incl. the co-op multiplier

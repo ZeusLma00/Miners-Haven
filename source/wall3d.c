@@ -149,7 +149,8 @@ void wall3dTint(int section, float x, float y, float z, int frame, float c[3]) {
 // ---------------------------------------------------------------------------
 //  Sprites near the camera
 // ---------------------------------------------------------------------------
-#define CEIL_Y 3.0f
+// The roof: the 4-block-tall floors (half width 7), the 3-tall entrance tunnel (half width 2)
+#define CEIL_Y (hw > 2.5f ? 4.0f : 3.0f)
 
 static void put(WallMote* m, float x, float y, float z, float size, const float col[3], float k, int tile) {
     m->x = x; m->y = y; m->z = z; m->size = size; m->tile = tile;
@@ -186,7 +187,7 @@ int wall3dMotes(int frame, const float eye[3], float fwdX, float fwdZ,
         const WallAnim* a = &ANIM[sec];
         float x, y, cx, cy;                        // (cx, cy) = a point in the air just off that spot
         if (r1 < 0.2f) { y = CEIL_Y - 0.05f; x = -hw + 0.4f + r4 * (2 * hw - 0.8f); cx = x; cy = CEIL_Y - 0.3f; }
-        else { x = r1 < 0.6f ? -hw + 0.05f : hw - 0.05f; y = 0.25f + r4 * 2.5f; cx = x < 0 ? x + 0.3f : x - 0.3f; cy = y; }
+        else { x = r1 < 0.6f ? -hw + 0.05f : hw - 0.05f; y = 0.25f + r4 * (CEIL_Y - 0.5f); cx = x < 0 ? x + 0.3f : x - 0.3f; cy = y; }
         if (!open(cx, cy, z)) continue;
         float env = tsin(age * 0.5f);              // 0 -> 1 -> 0
         env = env * env * env;
@@ -221,7 +222,7 @@ int wall3dMotes(int frame, const float eye[3], float fwdX, float fwdZ,
         case P_SNOW:   y = CEIL_Y - 0.1f - age * 2.9f; x += 0.3f * tsin(age * 2.0f + r4); z += 0.2f * tsin(age * 1.3f + r4 + 0.25f); break;
         case P_DRIP:                               // swells on the ceiling, then falls
             if (age < 0.55f) { y = CEIL_Y - 0.04f; size *= 0.4f + age; fade = 1; }
-            else { float f = (age - 0.55f) / 0.45f; y = CEIL_Y - 0.04f - f * f * 3.0f; fade = 1; }
+            else { float f = (age - 0.55f) / 0.45f; y = CEIL_Y - 0.04f - f * f * CEIL_Y; fade = 1; }
             break;
         case P_EMBER:  y = 0.1f + age * 2.8f; x += 0.25f * tsin(age * 1.5f + r4); size *= 0.75f + 0.25f * tsin(age * 7.0f + r4); break;
         case P_SPORE:  y = 0.3f + age * 2.4f; x += 0.4f * tsin(age * 1.2f + r4); z += 0.3f * tsin(age * 0.9f + r4 + 0.3f); break;
