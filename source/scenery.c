@@ -2522,6 +2522,186 @@ void drawRoomPlayer(float x, float y, int frame) {
     sprUnlit = false;
 }
 
+// The 3D Rebirth Room seen from above (chase: the bottom screen must match the
+// 3D room, not the old 2D one). Same layout as room3d.c, one unit = RMAP_S px:
+// the door and its portal at the bottom, the hall with its four pairs of fluted
+// pillars, wall torches and banners, the rune circle under the ceiling opening
+// (light shafts, three floating crystals), the red carpet, and the two-step dais
+// with the guide at the top. Keep the numbers in step with room3d.c.
+#define RM_X(lx) (RMAP_CX + (lx) * RMAP_S)
+#define RM_Y(lz) (RMAP_DOOR_Y + (lz) * RMAP_S)
+static void rmRing(float cx, float cy, float rad, int r, int g, int b, int a, int dots) {
+    for (int i = 0; i < dots; i++) {
+        float t = i * 6.2831853f / dots;
+        E((float)(int)(cx + cosf(t) * rad) - 1, (float)(int)(cy + sinf(t) * rad) - 1, 2, 2, r, g, b, a);
+    }
+}
+void drawRebirthRoomMap3d(int frame) {
+    const float W = 6.0f, LEN = 26.0f;
+    const float x0 = RM_X(-W), x1 = RM_X(W), yTop = RM_Y(-LEN), yDoor = RM_Y(0);
+    // outside the room: the dark rock with a few faint stars of the night sky
+    E(0, 0, 320, 240, 8, 4, 16, 255);
+    for (int k = 0; k < 26; k++) {
+        u32 q = hash32((u32)(k * 977 + 31));
+        float sx = (q % 320), sy = ((q >> 9) % 240);
+        if (sx > x0 - 10 && sx < x1 + 10) continue;
+        E(sx, sy, 1, 1, 170, 140, 220, 40 + (int)(30 * sinf(frame * 0.05f + k)));
+    }
+    // flagstone floor, one stone per unit, staggered every other row
+    E(x0, yTop, x1 - x0, yDoor - yTop, 18, 10, 30, 255);
+    for (int row = 0; row < (int)LEN; row++) {
+        float y = RM_Y(-LEN + row);
+        for (int col = -1; col < (int)(2 * W) + 1; col++) {
+            float x = x0 + col * RMAP_S + ((row & 1) ? RMAP_S * 0.5f : 0);
+            float xa = x < x0 ? x0 : x, xb = x + RMAP_S - 1 > x1 ? x1 : x + RMAP_S - 1;
+            if (xb <= xa) continue;
+            u32 q = hash32((u32)(row * 53 + col * 101 + 909));
+            int v = (int)(q & 7) - 3;
+            E(xa, y, xb - xa, RMAP_S - 1, 40 + v, 28 + v / 2, 60 + v, 255);
+            E(xa, y, xb - xa, 1, 52 + v, 38 + v, 76 + v, 255);
+        }
+    }
+    // walls: purple brick, 6 px thick, door wall with the portal opening
+    const float T = 6;
+    for (int s2 = 0; s2 < 2; s2++) {
+        float wx = s2 ? x1 : x0 - T;
+        E(wx, yTop - T, T, yDoor - yTop + 2 * T, 52, 36, 74, 255);
+        for (int b = 0; b < 30; b++) E(wx + 1, yTop - T + 1 + b * 8 + (s2 ? 4 : 0), T - 2, 7, 64, 46, 90, 255);
+        E(s2 ? x1 : x0, yTop, 3, yDoor - yTop, 0, 0, 0, 70);   // shadow cast onto the floor
+        if (s2) E(x1 - 3, yTop, 3, yDoor - yTop, 0, 0, 0, 70);
+    }
+    E(x0 - T, yTop - T, x1 - x0 + 2 * T, T, 52, 36, 74, 255);
+    for (int b = 0; b < 15; b++) E(x0 - T + 1 + b * 8, yTop - T + 1, 7, T - 2, 64, 46, 90, 255);
+    E(x0, yTop, x1 - x0, 3, 0, 0, 0, 80);
+    E(x0 - T, yDoor, x1 - x0 + 2 * T, T, 52, 36, 74, 255);
+    for (int b = 0; b < 15; b++) E(x0 - T + 1 + b * 8, yDoor + 1, 7, T - 2, 64, 46, 90, 255);
+
+    // the ceiling opening over the rune circle: moonlight falling on the floor
+    const float CZ = -16.0f, CR = 3.0f, HOLE = 2.0f;
+    float ccx = RM_X(0), ccy = RM_Y(CZ);
+    int sh = 26 + (int)(10 * sinf(frame * 0.03f));
+    E(RM_X(-HOLE), RM_Y(CZ - HOLE), HOLE * 2 * RMAP_S, HOLE * 2 * RMAP_S, 120, 90, 200, sh);
+    for (int k = 0; k < 4; k++)                               // the shafts' streaks
+        E(RM_X(-HOLE + 0.5f + k), RM_Y(CZ - HOLE), 2, HOLE * 2 * RMAP_S, 200, 170, 255, sh / 2);
+
+    // red carpet with gold edges and diamonds, door -> dais
+    const float CHW = 1.4f, D1 = -20.6f, D2 = -21.4f;
+    float cy0 = RM_Y(D1), cy1 = yDoor;
+    E(RM_X(-CHW), cy0, CHW * 2 * RMAP_S, cy1 - cy0, 230, 190, 60, 255);
+    E(RM_X(-CHW) + 2, cy0, CHW * 2 * RMAP_S - 4, cy1 - cy0, 150, 20, 30, 255);
+    for (float z = -1.5f; z > D1 + 0.5f; z -= 2.0f) {
+        float dy = RM_Y(z);
+        if (fabsf(z - CZ) < CR + 0.3f) continue;              // the circle covers it there
+        E(ccx - 1, dy - 3, 2, 2, 210, 160, 60, 255);
+        E(ccx - 3, dy - 1, 6, 2, 210, 160, 60, 255);
+        E(ccx - 1, dy + 1, 2, 2, 210, 160, 60, 255);
+    }
+
+    // the rune circle: stone disc, two glowing rings, runes, three crystals orbiting
+    discE(ccx, ccy, (int)(CR * RMAP_S), 34, 22, 52, 255);
+    int pr = 150 + (int)(80 * sinf(frame * 0.06f));
+    rmRing(ccx, ccy, CR * RMAP_S - 2, pr, 80, 240, 255, 64);
+    rmRing(ccx, ccy, CR * RMAP_S * 0.62f, pr, 90, 245, 200, 40);
+    for (int k = 0; k < 8; k++) {                             // runes between the rings
+        float t = k * 0.785398f + frame * 0.004f;
+        float rr = CR * RMAP_S * 0.81f;
+        E((float)(int)(ccx + cosf(t) * rr) - 1, (float)(int)(ccy + sinf(t) * rr) - 2, 3, 4, 220, 150, 255, 140 + pr / 3);
+    }
+    glow(ccx, ccy, 12, 200, 140, 255, 70 + pr / 4);
+    for (int k = 0; k < 3; k++) {
+        float t = frame * 0.02f + k * 2.0944f;
+        float qx = ccx + cosf(t) * CR * RMAP_S * 0.35f, qy = ccy + sinf(t) * CR * RMAP_S * 0.35f;
+        glow(qx, qy, 6, 220, 140, 255, 90);
+        E((float)(int)qx - 1, (float)(int)qy - 3, 3, 6, 236, 190, 255, 255);
+        E((float)(int)qx, (float)(int)qy - 2, 1, 2, 255, 255, 255, 255);
+    }
+
+    // the dais: two stone steps, rune line on the upper step's front
+    const float D1HW = 4.6f, D2HW = 3.8f;
+    E(RM_X(-D1HW), yTop, D1HW * 2 * RMAP_S, cy0 - yTop, 72, 56, 102, 255);
+    E(RM_X(-D1HW), cy0 - 1, D1HW * 2 * RMAP_S, 1, 112, 92, 146, 255);
+    E(RM_X(-D2HW), yTop, D2HW * 2 * RMAP_S, RM_Y(D2) - yTop, 88, 70, 124, 255);
+    E(RM_X(-D2HW), RM_Y(D2) - 1, D2HW * 2 * RMAP_S, 1, 130, 110, 166, 255);
+    E(RM_X(-D1HW), cy0, D1HW * 2 * RMAP_S, 2, 0, 0, 0, 80);
+    for (int k = 0; k < 9; k++) E(RM_X(-D2HW) + 4 + k * 7.5f, RM_Y(D2) + 1, 4, 1, pr, 70, 230, 255);
+    E(RM_X(-CHW), yTop, CHW * 2 * RMAP_S, cy0 - yTop, 230, 190, 60, 255);       // carpet up the steps
+    E(RM_X(-CHW) + 2, yTop, CHW * 2 * RMAP_S - 4, cy0 - yTop, 150, 20, 30, 255);
+
+    // banners (side walls and back wall) and wall torches
+    static const float BAN[4][2] = { { -6.0f, -10.25f }, { 6.0f, -10.25f }, { -3.1f, -26.0f }, { 3.1f, -26.0f } };
+    for (int i = 0; i < 4; i++) {
+        float bx = RM_X(BAN[i][0]), by = RM_Y(BAN[i][1]);
+        if (i < 2) { E(bx - 2, by - 6, 4, 12, 120, 40, 140, 255); E(bx - 2, by - 6, 4, 1, 230, 190, 80, 255); E(bx - 1, by + 4, 2, 2, 230, 150, 255, 255); }
+        else       { E(bx - 6, by - 2, 12, 4, 120, 40, 140, 255); E(bx - 6, by - 2, 12, 1, 230, 190, 80, 255); E(bx - 1, by - 1, 2, 2, 230, 150, 255, 255); }
+    }
+    static const float TOR[8][2] = { { -6, -5.75f }, { -6, -15 }, { 6, -5.75f }, { 6, -15 }, { -5, -26 }, { 5, -26 }, { -2.75f, 0 }, { 2.75f, 0 } };
+    for (int i = 0; i < 8; i++) {
+        float tx = RM_X(TOR[i][0]), ty = RM_Y(TOR[i][1]);
+        int f = (frame / 6 + i) % 3;
+        glow(tx, ty, 10, 255, 140, 60, 60);
+        E(tx - 2, ty - 2, 4, 4, 60, 54, 70, 255);
+        E(tx - 1 - (f == 1), ty - 1, 2 + (f == 1), 2, 255, 160 + f * 30, 50, 255);
+        E(tx, ty, 1, 1, 255, 240, 170, 255);
+    }
+
+    // the fluted pillars: square plinth, round shaft, rune band, star brazier on top
+    static const float PZ[4] = { -3.5f, -8.0f, -12.5f, -17.5f };
+    for (int i = 0; i < 4; i++)
+        for (int s2 = 0; s2 < 2; s2++) {
+            float px = RM_X(s2 ? 4.1f : -4.1f), py = RM_Y(PZ[i]);
+            float ph = 0.62f * RMAP_S;
+            E(px - ph + 2, py - ph + 2, ph * 2, ph * 2, 0, 0, 0, 90);                  // shadow
+            E(px - ph, py - ph, ph * 2, ph * 2, 74, 58, 104, 255);
+            E(px - ph, py - ph, ph * 2, 1, 120, 100, 156, 255);
+            discE(px, py, 4, 110, 92, 146, 255);
+            rmRing(px, py, 4.5f, 60 + pr / 3, 90, 230, 255, 12);
+            int fl = (frame / 5 + i * 3 + s2) % 3;
+            glow(px, py, 7, 200, 120, 255, 60);
+            E(px - 1, py - 1 - (fl == 2), 2, 2 + (fl == 2), 240, 170, 255, 255);
+        }
+
+    // the guide on the dais, star orb hovering above
+    float bob = 1.0f * sinf(frame * 0.07f);
+    float gx = RM_X(0), gy = RM_Y(-23.3f);
+    E(gx - 7, gy + 8, 14, 3, 0, 0, 0, 90);
+    sprUnlit = true;
+    drawSprite(GUIDE_SPR[0], 24, 16, GUIDE_SPR_PAL, (int)(sizeof(GUIDE_SPR_PAL) / sizeof(GUIDE_SPR_PAL[0])), gx - 8, gy - 14, 1, false);
+    sprUnlit = false;
+    glow(gx, gy - 18 + bob, 6, 220, 140, 255, 90);
+    E(gx - 2, gy - 20 + bob, 4, 4, 220, 140, 255, 255);
+    E(gx - 1, gy - 19 + bob, 1, 1, 255, 255, 255, 255);
+
+    // the exit portal in the door wall
+    float pxc = RM_X(0), pyc = yDoor + 1;
+    glow(pxc, pyc, 16, 160, 90, 255, 90);
+    ellipseE(pxc, pyc, 1.3f * RMAP_S, 4, 70, 30, 140, 255);
+    ellipseE(pxc, pyc, 1.3f * RMAP_S - 3, 2, 190, 130, 255, 255);
+    for (int k = 0; k < 4; k++) {
+        float t = frame * 0.08f + k * 1.5708f;
+        E((float)(int)(pxc + cosf(t) * 9), (float)(int)(pyc + sinf(t) * 2), 1, 1, 255, 230, 255, 255);
+    }
+}
+
+// A co-op teammate on the room map: their own Wardrobe look (character, hat,
+// outfit; a crafted pickaxe shows as the basic skin), facing where they look,
+// legs walking while they move. slot 0..3.
+void drawRoomMate(int slot, float x, float y, float yaw, int frame, const int look[4]) {
+    static float lastX[4] = { -1, -1, -1, -1 }, lastY[4];
+    static int walkT[4];
+    slot &= 3;
+    bool walking = lastX[slot] >= 0 && (fabsf(x - lastX[slot]) > 0.1f || fabsf(y - lastY[slot]) > 0.1f);
+    if (walking) walkT[slot]++;
+    lastX[slot] = x; lastY[slot] = y;
+    bool faceLeft = sinf(yaw) > 0.0f;                         // forward = (-sin yaw, -cos yaw): -x is left on the map
+    int legs = walking ? (walkT[slot] / 6) % 2 : 0;
+    float left = (float)(int)(x - 6), top = (float)(int)(y - 13);
+    E(left + 1, top + 20, 10, 2, 0, 0, 0, 80);
+    bool was = sprUnlit;
+    sprUnlit = true;
+    drawMinerLook(left, top, 1, legs, faceLeft, 0, frame, look[0], look[1], look[2], look[3] > 0 ? look[3] : 0);
+    sprUnlit = was;
+}
+
 // Quest Board (110 px wide, stands on the Hall of Fame plot): a roofed
 // wooden notice board with three quest notes pinned to it. ready = a
 // quest is finished and waiting to be claimed (a gold "!" bobs above it).

@@ -117,6 +117,7 @@ void coopMatesCart(bool* owned, bool* on, float* fill, int* trips, int* rider);
 #define COOP_CART_FILL(b)   (((b) >> 2) & 7)   // backpack 0-7 (7 = full)
 #define COOP_CART_TRIPS(b)  (((b) >> 5) & 7)   // counts auto-sells (wraps at 8)
 #define COOP_ANIM_RIDING    4              // pose anim bit: riding the cart
+#define COOP_ANIM_FPV       0x40           // pose anim bit: first-person view (= C3_ANIM_FPV in cave3d.h)
 
 #define COOP_PING_MAX 4
 enum { PING_HERE = 0, PING_HELP = 1 };

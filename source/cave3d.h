@@ -48,11 +48,12 @@ enum { ROOM_NONE, ROOM_SHOP, ROOM_REBIRTH, NUM_ROOMS };
 
 // A co-op teammate, by slot (up to 3: co-op is 2 to 4 players). Draw only.
 #define C3_MATES 3
+#define C3_ANIM_FPV 0x40         // anim bit: that player is in first-person view (body turns with their camera)
 typedef struct {
     bool  on;                  // in the same place as you (town + cave, or the same room)
     float x, z, yaw;
     float y;                   // feet height (standing on a block in the cave)
-    int   anim;                // bit 2 (4) = riding the Mine Cart
+    int   anim;                // bit 2 (4) = riding the Mine Cart, C3_ANIM_FPV = in first-person view
     int   cx, cy;              // block they aim at (-1 = none)
     int   look[4];             // Wardrobe look
     bool  riding;              // riding the ONE Mine Cart now

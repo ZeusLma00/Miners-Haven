@@ -42,6 +42,8 @@
 #define drawRebirthRoomTop  bk_drawRebirthRoomTop
 #define drawRebirthRoomBottom bk_drawRebirthRoomBottom
 #define drawRoomPlayer      bk_drawRoomPlayer
+#define drawRebirthRoomMap3d bk_drawRebirthRoomMap3d
+#define drawRoomMate        bk_drawRoomMate
 #define drawQuestBoard      bk_drawQuestBoard
 #define depthFloorScreenY   bk_depthFloorScreenY
 #define drawDepthView       bk_drawDepthView

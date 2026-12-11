@@ -481,7 +481,9 @@ void actors3dSetLook(const int look[4], const int partnerLook[4]) {
 typedef struct { float yaw, stride, swing, lastX, lastZ; int lastSwing, sinceSwing; bool init; } Walker;
 static Walker you, mate[C3_MATES];
 
-static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing, float* moved) {
+// faceCam: first-person view, the body always turns with the camera (chase: the
+// player model must follow the character in FPV, for you and for teammates)
+static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing, bool faceCam, float* moved) {
     float dx = x - w->lastX, dz = z - w->lastZ, d = sqrtf(dx * dx + dz * dz);
     if (!w->init || d > 1.2f) { w->init = true; w->yaw = camYaw; d = 0; }
     w->lastX = x; w->lastZ = z;
@@ -489,9 +491,9 @@ static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing,
     if (w->swing > 0) { w->swing += 1.0f / 11.0f; if (w->swing >= 1.0f) w->swing = 0; }
     if (newSwing) w->sinceSwing = 0; else if (w->sinceSwing < 999) w->sinceSwing++;
     float want = w->yaw;
-    if (w->sinceSwing < 40) want = camYaw;                      // mining: face the block you aim at
+    if (faceCam || w->sinceSwing < 40) want = camYaw;           // FPV / mining: face where you look
     else if (d > 0.004f) want = atan2f(-dx, -dz);               // walking: face the way you go
-    w->yaw = approachA(w->yaw, want, w->sinceSwing < 40 ? 0.45f : 0.28f);
+    w->yaw = approachA(w->yaw, want, faceCam ? 0.6f : w->sinceSwing < 40 ? 0.45f : 0.28f);
     w->stride += ((d > 0.004f ? 1.0f : 0.0f) - w->stride) * 0.25f;
     *moved = d;
 }
@@ -715,7 +717,7 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     float moved;
     bool newSwing = c3p.swing > you.lastSwing;
     you.lastSwing = c3p.swing;
-    walkerStep(&you, c3p.x, c3p.z, c3p.yaw, newSwing, &moved);
+    walkerStep(&you, c3p.x, c3p.z, c3p.yaw, newSwing, !c3p.thirdPerson && !c3p.riding, &moved);
     Miner3dPose pose;
     memset(&pose, 0, sizeof pose);
     pose.x = c3p.x; pose.y = c3p.y + cart3dLift(0); pose.z = c3p.z; pose.yaw = you.yaw;   // riding: stands in the Mine Cart
@@ -743,7 +745,7 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
         int anim = m->anim & 3;
         bool ns = (anim == 2 && w->lastSwing != 2);
         w->lastSwing = anim;
-        walkerStep(w, m->x, m->z, m->yaw, ns, &moved);
+        walkerStep(w, m->x, m->z, m->yaw, ns, (m->anim & C3_ANIM_FPV) && !m->riding, &moved);
         static float mateWalk[C3_MATES];
         mateWalk[i] += moved;
         float dx = m->x - cam->eye[0], dz = m->z - cam->eye[2];
