@@ -29,3 +29,6 @@ void c3pCamera(float eye[3], float* rightX, float* rightZ); // camera of the fra
 // Where a town building / board (FAC_*) stands: center of its front at the ground, facing dir
 // (0 = +z, 1 = +x, 2 = -z, 3 = -x). False if it isn't placed in the town.
 bool c3pPlaced(int fac, float* x, float* z, int* dir);
+// Can't stand here (the town's buildings, river and decorations, the cave walls, a room's
+// walls): the player's own feet test, for pets walking about (any time, not only while building)
+bool c3pFeetSolid(const C3State* s, float x, float z);
