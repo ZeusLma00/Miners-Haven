@@ -69,8 +69,9 @@
 #define FADE_IN_MIN_PCT       8      // a new ore starts at this % of its normal frequency...
 #define FADE_OUT_FLOORS       6      // ...and an ore thins out over its last few floors
 
-#define REBIRTH_BASE_COST     100000
-#define REBIRTH_COST_GROWTH   1.65   // past the REBIRTH_COSTS table, each rebirth costs this many times the last (no cap)
+#define REBIRTH_BASE_COST     1500000  // about what you have when Haven's final boss drops its key (was $100k: 8-14x too little)
+#define REBIRTH_COST_GROWTH   1.35   // past the REBIRTH_COSTS table, each rebirth costs this many times the last (no cap).
+                                     // Slower than income grows, so late runs get a little shorter (Dec 11 sim: 1.4 h -> 1.0 h relaxed)
 #define REBIRTH_DMG_MULT      2      // permanent damage multiplier per rebirth
 #define UPGRADE_REBIRTH_PCT   175    // upgrade prices x(this %) per rebirth, compounding, so the Shop stays meaningful
 #define IDLE_PCT_PER_HOUR     2      // away from the game: +2% of your money per hour (on load)...
@@ -233,7 +234,7 @@ typedef struct {
 static const CaveInfo CAVES[NUM_CAVES] = {
     //  name             min  max  depth  hp%  val%  tint  color
     { "Haven World",       1, 100,    0, 100, 100,  0,   0,   0,   0, 100 },
-    { "Crimson World",     1, 150,    0, 225, 175, 45, 150,   8,   8, 150 },   // dark red
+    { "Crimson World",     1, 150,    0, 450, 175, 45, 150,   8,   8, 150 },   // dark red
     { "Frost World",       1, 200,  100, 350, 225, 30, 120, 200, 255, 100 },   // icy blue  (depth 101-200)
     { "Fungal World",      1, 250,  150, 550, 300, 30, 110, 230,  60, 100 },   // toxic green (depth 151-250)
     { "Celestial World",   1, 300,  200, 800, 400, 25, 235, 200, 255, 100 },   // starlight (depth 201-300)
@@ -430,7 +431,8 @@ static C2D_TextBuf textBuf;
 //  backpack, one tier at a time. Each tier multiplies all of your
 //  damage and adds a perk, and you keep the perks of earlier tiers.
 // ===================================================================
-#define REBIRTH_KEEPS_PICKAXE 0     // 1 = pickaxes survive a rebirth, 0 = back to Wooden
+#define REBIRTH_KEEPS_PICKAXE 1     // 1 = pickaxes survive a rebirth, 0 = back to Wooden (from Frost on, the ores for
+                                    // the early pickaxes don't spawn, so a reset left you on Wooden for good)
 #define REBIRTH_KEEPS_PETS    1     // 1 = pets survive a rebirth
 #define LUCK_PERK_PERMILLE    20    // Prospector perk: +2% lucky drops
 #define CRIT_PERK_PERMILLE    30    // Sharp Edge perk: +3% crit chance
@@ -816,8 +818,12 @@ static long long baseValuePermille(void) { // permanent multipliers on ore value
     v = v * (100 + ACH_VALUE_PCT * achCount()) / 100;
     return v;
 }
-static long long valuePermille(void) { // what ore SELLS for, x1000: base x Money potion x weather
-    return baseValuePermille() * sellBoostPct() / 100;
+// Co-op Team Share: only the player who breaks a block gets its ore, and block health is x players,
+// so each player mined 1/N of solo ore per hour. Ore (and chest cash) pays x players to even it out.
+// Boss cash already goes to everyone in full, so it stays out of this.
+static long long teamSharePct(void) { return 100LL * coopScale(); }
+static long long valuePermille(void) { // what ore SELLS for, x1000: base x Money potion x weather x co-op Team Share
+    return baseValuePermille() * sellBoostPct() / 100 * teamSharePct() / 100;
 }
 static long long worthOf(int type, int count) {       // sell price (potion + weather included)
     double v = (double)count * orePriceX100(type) / 100.0 * (double)valuePermille() / 1000.0;
@@ -845,7 +851,7 @@ static void addMoney(long long v) {
 
 // What each rebirth costs (1st, 2nd, ...). Roughly one to two runs' worth of
 // income, so every run means clearing the newest world and then some.
-static const double REBIRTH_COSTS[] = { REBIRTH_BASE_COST, 100e6, 2e9, 15e9, 100e9, 400e9 };
+static const double REBIRTH_COSTS[] = { REBIRTH_BASE_COST, 100e6, 2e9, 15e9, 60e9 };   // then x REBIRTH_COST_GROWTH
 #define NUM_REBIRTH_COSTS ((int)(sizeof(REBIRTH_COSTS) / sizeof(REBIRTH_COSTS[0])))
 static long long rebirthCost(void) {
     double c;
@@ -860,7 +866,12 @@ static long long rebirthCost(void) {
 // The key a rebirth needs: your newest world's (after the last world: Celestial's, every time)
 static const char* const KEY_NAMES[NUM_CAVES] = { "Haven Key", "Crimson Key", "Frost Key", "Fungal Key", "Celestial Key" };
 static int  rebirthKeyWorld(void) { return rebirths < NUM_CAVES ? rebirths : NUM_CAVES - 1; }
-static bool hasRebirthKey(void)   { return worldKey[rebirthKeyWorld()] == KEY_HELD; }
+// After your first Celestial clear the Celestial Key stays yours: rebirths 6+ only cost money
+// (a fresh 300-floor climb every time pushed 100% past 60 hours)
+static bool hasRebirthKey(void)   {
+    if (rebirths >= NUM_CAVES && worldKey[NUM_CAVES - 1] != KEY_NONE) return true;
+    return worldKey[rebirthKeyWorld()] == KEY_HELD;
+}
 
 // Money text: "12,345" below a million, then "1.25M", "3.40B", "7.0T", "2.5Qa", "1.1Qi"
 static const char* moneyStr(long long v) {
@@ -1256,7 +1267,8 @@ static void placeChest(bool force) {
 #define BOSS_CELLS        8     // the boss covers 8 x 8 cells in the middle of the field
 #define BOSS_X0           3
 #define BOSS_Y0           6     // rows 6-13 = depth slices 1-3 of the 4-tall chunk (3D)
-#define BOSS_HP_BLOCKS    120   // boss health = this many normal blocks of its ore
+#define BOSS_HP_BLOCKS    2000  // boss health = this many normal blocks of its ore (120 died in under 3 s)
+#define BOSS_FINAL_MULT   3     // a world's final boss (the one with the key) has this many times more
 #define BOSS_PAYOUT_ORES  250   // defeating it pays cash worth this many of its ore (all bonuses apply)
 #define BOSS_PET_XP       150   // pet XP for a boss kill
 #define BOSS_TIME_SECS    60    // the boss clock (chase, Dec 7): break it in this many seconds or it knocks you
@@ -1277,6 +1289,7 @@ static int       bossFlash;            // frames of hit shake/flash left
 static long long bossPayout;           // cash from the last boss (shown on the cleared screen)
 static int       statBosses;           // bosses defeated
 static bool isBossFloor(int f) { return f % BOSS_EVERY == 0; }
+static int  bossHpMult(void)    { return floorNum >= maxFloor() ? BOSS_FINAL_MULT : 1; }
 static void setupBossFloor(void);
 // Knocked back by a boss and still on the floor before it: the gong is out, A after a clear digs it again
 static bool bossRetryReady(void) {
@@ -2374,7 +2387,8 @@ static void openChest(int rarity) {
     if (cash) {
         int best = STONE;
         for (int i = 0; i < poolN; i++) if (BLOCKS[pool[i]].value > BLOCKS[best].value) best = pool[i];
-        long long v = (long long)baseWorthOf(best, CHEST_CASH_ORES) * cr->cashPct / 100 * (75 + rand() % 51) / 100;
+        long long v = (long long)baseWorthOf(best, CHEST_CASH_ORES) * cr->cashPct / 100 * (75 + rand() % 51) / 100
+                      * teamSharePct() / 100;   // co-op: only the breaker gets it
         amt = v > MONEY_CAP ? MONEY_CAP : v;
         if (amt < 25) amt = 25;
         addMoney(amt);
@@ -2423,7 +2437,7 @@ static void setupBossFloor(void) {
         for (int x = BOSS_X0; x < BOSS_X0 + BOSS_CELLS; x++) { grid[y][x] = bossType; hp[y][x] = maxHp[y][x] = 1; }
     targetsLeft = BOSS_CELLS * BOSS_CELLS;
     chestX = chestY = -1;                       // no treasure chest on a boss floor
-    bossMaxHp = bossHp = blockHpOf(bossType) * BOSS_HP_BLOCKS;
+    bossMaxHp = bossHp = blockHpOf(bossType) * BOSS_HP_BLOCKS * bossHpMult();
     if (bossMaxHp > 1000000000000000LL) bossMaxHp = bossHp = 1000000000000000LL;
     bossActive = true;
     bossClock = BOSS_TIME_SECS * 60;            // a full clock that waits for you to walk up to it
@@ -2969,7 +2983,7 @@ void mhcLoadFloor(const CoopFloor* f) {
             mhcSetCellHp(x, y, f->frac[y][x] ? f->frac[y][x] : 1);
         }
     if (bossActive) {
-        bossMaxHp = blockHpAt(bossType, floorNum, curCave) * BOSS_HP_BLOCKS * mult;
+        bossMaxHp = blockHpAt(bossType, floorNum, curCave) * BOSS_HP_BLOCKS * bossHpMult() * mult;
         if (bossMaxHp > 1000000000000000LL) bossMaxHp = 1000000000000000LL;
         bossHp = bossMaxHp;
         mhcSetBossHp(f->bossFrac ? f->bossFrac : 1);
@@ -3362,7 +3376,7 @@ static void drinkPotion(int id) {
 }
 
 static void doRebirth(void) {
-    worldKey[rebirthKeyWorld()] = KEY_USED;    // the key opens the way (Celestial's comes back from its boss)
+    worldKey[rebirthKeyWorld()] = KEY_USED;    // the key opens the way (after the 5th rebirth, a used Celestial Key still counts)
     rebirths++;
     bossBackFloor = 0;                 // a fresh run: no boss is waiting for a rematch
     bossClockOn = false;
@@ -5996,7 +6010,7 @@ static void drawSellMenu(void) {
     rect(30, 14, 340, 224, 12, 16, 14, 247);
     rect(30, 14, 340, 2, 120, 220, 120, 255);
     drawTextf(AL_LEFT,  42,  18, 0.6f, green(), "MARKETPLACE");
-    long long boost = sellBoostPct();      // Money potion / weather: say so, since every price here is boosted
+    long long boost = sellBoostPct() * teamSharePct() / 100;   // Money potion / weather / co-op: say so, since every price here is boosted
     if (boost > 100) {
         if (boost % 100) drawTextf(AL_RIGHT, 358, 22, 0.4f, gold(), "Ore sells x%lld.%lld right now", boost / 100, boost % 100 / 10);
         else             drawTextf(AL_RIGHT, 358, 22, 0.4f, gold(), "Ore sells x%lld right now", boost / 100);
