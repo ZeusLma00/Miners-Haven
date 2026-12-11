@@ -1223,34 +1223,46 @@ static Quest quests[NUM_QUESTS];
 static long long questDay = -1;        // day number the quests belong to
 static bool questToldDone[NUM_QUESTS]; // "quest complete" toast already shown
 
-static void generateFloor(void) {
-    buildPool();
+// ---- Floor layouts + the next floor's preview (3D: the cave face past this floor shows it) ----
+// A floor's blocks come from its own seed, so the next floor can be rolled ahead of time:
+// the cave face behind the current floor shows its first layer as real ore, and when you
+// get there it is exactly that floor. In co-op the host sends the seed with the floor.
+static u32  floorRng;
+static u32  rngNext(void) { floorRng ^= floorRng << 13; floorRng ^= floorRng >> 17; floorRng ^= floorRng << 5; return floorRng; }
+static u32  newSeed(void) { u32 v = ((u32)rand() << 16) ^ (u32)rand() ^ (u32)frameCount * 2654435761u; return v ? v : 0x9E3779B9u; }
+static u32  nextSeed;                  // seed of the next floor
+static int  nextCave = -1, nextFloorN = -1;   // which floor nextGrid is (-1 = none: last floor of the world)
+static int  nextGrid[ROWS][COLS];
+static bool nextGolden;
+static int  nextGoldenOre, nextBossType;
 
+// Rolls floor f of the current world from a seed: the ores, a golden floor now and then, the cave pockets
+static void rollFloor(int f, u32 seed, int out[ROWS][COLS], bool* golden, int* gOre) {
+    floorRng = seed ? seed : 1u;
+    int lp[NUM_TYPES], ln = 0;
     long long weight[NUM_TYPES], totalW = 0;
-    for (int i = 0; i < poolN; i++) {
-        int t = pool[i];
-        weight[t] = (long long)BLOCKS[t].weight * orePct(t, floorNum);
-        totalW += weight[t];
-    }
-
+    for (int t = STONE; t < NUM_TYPES; t++)
+        if (orePct(t, f) > 0) { lp[ln++] = t; weight[t] = (long long)BLOCKS[t].weight * orePct(t, f); totalW += weight[t]; }
     for (int y = 0; y < ROWS; y++)
         for (int x = 0; x < COLS; x++) {
-            long long roll = rand() % totalW;
-            int pick = pool[0];
-            for (int i = 0; i < poolN; i++) {
-                roll -= weight[pool[i]];
-                if (roll < 0) { pick = pool[i]; break; }
+            int pick = ln > 0 ? lp[0] : STONE;
+            if (totalW > 0) {
+                long long roll = (long long)(rngNext() % (u32)totalW);
+                for (int i = 0; i < ln; i++) {
+                    roll -= weight[lp[i]];
+                    if (roll < 0) { pick = lp[i]; break; }
+                }
             }
-            grid[y][x] = pick;
+            out[y][x] = pick;
         }
 
     // Golden floor: once in a while every block is one of the floor's priciest ores
-    goldenFloor = false;
-    if (poolN > 0 && !isBossFloor(floorNum) &&
-        (forceGolden || (floorNum >= GOLDEN_MIN_FLOOR && rand() % 1000 < GOLDEN_FLOOR_PERMILLE))) {
+    *golden = false;
+    if (ln > 0 && !isBossFloor(f) &&
+        (forceGolden || (f >= GOLDEN_MIN_FLOOR && rngNext() % 1000 < GOLDEN_FLOOR_PERMILLE))) {
         int top[3] = { -1, -1, -1 };                   // the 3 priciest ores here
-        for (int i = 0; i < poolN; i++) {
-            int t = pool[i];
+        for (int i = 0; i < ln; i++) {
+            int t = lp[i];
             for (int k = 0; k < 3; k++)
                 if (top[k] < 0 || BLOCKS[t].value > BLOCKS[top[k]].value) {
                     for (int j = 2; j > k; j--) top[j] = top[j - 1];
@@ -1258,26 +1270,51 @@ static void generateFloor(void) {
                     break;
                 }
         }
-        int r = rand() % 100, k = r < 50 ? 0 : r < 80 ? 1 : 2;   // usually the priciest
+        int r = (int)(rngNext() % 100), k = r < 50 ? 0 : r < 80 ? 1 : 2;   // usually the priciest
         while (k > 0 && top[k] < 0) k--;
-        goldenOre = top[k];
-        goldenFloor = true;
+        *gOre = top[k];
+        *golden = true;
         for (int yy = 0; yy < ROWS; yy++)
-            for (int xx = 0; xx < COLS; xx++) grid[yy][xx] = goldenOre;
+            for (int xx = 0; xx < COLS; xx++) out[yy][xx] = *gOre;
     }
 
     // Carve a few small cave pockets with a random walk
-    int x = rand() % COLS, y = rand() % ROWS;
+    int x = (int)(rngNext() % COLS), y = (int)(rngNext() % ROWS);
     int carved = 0;
     for (int steps = 0; carved < OPEN_CELLS && steps < 5000; steps++) {
-        if (grid[y][x] != EMPTY) { grid[y][x] = EMPTY; carved++; }
-        switch (rand() % 4) {
+        if (out[y][x] != EMPTY) { out[y][x] = EMPTY; carved++; }
+        switch (rngNext() % 4) {
             case 0:  if (x > 0)        x--; break;
             case 1:  if (x < COLS - 1) x++; break;
             case 2:  if (y > 0)        y--; break;
             default: if (y < ROWS - 1) y++; break;
         }
     }
+}
+
+// Rolls the floor after the current one from nextSeed (nothing after a world's last floor)
+static void rollNext(void) {
+    if (floorNum >= maxFloor()) { nextFloorN = -1; return; }
+    nextCave = curCave;
+    nextFloorN = floorNum + 1;
+    rollFloor(nextFloorN, nextSeed, nextGrid, &nextGolden, &nextGoldenOre);
+    nextBossType = -1;                                 // a boss floor: the same ore setupBossFloor picks
+    for (int t = STONE; t < NUM_TYPES; t++)
+        if (orePct(t, nextFloorN) > 0 && (nextBossType < 0 || BLOCKS[t].value > BLOCKS[nextBossType].value)) nextBossType = t;
+}
+static bool nextReady(void) { return nextCave == curCave && nextFloorN == floorNum + 1; }
+
+static void generateFloor(void) {
+    buildPool();
+
+    if (nextCave == curCave && nextFloorN == floorNum && !forceGolden) {   // the floor you saw coming
+        memcpy(grid, nextGrid, sizeof grid);
+        goldenFloor = nextGolden;
+        goldenOre = nextGoldenOre;
+    } else {
+        rollFloor(floorNum, newSeed(), grid, &goldenFloor, &goldenOre);
+    }
+    if (!nextReady()) { nextSeed = newSeed(); rollNext(); }   // (digging a floor again keeps the same next floor)
 
     // Health + objective: clear every block
     targetsLeft = 0;
@@ -2784,6 +2821,7 @@ void mhcFillFloor(CoopFloor* f) {
     f->bossType = (u8)bossType;
     for (int y = 0; y < ROWS; y++)
         for (int x = 0; x < COLS; x++) f->type[y][x] = (u8)grid[y][x];
+    f->nextSeed = nextReady() ? nextSeed : 0;
 }
 void mhcLoadFloor(const CoopFloor* f) {
     int mult = f->hpMult ? f->hpMult : COOP_HP_MULT_DEF;
@@ -2824,6 +2862,8 @@ void mhcLoadFloor(const CoopFloor* f) {
     floorCleared = targetsLeft <= 0;
     clearTimer = 0;
     holdTimer = 0;
+    if (f->nextSeed) { nextSeed = f->nextSeed; rollNext(); }   // the host's next floor (cave face preview)
+    else nextFloorN = -1;
 }
 bool mhcBossActive(void) { return bossActive; }
 long long mhcBossMaxHp(void) { return bossMaxHp > 0 ? bossMaxHp : 1; }
@@ -4160,6 +4200,10 @@ static void fill3d(void) {
     s->maxFloor = maxFloor();
     s->frame = frameCount;
     s->grid = &grid[0][0];
+    if (!nextReady() && floorNum < maxFloor() && !coopIsGuest()) { nextSeed = newSeed(); rollNext(); }   // (a loaded save)
+    s->nextGrid = nextReady() ? &nextGrid[0][0] : NULL;  // the next floor's first layer shows on the cave face
+    s->nextBoss = nextReady() && isBossFloor(nextFloorN);
+    s->nextBossType = nextBossType;
     s->hp = &hp[0][0];
     s->maxHp = &maxHp[0][0];
     s->chestX = chestX; s->chestY = chestY; s->chestRarity = chestRarity;
@@ -4880,9 +4924,21 @@ static void cameraTick(u32 kDown, u32 kHeld, circlePosition cp) {
     else depthScroll += d * 0.08f;
 }
 
+// Ore textures carry the world's tint, and the atlas holds that world's cave walls:
+// bake them again whenever the world changes (also used by the 3D view)
+static void blockArtForWorld(void) {
+    static int bakedCave = -1;
+    if (bakedCave == curCave) return;
+    static unsigned char rgb[NUM_TYPES][3];
+    for (int i = 0; i < NUM_TYPES; i++) { rgb[i][0] = BLOCKS[i].r; rgb[i][1] = BLOCKS[i].g; rgb[i][2] = BLOCKS[i].b; }
+    blockArtBake(curCave, rgb, cave()->tintPct, cave()->tr, cave()->tg, cave()->tb);
+    bakedCave = curCave;
+}
+
 static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
     frameCount++;
-    blockArtAnimate(curCave, frameCount);   // Fungal world: the worms in the back walls crawl (blockart.c)
+    blockArtForWorld();
+    blockArtAnimate(curCave, floorNum, frameCount);   // living back walls: lava flows, crystals twinkle, worms crawl (blockart.c)
     playFrames++;
     runFrames++;
     cameraTick(kDown, kHeld, cp);
@@ -7060,6 +7116,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(bot);
 
+    blockArtForWorld();                                    // the world's ores + cave walls in the block atlas
     if (coopLobbyOpen()) { coopDrawLobby(); return; }   // co-op lobby: the whole bottom screen
     if (scene == SCENE_ROOM) {
         drawRoomBottom();
@@ -7072,13 +7129,6 @@ static void drawBottom(C3D_RenderTarget* bot) {
     // Cave walls on both sides; the look changes with the cave and the depth
     int theme = mineTheme(curCave, floorNum);
     int section = mineSection(curCave, floorNum);          // back wall behind dug-out blocks
-    static int bakedCave = -1;                             // ore textures carry the world's tint
-    if (bakedCave != curCave) {
-        static unsigned char rgb[NUM_TYPES][3];
-        for (int i = 0; i < NUM_TYPES; i++) { rgb[i][0] = BLOCKS[i].r; rgb[i][1] = BLOCKS[i].g; rgb[i][2] = BLOCKS[i].b; }
-        blockArtBake(rgb, cave()->tintPct, cave()->tr, cave()->tg, cave()->tb);
-        bakedCave = curCave;
-    }
     if (infoTab != TAB_FLOOR) {                            // info pages (Home, Bag, Quests, Pets)
         drawInfoPage();
         if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves

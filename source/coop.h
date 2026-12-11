@@ -178,6 +178,7 @@ typedef struct {
     u16 bossBackFloor;                   // a boss on this floor knocked you back (0 = none): the gong is out
     u8  bossClockOn;                     // ...and whether it runs
     u8  bossPad[3];
+    u32 nextSeed;                        // the next floor's seed (its first layer shows on the cave face; 0 = none)
 } CoopFloor;
 _Static_assert(sizeof(CoopFloor) <= 1200, "a floor must fit one net message (NET_MSG_MAX)");
 

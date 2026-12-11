@@ -92,6 +92,122 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
     [SEC_STARFORGE] = { W_SHIMMER, 2.6f, 10.0f, 0.36f, { 0.22f, 0.15f, 0.04f }, { 0 },
                         12, { 1.9f, 1.6f, 0.8f }, { 1.6f, 1.2f, 1.9f }, 0.24f,
                         P_NONE, 0, { 0 }, { 0 }, 0 },
+    // ---- Crimson World's new cave types ----
+    // Ashen Gate: smouldering ash, embers drift up out of the cinders
+    [SEC_ASHEN]     = { W_BREATHE, 3.5f, 0, 0.12f, { 0.10f, 0.04f, 0.0f }, { 0 },
+                        4, { 1.9f, 0.9f, 0.3f }, { 1.9f, 1.3f, 0.5f }, 0.16f,
+                        P_EMBER, 10, { 1.9f, 0.7f, 0.2f }, { 1.7f, 0.5f, 0.15f }, 0.06f },
+    // Bloodstone Hollow: blood seeps through the mortar in slow waves
+    [SEC_BLOODSTONE] = { W_FLOW, 5.0f, 14.0f, 0.26f, { 0.20f, 0.01f, 0.02f }, { 0 },
+                        0, { 0 }, { 0 }, 0,
+                        P_DRIP, 6, { 1.4f, 0.2f, 0.25f }, { 1.2f, 0.1f, 0.15f }, 0.05f },
+    // Obsidian Fault: magenta light flickers along the faults, glassy glints
+    [SEC_OBSIDIAN]  = { W_SHIMMER, 2.4f, 8.0f, 0.30f, { 0.14f, 0.02f, 0.12f }, { 0 },
+                        12, { 1.9f, 0.9f, 1.8f }, { 1.6f, 1.6f, 1.9f }, 0.22f,
+                        P_NONE, 0, { 0 }, { 0 }, 0 },
+    // Hellforge Core: the cracks between the crust plates churn with molten light
+    [SEC_HELLFORGE] = { W_FLOW, 2.6f, 7.0f, 0.40f, { 0.30f, 0.12f, 0.0f }, { 0 },
+                        0, { 0 }, { 0 }, 0,
+                        P_EMBER, 16, { 1.9f, 0.9f, 0.2f }, { 1.9f, 1.4f, 0.4f }, 0.08f },
+    // ---- Frost World ----
+    // Snowdrift Grotto: soft snow falling, frost sparkles
+    [SEC_SNOWDRIFT] = { W_BREATHE, 6.0f, 0, 0.08f, { 0.05f, 0.08f, 0.12f }, { 0 },
+                        10, { 1.8f, 1.9f, 1.9f }, { 1.4f, 1.7f, 1.9f }, 0.18f,
+                        P_SNOW, 14, { 1.3f, 1.35f, 1.4f }, { 1.1f, 1.2f, 1.4f }, 0.06f },
+    // Icicle Gallery: meltwater drips from the icicles
+    [SEC_ICICLE]    = { W_SHIMMER, 4.0f, 12.0f, 0.22f, { 0.04f, 0.10f, 0.18f }, { 0 },
+                        6, { 1.5f, 1.8f, 1.9f }, { 1.8f, 1.9f, 1.9f }, 0.2f,
+                        P_DRIP, 10, { 0.9f, 1.2f, 1.6f }, { 1.0f, 1.3f, 1.7f }, 0.05f },
+    // Rime Catacombs: cold breath of light, hoarfrost glints
+    [SEC_RIME]      = { W_BREATHE, 5.0f, 0, 0.10f, { 0.04f, 0.08f, 0.10f }, { 0 },
+                        12, { 1.6f, 1.9f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.16f,
+                        P_DUST, 6, { 1.1f, 1.2f, 1.3f }, { 1.0f, 1.1f, 1.25f }, 0.04f },
+    // Aurora Vault: green and violet light ripples across the ice
+    [SEC_AURORA]    = { W_SHIMMER, 5.0f, 16.0f, 0.36f, { 0.02f, 0.18f, 0.10f }, { 0.10f, 0.04f, 0.16f },
+                        6, { 1.2f, 1.9f, 1.5f }, { 1.6f, 1.2f, 1.9f }, 0.2f,
+                        P_NONE, 0, { 0 }, { 0 }, 0 },
+    // Permafrost Tomb: a slow frozen pulse, dust in the air
+    [SEC_PERMAFROST] = { W_BREATHE, 7.0f, 0, 0.12f, { 0.04f, 0.08f, 0.12f }, { 0 },
+                        4, { 1.4f, 1.7f, 1.9f }, { 1.7f, 1.8f, 1.9f }, 0.16f,
+                        P_DUST, 8, { 0.9f, 0.95f, 1.1f }, { 0.8f, 0.85f, 1.0f }, 0.045f },
+    // Absolute Zero: a bright cold wave sweeps the lattice, diamond dust glitters
+    [SEC_ABSZERO]   = { W_SHIMMER, 2.2f, 9.0f, 0.44f, { 0.10f, 0.16f, 0.22f }, { 0 },
+                        16, { 1.9f, 1.9f, 1.9f }, { 1.4f, 1.8f, 1.9f }, 0.2f,
+                        P_SNOW, 8, { 1.5f, 1.6f, 1.7f }, { 1.3f, 1.5f, 1.7f }, 0.04f },
+    // ---- Fungal World ----
+    // Mossy Burrows: dewdrops glint, spores drift
+    [SEC_MOSS]      = { W_BREATHE, 5.0f, 0, 0.10f, { 0.03f, 0.08f, 0.04f }, { 0 },
+                        10, { 1.6f, 1.9f, 1.8f }, { 1.9f, 1.9f, 1.9f }, 0.14f,
+                        P_SPORE, 8, { 1.2f, 1.6f, 0.8f }, { 1.4f, 1.8f, 1.0f }, 0.05f },
+    // Spore Caverns: the pods breathe, golden spores puff out
+    [SEC_SPORE]     = { W_BREATHE, 3.0f, 0, 0.18f, { 0.14f, 0.08f, 0.02f }, { 0.06f, 0.02f, 0.06f },
+                        0, { 0 }, { 0 }, 0,
+                        P_SPORE, 16, { 1.9f, 1.4f, 0.5f }, { 1.9f, 1.7f, 0.8f }, 0.07f },
+    // Rootwood Tangle: sap glows through the roots, dust sifts down
+    [SEC_ROOTWOOD]  = { W_FLOW, 5.5f, 13.0f, 0.18f, { 0.14f, 0.10f, 0.02f }, { 0 },
+                        0, { 0 }, { 0 }, 0,
+                        P_DUST, 8, { 0.8f, 0.65f, 0.4f }, { 0.7f, 0.55f, 0.35f }, 0.05f },
+    // Glowcap Grotto: blue bioluminescence breathes, blue spores rise
+    [SEC_GLOWCAP]   = { W_BREATHE, 4.0f, 0, 0.18f, { 0.02f, 0.07f, 0.18f }, { 0.04f, 0.02f, 0.10f },
+                        0, { 0 }, { 0 }, 0,
+                        P_SPORE, 12, { 0.6f, 1.2f, 1.9f }, { 0.9f, 1.6f, 1.9f }, 0.065f },
+    // Hive Chambers: honey oozes, amber glints
+    [SEC_HIVE]      = { W_FLOW, 6.0f, 15.0f, 0.20f, { 0.16f, 0.09f, 0.0f }, { 0 },
+                        8, { 1.9f, 1.5f, 0.5f }, { 1.9f, 1.8f, 0.9f }, 0.16f,
+                        P_DRIP, 6, { 1.6f, 1.0f, 0.2f }, { 1.8f, 1.2f, 0.3f }, 0.05f },
+    // Lichen Ruins: lichen glows faintly, old dust
+    [SEC_LICHEN]    = { W_BREATHE, 6.0f, 0, 0.10f, { 0.06f, 0.06f, 0.03f }, { 0.02f, 0.06f, 0.06f },
+                        8, { 1.9f, 1.2f, 0.5f }, { 0.9f, 1.9f, 1.6f }, 0.14f,
+                        P_DUST, 6, { 0.8f, 0.8f, 0.7f }, { 0.7f, 0.7f, 0.6f }, 0.045f },
+    // Rot Marrow: the ribs beat like a heart, purple motes
+    [SEC_MARROW]    = { W_HEART, 1.2f, 26.0f, 0.30f, { 0.16f, 0.03f, 0.16f }, { 0 },
+                        0, { 0 }, { 0 }, 0,
+                        P_SPORE, 10, { 1.6f, 0.6f, 1.8f }, { 1.9f, 0.9f, 1.9f }, 0.06f },
+    // Mother Mycelium: light pulses along the threads, glowing spores everywhere
+    [SEC_MOTHER]    = { W_FLOW, 2.8f, 10.0f, 0.26f, { 0.10f, 0.16f, 0.12f }, { 0 },
+                        10, { 1.6f, 1.9f, 1.7f }, { 1.9f, 1.9f, 1.9f }, 0.16f,
+                        P_SPORE, 16, { 1.4f, 1.9f, 1.5f }, { 1.9f, 1.9f, 1.9f }, 0.055f },
+    // ---- Celestial World ----
+    // Moonstone Halls: pale moonlight breathes, silver glints
+    [SEC_MOONSTONE] = { W_BREATHE, 6.5f, 0, 0.10f, { 0.06f, 0.07f, 0.10f }, { 0 },
+                        10, { 1.6f, 1.7f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.18f,
+                        P_DUST, 6, { 1.1f, 1.15f, 1.3f }, { 1.0f, 1.0f, 1.2f }, 0.04f },
+    // Comet Trail: streaks of light race down the tunnel
+    [SEC_COMET]     = { W_SHIMMER, 1.6f, 14.0f, 0.36f, { 0.06f, 0.12f, 0.20f }, { 0 },
+                        12, { 1.4f, 1.8f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.2f,
+                        P_NONE, 0, { 0 }, { 0 }, 0 },
+    // Prism Spire: rainbow light sweeps over the facets
+    [SEC_PRISM]     = { W_SHIMMER, 3.0f, 10.0f, 0.34f, { 0.16f, 0.06f, 0.14f }, { 0.04f, 0.14f, 0.18f },
+                        14, { 1.9f, 1.2f, 1.7f }, { 1.2f, 1.8f, 1.9f }, 0.22f,
+                        P_NONE, 0, { 0 }, { 0 }, 0 },
+    // Gravity Well: a slow violet pulse, motes spiral (drift) about
+    [SEC_GRAVITY]   = { W_HEART, 2.4f, 40.0f, 0.24f, { 0.10f, 0.05f, 0.18f }, { 0 },
+                        8, { 1.6f, 1.2f, 1.9f }, { 1.9f, 1.7f, 1.9f }, 0.18f,
+                        P_SPORE, 8, { 1.4f, 1.1f, 1.9f }, { 1.7f, 1.5f, 1.9f }, 0.05f },
+    // Constellation Vault: the stars twinkle
+    [SEC_CONSTELLATION] = { W_BREATHE, 7.0f, 0, 0.10f, { 0.03f, 0.04f, 0.10f }, { 0 },
+                        16, { 1.8f, 1.8f, 1.9f }, { 1.9f, 1.8f, 1.5f }, 0.2f,
+                        P_NONE, 0, { 0 }, { 0 }, 0 },
+    // Solar Furnace: golden plasma churns, sparks rise
+    [SEC_SOLAR]     = { W_FLOW, 2.2f, 8.0f, 0.36f, { 0.26f, 0.18f, 0.04f }, { 0 },
+                        6, { 1.9f, 1.8f, 1.2f }, { 1.9f, 1.9f, 1.6f }, 0.2f,
+                        P_EMBER, 14, { 1.9f, 1.6f, 0.5f }, { 1.9f, 1.9f, 0.9f }, 0.06f },
+    // Cosmic Reef: polyps glow pink and teal, little lights drift
+    [SEC_REEF]      = { W_BREATHE, 4.0f, 0, 0.16f, { 0.12f, 0.04f, 0.10f }, { 0.02f, 0.12f, 0.12f },
+                        6, { 1.9f, 1.0f, 1.5f }, { 1.0f, 1.9f, 1.7f }, 0.16f,
+                        P_BUBBLE, 10, { 1.4f, 1.0f, 1.6f }, { 1.0f, 1.7f, 1.6f }, 0.06f },
+    // Eclipse Chamber: coronas flare in a slow beat
+    [SEC_ECLIPSE]   = { W_HEART, 3.0f, 60.0f, 0.22f, { 0.18f, 0.10f, 0.02f }, { 0 },
+                        6, { 1.9f, 1.4f, 0.6f }, { 1.9f, 1.8f, 1.4f }, 0.2f,
+                        P_NONE, 0, { 0 }, { 0 }, 0 },
+    // Quasar Core: blue-white jets flicker, starlight glints
+    [SEC_QUASAR]    = { W_SHIMMER, 1.8f, 7.0f, 0.40f, { 0.08f, 0.14f, 0.24f }, { 0 },
+                        16, { 1.6f, 1.8f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.22f,
+                        P_NONE, 0, { 0 }, { 0 }, 0 },
+    // Event Horizon: light bends and swirls inward, orange embers fall in
+    [SEC_HORIZON]   = { W_FLOW, 3.6f, 18.0f, 0.30f, { 0.20f, 0.08f, 0.02f }, { 0.04f, 0.02f, 0.10f },
+                        8, { 1.9f, 1.3f, 0.6f }, { 1.9f, 1.8f, 1.3f }, 0.18f,
+                        P_EMBER, 10, { 1.9f, 0.9f, 0.4f }, { 1.6f, 0.6f, 1.2f }, 0.05f },
 };
 
 // ---------------------------------------------------------------------------

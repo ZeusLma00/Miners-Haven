@@ -19,10 +19,10 @@
 #define M_PI 3.14159265358979f
 #endif
 
-int mineSection(int cave, int floor);          // blockart.c: which back wall a floor uses
-#define ORE_SLOTS   41                          // = ORE_ART_COUNT (blockart.h)
-#define SLOT_CRACK  ORE_SLOTS
-#define ATLAS       256.0f
+#include "blockart_layout.h"                   // the block atlas: HD ores, the world's cave walls (blockart.c)
+#define SLOT_CRACK  BLOCKART_CRACK
+#define ATLAS_W     ((float)BLOCKART_W)
+#define ATLAS_H     ((float)BLOCKART_H)
 
 C3Player c3p;
 
@@ -760,18 +760,20 @@ static void wallFace(int sec, const float o[3], const float U[3], const float V[
     meshQuadSeen(TEX_ORES, p, uv, c);
 }
 
-// Ore slot (or crack slot) in the blockart atlas: 15x15 pixels at a 16 px pitch
+// Ore slot (or crack slot) in the blockart atlas: the 32x32 HD art
 void c3OreUV(int slot, float uv[4][2]) {
-    float px = (float)((slot % 16) * 16), py = (float)((slot / 16) * 16);
-    float u0 = (px + 0.05f) / ATLAS, u1 = (px + 14.95f) / ATLAS;
-    float v0 = 1.0f - (py + 0.05f) / ATLAS, v1 = 1.0f - (py + 14.95f) / ATLAS;
+    float px = (float)(BLOCKART_HD_X0 + (slot % 8) * BLOCKART_HD), py = (float)((slot / 8) * BLOCKART_HD);
+    float u0 = (px + 0.05f) / ATLAS_W, u1 = (px + BLOCKART_HD - 0.05f) / ATLAS_W;
+    float v0 = 1.0f - (py + 0.05f) / ATLAS_H, v1 = 1.0f - (py + BLOCKART_HD - 0.05f) / ATLAS_H;
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0; uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
 }
-// One 16x16 piece of a section's 64x64 back wall (a, b pick the piece so walls flow)
+// One 16x16 piece of a section's 64x64 back wall (a, b pick the piece so walls flow).
+// The atlas holds the current world's walls (blockArtWallSlot).
 static void wallUV(int section, int a, int b, float* u0, float* v0, float* u1, float* v1) {
-    int px = (section % 4) * 64 + (a & 3) * 16, py = 64 + (section / 4) * 64 + (b & 3) * 16;
-    *u0 = (px + 0.05f) / ATLAS; *u1 = (px + 15.95f) / ATLAS;
-    *v0 = 1.0f - (py + 0.05f) / ATLAS; *v1 = 1.0f - (py + 15.95f) / ATLAS;
+    int slot = blockArtWallSlot(section);
+    int px = (slot % 4) * 64 + (a & 3) * 16, py = BLOCKART_WALL_Y0 + (slot / 4) * 64 + (b & 3) * 16;
+    *u0 = (px + 0.05f) / ATLAS_W; *u1 = (px + 15.95f) / ATLAS_W;
+    *v0 = 1.0f - (py + 0.05f) / ATLAS_H; *v1 = 1.0f - (py + 15.95f) / ATLAS_H;
 }
 
 // The 6 faces of a unit voxel with its min corner at (x, y, z)
@@ -927,6 +929,55 @@ static void railRun(float z0, float z1) {
 // ===================================================================
 static const FacRect* FR;          // facade rects of this frame
 
+// The rock face past the current floor: the next floor's first layer of blocks, as real ores,
+// so the mine looks endless (main.c rolls the next floor ahead of time; what you see is what
+// you get). A boss floor next shows its chamber instead: the boss ore's face glowing in a
+// timber frame with red lanterns. After a world's last floor it's plain rock.
+static void buildNextFace(float z0, int secNext) {
+    const C3State* s = S;
+    float u0, v0, u1, v1, o[3], U[3], V[3], uv[4][2];
+    const float zf = z0 - CHUNK_D;                                 // the face's plane
+    bool boss = s->nextBoss && s->nextGrid && s->nextBossType > 0;
+    float pulse = 0.5f + 0.5f * sinf(s->frame * 0.07f);
+    int bx0 = s->bossCells > 0 ? s->bossX0 : 3, bx1 = s->bossCells > 0 ? s->bossX0 + s->bossCells : 11;
+    for (int y3 = 0; y3 < CHUNK_H; y3++)
+        for (int x3 = 0; x3 < CHUNK_W; x3++) {
+            if (vox(s, x3, y3, CHUNK_D - 1)) continue;
+            voxFace(F_PZ, -CHUNK_W * 0.5f + x3, (float)y3, zf - 1, 1, o, U, V);
+            if (boss && x3 >= bx0 && x3 < bx1) {                   // the boss ore, breathing a red glow
+                float tint[3] = { 1.0f + 0.5f * pulse, 0.78f + 0.14f * pulse, 0.74f + 0.1f * pulse };
+                c3OreUV(s->nextBossType, uv);
+                faceTint(TEX_ORES, o, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], 0.72f, tint);
+                continue;
+            }
+            int ore = (!boss && s->nextGrid) ? s->nextGrid[c3Row(y3, 0) * C3_COLS + x3] : 0;
+            if (ore > 0) {                                         // a real block of the next floor
+                static const float T[3] = { 0.86f, 0.86f, 0.86f };
+                c3OreUV(ore, uv);
+                faceTint(TEX_ORES, o, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], 0.68f, T);
+                continue;
+            }
+            wallUV(secNext, x3, y3, &u0, &v0, &u1, &v1);           // a cave pocket / the chamber's walls / the world's end
+            wallFace(secNext, o, U, V, u0, v0, u1, v1, boss ? 0.42f : 0.68f);
+        }
+    if (boss) {                                                    // the chamber's frame + lanterns
+        const float H = (float)CHUNK_H, xl = -CHUNK_W * 0.5f + bx0, xr = -CHUNK_W * 0.5f + bx1;
+        box(TEX_DARKWOOD, xl - 0.32f, 0.0f, zf, xl, H, zf + 0.32f, 0.5f, 0);
+        box(TEX_DARKWOOD, xr, 0.0f, zf, xr + 0.32f, H, zf + 0.32f, 0.5f, 0);
+        box(TEX_DARKWOOD, xl - 0.4f, H - 0.34f, zf, xr + 0.4f, H, zf + 0.36f, 0.5f, 0);
+        float lc[3] = { 1.5f + 0.4f * pulse, 0.45f + 0.15f * pulse, 0.3f };
+        spriteMisc(MT_LANTERN, xl - 0.55f, H - 1.0f, zf + 0.3f, 0.42f, lc);
+        spriteMisc(MT_LANTERN, xr + 0.55f, H - 1.0f, zf + 0.3f, 0.42f, lc);
+        for (int i = 0; i < 6; i++) {                              // embers drifting up in front of it
+            unsigned h = hash32((unsigned)(i * 7919 + 17));
+            float age = (float)((s->frame + (int)(h % 240u)) % 240) / 240.0f;
+            float col[3] = { 1.7f, 0.5f + 0.3f * age, 0.2f };
+            float sz = 0.09f * (1.0f - age) + 0.02f;
+            spriteMisc(MT_SPARK, xl + 0.5f + hashf(h) * (xr - xl - 1.0f), 0.2f + age * (H - 0.6f), zf + 0.15f + hashf(h + 1) * 0.5f, sz, col);
+        }
+    }
+}
+
 static void buildChunkShell(int k, bool current) {
     const C3State* s = S;
     int f = s->minFloor + k;
@@ -963,15 +1014,7 @@ static void buildChunkShell(int k, bool current) {
             }
         }
     }
-    if (current) {                                                 // the rock at the far end
-        for (int y3 = 0; y3 < CHUNK_H; y3++)
-            for (int x3 = 0; x3 < CHUNK_W; x3++) {
-                if (vox(s, x3, y3, CHUNK_D - 1)) continue;
-                wallUV(secNext, x3, y3, &u0, &v0, &u1, &v1);
-                voxFace(F_PZ, -CHUNK_W * 0.5f + x3, (float)y3, z0 - CHUNK_D - 1, 1, o, U, V);
-                wallFace(secNext, o, U, V, u0, v0, u1, v1, 0.68f);
-            }
-    }
+    if (current) buildNextFace(z0, secNext);                       // the rock at the far end: the next floor's first layer
     if (k >= 1) {                                                  // support beam + lanterns between floors
         const float H = (float)CHUNK_H;
         box(TEX_DARKWOOD, -7.0f, 0.0f, z0 - 0.15f, -6.72f, H, z0 + 0.15f, 0.5f, 0);

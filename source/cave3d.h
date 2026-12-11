@@ -62,6 +62,8 @@ typedef struct {
     // game state (filled by main.c every frame)
     int  cave, floor, minFloor, maxFloor, frame;
     const int* grid;           // [C3_ROWS * C3_COLS], 0 = dug out
+    const int* nextGrid;       // the next floor's blocks (same layout; NULL = none): its first layer shows on the cave face
+    bool nextBoss; int nextBossType;   // the next floor is a boss floor (its face shows the boss chamber), of this ore
     const int* hp;
     const int* maxHp;
     int  chestX, chestY, chestRarity;
