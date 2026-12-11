@@ -37,6 +37,7 @@ static void readyUV(void) {
 #define BH 12
 #define BD 13
 #define BS 0.25f
+#define YS ((float)CHUNK_H / 3.0f)   // the model is 3 blocks tall: stretched up to the floor's height (4 since V1.1.3)
 enum { C_NONE, C_ROCKT, C_ROCKM, C_ROCKB, C_ROCKD, C_ROCKHI, C_CRY, C_CRYD, C_GLINT, NUM_BC };
 
 #define BQ 1600
@@ -252,7 +253,7 @@ void boss3dBuild(const C3State* s) {
     for (int k = 0; k < bmesh.n; k++) {
         const VoxQuad* q = &bq[k];
         float p[4][3];
-        for (int v = 0; v < 4; v++) for (int i = 0; i < 3; i++) p[v][i] = o[i] + q->p[v][i];
+        for (int v = 0; v < 4; v++) for (int i = 0; i < 3; i++) p[v][i] = o[i] + q->p[v][i] * (i == 1 ? YS : 1.0f);
         const float* nn = DNRM[q->dir];
         if ((eye[0] - p[0][0]) * nn[0] + (eye[1] - p[0][1]) * nn[1] + (eye[2] - p[0][2]) * nn[2] < 0.0f) continue;
         litQuad(p, pal[q->col], DSHADE[q->dir], glw[q->col], flash);
@@ -260,14 +261,14 @@ void boss3dBuild(const C3State* s) {
 
     // cracks on the front and both sides (the flat part inside the bevel)
     float glowCol[3] = { cr + (1 - cr) * 0.55f, cg + (1 - cg) * 0.55f, cb + (1 - cb) * 0.55f };   // white-hot ore light
-    CrackFace front = { { o[0] + 0.75f, o[1] + 2.25f, o[2] + 11 * BS }, { 1, 0, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, 52, 14, DSHADE[4], 0 };
+    CrackFace front = { { o[0] + 0.75f, o[1] + 2.25f * YS, o[2] + 11 * BS }, { 1, 0, 0 }, { 0, -YS, 0 }, { 0, 0, 1 }, 52, 14, DSHADE[4], 0 };
     cracks(&front, hpFrac, (unsigned)(s->floor * 3), glowCol);
     if (eye[0] < o[0] + 0.25f) {
-        CrackFace left = { { o[0] + 0.25f, o[1] + 2.25f, o[2] + 0.75f }, { 0, 0, 1 }, { 0, -1, 0 }, { -1, 0, 0 }, 12, 14, DSHADE[1], 1 };
+        CrackFace left = { { o[0] + 0.25f, o[1] + 2.25f * YS, o[2] + 0.75f }, { 0, 0, 1 }, { 0, -YS, 0 }, { -1, 0, 0 }, 12, 14, DSHADE[1], 1 };
         cracks(&left, hpFrac, (unsigned)(s->floor * 3 + 1), glowCol);
     }
     if (eye[0] > o[0] + 7.75f) {
-        CrackFace right = { { o[0] + 7.75f, o[1] + 2.25f, o[2] + 2.25f }, { 0, 0, -1 }, { 0, -1, 0 }, { 1, 0, 0 }, 12, 14, DSHADE[0], 2 };
+        CrackFace right = { { o[0] + 7.75f, o[1] + 2.25f * YS, o[2] + 2.25f }, { 0, 0, -1 }, { 0, -YS, 0 }, { 1, 0, 0 }, 12, 14, DSHADE[0], 2 };
         cracks(&right, hpFrac, (unsigned)(s->floor * 3 + 2), glowCol);
     }
 
@@ -277,7 +278,7 @@ void boss3dBuild(const C3State* s) {
         if (tw >= 4) continue;
         float sz = 0.1f + 0.09f * (tw < 2 ? tw + 1 : 4 - tw);
         float wc[3] = { 1.4f, 1.4f, 1.4f };
-        c3pSprite(MT_SPARK, o[0] + glint[i][0], o[1] + glint[i][1], o[2] + glint[i][2] + 0.03f, sz, wc);
+        c3pSprite(MT_SPARK, o[0] + glint[i][0], o[1] + glint[i][1] * YS, o[2] + glint[i][2] + 0.03f, sz, wc);
     }
     // the aura: motes of its ore rising around it, brighter as it pulses
     for (int i = 0; i < 14; i++) {
@@ -289,7 +290,7 @@ void boss3dBuild(const C3State* s) {
         else { px = (i & 1) ? o[0] - 0.12f : o[0] + 8.12f; pz = o[2] + side * 3.0f; }   // the sides
         float col[3] = { cr * 1.3f, cg * 1.3f, cb * 1.3f };
         float sz = (0.05f + 0.05f * pulse) * (1.0f - t * 0.6f);
-        c3pSprite(MT_SPARK, px, 0.2f + t * 2.6f, pz, sz, col);
+        c3pSprite(MT_SPARK, px, 0.2f + t * 2.6f * YS, pz, sz, col);
     }
 }
 

@@ -18,6 +18,9 @@ bool actors3dPetPick(int slot, int* cx, int* cy);
 // Ready: tells the 3D pet its block; true once it is standing at it (fallback2d when the 3D world isn't running).
 bool actors3dPetReady(int slot, int cx, int cy, bool fallback2d);
 void actors3dPetHit(int slot);                                       // the pet just struck its block (attack animation)
+// Call: the pet drops what it's doing and hurries back to you (pops over if it's far)
+void actors3dPetCall(int slot);
+bool actors3dPetFlies(int pet);                                      // Bat, Baby Dragon: hover instead of walking
 
 // ---- for other 3D code (rooms, NPCs) ----
 typedef struct {
@@ -30,6 +33,8 @@ typedef struct {
     float light[3];            // lighting multiplier (c3LightAt, or 1,1,1 for full light)
     float headPitch;           // radians, + looks up
     int   frame;               // for idle breathing / prism colors
+    bool  fishing;             // holding a fishing rod: no pickaxe, both hands reach to the rod's grip
+                               // (fish3d_types.h F3_HAND_*; fish3d.c draws the rod itself)
 } Miner3dPose;
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]);
 // First-person view: just the right arm + pickaxe of p->look, held in the corner of a camera at eye/yaw/pitch

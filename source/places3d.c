@@ -677,7 +677,7 @@ static void buildPetCorner(const C3State* s) {
         float pdx = eye[0] - (PEN_X0 + PEN_X1) * 0.5f, pdz = eye[2] - (PEN_Z0 + PEN_Z1) * 0.5f;
         bool penNear = pdx * pdx + pdz * pdz < PEN_PETS_DIST * PEN_PETS_DIST;
         for (int i = 0; i < 5 && penNear; i++) {
-            bool flies = i == 1 || i == 3;
+            bool flies = actors3dPetFlies(i);
             float y = flies ? 0.75f : 0.0f, L[3];
             c3pLight(pen[i].x, y + 0.3f, pen[i].z, 1.0f, L);
             bool moving = pen[i].wait <= 0 || fabsf(pen[i].tx - pen[i].x) + fabsf(pen[i].tz - pen[i].z) > 0.05f;

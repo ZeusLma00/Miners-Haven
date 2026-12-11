@@ -190,32 +190,39 @@ static void sparkBurst(V3 p, int n, float power) {
 }
 
 // ---------------------------------------------------------------------
-//  Animation state
+//  Animation state: one per angler (you + up to 3 co-op teammates)
 // ---------------------------------------------------------------------
+typedef struct {
+    bool  inited;
+    int   seenLanded, seenLost;
+    V3    bobPos, bobTarget;
+    int   leapT;                 // frames since the catch leap started, -1 = none
+    V3    leapFrom;
+    Col   leapCol;
+    bool  leapDrip;
+    int   lostT;                 // the shadow of a fish that got away darting off
+    V3    lostPos, lostDir;
+    int   stateT, lastState;     // frames in the current state
+} Anim;
+static Anim  anims[1 + F3_MAX_OTHERS];       // 0 = you, 1.. = teammates by slot
+static Anim* A = &anims[0];                  // the angler being stepped / drawn
 static int   lastFrame = -1;
-static bool  inited;
-static int   seenLanded, seenLost;
-static V3    bobPos, bobTarget;
-static int   leapT = -1;                 // frames since the catch leap started, -1 = none
-static V3    leapFrom;
-static Col   leapCol;
-static bool  leapDrip;
-static int   lostT = -1;                 // the shadow of a fish that got away darting off
-static V3    lostPos, lostDir;
-static int   stateT, lastState = -1;     // frames in the current state
 static V3    SPOT, FWD, RIGHT, UP = { 0, 1, 0 };
 
-static void basis(const Fish3DView* v) {
-    SPOT = v3(v->dockX, v->dockY, v->dockZ);
-    FWD = v3(-sinf(v->yaw), 0, -cosf(v->yaw));
+// Pick the angler: their spot on the dock and which way they face
+static void useAngler(int i, float x, float y, float z, float yaw) {
+    A = &anims[i];
+    SPOT = v3(x, y, z);
+    FWD = v3(-sinf(yaw), 0, -cosf(yaw));
     RIGHT = norm(cross(FWD, UP));
 }
+static void basis(const Fish3DView* v) { useAngler(0, v->dockX, v->dockY, v->dockZ, v->yaw); }
 static V3 castPoint(const Fish3DView* v, const Fish3DState* s) {
     V3 p = add(add(SPOT, mul(FWD, s->castDist)), mul(RIGHT, s->castSide));
     p.y = v->waterY + 0.02f;
     return p;
 }
-static V3 handPos(void) { return add(add(add(SPOT, mul(UP, 0.72f)), mul(RIGHT, 0.22f)), mul(FWD, 0.12f)); }
+static V3 handPos(void) { return add(add(add(SPOT, mul(UP, F3_HAND_UP)), mul(RIGHT, F3_HAND_RIGHT)), mul(FWD, F3_HAND_FWD)); }
 static V3 rodTip(const Fish3DView* v, const Fish3DState* s) {
     V3 tip = add(add(handPos(), mul(FWD, 1.25f)), mul(UP, 1.05f));
     if (!s->active) return tip;
@@ -231,15 +238,18 @@ static V3 leapPos(const Fish3DView* v, int t, float* spin) {
     if (t < 45) {
         float u = t / 45.0f, e = u * u * (3 - 2 * u);
         *spin = u * 4 * M_PI;
-        return add(lerp3(leapFrom, to, e), mul(UP, sinf(u * M_PI) * 1.6f));
+        return add(lerp3(A->leapFrom, to, e), mul(UP, sinf(u * M_PI) * 1.6f));
     }
     *spin = 4 * M_PI + 0.45f * sinf((t - 45) * 0.05f);      // shows off its side, swaying
     return add(to, mul(UP, 0.06f * sinf(v->frame * 0.08f)));
 }
 
 static void step(const Fish3DView* v, const Fish3DState* s) {
-    if (!inited) { inited = true; seenLanded = s->landed; seenLost = s->lost; bobPos = castPoint(v, s); }
-    if (s->state != lastState) { lastState = s->state; stateT = 0; } else stateT++;
+    if (!A->inited) {
+        A->inited = true; A->seenLanded = s->landed; A->seenLost = s->lost; A->bobPos = castPoint(v, s);
+        A->leapT = A->lostT = -1; A->lastState = -1;
+    }
+    if (s->state != A->lastState) { A->lastState = s->state; A->stateT = 0; } else A->stateT++;
 
     // where the bobber should be
     V3 cp = castPoint(v, s);
@@ -248,50 +258,52 @@ static void step(const Fish3DView* v, const Fish3DState* s) {
         cp = add(add(SPOT, mul(FWD, d)), mul(RIGHT, s->castSide + (s->fishPos - 0.5f) * 2.4f));
         cp.y = v->waterY + 0.02f;
     }
-    bobTarget = cp;
-    if ((s->state == F3_WAIT && stateT == 0) || !s->active) bobPos = cp;    // a fresh cast lands right there
-    else bobPos = lerp3(bobPos, bobTarget, 0.2f);
+    A->bobTarget = cp;
+    if ((s->state == F3_WAIT && A->stateT == 0) || !s->active) A->bobPos = cp;    // a fresh cast lands right there
+    else A->bobPos = lerp3(A->bobPos, A->bobTarget, 0.2f);
 
-    if (s->active && s->state == F3_WAIT && stateT == 0) splash(bobPos, 6, 0.6f);            // plop
-    if (s->active && s->state == F3_BITE && stateT % 6 == 0) splash(bobPos, 3, 0.7f);       // it's biting!
+    if (s->active && s->state == F3_WAIT && A->stateT == 0) splash(A->bobPos, 6, 0.6f);            // plop
+    if (s->active && s->state == F3_BITE && A->stateT % 6 == 0) splash(A->bobPos, 3, 0.7f);       // it's biting!
     if (s->active && s->state == F3_REEL) {
         bool inside = s->fishPos >= s->zonePos && s->fishPos <= s->zonePos + s->zoneW;
-        if (stateT % (inside ? 9 : 3) == 0) splash(bobPos, inside ? 1 : 3, inside ? 0.5f : 0.9f);   // fights harder when it's free
-        if (s->drip && stateT % 5 == 0) sparkBurst(add(bobPos, mul(UP, 0.1f)), 1, 0.6f);
+        if (A->stateT % (inside ? 9 : 3) == 0) splash(A->bobPos, inside ? 1 : 3, inside ? 0.5f : 0.9f);   // fights harder when it's free
+        if (s->drip && A->stateT % 5 == 0) sparkBurst(add(A->bobPos, mul(UP, 0.1f)), 1, 0.6f);
     }
 
     // a fish was landed: it leaps out of the water and up to you
-    if (s->landed != seenLanded) {
-        seenLanded = s->landed;
+    if (s->landed != A->seenLanded) {
+        A->seenLanded = s->landed;
         if (s->species >= 0) {
-            leapT = 0; leapFrom = bobPos;
-            leapCol = col(s->r, s->g, s->b, 1);
-            leapDrip = s->drip;
-            splash(bobPos, 18, 1.2f);
-            if (leapDrip) sparkBurst(bobPos, 28, 1.2f);
+            A->leapT = 0; A->leapFrom = A->bobPos;
+            A->leapCol = col(s->r, s->g, s->b, 1);
+            A->leapDrip = s->drip;
+            splash(A->bobPos, 18, 1.2f);
+            if (A->leapDrip) sparkBurst(A->bobPos, 28, 1.2f);
         }
     }
-    if (leapT >= 0) {
-        leapT++;
-        if (!s->active || s->state != F3_DONE) leapT = -1;
-        else if (leapDrip && leapT % 4 == 0) {
-            float sp; V3 p = leapPos(v, leapT, &sp);
+    if (A->leapT >= 0) {
+        A->leapT++;
+        if (!s->active || s->state != F3_DONE) A->leapT = -1;
+        else if (A->leapDrip && A->leapT % 4 == 0) {
+            float sp; V3 p = leapPos(v, A->leapT, &sp);
             sparkBurst(p, 1, 0.5f);
         }
-        if (leapT == 45 && leapDrip) { float sp; sparkBurst(leapPos(v, 45, &sp), 20, 0.9f); }
+        if (A->leapT == 45 && A->leapDrip) { float sp; sparkBurst(leapPos(v, 45, &sp), 20, 0.9f); }
     }
     // a fish got away: splash, and its shadow darts off
-    if (s->lost != seenLost) {
-        seenLost = s->lost;
-        lostT = 0; lostPos = bobPos; lostPos.y = v->waterY - 0.5f;
+    if (s->lost != A->seenLost) {
+        A->seenLost = s->lost;
+        A->lostT = 0; A->lostPos = A->bobPos; A->lostPos.y = v->waterY - 0.5f;
         float a = frand(&rng) * 2 * M_PI;
-        lostDir = v3(cosf(a), 0, sinf(a));
-        if (dot(lostDir, FWD) < 0) lostDir = mul(lostDir, -1);     // away from the dock
-        splash(bobPos, 10, 1.0f);
+        A->lostDir = v3(cosf(a), 0, sinf(a));
+        if (dot(A->lostDir, FWD) < 0) A->lostDir = mul(A->lostDir, -1);     // away from the dock
+        splash(A->bobPos, 10, 1.0f);
     }
-    if (lostT >= 0 && ++lostT > 50) lostT = -1;
+    if (A->lostT >= 0 && ++A->lostT > 50) A->lostT = -1;
+}
 
-    // particles
+// Splash droplets and sparkles (shared by every angler), once per frame
+static void stepParts(const Fish3DView* v) {
     for (int i = 0; i < MAX_PART; i++) {
         Part* p = &parts[i];
         if (p->life <= 0) continue;
@@ -331,6 +343,17 @@ static void drawRod(const Fish3DView* v, const Fish3DState* s) {
     V3 h = handPos(), tip = rodTip(v, s);
     V3 ctrl = add(add(h, mul(FWD, 0.7f)), mul(UP, 0.8f));      // a straight rod bends toward its tip when a fish pulls
     const int SEG = 8;
+    // the butt of the rod sticks out behind the hands, and a little reel sits under it
+    V3 dir = norm(sub(ctrl, h));
+    V3 side = norm(cross(dir, UP)), under = norm(cross(side, dir));    // under: away from the sky, across the rod
+    under = mul(under, -1.0f);
+    beam(sub(h, mul(dir, 0.17f)), h, 0.04f, col(48, 32, 24, 1), false);
+    box(sub(h, mul(dir, 0.18f)), mul(dir, 0.02f), mul(side, 0.045f), mul(under, 0.045f), col(30, 22, 18, 1), false);   // end cap
+    V3 reel = add(add(h, mul(dir, 0.09f)), mul(under, 0.075f));
+    box(reel, mul(dir, 0.035f), mul(side, 0.055f), mul(under, 0.05f), s->goldRod || s->dripRod ? col(255, 215, 90, 1) : col(150, 155, 165, 1), false);
+    box(add(reel, mul(side, 0.075f)), mul(dir, 0.012f), mul(side, 0.02f), mul(under, 0.012f), col(60, 60, 66, 1), false);   // the crank
+    box(add(add(reel, mul(side, 0.095f)), mul(under, 0.025f * sinf(v->frame * (s->state == F3_REEL ? 0.6f : 0.0f)))),
+        mul(dir, 0.015f), mul(side, 0.012f), mul(under, 0.022f), col(235, 225, 200, 1), false);                           // its knob spins while reeling
     V3 prev = h;
     for (int i = 1; i <= SEG; i++) {
         float t = i / (float)SEG, u = 1 - t;
@@ -367,66 +390,51 @@ static void drawLine(const Fish3DView* v, const Fish3DState* s, V3 tip, V3 end, 
     (void)s;
 }
 
-void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s,
-             const float camRight[3], const float camUp[3], F3Lists* out) {
-    B = buf; CAP = cap; N = 0;
-    for (int i = 0; i < 3; i++) LIGHT[i] = clampf(v->light[i], 0.15f, 1.0f);
-    if (camRight) CAM_R = norm(v3(camRight[0], camRight[1], camRight[2]));
-    if (camUp)    CAM_U = norm(v3(camUp[0], camUp[1], camUp[2]));
-    basis(v);
-    if (v->frame != lastFrame) { lastFrame = v->frame; step(v, s); }
-
-    bool act = s->active;
-    float wy = v->waterY;
-
-    // ---- under the water, solid: the fish on your line ----
-    beginRange(&out->underOpaque);
-    if (act && s->state == F3_REEL && s->species >= 0) {
+// One angler's share of each layer (A / SPOT / FWD / RIGHT already picked with useAngler)
+static void drawUnderOpaque(const Fish3DView* v, const Fish3DState* s) {
+    if (s->active && s->state == F3_REEL && s->species >= 0) {     // the fish on the line
         float dir = s->fishVel >= 0 ? 1.f : -1.f;
         V3 F = add(mul(RIGHT, dir), mul(FWD, 0.35f));
         F = rotAround(norm(F), UP, 0.35f * sinf(v->frame * 0.6f));
-        V3 p = add(bobPos, v3(0, -0.3f + 0.05f * sinf(v->frame * 0.3f), 0));
+        V3 p = add(A->bobPos, v3(0, -0.3f + 0.05f * sinf(v->frame * 0.3f), 0));
         p = add(p, mul(FWD, 0.15f));
         voxFish(p, F, UP, 0.075f, col(s->r, s->g, s->b, 1), s->drip, v->frame, false);
     }
-    endRange(&out->underOpaque);
-
-    // ---- under the water, see-through: shadows ----
-    beginRange(&out->underAlpha);
-    drawAmbientFish(v);
+}
+static void drawUnderAlpha(const Fish3DView* v, const Fish3DState* s) {
+    float wy = v->waterY;
+    bool act = s->active;
     if (act && s->state == F3_WAIT) {
         // a curious shadow circles closer and closer to the bobber
         float d = clampf(s->timer / 55.0f, 0.35f, 3.2f);
         float a = v->frame * 0.03f + d;
         V3 off = add(mul(RIGHT, cosf(a) * d), mul(FWD, sinf(a) * d));
-        V3 p = add(bobPos, off); p.y = wy - 0.55f;
+        V3 p = add(A->bobPos, off); p.y = wy - 0.55f;
         V3 tangent = add(mul(RIGHT, -sinf(a)), mul(FWD, cosf(a)));
         V3 F = norm(add(mul(tangent, 0.7f), mul(off, -0.3f / (d + 0.01f))));
         fishShadow(p, F, 0.085f, col(0, 0, 0, 0.38f));
     }
     if (act && s->state == F3_BITE) {
-        V3 p = bobPos; p.y = wy - 0.45f;
+        V3 p = A->bobPos; p.y = wy - 0.45f;
         V3 F = rotAround(FWD, UP, 1.2f + 0.4f * sinf(v->frame * 0.9f));
         fishShadow(add(p, mul(F, -0.2f)), F, 0.09f, col(0, 0, 0, 0.45f));
     }
-    if (lostT >= 0) {
-        V3 p = add(lostPos, mul(lostDir, lostT * 0.09f));
-        fishShadow(p, lostDir, 0.085f, col(0, 0, 0, 0.4f * (1 - lostT / 50.0f)));
+    if (A->lostT >= 0) {
+        V3 p = add(A->lostPos, mul(A->lostDir, A->lostT * 0.09f));
+        fishShadow(p, A->lostDir, 0.085f, col(0, 0, 0, 0.4f * (1 - A->lostT / 50.0f)));
     }
     if (act && s->state == F3_REEL && s->drip) {                  // a golden glow under a Drip fish
-        V3 p = bobPos; p.y = wy - 0.6f;
+        V3 p = A->bobPos; p.y = wy - 0.6f;
         ring(p, 0.35f + 0.05f * sinf(v->frame * 0.2f), 0.12f, col(255, 210, 80, 0.35f));
     }
-    endRange(&out->underAlpha);
-
-    // ---- above the water, solid: rod, line, bobber, the leaping fish ----
-    beginRange(&out->overOpaque);
-    if (act) {
+}
+static void drawOverOpaque(const Fish3DView* v, const Fish3DState* s) {
+    if (s->active) {
         drawRod(v, s);
         V3 tip = rodTip(v, s);
         bool cast = s->state == F3_WAIT || s->state == F3_BITE || s->state == F3_REEL;
         if (cast) {
-            V3 b = bobPos;
+            V3 b = A->bobPos;
             if (s->state == F3_WAIT) b.y += 0.025f * sinf(v->frame * 0.1f);                   // floating
             if (s->state == F3_WAIT && s->timer < 40 && (v->frame / 6) % 3 == 0) b.y -= 0.03f;  // a nibble
             if (s->state == F3_BITE) b.y -= 0.12f + 0.05f * sinf(v->frame * 0.8f);            // pulled under!
@@ -439,21 +447,20 @@ void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s,
             drawBobber(b);
         }
     }
-    if (leapT >= 0) {
+    if (A->leapT >= 0) {
         float spin;
-        V3 p = leapPos(v, leapT, &spin);
-        float grow = 0.075f + 0.035f * clampf(leapT / 45.0f, 0, 1);
+        V3 p = leapPos(v, A->leapT, &spin);
+        float grow = 0.075f + 0.035f * clampf(A->leapT / 45.0f, 0, 1);
         V3 F = rotAround(RIGHT, UP, spin);
-        if (leapT < 45) F = rotAround(F, norm(cross(F, UP)), 0.6f * sinf(leapT / 45.0f * M_PI * 2));   // flips in the air
-        else F = rotAround(F, norm(cross(F, UP)), 0.15f * sinf(v->frame * 0.25f));                    // flops about
-        voxFish(p, F, UP, grow, leapCol, leapDrip, v->frame, false);
+        if (A->leapT < 45) F = rotAround(F, norm(cross(F, UP)), 0.6f * sinf(A->leapT / 45.0f * M_PI * 2));   // flips in the air
+        else F = rotAround(F, norm(cross(F, UP)), 0.15f * sinf(v->frame * 0.25f));                          // flops about
+        voxFish(p, F, UP, grow, A->leapCol, A->leapDrip, v->frame, false);
     }
-    endRange(&out->overOpaque);
-
-    // ---- above the water, see-through: ripples, splashes, sparkles ----
-    beginRange(&out->overAlpha);
-    if (act && (s->state == F3_WAIT || s->state == F3_BITE || s->state == F3_REEL)) {
-        V3 c = bobPos; c.y = wy + 0.01f;
+}
+static void drawOverAlpha(const Fish3DView* v, const Fish3DState* s) {
+    float wy = v->waterY;
+    if (s->active && (s->state == F3_WAIT || s->state == F3_BITE || s->state == F3_REEL)) {
+        V3 c = A->bobPos; c.y = wy + 0.01f;
         int period = s->state == F3_WAIT ? 70 : s->state == F3_BITE ? 16 : 22;
         for (int k = 0; k < 2; k++) {
             int t = (v->frame + k * period / 2) % period;
@@ -462,19 +469,19 @@ void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s,
         }
         if (s->state == F3_REEL) {
             bool inside = s->fishPos >= s->zonePos && s->fishPos <= s->zonePos + s->zoneW;
-            // the catch ring: green while the fish is in your zone, red while it fights free
+            // the catch ring: green while the fish is in the zone, red while it fights free
             ring(c, 0.3f, 0.02f, inside ? col(110, 240, 120, 0.7f) : col(255, 110, 100, 0.6f));
-            ring(c, 0.3f + 0.28f * s->progress, 0.015f, col(255, 205, 80, 0.75f));      // grows as you reel it in
+            ring(c, 0.3f + 0.28f * s->progress, 0.015f, col(255, 205, 80, 0.75f));      // grows as it's reeled in
         }
     }
-    if (leapT >= 0 && leapT < 30) {                                // the splash ring where it jumped out
-        V3 c = leapFrom; c.y = wy + 0.01f;
-        float u = leapT / 30.0f;
+    if (A->leapT >= 0 && A->leapT < 30) {                          // the splash ring where it jumped out
+        V3 c = A->leapFrom; c.y = wy + 0.01f;
+        float u = A->leapT / 30.0f;
         ring(c, 0.2f + u * 1.1f, 0.03f, col(255, 255, 255, 0.7f * (1 - u)));
-        if (leapDrip) ring(c, 0.1f + u * 1.5f, 0.03f, col(255, 210, 80, 0.8f * (1 - u)));
+        if (A->leapDrip) ring(c, 0.1f + u * 1.5f, 0.03f, col(255, 210, 80, 0.8f * (1 - u)));
     }
-    if (leapT >= 45 && leapDrip) {                                 // a halo of twinkles around the Drip fish
-        float sp; V3 p = leapPos(v, leapT, &sp);
+    if (A->leapT >= 45 && A->leapDrip) {                           // a halo of twinkles around the Drip fish
+        float sp; V3 p = leapPos(v, A->leapT, &sp);
         for (int k = 0; k < 5; k++) {
             float a = v->frame * 0.05f + k * 2 * M_PI / 5;
             V3 q = add(add(p, mul(RIGHT, cosf(a) * 0.55f)), mul(UP, sinf(a) * 0.35f));
@@ -482,6 +489,52 @@ void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s,
             sparkle(q, 0.05f + 0.05f * tw, col(255, 230, 120, 0.9f * tw));
         }
     }
+}
+
+// Is this angler worth stepping / drawing? (you always are; a teammate only while fishing)
+static const Fish3DState* anglerAt(int i, const Fish3DView* v, const Fish3DState* s, const F3Angler* others) {
+    if (i == 0) { basis(v); return s; }
+    if (!others) return NULL;
+    const F3Angler* o = &others[i - 1];
+    if (!o->s.active) { anims[i].inited = false; return NULL; }   // starts fresh next time they fish
+    useAngler(i, o->x, o->y, o->z, o->yaw);
+    return &o->s;
+}
+
+void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s, const F3Angler* others,
+             const float camRight[3], const float camUp[3], F3Lists* out) {
+    B = buf; CAP = cap; N = 0;
+    for (int i = 0; i < 3; i++) LIGHT[i] = clampf(v->light[i], 0.15f, 1.0f);
+    if (camRight) CAM_R = norm(v3(camRight[0], camRight[1], camRight[2]));
+    if (camUp)    CAM_U = norm(v3(camUp[0], camUp[1], camUp[2]));
+    const Fish3DState* who[1 + F3_MAX_OTHERS];
+    for (int i = 0; i <= F3_MAX_OTHERS; i++) who[i] = anglerAt(i, v, s, others);
+    if (v->frame != lastFrame) {
+        lastFrame = v->frame;
+        for (int i = 0; i <= F3_MAX_OTHERS; i++) if (who[i]) { anglerAt(i, v, s, others); step(v, who[i]); }
+        stepParts(v);
+    }
+#define EACH_ANGLER(fn) for (int i = 0; i <= F3_MAX_OTHERS; i++) if (who[i]) { anglerAt(i, v, s, others); fn(v, who[i]); }
+
+    // ---- under the water, solid: the fish on each line ----
+    beginRange(&out->underOpaque);
+    EACH_ANGLER(drawUnderOpaque);
+    endRange(&out->underOpaque);
+
+    // ---- under the water, see-through: shadows ----
+    beginRange(&out->underAlpha);
+    if (s->active) drawAmbientFish(v);                             // the river's fish, while you fish
+    EACH_ANGLER(drawUnderAlpha);
+    endRange(&out->underAlpha);
+
+    // ---- above the water, solid: rods, lines, bobbers, the leaping fish ----
+    beginRange(&out->overOpaque);
+    EACH_ANGLER(drawOverOpaque);
+    endRange(&out->overOpaque);
+
+    // ---- above the water, see-through: ripples, splashes, sparkles ----
+    beginRange(&out->overAlpha);
+    EACH_ANGLER(drawOverAlpha);
     for (int i = 0; i < MAX_PART; i++) {
         Part* p = &parts[i];
         if (p->life <= 0) continue;
@@ -490,6 +543,8 @@ void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s,
         else { Col c = p->c; c.a *= f; box(p->p, v3(0.022f, 0, 0), v3(0, 0.022f, 0), v3(0, 0, 0.022f), c, true); }
     }
     endRange(&out->overAlpha);
+#undef EACH_ANGLER
+    basis(v);                                                      // f3Camera follows you
     out->total = N;
 }
 
@@ -498,19 +553,21 @@ void f3Camera(const Fish3DView* v, const Fish3DState* s, float eye[3], float tar
     static int camFrame = -1;
     static bool have;
     basis(v);
-    V3 eb = add(add(sub(SPOT, mul(FWD, 2.3f)), mul(UP, 2.3f)), mul(RIGHT, 1.7f));    // over the right shoulder
+    float side = v->crowded ? 0.75f : 1.0f, lift = v->crowded ? 0.45f : 0.0f;       // co-op: don't sit behind the next angler
+    V3 eb = add(add(sub(SPOT, mul(FWD, 2.3f)), mul(UP, 2.3f + lift)), mul(RIGHT, 1.7f * side));    // over the right shoulder
     V3 tb = add(add(SPOT, mul(FWD, 4.6f)), mul(UP, -0.6f));
     V3 et = eb, tt = tb;
     if (s->active) {
-        if (s->state == F3_WAIT || s->state == F3_BITE) tt = lerp3(tb, bobPos, 0.5f);
+        if (!A->inited) A->bobPos = tb;
+        if (s->state == F3_WAIT || s->state == F3_BITE) tt = lerp3(tb, A->bobPos, 0.5f);
         if (s->state == F3_REEL) {
-            tt = lerp3(SPOT, bobPos, 0.75f); tt.y = v->waterY - 0.1f;
-            et = add(add(sub(SPOT, mul(FWD, 1.6f)), mul(UP, 2.0f)), mul(RIGHT, 1.5f));
+            tt = lerp3(SPOT, A->bobPos, 0.75f); tt.y = v->waterY - 0.1f;
+            et = add(add(sub(SPOT, mul(FWD, 1.6f)), mul(UP, 2.0f + lift)), mul(RIGHT, 1.5f * side));
         }
-        if (leapT >= 0) {
-            float sp; V3 p = leapPos(v, leapT, &sp);
-            tt = lerp3(tb, p, leapT < 45 ? 0.6f : 0.85f);
-            if (leapT >= 45) et = add(add(sub(SPOT, mul(FWD, 0.9f)), mul(UP, 1.75f)), mul(RIGHT, 1.45f));   // close-up of your catch
+        if (A->inited && A->leapT >= 0) {
+            float sp; V3 p = leapPos(v, A->leapT, &sp);
+            tt = lerp3(tb, p, A->leapT < 45 ? 0.6f : 0.85f);
+            if (A->leapT >= 45) et = add(add(sub(SPOT, mul(FWD, 0.9f)), mul(UP, 1.75f + lift * 0.5f)), mul(RIGHT, 1.45f));   // close-up of your catch
         }
     }
     if (!have) { e = et; t = tt; have = true; }

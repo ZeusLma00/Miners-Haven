@@ -8,20 +8,22 @@
 //   Town ground is y = 0. The cliff face (with the cave mouth) is at z = 0.
 //
 // The cave: a 4-wide entrance tunnel (ENTRY_LEN long), then one chunk per
-// floor, 14 wide x 3 tall x 5 deep. Each floor's 2D grid (15 rows x 14 cols)
-// fills its chunk: col = x, row r -> height 2 - r % 3, depth r / 3. So the
+// floor, 14 wide x 4 tall x 4 deep. Each floor's 2D grid (16 rows x 14 cols)
+// fills its chunk: col = x, row r -> height 3 - r % 4, depth r / 4. So the
 // whole 2D game (pets, crits, bosses, chests, saves) works unchanged, and
-// every floor you clear makes the tunnel 5 blocks longer: the deeper you go,
+// every floor you clear makes the tunnel 4 blocks longer: the deeper you go,
 // the further you walk to get back to town.
 #pragma once
 #include <stdbool.h>
 #include "mesh3d.h"
 
 #define C3_COLS      14
-#define C3_ROWS      15
+#define C3_ROWS      16                 // = CHUNK_H * CHUNK_D (= ROWS in main.c)
 #define CHUNK_W      14
-#define CHUNK_H      3
-#define CHUNK_D      5
+#define CHUNK_H      4                  // the dig face is 4 blocks tall
+#define CHUNK_D      4
+#define ENTRY_H      3.0f               // the entrance tunnel (cave mouth) stays 3 tall
+#define PLAYER_H     1.6f               // feet to the top of the head (block collision)
 #define ENTRY_LEN    6.0f
 #define ENTRY_HALF_W 2.0f
 #define PX_TO_UNIT   (1.0f / 14.0f)       // 2D art pixels -> world units
@@ -29,9 +31,9 @@
 
 // Grid cell <-> chunk voxel
 static inline int c3CellX(int cx)  { return cx; }
-static inline int c3CellY(int cy)  { return 2 - cy % 3; }
-static inline int c3CellZ(int cy)  { return cy / 3; }
-static inline int c3Row(int y, int z) { return z * 3 + (2 - y); }
+static inline int c3CellY(int cy)  { return CHUNK_H - 1 - cy % CHUNK_H; }
+static inline int c3CellZ(int cy)  { return cy / CHUNK_H; }
+static inline int c3Row(int y, int z) { return z * CHUNK_H + (CHUNK_H - 1 - y); }
 
 // Places you can use with A / X / Y
 enum { SPOT_NONE, SPOT_MARKET, SPOT_SHOP, SPOT_ALCH, SPOT_PORTAL, SPOT_TEMPLE, SPOT_COOP,
@@ -46,19 +48,24 @@ enum { ROOM_NONE, ROOM_SHOP, ROOM_REBIRTH, NUM_ROOMS };
 
 // A co-op teammate, by slot (up to 3: co-op is 2 to 4 players). Draw only.
 #define C3_MATES 3
+#define C3_ANIM_FPV 0x40         // anim bit: that player is in first-person view (body turns with their camera)
 typedef struct {
     bool  on;                  // in the same place as you (town + cave, or the same room)
     float x, z, yaw;
-    int   anim;                // bit 2 (4) = riding the Mine Cart
+    float y;                   // feet height (standing on a block in the cave)
+    int   anim;                // bit 2 (4) = riding the Mine Cart, C3_ANIM_FPV = in first-person view
     int   cx, cy;              // block they aim at (-1 = none)
     int   look[4];             // Wardrobe look
     bool  riding;              // riding the ONE Mine Cart now
+    bool  fishing;             // fishing from their dock spot (holds the rod; fish3d.c draws the rod, line and bobber)
 } C3Mate;
 
 typedef struct {
     // game state (filled by main.c every frame)
     int  cave, floor, minFloor, maxFloor, frame;
     const int* grid;           // [C3_ROWS * C3_COLS], 0 = dug out
+    const int* nextGrid;       // the next floor's blocks (same layout; NULL = none): its first layer shows on the cave face
+    bool nextBoss; int nextBossType;   // the next floor is a boss floor (its face shows the boss chamber), of this ore
     const int* hp;
     const int* maxHp;
     int  chestX, chestY, chestRarity;
@@ -80,6 +87,8 @@ typedef struct {
     // one-cart code: partner = any teammate here, partnerX/Z/Yaw/Anim = the one
     // riding the cart (else the first one here).
     C3Mate mate[C3_MATES];
+    bool fishing;              // you're fishing: the miner holds the rod (actors3d.c), the pickaxe is put away
+    bool bigDock;              // co-op: the dock has a wide end with 4 fishing spots (c3DockSpot)
     bool partner; float partnerX, partnerZ, partnerYaw; int partnerAnim;
     int  room;                 // ROOM_* you're inside (ROOM_NONE = the town + cave)
     // the Mine Cart (cart3d.c): ONE cart, shared in co-op. hasCart (above) = you own the upgrade.
@@ -90,7 +99,7 @@ typedef struct {
     bool  partnerCart, partnerCartOn, partnerRiding;   // a teammate owns the cart / has it on / one rides it now
     float partnerCartFill;     // the fullest teammate backpack among carts switched on
     int   partnerCartTrips;    // every teammate auto-sell added up (any change = a trip)
-    // boss floors (boss3d.c): the giant ore fills cells bossX0.. x the 3 depth slices of rows bossY0..
+    // boss floors (boss3d.c): the giant ore fills cells bossX0.. x the depth slices of rows bossY0..
     unsigned char bossRgb[3];  // the boss ore's color (world tint applied)
     float bossHpFrac;          // boss health left, 1 = full (its cracks spread as it drops)
     bool  bossGong;            // a boss knocked you back: the Boss Gong stands in front of this floor
@@ -149,7 +158,11 @@ const char* c3SpotName(int spot);
 int   c3PlayerFloor(const C3State* s);          // floor the player is standing in (0 = town / entrance)
 float c3DistToTown(void);                       // blocks of tunnel between you and the cave mouth
 bool  c3InCave(void);
-void  c3PlaceAtDock(void);                       // fishing: end of the dock, facing the river
+void  c3PlaceAtDock(int spot);                   // fishing: end of the dock, facing the river (spot: c3DockSpot)
+// Where a fishing spot is: feet x/y/z, facing yaw. spot < 0 = the one spot at the end of the
+// plain dock (solo); 0..3 = the 4 spots along the wide end of the co-op dock (one per player color)
+void  c3DockSpot(int spot, float* x, float* y, float* z, float* yaw);
+float c3DeckLift(const C3State* s, float x, float z);   // how high the deck is under (x, z): 0 off the dock
 // Rooms (ROOM_*): c3EnterRoom remembers where you stood outside and puts you in the room at x, z
 // facing yaw; c3ExitRoom puts you back outside. c3Room() = the room you're in (main.c copies it
 // into C3State.room). While inside, c3OutsidePos gives the outside spot (save that one).

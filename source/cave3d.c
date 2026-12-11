@@ -19,10 +19,10 @@
 #define M_PI 3.14159265358979f
 #endif
 
-int mineSection(int cave, int floor);          // blockart.c: which back wall a floor uses
-#define ORE_SLOTS   41                          // = ORE_ART_COUNT (blockart.h)
-#define SLOT_CRACK  ORE_SLOTS
-#define ATLAS       256.0f
+#include "blockart_layout.h"                   // the block atlas: HD ores, the world's cave walls (blockart.c)
+#define SLOT_CRACK  BLOCKART_CRACK
+#define ATLAS_W     ((float)BLOCKART_W)
+#define ATLAS_H     ((float)BLOCKART_H)
 
 C3Player c3p;
 
@@ -101,6 +101,12 @@ static float facH[NUM_FACADES];
 #define DOCK_Z0  13.0f
 #define DOCK_Z1  15.0f
 #define DOCK_Y   0.15f
+// co-op: a wide end on the dock, so up to 4 players can fish side by side
+#define BIGDOCK_X0 23.5f
+#define BIGDOCK_X1 26.6f
+#define BIGDOCK_Z0 11.0f
+#define BIGDOCK_Z1 17.0f
+#define DOCK_SPOTS 4
 #define TOWN_X0 (-24.0f)
 #define TOWN_Z1  41.0f
 #define CLIFF_H  10.0f
@@ -134,6 +140,7 @@ static void placedBox(int i, float* x0, float* z0, float* x1, float* z1) {
 static bool townSolid(const C3State* s, float x, float z) {
     if (x < TOWN_X0 || z > TOWN_Z1) return true;
     bool onDock = x >= DOCK_X0 - 0.5f && x <= DOCK_X1 && z >= DOCK_Z0 && z <= DOCK_Z1;
+    if (s->bigDock && x >= BIGDOCK_X0 && x <= BIGDOCK_X1 - 0.3f && z >= BIGDOCK_Z0 + 0.3f && z <= BIGDOCK_Z1 - 0.3f) onDock = true;
     if (x > RIVER_X0 - 0.4f && !onDock) return true;              // the river (no swimming)
     for (int i = 0; i < NUM_PLACED; i++) {
         if (!placedShown(s, i)) continue;
@@ -145,8 +152,19 @@ static bool townSolid(const C3State* s, float x, float z) {
     if (deco3dSolid(s->cave, x, z)) return true;                   // each world's bigger decorations (deco3d.c)
     return false;
 }
-// Can the player's feet be here? (y is the feet height, for the cave cells)
-static bool pointSolid(const C3State* s, float x, float z) {
+// Block collision: the body spans heights [y + STEP_EPS, y + PLAYER_H). STEP_EPS lets
+// you stand on a block's top (and pop up onto it if you land a hair short).
+#define STEP_EPS 0.06f
+// Any of the current floor's blocks in the voxel column at (x3, z3) between heights y0..y1?
+static bool colSolid(const C3State* s, int x3, int z3, float y0, float y1) {
+    int a = (int)floorf(y0), b = (int)ceilf(y1) - 1;
+    if (a < 0) a = 0;
+    if (b > CHUNK_H - 1) b = CHUNK_H - 1;
+    for (int y3 = a; y3 <= b; y3++) if (vox(s, x3, y3, z3)) return true;
+    return false;
+}
+// Can the player's body be here? (y = the feet height; only the cave's blocks care)
+static bool pointSolid(const C3State* s, float x, float z, float y) {
     if (s->room) { const C3Room* rm = roomOf(s); return rm && rm->solid ? rm->solid(s, x, z) : false; }
     if (z >= 0.0f) return townSolid(s, x, z);
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.02f;    // the entrance tunnel
@@ -158,12 +176,71 @@ static bool pointSolid(const C3State* s, float x, float z) {
     if (s->bossGong && boss3dGongSolid(s, x, z)) return true;       // the Boss Gong's frame (boss3d.c)
     if (k < fi) return false;
     int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
-    return vox(s, x3, 0, z3) || vox(s, x3, 1, z3);                  // body height covers the 2 lower cells
+    return colSolid(s, x3, z3, y + STEP_EPS, y + PLAYER_H);         // blocks your body overlaps (feet to head)
 }
+// The top of the highest block under (x, z) at or below the feet height y (0 = the cave floor)
+static float groundAt(const C3State* s, float x, float z, float y) {
+    if (s->room || z >= -ENTRY_LEN) return 0.0f;
+    float d = -ENTRY_LEN - z;
+    int k = (int)(d / CHUNK_D);
+    if (k != floorIdx(s) || fabsf(x) > CHUNK_W * 0.5f) return 0.0f;
+    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
+    for (int y3 = (int)floorf(y + STEP_EPS) - 1; y3 >= 0; y3--)
+        if (y3 < CHUNK_H && vox(s, x3, y3, z3)) return (float)(y3 + 1);
+    return 0.0f;
+}
+static float groundUnder(const C3State* s, float x, float z, float y) {   // the player's 4 footprint corners
+    const float r = 0.28f;
+    float g = groundAt(s, x - r, z - r, y), t;
+    if ((t = groundAt(s, x + r, z - r, y)) > g) g = t;
+    if ((t = groundAt(s, x - r, z + r, y)) > g) g = t;
+    if ((t = groundAt(s, x + r, z + r, y)) > g) g = t;
+    return g;
+}
+static bool blockedAt(const C3State* s, float x, float z, float y) {
+    const float r = 0.28f;
+    return pointSolid(s, x - r, z - r, y) || pointSolid(s, x + r, z - r, y) ||
+           pointSolid(s, x - r, z + r, y) || pointSolid(s, x + r, z + r, y);
+}
+// Co-op teammates are solid (chase: no phasing through each other). Each 3DS
+// only moves its own miner: a step that would end closer than MATE_GAP to a
+// teammate is refused, but a step away is always allowed, so two miners who
+// overlap (both teleported to the plaza) can still walk apart.
+#define MATE_GAP 0.62f
+static bool mateBlocks(const C3State* s, float x, float z) {
+    for (int m = 0; m < C3_MATES; m++) {
+        const C3Mate* t = &s->mate[m];
+        if (!t->on || t->riding) continue;
+        float dx = x - t->x, dz = z - t->z, d2 = dx * dx + dz * dz;
+        if (d2 >= MATE_GAP * MATE_GAP) continue;
+        float ox = c3p.x - t->x, oz = c3p.z - t->z;
+        if (d2 < ox * ox + oz * oz - 1e-6f) return true;           // closer than before: bump
+    }
+    return false;
+}
+// Standing inside a teammate (teleports, joining, lag): ease apart a little every frame
+static void matePushOut(const C3State* s) {
+    if (c3p.riding || !c3p.ground) return;
+    for (int m = 0; m < C3_MATES; m++) {
+        const C3Mate* t = &s->mate[m];
+        if (!t->on || t->riding) continue;
+        float dx = c3p.x - t->x, dz = c3p.z - t->z, d = sqrtf(dx * dx + dz * dz);
+        if (d >= MATE_GAP) continue;
+        if (d < 0.01f) { float a = 1.3f + 2.1f * m; dx = cosf(a); dz = sinf(a); d = 1.0f; }   // right on top: pick a side
+        float push = fminf(0.04f, MATE_GAP - (d < 0.01f ? 0 : d));
+        float nx = c3p.x + dx / d * push, nz = c3p.z + dz / d * push;
+        const float r = 0.28f;
+        (void)r;
+        if (!blockedAt(s, nx, nz, c3p.y)) { c3p.x = nx; c3p.z = nz; }
+    }
+}
+// The tunnel's roof over (x, z): the 3-tall entrance, the 4-tall floors, the sky in town
+static float roofAt(float z) { return z >= 0.0f ? 99.0f : z >= -ENTRY_LEN ? ENTRY_H : (float)CHUNK_H; }
 static bool blocked(const C3State* s, float x, float z) {
     const float r = 0.28f;
-    if (pointSolid(s, x - r, z - r) || pointSolid(s, x + r, z - r) ||
-        pointSolid(s, x - r, z + r) || pointSolid(s, x + r, z + r)) return true;
+    if (blockedAt(s, x, z, c3p.y)) return true;
+    if (c3p.y + PLAYER_H > roofAt(z - r) + 0.01f || c3p.y + PLAYER_H > roofAt(z + r) + 0.01f) return true;   // standing on blocks: the low entrance
+    if (mateBlocks(s, x, z)) return true;
     // the Mine Cart is solid too (unless you're already overlapping it: walk out freely)
     return cart3dHit(s, x, z, r) && !cart3dHit(s, c3p.x, c3p.z, r);
 }
@@ -177,8 +254,7 @@ static void cartPushOut(const C3State* s) {
     float best = 1e9f; int bi = -1;
     for (int i = 0; i < 4; i++) {
         float d = fabsf(cand[i][0] - c3p.x) + fabsf(cand[i][1] - c3p.z);
-        if (d < best && !pointSolid(s, cand[i][0] - r, cand[i][1] - r) && !pointSolid(s, cand[i][0] + r, cand[i][1] - r) &&
-            !pointSolid(s, cand[i][0] - r, cand[i][1] + r) && !pointSolid(s, cand[i][0] + r, cand[i][1] + r)) { best = d; bi = i; }
+        if (d < best && !blockedAt(s, cand[i][0], cand[i][1], c3p.y)) { best = d; bi = i; }
     }
     if (bi < 0) return;
     c3p.x += (cand[bi][0] - c3p.x) * 0.5f;           // a quick shove over two or three frames
@@ -200,7 +276,7 @@ static bool camSolid(const C3State* s, float x, float y, float z) {
         }
         return false;
     }
-    if (y < 0.15f || y > 2.85f) return true;
+    if (y < 0.15f || y > roofAt(z) - 0.15f) return true;
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.25f;
     float d = -ENTRY_LEN - z;
     int k = (int)(d / CHUNK_D);
@@ -224,9 +300,25 @@ void c3PlaceAtCave(void) {
     c3p.yaw = 0.0f; c3p.pitch = -0.05f; c3p.riding = false;
 }
 bool c3InCave(void) { return c3p.z < 0.0f; }
-void c3PlaceAtDock(void) {                              // fishing: the end of the dock, facing the river
-    c3p.x = DOCK_X1 - 0.5f; c3p.z = (DOCK_Z0 + DOCK_Z1) * 0.5f; c3p.y = 0.0f; c3p.vy = 0.0f;
-    c3p.yaw = -(float)M_PI * 0.5f; c3p.pitch = -0.12f; c3p.riding = false; c3p.ground = true;
+void c3DockSpot(int spot, float* x, float* y, float* z, float* yaw) {
+    // co-op: 4 spots along the wide end, the first two in the middle (the host fishes where solo players do)
+    static const float SPOT_Z[DOCK_SPOTS] = { -0.7f, 0.7f, -2.1f, 2.1f };
+    float mid = (DOCK_Z0 + DOCK_Z1) * 0.5f;
+    if (spot < 0 || spot >= DOCK_SPOTS) { *x = DOCK_X1 - 0.5f; *z = mid; }
+    else { *x = BIGDOCK_X1 - 0.55f; *z = mid + SPOT_Z[spot]; }
+    *y = DOCK_Y;
+    *yaw = -(float)M_PI * 0.5f;
+}
+float c3DeckLift(const C3State* s, float x, float z) {
+    if (x >= DOCK_X0 && x <= DOCK_X1 && z >= DOCK_Z0 - 0.2f && z <= DOCK_Z1 + 0.2f) return DOCK_Y;
+    if (s && s->bigDock && x >= BIGDOCK_X0 && x <= BIGDOCK_X1 && z >= BIGDOCK_Z0 && z <= BIGDOCK_Z1) return DOCK_Y;
+    return 0.0f;
+}
+void c3PlaceAtDock(int spot) {                          // fishing: the end of the dock, facing the river
+    float y;
+    c3DockSpot(spot, &c3p.x, &y, &c3p.z, &c3p.yaw);
+    c3p.y = 0.0f; c3p.vy = 0.0f;
+    c3p.pitch = -0.12f; c3p.riding = false; c3p.ground = true;
 }
 // Rooms: remember where you stood outside (saves store that, not the room's coordinates)
 static bool  inRoom;
@@ -342,6 +434,7 @@ float c3Move(const C3State* s, float fwd, float strafe, bool jump, bool sprint) 
         return moved;
     }
     cartPushOut(s);
+    matePushOut(s);
     if (hopX != 0.0f) {
         float d = hopX * 0.35f;
         if (fabsf(hopX) < 0.02f) d = hopX;
@@ -372,15 +465,26 @@ float c3Move(const C3State* s, float fwd, float strafe, bool jump, bool sprint) 
     if (across < -0.01f) c3p.faceLeft = true;
     else if (across > 0.01f) c3p.faceLeft = false;
 
-    // jump (just for fun, like the 2D town)
+    // jump: high enough (about 1.15 blocks) to hop up onto a block you left standing
     if (jump && c3p.ground) { c3p.vy = 0.16f; c3p.ground = false; }
+    float under = groundUnder(s, c3p.x, c3p.z, c3p.y);
+    if (c3p.ground && under < c3p.y - 0.01f) { c3p.ground = false; c3p.vy = 0.0f; }   // walked off a block (or it was mined)
     if (!c3p.ground) {
-        c3p.y += c3p.vy;
+        float ny = c3p.y + c3p.vy;
         c3p.vy -= 0.011f;
-        float ceil = c3p.z < 0 ? 3.0f - 1.6f : 99.0f;
-        if (c3p.y > ceil) { c3p.y = ceil; if (c3p.vy > 0) c3p.vy = 0; }
-        if (c3p.y <= 0) { c3p.y = 0; c3p.vy = 0; c3p.ground = true; }
-    }
+        if (ny > c3p.y) {                                         // going up: bump your head on blocks + the roof
+            float roof = roofAt(c3p.z);
+            if (ny + PLAYER_H > roof) { ny = roof - PLAYER_H; if (c3p.vy > 0) c3p.vy = 0; }
+            if (blockedAt(s, c3p.x, c3p.z, ny)) {
+                float top = floorf(ny + PLAYER_H);                // the bottom of the block row you hit
+                ny = top - PLAYER_H - 0.001f;
+                if (ny < c3p.y) ny = c3p.y;
+                if (c3p.vy > 0) c3p.vy = 0;
+            }
+        }
+        c3p.y = ny;
+        if (c3p.y <= under) { c3p.y = under; c3p.vy = 0; c3p.ground = true; }   // landed (on the floor or a block)
+    } else if (under > c3p.y) c3p.y = under;                      // popped up onto a block's top
     return moved;
 }
 
@@ -407,7 +511,7 @@ bool c3Raycast(const C3State* s, int* cx, int* cy, float* dist) {
     for (float t = 0.0f; t < tMax; t += 0.04f) {
         float x = o[0] + f[0] * t, y = o[1] + f[1] * t, z = o[2] + f[2] * t;
         if ((x - ex) * (x - ex) + (y - ey) * (y - ey) + (z - ez) * (z - ez) > 4.6f * 4.6f && t > c3p.camDist) return false;
-        if (z < 0.0f && (y < 0.0f || y >= 3.0f)) return false;      // floor / ceiling
+        if (z < 0.0f && (y < 0.0f || y >= roofAt(z))) return false; // floor / ceiling
         if (z > 0.0f) continue;                                     // still outside
         if (z >= -ENTRY_LEN) { if (fabsf(x) > ENTRY_HALF_W) return false; continue; }
         if (fabsf(x) >= CHUNK_W * 0.5f) return false;               // side wall
@@ -460,6 +564,13 @@ int c3Spot(const C3State* s) {
         float x, z;
         spotPos(sp, &x, &z);
         float d = (x - c3p.x) * (x - c3p.x) + (z - c3p.z) * (z - c3p.z);
+        if (sp == SPOT_FISH && s->bigDock)                 // co-op: anywhere along the wide end
+            for (int k = 0; k < DOCK_SPOTS; k++) {
+                float dx, dy, dz, dyaw;
+                c3DockSpot(k, &dx, &dy, &dz, &dyaw);
+                float dk = (dx - c3p.x) * (dx - c3p.x) + (dz - c3p.z) * (dz - c3p.z);
+                if (dk < d) d = dk;
+            }
         if (sp == SPOT_FISH && d > 2.2f) continue;        // the very end of the dock
         if (d < bestD) { bestD = d; best = sp; }
     }
@@ -713,18 +824,20 @@ static void wallFace(int sec, const float o[3], const float U[3], const float V[
     meshQuadSeen(TEX_ORES, p, uv, c);
 }
 
-// Ore slot (or crack slot) in the blockart atlas: 15x15 pixels at a 16 px pitch
+// Ore slot (or crack slot) in the blockart atlas: the 32x32 HD art
 void c3OreUV(int slot, float uv[4][2]) {
-    float px = (float)((slot % 16) * 16), py = (float)((slot / 16) * 16);
-    float u0 = (px + 0.05f) / ATLAS, u1 = (px + 14.95f) / ATLAS;
-    float v0 = 1.0f - (py + 0.05f) / ATLAS, v1 = 1.0f - (py + 14.95f) / ATLAS;
+    float px = (float)(BLOCKART_HD_X0 + (slot % 8) * BLOCKART_HD), py = (float)((slot / 8) * BLOCKART_HD);
+    float u0 = (px + 0.05f) / ATLAS_W, u1 = (px + BLOCKART_HD - 0.05f) / ATLAS_W;
+    float v0 = 1.0f - (py + 0.05f) / ATLAS_H, v1 = 1.0f - (py + BLOCKART_HD - 0.05f) / ATLAS_H;
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0; uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
 }
-// One 16x16 piece of a section's 64x64 back wall (a, b pick the piece so walls flow)
+// One 16x16 piece of a section's 64x64 back wall (a, b pick the piece so walls flow).
+// The atlas holds the current world's walls (blockArtWallSlot).
 static void wallUV(int section, int a, int b, float* u0, float* v0, float* u1, float* v1) {
-    int px = (section % 4) * 64 + (a & 3) * 16, py = 64 + (section / 4) * 64 + (b & 3) * 16;
-    *u0 = (px + 0.05f) / ATLAS; *u1 = (px + 15.95f) / ATLAS;
-    *v0 = 1.0f - (py + 0.05f) / ATLAS; *v1 = 1.0f - (py + 15.95f) / ATLAS;
+    int slot = blockArtWallSlot(section);
+    int px = (slot % 4) * 64 + (a & 3) * 16, py = BLOCKART_WALL_Y0 + (slot / 4) * 64 + (b & 3) * 16;
+    *u0 = (px + 0.05f) / ATLAS_W; *u1 = (px + 15.95f) / ATLAS_W;
+    *v0 = 1.0f - (py + 0.05f) / ATLAS_H; *v1 = 1.0f - (py + 15.95f) / ATLAS_H;
 }
 
 // The 6 faces of a unit voxel with its min corner at (x, y, z)
@@ -880,6 +993,55 @@ static void railRun(float z0, float z1) {
 // ===================================================================
 static const FacRect* FR;          // facade rects of this frame
 
+// The rock face past the current floor: the next floor's first layer of blocks, as real ores,
+// so the mine looks endless (main.c rolls the next floor ahead of time; what you see is what
+// you get). A boss floor next shows its chamber instead: the boss ore's face glowing in a
+// timber frame with red lanterns. After a world's last floor it's plain rock.
+static void buildNextFace(float z0, int secNext) {
+    const C3State* s = S;
+    float u0, v0, u1, v1, o[3], U[3], V[3], uv[4][2];
+    const float zf = z0 - CHUNK_D;                                 // the face's plane
+    bool boss = s->nextBoss && s->nextGrid && s->nextBossType > 0;
+    float pulse = 0.5f + 0.5f * sinf(s->frame * 0.07f);
+    int bx0 = s->bossCells > 0 ? s->bossX0 : 3, bx1 = s->bossCells > 0 ? s->bossX0 + s->bossCells : 11;
+    for (int y3 = 0; y3 < CHUNK_H; y3++)
+        for (int x3 = 0; x3 < CHUNK_W; x3++) {
+            if (vox(s, x3, y3, CHUNK_D - 1)) continue;
+            voxFace(F_PZ, -CHUNK_W * 0.5f + x3, (float)y3, zf - 1, 1, o, U, V);
+            if (boss && x3 >= bx0 && x3 < bx1) {                   // the boss ore, breathing a red glow
+                float tint[3] = { 1.0f + 0.5f * pulse, 0.78f + 0.14f * pulse, 0.74f + 0.1f * pulse };
+                c3OreUV(s->nextBossType, uv);
+                faceTint(TEX_ORES, o, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], 0.72f, tint);
+                continue;
+            }
+            int ore = (!boss && s->nextGrid) ? s->nextGrid[c3Row(y3, 0) * C3_COLS + x3] : 0;
+            if (ore > 0) {                                         // a real block of the next floor
+                static const float T[3] = { 0.86f, 0.86f, 0.86f };
+                c3OreUV(ore, uv);
+                faceTint(TEX_ORES, o, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], 0.68f, T);
+                continue;
+            }
+            wallUV(secNext, x3, y3, &u0, &v0, &u1, &v1);           // a cave pocket / the chamber's walls / the world's end
+            wallFace(secNext, o, U, V, u0, v0, u1, v1, boss ? 0.42f : 0.68f);
+        }
+    if (boss) {                                                    // the chamber's frame + lanterns
+        const float H = (float)CHUNK_H, xl = -CHUNK_W * 0.5f + bx0, xr = -CHUNK_W * 0.5f + bx1;
+        box(TEX_DARKWOOD, xl - 0.32f, 0.0f, zf, xl, H, zf + 0.32f, 0.5f, 0);
+        box(TEX_DARKWOOD, xr, 0.0f, zf, xr + 0.32f, H, zf + 0.32f, 0.5f, 0);
+        box(TEX_DARKWOOD, xl - 0.4f, H - 0.34f, zf, xr + 0.4f, H, zf + 0.36f, 0.5f, 0);
+        float lc[3] = { 1.5f + 0.4f * pulse, 0.45f + 0.15f * pulse, 0.3f };
+        spriteMisc(MT_LANTERN, xl - 0.55f, H - 1.0f, zf + 0.3f, 0.42f, lc);
+        spriteMisc(MT_LANTERN, xr + 0.55f, H - 1.0f, zf + 0.3f, 0.42f, lc);
+        for (int i = 0; i < 6; i++) {                              // embers drifting up in front of it
+            unsigned h = hash32((unsigned)(i * 7919 + 17));
+            float age = (float)((s->frame + (int)(h % 240u)) % 240) / 240.0f;
+            float col[3] = { 1.7f, 0.5f + 0.3f * age, 0.2f };
+            float sz = 0.09f * (1.0f - age) + 0.02f;
+            spriteMisc(MT_SPARK, xl + 0.5f + hashf(h) * (xr - xl - 1.0f), 0.2f + age * (H - 0.6f), zf + 0.15f + hashf(h + 1) * 0.5f, sz, col);
+        }
+    }
+}
+
 static void buildChunkShell(int k, bool current) {
     const C3State* s = S;
     int f = s->minFloor + k;
@@ -897,7 +1059,7 @@ static void buildChunkShell(int k, bool current) {
                 voxFace(F_PY, wx, -1, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, u0, v0, u1, v1, 0.62f);
             }
-            if (!current || !vox(s, x3, 2, z3) || bossHere) {      // ceiling
+            if (!current || !vox(s, x3, CHUNK_H - 1, z3) || bossHere) {   // ceiling
                 wallUV(sec, x3 + 2, bz + 1, &u0, &v0, &u1, &v1);
                 voxFace(F_NY, wx, CHUNK_H, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, u0, v0, u1, v1, 0.45f);
@@ -916,22 +1078,15 @@ static void buildChunkShell(int k, bool current) {
             }
         }
     }
-    if (current) {                                                 // the rock at the far end
-        for (int y3 = 0; y3 < CHUNK_H; y3++)
-            for (int x3 = 0; x3 < CHUNK_W; x3++) {
-                if (vox(s, x3, y3, CHUNK_D - 1)) continue;
-                wallUV(secNext, x3, y3, &u0, &v0, &u1, &v1);
-                voxFace(F_PZ, -CHUNK_W * 0.5f + x3, (float)y3, z0 - CHUNK_D - 1, 1, o, U, V);
-                wallFace(secNext, o, U, V, u0, v0, u1, v1, 0.68f);
-            }
-    }
+    if (current) buildNextFace(z0, secNext);                       // the rock at the far end: the next floor's first layer
     if (k >= 1) {                                                  // support beam + lanterns between floors
-        box(TEX_DARKWOOD, -7.0f, 0.0f, z0 - 0.15f, -6.72f, 3.0f, z0 + 0.15f, 0.5f, 0);
-        box(TEX_DARKWOOD, 6.72f, 0.0f, z0 - 0.15f, 7.0f, 3.0f, z0 + 0.15f, 0.5f, 0);
-        box(TEX_DARKWOOD, -7.0f, 2.74f, z0 - 0.16f, 7.0f, 3.0f, z0 + 0.16f, 0.5f, 0);
+        const float H = (float)CHUNK_H;
+        box(TEX_DARKWOOD, -7.0f, 0.0f, z0 - 0.15f, -6.72f, H, z0 + 0.15f, 0.5f, 0);
+        box(TEX_DARKWOOD, 6.72f, 0.0f, z0 - 0.15f, 7.0f, H, z0 + 0.15f, 0.5f, 0);
+        box(TEX_DARKWOOD, -7.0f, H - 0.26f, z0 - 0.16f, 7.0f, H, z0 + 0.16f, 0.5f, 0);
         float lc[3] = { 1.3f, 1.2f, 1.0f };
-        spriteMisc(MT_LANTERN, -6.45f, 2.15f, z0, 0.42f, lc);
-        spriteMisc(MT_LANTERN, 6.45f, 2.15f, z0, 0.42f, lc);
+        spriteMisc(MT_LANTERN, -6.45f, H - 0.85f, z0, 0.42f, lc);
+        spriteMisc(MT_LANTERN, 6.45f, H - 0.85f, z0, 0.42f, lc);
     }
     if (cart3dShown(s) && !current) railRun(z0 - CHUNK_D, z0);     // the Mine Cart's rails (cart3d.c)
 }
@@ -1057,9 +1212,9 @@ static void buildEntrance(void) {
         }
     }
     // the first floor chunk's front wall around the opening
-    for (int y = 0; y < 3; y++)
+    for (int y = 0; y < CHUNK_H; y++)
         for (int x = -7; x < 7; x++) {
-            if (x >= -2 && x < 2) continue;
+            if (x >= -2 && x < 2 && y < (int)ENTRY_H) continue;      // the opening (the floors are taller: wall over it)
             wallUV(sec, x, y, &u0, &v0, &u1, &v1);
             voxFace(F_PZ, (float)x, (float)y, -ENTRY_LEN - 1, 1, o, U, V);
             wallFace(sec, o, U, V, u0, v0, u1, v1, 0.68f);
@@ -1211,8 +1366,21 @@ static void buildTown(void) {
         box(TEX_PLANK, DOCK_X0, DOCK_Y - 0.2f, DOCK_Z0, DOCK_X1, DOCK_Y, DOCK_Z1, 0.5f, 0);
         for (int i = 0; i < 4; i++) {
             float px = DOCK_X0 + 2.0f + i * 1.6f;
+            if (s->bigDock && px + 0.25f > BIGDOCK_X0) break;      // the wide end has its own posts
             box(TEX_DARKWOOD, px, BED_Y, DOCK_Z0 - 0.15f, px + 0.25f, DOCK_Y + 0.35f, DOCK_Z0 + 0.1f, 0.5f, 0);
             box(TEX_DARKWOOD, px, BED_Y, DOCK_Z1 - 0.1f, px + 0.25f, DOCK_Y + 0.35f, DOCK_Z1 + 0.15f, 0.5f, 0);
+        }
+        if (s->bigDock) {                                          // co-op: a wide end, 4 fishing spots side by side
+            box(TEX_PLANK, BIGDOCK_X0, DOCK_Y - 0.2f, BIGDOCK_Z0, BIGDOCK_X1, DOCK_Y - 0.005f, BIGDOCK_Z1, 0.5f, 0);
+            box(TEX_DARKWOOD, BIGDOCK_X0, DOCK_Y - 0.32f, BIGDOCK_Z0 - 0.08f, BIGDOCK_X1, DOCK_Y - 0.12f, BIGDOCK_Z0 + 0.1f, 0.5f, 0);   // edge beams
+            box(TEX_DARKWOOD, BIGDOCK_X0, DOCK_Y - 0.32f, BIGDOCK_Z1 - 0.1f, BIGDOCK_X1, DOCK_Y - 0.12f, BIGDOCK_Z1 + 0.08f, 0.5f, 0);
+            box(TEX_DARKWOOD, BIGDOCK_X1 - 0.1f, DOCK_Y - 0.32f, BIGDOCK_Z0, BIGDOCK_X1 + 0.08f, DOCK_Y - 0.12f, BIGDOCK_Z1, 0.5f, 0);
+            static const float POST_Z[5] = { BIGDOCK_Z0 + 0.15f, 12.6f, 14.0f, 15.4f, BIGDOCK_Z1 - 0.15f };   // corners + between the spots
+            for (int i = 0; i < 5; i++) {
+                float pz = POST_Z[i];
+                box(TEX_DARKWOOD, BIGDOCK_X1 - 0.3f, BED_Y, pz - 0.125f, BIGDOCK_X1 - 0.05f, DOCK_Y + 0.35f, pz + 0.125f, 0.5f, 0);
+                if (i == 0 || i == 4) box(TEX_DARKWOOD, BIGDOCK_X0 + 0.05f, BED_Y, pz - 0.125f, BIGDOCK_X0 + 0.3f, DOCK_Y + 0.35f, pz + 0.125f, 0.5f, 0);
+            }
         }
         float wo[3] = { RIVER_X0, WATER_Y, 0 }, wU[3] = { RIVER_X1 - RIVER_X0, 0, 0 }, wV[3] = { 0, 0, 60 };
         float flow = (S->frame % 600) / 600.0f * 3.0f;
@@ -1454,6 +1622,7 @@ void c3pBillboard(int fac, float x, float y, float z, float scale, bool flip, fl
 }
 void c3pSprite(int tile, float x, float y, float z, float size, const float col[3]) { spriteMisc(tile, x, y, z, size, col); }
 void c3pLight(float x, float y, float z, float shade, float out[3]) { lightAt(x, y, z, shade, out); }
+bool c3pFeetSolid(const C3State* s, float x, float z) { return pointSolid(s, x, z, 0.0f); }
 const FacRect* c3pFacRect(int fac) { return (FR && fac >= 0 && fac < NUM_FACADES) ? &FR[fac] : NULL; }
 void c3pCamera(float eye[3], float* rightX, float* rightZ) {
     if (eye) { eye[0] = camX; eye[1] = camY; eye[2] = camZ; }

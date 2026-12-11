@@ -5,7 +5,7 @@
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/world3d_preview.c (continued)
 //     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
-//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c -lm -o world3d_preview
+//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c -lm -o world3d_preview
 //   ./world3d_preview outdir       (writes .ppm files)
 #include "cave3d.h"
 #include "facades.h"
@@ -239,8 +239,8 @@ static void setupWorld(int world, C3State* s) {
     tex[TEX_FACADE].pix = tex[TEX_SKYLINE].pix = facPix;
     tex[TEX_FACADE].w = tex[TEX_SKYLINE].w = FACADE_ATLAS_W; tex[TEX_FACADE].h = tex[TEX_SKYLINE].h = FACADE_ATLAS_H;
     static const int TINT[5][4] = { {0,0,0,0},{45,150,8,8},{30,120,200,255},{30,110,230,60},{25,235,200,255} };
-    blockArtBake(ORE_RGB, TINT[world][0], TINT[world][1], TINT[world][2], TINT[world][3]);
-    tex[TEX_ORES].pix = (const uint32_t*)blockArtPixels(); tex[TEX_ORES].w = tex[TEX_ORES].h = 256;
+    blockArtBake(world, ORE_RGB, TINT[world][0], TINT[world][1], TINT[world][2], TINT[world][3]);
+    tex[TEX_ORES].pix = (const uint32_t*)blockArtPixels(); tex[TEX_ORES].w = BLOCKART_W; tex[TEX_ORES].h = BLOCKART_H;
 
     memset(s, 0, sizeof *s);
     s->cave = world; s->minFloor = 1; s->maxFloor = 100;

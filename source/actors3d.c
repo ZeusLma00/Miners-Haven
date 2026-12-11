@@ -1,9 +1,9 @@
 // The miner, the co-op partner and the pets as 3D voxel models. See actors3d.h.
 //
-// Every model is built from the 2D art's own palettes (scenery.c CHARS,
-// HATS, OUTFITS, PICKSKINS and the PET_* sprites; the colors are copied here,
-// keep them in step if the 2D art changes). 1 voxel = 1 pixel of the 2D art
-// = 1/14 of a block, so the 3D miner is the same 21 px tall as the sprite.
+// The models themselves are built elsewhere (wardrobe3d.c: the miners,
+// pets3d.c: the pets, both 1 voxel = 1/28 block); this file caches and
+// animates the miners, runs the pets' AI (follow you, dig with you) and
+// places everyone in the world each frame.
 // Model space: x = the model's right, y = up, -z = the way it faces.
 #include "actors3d.h"
 #include "vox3d.h"
@@ -11,6 +11,8 @@
 #include "c3parts.h"
 #include "cart3d.h"
 #include "wardrobe3d.h"
+#include "fish3d_types.h"
+#include "pets3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -18,59 +20,17 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979f
 #endif
-#define PX (1.0f / 14.0f)
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static float smooth01(float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); }
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
-static unsigned hsh(unsigned n) { n ^= n >> 16; n *= 0x7feb352du; n ^= n >> 15; n *= 0x846ca68bu; n ^= n >> 16; return n; }
 static float wrapA(float a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI) a += 2 * M_PI; return a; }
 static float approachA(float a, float b, float k) { return wrapA(a + wrapA(b - a) * k); }
-
-// ===================================================================
-//  Part builder: voxels written in model pixels, meshed relative to a pivot
-// ===================================================================
-typedef struct { int q0, q1; float pv[3]; } Part;
-static int PX0, PY0, PZ0;
-static void partBegin(int x0, int y0, int z0, int x1, int y1, int z1) { PX0 = x0; PY0 = y0; PZ0 = z0; voxBegin(x1 - x0, y1 - y0, z1 - z0); }
-static void B(int x0, int y0, int z0, int x1, int y1, int z1, int c) { voxBox(x0 - PX0, y0 - PY0, z0 - PZ0, x1 - PX0, y1 - PY0, z1 - PZ0, c); }
-static void V(int x, int y, int z, int c) { voxSet(x - PX0, y - PY0, z - PZ0, c); }
-static int  Gt(int x, int y, int z) { return voxGet(x - PX0, y - PY0, z - PZ0); }
-static void Ell(float cx, float cy, float cz, float rx, float ry, float rz, int c) {
-    for (int y = (int)floorf(cy - ry); y <= (int)ceilf(cy + ry); y++)
-        for (int z = (int)floorf(cz - rz); z <= (int)ceilf(cz + rz); z++)
-            for (int x = (int)floorf(cx - rx); x <= (int)ceilf(cx + rx); x++) {
-                float dx = (x + 0.5f - cx) / rx, dy = (y + 0.5f - cy) / ry, dz = (z + 0.5f - cz) / rz;
-                if (dx * dx + dy * dy + dz * dz <= 1.0f) V(x, y, z, c);
-            }
-}
-// recolor solid voxels inside a box
-static void Rc(int x0, int y0, int z0, int x1, int y1, int z1, int c) {
-    for (int y = y0; y < y1; y++) for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) if (Gt(x, y, z)) V(x, y, z, c);
-}
-static void partEnd(VoxMesh* m, Part* p, float px, float py, float pz, float sx) {
-    p->q0 = m->n;
-    voxMesh(m, PX0 - px + sx, PY0 - py, PZ0 - pz, 1.0f);
-    p->q1 = m->n;
-    p->pv[0] = px; p->pv[1] = py; p->pv[2] = pz;
-}
-static void drawPart(const VoxMesh* m, const Part* p, const VoxXf* xf, const VoxCol* pal, const float L[3]) {
-    voxDraw(m, p->q0, p->q1, xf, pal, L);
-}
-// child transform: parent * T(pivot) * extra rotations (applied by the caller after)
-static void atPivot(VoxXf* out, const VoxXf* parent, const Part* p) { *out = *parent; voxXfTrans(out, p->pv[0], p->pv[1], p->pv[2]); }
 
 // ===================================================================
 //  The miner: Wardrobe models are built by wardrobe3d.c (1 voxel = 1/28
 //  block), cached here per look and animated part by part.
 // ===================================================================
-static void hatDome(int y0, int y1, int rad, int col) {           // rounded square layers, x/z -rad..rad (the Mole's helmet)
-    for (int y = y0; y < y1; y++)
-        for (int z = -rad; z < rad; z++)
-            for (int x = -rad; x < rad; x++)
-                if (!((x == -rad || x == rad - 1) && (z == -rad || z == rad - 1))) V(x, y, z, col);
-}
-
 typedef struct {
     int look[4];
     bool used;
@@ -110,6 +70,19 @@ static float swingArm(float sw, float rest, float pitch) {
     return lerpf(hit, rest, smooth01((sw - 0.55f) / 0.45f));
 }
 
+// Fishing pose: the rotations (forward = rotX, out to the side = rotZ) that point an arm
+// from its shoulder at a spot given in blocks from the feet (x right, y up, -z forward)
+static void armAt(const MinerModel* M, int part, float tx, float ty, float tz, float* fwd, float* side) {
+    const float* pv = M->w.part[part].pv;
+    float dx = tx / W3_PX - pv[0], dy = ty / W3_PX - pv[1], dz = tz / W3_PX - pv[2];
+    float len = pv[1] - (M->w.hipY + 1.0f);                       // shoulder to the middle of the hand
+    if (len < 4.0f) len = 4.0f;
+    float d = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (d > len) { dx *= len / d; dy *= len / d; dz *= len / d; } // out of reach: point straight at it
+    *side = asinf(clampf(dx / len, -1, 1));
+    *fwd = atan2f(-dz, -dy);
+}
+
 static void hueRgb(float h, VoxCol* c) {
     float r = clampf(fabsf(fmodf(h, 6) - 3) - 1, 0, 1), g = clampf(2 - fabsf(fmodf(h + 4, 6) - 3), 0, 1), b = clampf(2 - fabsf(fmodf(h + 2, 6) - 3), 0, 1);
     c->r = (unsigned char)(80 + r * 175); c->g = (unsigned char)(80 + g * 175); c->b = (unsigned char)(80 + b * 175); c->glow = 1;
@@ -136,7 +109,14 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     float twist = 0, lean = 0;
     float legL = legA, legR = -legA;
     if (p->air) { legL = 0.55f; legR = -0.35f; armL = 0.9f; armR = restR + 0.6f; spreadL = -0.35f; spreadR = 0.35f; }
-    if (p->swing > 0 && hasPick) {
+    if (p->fishing) {                                            // both hands on the rod, standing still
+        hasPick = false;
+        legL = legR = 0; bob = 2.0f * sinf(p->frame * 0.05f) * 0.25f;
+        float sway = 0.15f * sinf(p->frame * 0.031f);              // a slow, patient sway
+        armAt(M, MP_ARM_R, F3_HAND_RIGHT + 0.03f, F3_HAND_UP, -F3_HAND_FWD, &armR, &spreadR);
+        armAt(M, MP_ARM_L, F3_HAND_RIGHT - 0.12f, F3_HAND_UP + 0.05f, -F3_HAND_FWD - 0.10f, &armL, &spreadL);
+        armR += sway * 0.2f; armL += sway * 0.2f;
+    } else if (p->swing > 0 && hasPick) {
         float sw = p->swing;
         armR = swingArm(sw, restR, p->headPitch * 2.0f);
         float w = sw < 0.38f ? smooth01(sw / 0.38f) : sw < 0.55f ? 1 - 1.8f * smooth01((sw - 0.38f) / 0.17f) : -0.8f * (1 - smooth01((sw - 0.55f) / 0.45f));
@@ -181,7 +161,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     minerPart(M, MP_ARM_L, &xf, L);
     minerAt(&xf, &upper, M, MP_ARM_R); voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
     minerPart(M, MP_ARM_R, &xf, L);
-    minerPart(M, MP_PICK, &xf, L);
+    if (hasPick) minerPart(M, MP_PICK, &xf, L);                  // put away while fishing
 }
 
 // First person: the right arm and pickaxe in the corner of the screen (bob = up/down sway while walking)
@@ -211,229 +191,18 @@ void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]) {
     minerDraw(M, p, &base, false);
 }
 // ===================================================================
-//  Pet models (palettes from scenery.c's PET_* sprites)
+//  Pets: the models and their animation live in pets3d.c
 // ===================================================================
-#define N_PETS 5
-#define PET_QUADS 700
-#define PET_PARTS 8
-typedef struct { VoxQuad quads[PET_QUADS]; VoxMesh mesh; Part part[PET_PARTS]; VoxCol pal[12]; bool built; } PetModel;
-static PetModel petM[N_PETS];
-static bool petFlies(int pet) { return pet == 1 || pet == 3; }
-
-static void palSet(PetModel* P, int i, int r, int g, int b, int glow) { P->pal[i].r = (unsigned char)r; P->pal[i].g = (unsigned char)g; P->pal[i].b = (unsigned char)b; P->pal[i].glow = (unsigned char)glow; }
-
-// wing: membrane 1 voxel thick in the x-z plane, x from root to tip (sgn = -1 left)
-static void wingVox(int sgn, int len, int y, int bone, int skin) {
-    static const int EDGE[10] = { 2, 3, 4, 3, 4, 5, 4, 3, 2, 1 };
-    for (int i = 0; i < len; i++) {
-        int x = sgn < 0 ? -3 - i : 2 + i;
-        int e = EDGE[i * 10 / len];
-        B(x, y, -2, x + 1, y + 1, -1, bone);
-        B(x, y, -1, x + 1, y + 1, e, (i % 3 == 2) ? bone : skin);
-    }
-}
-
-static void buildPet(int pet) {
-    PetModel* P = &petM[pet];
-    P->mesh.q = P->quads; P->mesh.n = 0; P->mesh.cap = PET_QUADS;
-    memset(P->part, 0, sizeof P->part);
-    VoxMesh* m = &P->mesh;
-    switch (pet) {
-    case 0: {   // Mole: round brown digger in a yellow helmet with a lamp, pink nose, big cream claws
-        palSet(P, 1, 132, 92, 70, 0); palSet(P, 2, 176, 134, 104, 0); palSet(P, 3, 96, 64, 50, 0); palSet(P, 4, 240, 196, 60, 0);
-        palSet(P, 5, 196, 150, 40, 0); palSet(P, 6, 255, 250, 200, 1); palSet(P, 7, 20, 14, 16, 0); palSet(P, 8, 240, 140, 160, 0);
-        palSet(P, 9, 236, 200, 180, 0); palSet(P, 10, 96, 64, 50, 0);
-        partBegin(-6, 0, -9, 6, 11, 7);
-        Ell(0, 3.5f, 0.5f, 4.6f, 3.6f, 5.2f, 1);
-        Rc(-6, 0, -9, 6, 2, 3, 2); Rc(-6, 0, 4, 6, 11, 7, 3);
-        B(-2, 1, -7, 2, 4, -4, 1); B(-1, 2, -8, 1, 4, -7, 8);
-        B(-3, 4, -5, -2, 5, -4, 7); B(2, 4, -5, 3, 5, -4, 7);
-        hatDome(6, 7, 4, 5); hatDome(7, 9, 3, 4); B(-2, 9, -2, 2, 10, 2, 4); B(-1, 7, -5, 1, 9, -3, 6);
-        partEnd(m, &P->part[0], 0, 0, 0, 0);
-        for (int s = 0; s < 2; s++) {
-            int x0 = s ? 2 : -5;
-            partBegin(x0, 0, -8, x0 + 3, 3, -2);
-            B(x0, 0, -6, x0 + 3, 2, -3, 9); B(x0, 0, -7, x0 + 3, 1, -6, 9); V(s ? x0 + 1 : x0 + 1, 0, -8, 9);
-            partEnd(m, &P->part[1 + s], x0 + 1.5f, 2, -4, 0);
-            partBegin(s ? 2 : -4, 0, 3, s ? 4 : -2, 1, 6);
-            B(s ? 2 : -4, 0, 3, s ? 4 : -2, 1, 6, 10);
-            partEnd(m, &P->part[3 + s], s ? 3.0f : -3.0f, 1, 4, 0);
-        }
-        break; }
-    case 1: {   // Bat: purple fluff ball, yellow eyes, fangs, membrane wings
-        palSet(P, 1, 92, 70, 124, 0); palSet(P, 2, 130, 104, 164, 0); palSet(P, 3, 64, 46, 92, 0); palSet(P, 4, 110, 80, 140, 0);
-        palSet(P, 5, 255, 220, 90, 1); palSet(P, 6, 250, 250, 250, 0); palSet(P, 7, 220, 130, 170, 0);
-        partBegin(-3, 0, -4, 3, 9, 3);
-        Ell(0, 3, 0, 2.6f, 2.9f, 2.4f, 1);
-        Rc(-3, 0, -4, 3, 3, 0, 2);
-        B(-2, 5, -1, -1, 8, 1, 1); B(1, 5, -1, 2, 8, 1, 1); V(-2, 6, -1, 7); V(1, 6, -1, 7);
-        V(-2, 3, -3, 5); V(1, 3, -3, 5); V(-1, 1, -3, 6); V(0, 1, -3, 6);
-        partEnd(m, &P->part[0], 0, 0, 0, 0);
-        partBegin(-12, 2, -3, -2, 4, 6); wingVox(-1, 8, 3, 4, 3); partEnd(m, &P->part[1], -2.5f, 3.5f, 0, 0);
-        partBegin(2, 2, -3, 12, 4, 6);   wingVox(1, 8, 3, 4, 3);  partEnd(m, &P->part[2], 2.5f, 3.5f, 0, 0);
-        break; }
-    case 2: {   // Rock Golem: grey stone, mossy shoulders, glowing cyan eyes, big fists
-        palSet(P, 1, 146, 144, 136, 0); palSet(P, 2, 108, 106, 100, 0); palSet(P, 3, 186, 184, 174, 0); palSet(P, 4, 110, 240, 255, 1);
-        palSet(P, 5, 90, 150, 70, 0); palSet(P, 6, 60, 110, 50, 0);
-        partBegin(-4, 4, -3, 4, 11, 3);
-        B(-4, 4, -3, 4, 11, 3, 1);
-        for (int y = 4; y < 11; y++) for (int z = -3; z < 3; z++) for (int x = -4; x < 4; x++)
-            if (hsh((unsigned)(x * 17 + y * 59 + z * 23)) % 6 == 0) V(x, y, z, 2);
-        Rc(-4, 10, -3, 4, 11, 3, 3); V(-4, 10, -3, 0); V(3, 10, -3, 0); V(-4, 10, 2, 0); V(3, 10, 2, 0);
-        B(-4, 10, -2, -1, 11, 1, 5); B(1, 10, 0, 4, 11, 3, 5); V(-2, 10, -1, 6); B(0, 7, -3, 2, 9, -2, 5); V(1, 7, -3, 6);
-        partEnd(m, &P->part[0], 0, 4, 0, 0);
-        partBegin(-3, 11, -4, 3, 16, 2);
-        B(-3, 11, -3, 3, 15, 2, 1); B(-3, 14, -4, 3, 15, -3, 3); B(-2, 12, -4, -1, 13, -3, 4); B(1, 12, -4, 2, 13, -3, 4);
-        Rc(-3, 14, -3, 3, 15, 2, 3); B(-1, 15, -1, 2, 16, 1, 5);
-        partEnd(m, &P->part[1], 0, 11, 0, 0);
-        for (int s = 0; s < 2; s++) {
-            int x0 = s ? 4 : -7;
-            partBegin(s ? 4 : -8, 1, -2, s ? 8 : -4, 11, 2);
-            B(x0, 5, -1, x0 + 3, 10, 1, 1); B(s ? 4 : -8, 1, -2, s ? 8 : -4, 5, 2, 2); B(s ? 4 : -8, 4, -2, s ? 8 : -4, 5, -1, 3);
-            B(x0, 9, -1, x0 + 2, 10, 1, 5);
-            partEnd(m, &P->part[2 + s], s ? 5.5f : -5.5f, 9.5f, 0, 0);
-            partBegin(s ? 1 : -4, 0, -2, s ? 4 : -1, 4, 2);
-            B(s ? 1 : -4, 0, -2, s ? 4 : -1, 4, 2, 2); B(s ? 1 : -4, 0, -2, s ? 4 : -1, 1, -1, 3);
-            partEnd(m, &P->part[4 + s], s ? 2.5f : -2.5f, 4, 0, 0);
-        }
-        break; }
-    case 3: {   // Baby Dragon: red with a yellow belly, cream horns, purple wings, glowing eyes
-        palSet(P, 1, 226, 84, 52, 0); palSet(P, 2, 170, 52, 36, 0); palSet(P, 3, 250, 206, 96, 0); palSet(P, 4, 150, 60, 120, 0);
-        palSet(P, 5, 200, 100, 150, 0); palSet(P, 6, 240, 236, 210, 0); palSet(P, 7, 255, 255, 140, 1); palSet(P, 8, 36, 16, 16, 0);
-        partBegin(-4, 0, -4, 4, 9, 6);
-        Ell(0, 4, 0.5f, 3.1f, 3.1f, 4.1f, 1);
-        Rc(-4, 0, -4, 4, 4, 2, 3);
-        V(0, 7, -1, 2); V(0, 7, 1, 2); V(0, 7, 3, 2);
-        B(-3, 0, -2, -1, 2, 0, 1); B(1, 0, -2, 3, 2, 0, 1); B(-3, 0, 2, -1, 2, 4, 1); B(1, 0, 2, 3, 2, 4, 1);
-        Rc(-3, 0, -2, 3, 1, 0, 3);
-        partEnd(m, &P->part[0], 0, 0, 0, 0);
-        partBegin(-3, 5, -10, 3, 14, -1);
-        B(-2, 7, -6, 2, 11, -2, 1); B(-2, 7, -9, 2, 10, -6, 1); B(-2, 7, -9, 2, 8, -6, 3); B(-1, 5, -4, 1, 8, -2, 1);
-        V(-1, 9, -9, 8); V(0, 9, -9, 8);
-        B(-3, 10, -5, -2, 11, -4, 7); B(2, 10, -5, 3, 11, -4, 7);
-        B(-2, 11, -3, -1, 13, -2, 6); B(1, 11, -3, 2, 13, -2, 6); V(-2, 13, -2, 6); V(1, 13, -2, 6);
-        partEnd(m, &P->part[1], 0, 6.5f, -3, 0);
-        partBegin(-13, 6, -3, -2, 8, 6); wingVox(-1, 9, 7, 5, 4); partEnd(m, &P->part[2], -3, 7, 0, 0);
-        partBegin(2, 6, -3, 13, 8, 6);   wingVox(1, 9, 7, 5, 4);  partEnd(m, &P->part[3], 3, 7, 0, 0);
-        partBegin(-2, 1, 4, 2, 5, 13);
-        B(-1, 2, 4, 1, 4, 7, 1); B(-1, 2, 7, 1, 3, 10, 1); B(-2, 2, 10, 2, 3, 12, 2); B(-1, 3, 10, 1, 4, 11, 2);
-        partEnd(m, &P->part[4], 0, 3, 4.5f, 0);
-        break; }
-    default: {  // Crystal Fox: blue body, white face, pointy ears, a glowing crystal tail
-        palSet(P, 1, 120, 170, 230, 0); palSet(P, 2, 84, 128, 200, 0); palSet(P, 3, 220, 240, 255, 0); palSet(P, 4, 168, 200, 236, 0);
-        palSet(P, 5, 150, 240, 255, 1); palSet(P, 6, 80, 200, 240, 1); palSet(P, 7, 30, 30, 60, 0); palSet(P, 8, 40, 40, 70, 0);
-        partBegin(-3, 3, -4, 3, 9, 6);
-        B(-2, 4, -3, 2, 8, 5, 1); V(-2, 7, -3, 0); V(1, 7, -3, 0); V(-2, 7, 4, 0); V(1, 7, 4, 0);
-        Rc(-2, 7, -3, 2, 8, 5, 2); Rc(-2, 4, -3, 2, 7, -2, 3); Rc(-2, 4, -2, 2, 5, 5, 4);
-        partEnd(m, &P->part[0], 0, 3, 0, 0);
-        partBegin(-3, 6, -11, 3, 15, -1);
-        B(-2, 7, -6, 2, 11, -2, 3); B(-3, 7, -5, -2, 9, -3, 4); B(2, 7, -5, 3, 9, -3, 4);
-        B(-1, 7, -9, 1, 9, -6, 4); B(-1, 8, -10, 1, 9, -9, 8);
-        B(-2, 9, -7, -1, 10, -6, 7); B(1, 9, -7, 2, 10, -6, 7);
-        B(-2, 11, -4, 0, 12, -2, 3); B(-2, 12, -4, -1, 14, -3, 3); V(-2, 13, -4, 5);
-        B(0, 11, -4, 2, 12, -2, 3);  B(1, 12, -4, 2, 14, -3, 3);  V(1, 13, -4, 5);
-        partEnd(m, &P->part[1], 0, 7, -3, 0);
-        for (int k = 0; k < 4; k++) {
-            int x0 = (k & 1) ? 0 : -2, z0 = (k & 2) ? 3 : -3;
-            partBegin(x0, 0, z0, x0 + 2, 5, z0 + 2);
-            B(x0, 0, z0, x0 + 2, 5, z0 + 2, (k & 2) ? 2 : 1); B(x0, 0, z0, x0 + 2, 1, z0 + 2, 3);
-            partEnd(m, &P->part[2 + k], x0 + 1.0f, 4.5f, z0 + 1.0f, 0);
-        }
-        partBegin(-3, 4, 4, 3, 15, 13);
-        B(-1, 6, 5, 1, 8, 7, 1);
-        Ell(0, 9.5f, 9.0f, 2.3f, 3.0f, 2.6f, 5);
-        for (int y = 6; y < 14; y++) for (int z = 6; z < 12; z++) for (int x = -3; x < 3; x++)
-            if (Gt(x, y, z) == 5 && hsh((unsigned)(x * 7 + y * 13 + z * 29)) % 3 == 0) V(x, y, z, 6);
-        V(0, 13, 9, 5); V(-1, 13, 8, 5); V(0, 14, 9, 5); V(-3, 10, 10, 6); V(2, 10, 10, 6); V(0, 9, 12, 5);
-        partEnd(m, &P->part[6], 0, 7, 5, 0);
-        break; }
-    }
-    P->built = true;
-}
+#define N_PETS PETS3D_N
+static bool petFlies(int pet) { return pets3dFlies(pet); }
+bool actors3dPetFlies(int pet) { return pets3dFlies(pet); }
 
 void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
                      const float light[3], const float camEye[3]) {
     if (pet < 0 || pet >= N_PETS) return;
     if (!meshBoxView(x - 1.6f, y - 0.4f, z - 1.6f, x + 1.6f, y + 2.0f, z + 1.6f)) return;   // off screen: skip the whole model
     voxFrame(camEye);
-    PetModel* P = &petM[pet];
-    if (!P->built) buildPet(pet);
-    float st = strike > 0 ? 1.0f - strike / 14.0f : 0.0f;     // 0..1 through the attack
-    float atk = strike > 0 ? sinf(st * M_PI) : 0.0f;
-    float ph = walk * 9.0f;
-    bool moving = walk > 0.0001f;
-    float mv = moving ? 1.0f : 0.0f;
-    VoxXf base; voxXfIdent(&base);
-    voxXfTrans(&base, x, y, z); voxXfRotY(&base, yaw); voxXfScale(&base, PX);
-    VoxXf xf, body;
-    const float* L = light;
-    VoxMesh* m = &P->mesh;
-    switch (pet) {
-    case 0: {   // Mole: waddle; front claws dig when it strikes
-        body = base;
-        voxXfTrans(&body, 0, fabsf(sinf(ph)) * 0.8f * mv, -atk * 1.5f);
-        voxXfRotZ(&body, sinf(ph) * 0.08f * mv); voxXfRotX(&body, -atk * 0.25f);
-        drawPart(m, &P->part[0], &body, P->pal, L);
-        for (int s = 0; s < 2; s++) {
-            float a = strike > 0 ? sinf(frame * 1.1f + s * M_PI) * 0.9f : sinf(ph + s * M_PI) * 0.5f * mv;
-            atPivot(&xf, &body, &P->part[1 + s]); voxXfRotX(&xf, a); drawPart(m, &P->part[1 + s], &xf, P->pal, L);
-            atPivot(&xf, &body, &P->part[3 + s]); voxXfRotX(&xf, -sinf(ph + s * M_PI) * 0.5f * mv); drawPart(m, &P->part[3 + s], &xf, P->pal, L);
-        }
-        break; }
-    case 1: {   // Bat: flaps all the time, dives at the block
-        body = base;
-        voxXfTrans(&body, 0, sinf(frame * 0.12f) * 1.5f - atk * 2.0f, -atk * 4.0f);
-        voxXfRotX(&body, -atk * 0.5f);
-        drawPart(m, &P->part[0], &body, P->pal, L);
-        float flap = sinf(frame * 0.38f) * 0.75f + 0.15f;
-        atPivot(&xf, &body, &P->part[1]); voxXfRotZ(&xf, -flap); drawPart(m, &P->part[1], &xf, P->pal, L);
-        atPivot(&xf, &body, &P->part[2]); voxXfRotZ(&xf, flap);  drawPart(m, &P->part[2], &xf, P->pal, L);
-        break; }
-    case 2: {   // Rock Golem: stomps, swings its arms, pounds with both fists
-        body = base;
-        voxXfTrans(&body, 0, fabsf(sinf(ph * 0.7f)) * 0.6f * mv, 0);
-        voxXfRotZ(&body, sinf(ph * 0.7f) * 0.06f * mv);
-        float leg = sinf(ph * 0.7f) * 0.5f * mv;
-        atPivot(&xf, &base, &P->part[4]); voxXfRotX(&xf, leg);  drawPart(m, &P->part[4], &xf, P->pal, L);
-        atPivot(&xf, &base, &P->part[5]); voxXfRotX(&xf, -leg); drawPart(m, &P->part[5], &xf, P->pal, L);
-        VoxXf up = body;
-        voxXfTrans(&up, 0, 4, 0); voxXfRotX(&up, -atk * 0.2f); voxXfTrans(&up, 0, -4, 0);
-        atPivot(&xf, &up, &P->part[0]); drawPart(m, &P->part[0], &xf, P->pal, L);
-        atPivot(&xf, &up, &P->part[1]); voxXfRotY(&xf, sinf(frame * 0.02f) * 0.15f); drawPart(m, &P->part[1], &xf, P->pal, L);
-        float pound = strike > 0 ? (st < 0.5f ? smooth01(st * 2) * 2.4f : lerpf(2.4f, 0.5f, smooth01((st - 0.5f) * 3))) : 0;
-        for (int s = 0; s < 2; s++) {
-            float a = strike > 0 ? pound : (s ? -leg : leg) * 0.8f;
-            atPivot(&xf, &up, &P->part[2 + s]); voxXfRotX(&xf, a); drawPart(m, &P->part[2 + s], &xf, P->pal, L);
-        }
-        break; }
-    case 3: {   // Baby Dragon: slow wing beats, tail sway, lunges with its head when it breathes fire
-        body = base;
-        voxXfTrans(&body, 0, sinf(frame * 0.09f) * 1.2f, 0);
-        drawPart(m, &P->part[0], &body, P->pal, L);
-        atPivot(&xf, &body, &P->part[1]); voxXfRotX(&xf, sinf(frame * 0.05f) * 0.1f - atk * 0.35f); voxXfTrans(&xf, 0, 0, -atk * 1.5f);
-        drawPart(m, &P->part[1], &xf, P->pal, L);
-        float flap = sinf(frame * 0.22f) * 0.65f + 0.2f;
-        atPivot(&xf, &body, &P->part[2]); voxXfRotZ(&xf, -flap); drawPart(m, &P->part[2], &xf, P->pal, L);
-        atPivot(&xf, &body, &P->part[3]); voxXfRotZ(&xf, flap);  drawPart(m, &P->part[3], &xf, P->pal, L);
-        atPivot(&xf, &body, &P->part[4]); voxXfRotY(&xf, sinf(frame * 0.07f) * 0.35f); voxXfRotX(&xf, sinf(frame * 0.05f) * 0.12f);
-        drawPart(m, &P->part[4], &xf, P->pal, L);
-        break; }
-    default: {  // Crystal Fox: trots (diagonal pairs), tail sways, pounces
-        float jump = strike > 0 ? sinf(st * M_PI) : 0;
-        body = base;
-        voxXfTrans(&body, 0, fabsf(sinf(ph)) * 0.6f * mv + jump * 3.0f, -jump * 3.0f);
-        voxXfRotX(&body, (st < 0.5f ? 0.25f : -0.25f) * jump);
-        float leg = sinf(ph) * 0.6f * mv;
-        for (int k = 0; k < 4; k++) {
-            float a = ((k == 0 || k == 3) ? leg : -leg) + jump * ((k & 2) ? -0.7f : 0.7f);
-            atPivot(&xf, &body, &P->part[2 + k]); voxXfRotX(&xf, a); drawPart(m, &P->part[2 + k], &xf, P->pal, L);
-        }
-        atPivot(&xf, &body, &P->part[0]); drawPart(m, &P->part[0], &xf, P->pal, L);
-        atPivot(&xf, &body, &P->part[1]); voxXfRotX(&xf, -0.4f * jump + sinf(frame * 0.04f) * 0.06f); drawPart(m, &P->part[1], &xf, P->pal, L);
-        atPivot(&xf, &body, &P->part[6]); voxXfRotY(&xf, sinf(frame * 0.08f + ph) * 0.35f); voxXfRotX(&xf, 0.15f * sinf(frame * 0.05f));
-        drawPart(m, &P->part[6], &xf, P->pal, L);
-        break; }
-    }
+    pets3dDraw(pet, x, y, z, yaw, walk, strike, frame, light, camEye);
 }
 
 // ===================================================================
@@ -481,7 +250,9 @@ void actors3dSetLook(const int look[4], const int partnerLook[4]) {
 typedef struct { float yaw, stride, swing, lastX, lastZ; int lastSwing, sinceSwing; bool init; } Walker;
 static Walker you, mate[C3_MATES];
 
-static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing, float* moved) {
+// faceCam: first-person view, the body always turns with the camera (chase: the
+// player model must follow the character in FPV, for you and for teammates)
+static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing, bool faceCam, float* moved) {
     float dx = x - w->lastX, dz = z - w->lastZ, d = sqrtf(dx * dx + dz * dz);
     if (!w->init || d > 1.2f) { w->init = true; w->yaw = camYaw; d = 0; }
     w->lastX = x; w->lastZ = z;
@@ -489,14 +260,18 @@ static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing,
     if (w->swing > 0) { w->swing += 1.0f / 11.0f; if (w->swing >= 1.0f) w->swing = 0; }
     if (newSwing) w->sinceSwing = 0; else if (w->sinceSwing < 999) w->sinceSwing++;
     float want = w->yaw;
-    if (w->sinceSwing < 40) want = camYaw;                      // mining: face the block you aim at
+    if (faceCam || w->sinceSwing < 40) want = camYaw;           // FPV / mining: face where you look
     else if (d > 0.004f) want = atan2f(-dx, -dz);               // walking: face the way you go
-    w->yaw = approachA(w->yaw, want, w->sinceSwing < 40 ? 0.45f : 0.28f);
+    w->yaw = approachA(w->yaw, want, faceCam ? 0.6f : w->sinceSwing < 40 ? 0.45f : 0.28f);
     w->stride += ((d > 0.004f ? 1.0f : 0.0f) - w->stride) * 0.25f;
     *moved = d;
 }
 
 // ---- pets ----
+// Pets follow you everywhere (town, Riverside, the cave, rooms) and only go to a
+// block while main.c keeps handing them one (actors3dPetReady every frame: it does
+// that while you're digging and the Pets tab is on Mining). Blocks, buildings and
+// walls are solid for them; boxed in for a while, they pop over with a poof.
 typedef struct {
     int pet;
     float x, y, z, yaw, walk;
@@ -505,9 +280,10 @@ typedef struct {
     int strike;
     float jump;                // how high a ground pet hops to reach its block
     int stuck;                 // frames it couldn't get on (blocks in the way)
+    int call;                  // frames left of "come here!" (Pets tab Call): hurries to you
+    int hop;                   // frames left of a happy hop (it reached you after a call)
 } Pet3;
 static Pet3 pets3[2];
-static const float PET_SPEED[N_PETS] = { 0.055f, 0.085f, 0.045f, 0.075f, 0.09f };
 
 static bool cellSolid(const C3State* s, int x, int y3, int z3) {
     if (x < 0 || x >= CHUNK_W || y3 < 0 || y3 >= CHUNK_H || z3 < 0 || z3 >= CHUNK_D) return false;
@@ -522,21 +298,22 @@ static bool petPointSolid(const C3State* s, float x, float y, float z) {
     float zt = c3FloorFrontZ(s);
     if (z > zt) return false;                                      // the dug-out tunnel in front of the floor
     int x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)floorf(y), z3 = (int)floorf(zt - z);
+    if (z3 >= CHUNK_D) return true;                                // rock beyond the floor
     if (y3 < 0) y3 = 0;
     return cellSolid(s, x3, y3, z3);
 }
-// Does a pet's body (a box of half-size r round x, z, from y to y + 0.5) touch a block?
+// Does a pet's body (a box of half-size r round x, z, from y to y + 0.5) touch a block, a wall
+// or a building? Town, the entrance tunnel and rooms use the player's own feet test.
 static bool petBodySolid(const C3State* s, float x, float y, float z, float r) {
+    bool outside = s->room != 0 || z > -ENTRY_LEN;
     for (int c = 0; c < 4; c++) {
         float px = x + ((c & 1) ? r : -r), pz = z + ((c & 2) ? r : -r);
+        if (outside) { if (c3pFeetSolid(s, px, pz)) return true; continue; }
+        if (fabsf(px) > CHUNK_W * 0.5f - 0.02f) return true;       // the floor's side walls
         if (petPointSolid(s, px, y + 0.05f, pz) || petPointSolid(s, px, y + 0.5f, pz)) return true;
     }
     return false;
 }
-// How far each pet's model reaches out in front of its middle while it works (snout, claws,
-// half its lunge), in blocks: it stands this far (+ a hair) from the face so nothing sinks in
-static const float PET_REACH[N_PETS] = { 0.70f, 0.42f, 0.50f, 0.77f, 0.84f };
-static const float PET_HALF[N_PETS]  = { 0.40f, 0.22f, 0.32f, 0.30f, 0.30f };   // body half-width for walking
 
 // Where a pet stands to work block (cx, cy): the open side nearest to you
 static void petGoal(const C3State* s, int pet, int cx, int cy, float g[3], float* faceYaw, float* jump) {
@@ -559,10 +336,9 @@ static void petGoal(const C3State* s, int pet, int cx, int cy, float g[3], float
         if (score < best) { best = score; memcpy(n, p, sizeof n); bx = nx; by = ny; bz = nz; }
     }
     bool fly = petFlies(pet);
-    // stand off the face by the model's reach (it used to stand 0.64 from the block's middle,
-    // so snouts, claws and lunges sank into the block); if that spot is rock, back off to the
-    // middle of the open cell instead
-    float dist = 0.5f + PET_REACH[pet] + 0.04f;
+    // stand off the face by the model's reach (snout, claws, half its lunge: pets3dReach), so
+    // nothing sinks into the block; if that spot is rock, back off to the middle of the open cell
+    float dist = 0.5f + pets3dReach(pet) + 0.04f;
     for (int k = 0; k < 3; k++) g[k] = c[k] + (n[k] - c[k]) * dist;
     if (petPointSolid(s, g[0], fly ? c[1] - 0.25f : (float)by + 0.1f, g[2])) {
         dist = 1.0f;
@@ -578,44 +354,67 @@ static void petGoal(const C3State* s, int pet, int cx, int cy, float g[3], float
     *faceYaw = atan2f(-(c[0] - g[0]), -(c[2] - g[2]));
 }
 
+static void petPoof(const Pet3* p, float r, float g, float b) { float a[3] = { p->x, p->y, p->z }; poof(a, r, g, b); }
+
+// Where pet slot k trails you: a little behind, one on each side; in a narrow dig or
+// next to a wall, right behind you, else at your feet
+static void petFollowSpot(const C3State* s, int k, int id, float out[3]) {
+    float sy = sinf(you.yaw), cy = cosf(you.yaw), side = k ? 1.0f : -1.0f, r = pets3dHalf(id) * 0.5f;
+    out[0] = c3p.x + cy * side * 0.85f + sy * 0.6f; out[1] = c3p.y; out[2] = c3p.z - sy * side * 0.85f + cy * 0.6f;
+    if (petFlies(id)) out[1] = c3p.y + pets3dHover(id);
+    if (petBodySolid(s, out[0], out[1], out[2], r)) {
+        out[0] = c3p.x + sy * (0.7f + 0.35f * k); out[2] = c3p.z + cy * (0.7f + 0.35f * k);
+        if (petBodySolid(s, out[0], out[1], out[2], r)) { out[0] = c3p.x; out[2] = c3p.z; }
+    }
+}
+
 static void petsUpdate(const C3State* s, const C3Camera* cam) {
+    // the first pet went to rest and the second moved up to slot 1: it keeps walking where it was
+    if (s->pets[0] >= 0 && s->pets[0] != pets3[0].pet && pets3[1].placed && pets3[1].pet == s->pets[0]) {
+        if (pets3[0].placed && pets3[0].pet >= 0) petPoof(&pets3[0], 0.9f, 0.85f, 1.0f);
+        pets3[0] = pets3[1];
+        pets3[1].placed = false; pets3[1].pet = -1;
+    }
     for (int k = 0; k < 2; k++) {
         Pet3* p = &pets3[k];
         int id = s->pets[k];
-        if (id < 0 || id >= N_PETS) { p->pet = -1; p->placed = false; continue; }
-        float sy = sinf(you.yaw), cy = cosf(you.yaw), side = k ? 1.0f : -1.0f;
-        float follow[3] = { c3p.x + cy * side * 0.85f + sy * 0.6f, c3p.y, c3p.z - sy * side * 0.85f + cy * 0.6f };
-        if (petFlies(id)) follow[1] = c3p.y + 1.05f;
-        if (petBodySolid(s, follow[0], follow[1], follow[2], PET_HALF[id] * 0.5f)) {   // narrow dig: tag along right behind you
-            follow[0] = c3p.x + sy * 0.7f; follow[2] = c3p.z + cy * 0.7f;
-            if (petBodySolid(s, follow[0], follow[1], follow[2], PET_HALF[id] * 0.5f)) { follow[0] = c3p.x; follow[2] = c3p.z; }
+        if (id < 0 || id >= N_PETS) {
+            if (p->placed && p->pet >= 0) petPoof(p, 0.9f, 0.85f, 1.0f);   // sent to rest: off it goes
+            p->pet = -1; p->placed = false; p->call = 0; continue;
         }
-        if (id != p->pet || !p->placed) {
+        float follow[3];
+        petFollowSpot(s, k, id, follow);
+        if (id != p->pet || !p->placed) {                          // just called out: pops in beside you
             p->pet = id; p->placed = true; p->x = follow[0]; p->y = follow[1]; p->z = follow[2]; p->yaw = you.yaw;
-            p->tx = -1; p->arrived = false; p->strike = 0;
+            p->tx = -1; p->arrived = false; p->strike = 0; p->stuck = 0;
+            petPoof(p, 1.0f, 0.95f, 0.7f);
         }
         if (p->targetAge < 1000) p->targetAge++;
         float g[3], faceYaw = you.yaw;
-        bool working = p->tx >= 0 && p->targetAge < 6 && !s->cleared && s->room == 0 &&
+        bool working = p->call <= 0 && p->tx >= 0 && p->targetAge < 6 && !s->cleared && s->room == 0 &&
                        p->tx < C3_COLS && p->ty < C3_ROWS && s->grid[p->ty * C3_COLS + p->tx] != 0;
-        if (s->bossActive && p->tx >= 0 && p->targetAge < 6 && !s->cleared && s->room == 0) working = true;
+        if (s->bossActive && p->call <= 0 && p->tx >= 0 && p->targetAge < 6 && !s->cleared && s->room == 0) working = true;
         if (working) petGoal(s, id, p->tx, p->ty, g, &faceYaw, &p->jump);
-        else { memcpy(g, follow, sizeof g); p->jump = 0; }
+        else {
+            memcpy(g, follow, sizeof g); p->jump = 0;
+            float lx = c3p.x - p->x, lz = c3p.z - p->z;            // waiting by you: look at you
+            if (lx * lx + lz * lz > 0.01f) faceYaw = atan2f(-lx, -lz);
+        }
         float dx = g[0] - p->x, dy = g[1] - p->y, dz = g[2] - p->z, d = sqrtf(dx * dx + dz * dz);
-        float moved = 0;
-        if (d > 14.0f || fabsf(dy) > 6.0f) {                       // too far to walk (town <-> deep floor): pop over
-            float a[3] = { p->x, p->y, p->z };
-            poof(a, 1, 1, 0.9f);
-            p->x = g[0]; p->y = g[1]; p->z = g[2];
-            float b[3] = { p->x, p->y, p->z };
-            poof(b, 1, 1, 0.9f);
+        float moved = 0, r = pets3dHalf(id);
+        bool farCall = p->call > 0 && d > 5.0f;
+        if (d > 14.0f || fabsf(dy) > 6.0f || farCall) {           // too far to walk (town <-> deep floor, a room) or called: pop over
+            petPoof(p, 1, 1, 0.9f);
+            p->x = g[0]; p->y = g[1]; p->z = g[2]; p->stuck = 0;
+            petPoof(p, 1.0f, farCall ? 0.6f : 1.0f, farCall ? 0.8f : 0.9f);   // (called: a pink one)
+            if (farCall) p->hop = 22;
         } else if (d > 0.02f) {
-            float sp = PET_SPEED[id] * (d > 3.0f ? 2.2f : 1.0f);
+            float sp = pets3dSpeed(id) * (d > 3.0f ? 2.2f : 1.0f) * (p->call > 0 ? 2.0f : 1.0f);
             if (!working && s->walkMul > 1.0f && s->walkMul <= 4.0f) sp *= s->walkMul;   // keep up with a Walk Speed upgrade
+            if (!working && c3p.riding) sp *= 2.5f;                                       // and with the Mine Cart
             float step = sp < d ? sp : d;
-            float nx = p->x + dx / d * step, nz = p->z + dz / d * step, r = PET_HALF[id];
-            // blocks are solid for pets too: slide along them, and if it's boxed in a while
-            // (or already stuck inside one), pop over to where it's going
+            float nx = p->x + dx / d * step, nz = p->z + dz / d * step;
+            // solid things slide it along; boxed in a while (or already stuck inside one): pop over
             bool inRock = petBodySolid(s, p->x, p->y, p->z, r);         // (already in one: just walk out)
             if (!inRock && petBodySolid(s, nx, p->y, nz, r)) {
                 if (!petBodySolid(s, nx, p->y, p->z, r)) nz = p->z;
@@ -625,11 +424,10 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
             float mx = nx - p->x, mz = nz - p->z, got = sqrtf(mx * mx + mz * mz);
             if (got < step * 0.3f) p->stuck++; else p->stuck = 0;
             if (p->stuck > 25 && !petBodySolid(s, g[0], g[1], g[2], r * 0.5f)) {
-                float a[3] = { p->x, p->y, p->z };
-                poof(a, 1, 1, 0.9f);
+                petPoof(p, 1, 1, 0.9f);
                 nx = g[0]; nz = g[2]; p->y = g[1]; got = 0; p->stuck = 0;
-                float b[3] = { nx, p->y, nz };
-                poof(b, 1, 1, 0.9f);
+                p->x = nx; p->z = nz;
+                petPoof(p, 1, 1, 0.9f);
             }
             p->x = nx; p->z = nz;
             moved = got;
@@ -641,6 +439,11 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
         p->arrived = working && d < 0.15f && fabsf(dy) < 0.3f;
         p->goalTx = p->tx; p->goalTy = p->ty;
         if (p->strike > 0) p->strike--;
+        if (p->call > 0) {
+            p->call--;
+            if (d < 0.3f && p->hop == 0) { p->hop = 22; p->call = 0; }    // made it: a happy hop
+        }
+        if (p->hop > 0) p->hop--;
 
         // draw (skip when it's off in the fog)
         float ex = p->x - cam->eye[0], ez = p->z - cam->eye[2];
@@ -650,6 +453,7 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
         for (int i = 0; i < 3; i++) if (L[i] < 0.32f) L[i] = 0.32f;    // pets stay readable in dark tunnels
         float hop = 0;
         if (p->strike > 0 && p->jump > 0) hop = p->jump * sinf((1.0f - p->strike / 14.0f) * M_PI);
+        if (p->hop > 0) hop += 0.28f * sinf((1.0f - p->hop / 22.0f) * M_PI);
         actors3dDrawPet(id, p->x, p->y + hop, p->z, p->yaw, moved > 0.004f ? p->walk : 0.0f, p->strike, s->frame + k * 37, L, cam->eye);
     }
 }
@@ -685,6 +489,13 @@ bool actors3dPetReady(int slot, int cx, int cy, bool fallback2d) {
     return p->arrived && p->goalTx == cx && p->goalTy == cy;
 }
 
+void actors3dPetCall(int slot) {
+    Pet3* p = &pets3[slot & 1];
+    p->call = 150;
+    p->tx = -1;
+    p->hop = 0;
+}
+
 void actors3dPetHit(int slot) {
     Pet3* p = &pets3[slot & 1];
     p->strike = 14;
@@ -702,6 +513,12 @@ void actors3dPetHit(int slot) {
             float o[3] = { p->x + fx * 0.5f, p->y + 0.3f, p->z + fz * 0.5f }, v[3] = { (i - 2) * 0.012f, 0.03f, (i & 1) * 0.01f };
             addSpark(o, v, 20, 0.05f, 0.002f, 0.75f, 0.74f, 0.7f);
         }
+    } else if (p->pet == 4) {                                      // Crystal Fox: crystal glints off the block
+        float fx = -sinf(p->yaw), fz = -cosf(p->yaw);
+        for (int i = 0; i < 4; i++) {
+            float o[3] = { p->x + fx * 0.75f, p->y + 0.45f, p->z + fz * 0.75f }, v[3] = { (i - 1.5f) * 0.012f, 0.025f, (i & 1) * 0.008f - 0.004f };
+            addSpark(o, v, 18, 0.04f, 0.0015f, 0.6f, 0.95f, 1.0f);
+        }
     }
 }
 
@@ -715,11 +532,13 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     float moved;
     bool newSwing = c3p.swing > you.lastSwing;
     you.lastSwing = c3p.swing;
-    walkerStep(&you, c3p.x, c3p.z, c3p.yaw, newSwing, &moved);
+    walkerStep(&you, c3p.x, c3p.z, c3p.yaw, newSwing, !c3p.thirdPerson && !c3p.riding, &moved);
     Miner3dPose pose;
     memset(&pose, 0, sizeof pose);
-    pose.x = c3p.x; pose.y = c3p.y + cart3dLift(0); pose.z = c3p.z; pose.yaw = you.yaw;   // riding: stands in the Mine Cart
+    pose.x = c3p.x; pose.y = c3p.y + cart3dLift(0) + c3DeckLift(s, c3p.x, c3p.z); pose.z = c3p.z; pose.yaw = you.yaw;   // riding: stands in the Mine Cart
     pose.walk = c3p.walk; pose.stride = c3p.riding ? 0 : you.stride; pose.air = !c3p.ground;
+    pose.fishing = s->fishing;                                     // the rod in both hands, the pickaxe put away
+    if (pose.fishing) { pose.stride = 0; pose.air = false; pose.yaw = c3p.yaw; pose.swing = 0; }
     pose.swing = you.swing;
     memcpy(pose.look, lookYou, sizeof pose.look);
     pose.headPitch = c3p.pitch * 0.5f;
@@ -743,18 +562,19 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
         int anim = m->anim & 3;
         bool ns = (anim == 2 && w->lastSwing != 2);
         w->lastSwing = anim;
-        walkerStep(w, m->x, m->z, m->yaw, ns, &moved);
+        walkerStep(w, m->x, m->z, m->yaw, ns, (m->anim & C3_ANIM_FPV) && !m->riding, &moved);
         static float mateWalk[C3_MATES];
         mateWalk[i] += moved;
         float dx = m->x - cam->eye[0], dz = m->z - cam->eye[2];
         if (dx * dx + dz * dz < (cam->fogFar + 3) * (cam->fogFar + 3)) {
             Miner3dPose mp;
             memset(&mp, 0, sizeof mp);
-            mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : 0.0f; mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
+            mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : m->y + c3DeckLift(s, m->x, m->z); mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
             mp.walk = mateWalk[i]; mp.stride = m->riding ? 0 : w->stride; mp.swing = w->swing;
+            if (m->fishing) { mp.fishing = true; mp.stride = 0; mp.swing = 0; mp.yaw = m->yaw; }   // fishing off their dock spot
             memcpy(mp.look, m->look, sizeof mp.look);
             mp.frame = s->frame + 50 + i * 23;
-            c3pLight(mp.x, 0.9f, mp.z, 1.0f, mp.light);
+            c3pLight(mp.x, mp.y + 0.9f, mp.z, 1.0f, mp.light);
             actors3dDrawMiner(&mp, cam->eye);
         }
     }
