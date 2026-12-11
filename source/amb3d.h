@@ -5,13 +5,14 @@
 //   Frost:     snowflakes of every size; diamond-dust glints in the sun
 //   Fungal:    glowing spores drifting up, puff seeds, bioluminescent motes at night
 //   Celestial: twinkling stardust, slow rising light orbs, falling petals
-// Particles live in a box that wraps round the camera (world-fixed while you
-// walk, recycled at the edges, shrunk near them so nothing pops). Cost: at
-// most AMB3D_MAX camera-facing quads a frame. Plain C, no 3DS headers.
+// Particles live in the world (V1.3.1): the ground is cut into squares, each with its own hashed
+// slots, so a mote stays put while you walk; only squares in front of the camera within ~15 units
+// are made (turn round and the ones behind you go, the ones ahead are already in place).
+// Cost: at most AMB3D_MAX camera-facing quads a frame. Plain C, no 3DS headers.
 #pragma once
 #include <stdbool.h>
 
-#define AMB3D_MAX 96
+#define AMB3D_MAX 160
 
 // tile = tex3d.h MT_*; w/h = quad size (w shrinks for a butterfly's flap), rot = spin in the
 // view plane (radians), col = color multiplier (already lit; may go over 1 for glowing ones)

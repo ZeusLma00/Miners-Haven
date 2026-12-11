@@ -273,82 +273,107 @@ static void put(WallMote* m, float x, float y, float z, float size, const float 
     for (int i = 0; i < 3; i++) m->col[i] = col[i] * k;
 }
 
+// The motes live in the world (V1.3.1, chase: particles must stay put in the air, not follow you):
+// the tunnel is cut into 2-unit slices along z, each slice has its own slots (hashed from the
+// slice number), and only slices / motes in front of the camera are made at all. Turn round and
+// the ones behind you are dropped while the ones you now face are already in place.
+#define MOTE_SLICE 2.0f
+#define MOTE_RANGE 11.0f
+static bool moteSeen(float x, float z, const float eye[3], float fx, float fz, float* fade) {
+    float dx = x - eye[0], dz = z - eye[2], d = sqrtf(dx * dx + dz * dz);
+    if (d > MOTE_RANGE) return false;
+    if (dx * fx + dz * fz < 0.5f * d - 0.6f) return false;   // outside the view (with a little slack)
+    float f = (MOTE_RANGE - d) / 2.5f;                       // fade out toward the far end
+    *fade = f > 1 ? 1 : f;
+    return true;
+}
 int wall3dMotes(int frame, const float eye[3], float fwdX, float fwdZ,
                 Wall3dSectionAt sectionAt, Wall3dOpen open, WallMote* out) {
     int n = 0;
     float hw;
-    (void)fwdX;
-    // which section the camera's area is in decides how many slots run (the most of any nearby section)
-    int maxG = 0, maxP = 0;
-    for (int i = -1; i <= 2; i++) {
-        int sec = sectionAt(eye[2] + fwdZ * 4.0f * i, &hw);
-        if (sec < 0 || sec >= NUM_SECTIONS) continue;
-        if (ANIM[sec].glints > maxG) maxG = ANIM[sec].glints;
-        if (ANIM[sec].parts > maxP) maxP = ANIM[sec].parts;
+    float fl = sqrtf(fwdX * fwdX + fwdZ * fwdZ);
+    if (fl < 1e-4f) return 0;
+    fwdX /= fl; fwdZ /= fl;
+    int s0 = (int)floorf((eye[2] - MOTE_RANGE) / MOTE_SLICE), s1 = (int)floorf((eye[2] + MOTE_RANGE) / MOTE_SLICE);
+    // nearest slices first, so the cap drops far ones
+    int order[32], no = 0;
+    for (int sl = s0; sl <= s1 && no < 32; sl++) {
+        float cz = (sl + 0.5f) * MOTE_SLICE - eye[2];
+        if (cz * fwdZ < -MOTE_SLICE - 0.5f * fabsf(fwdX) * 4.0f) continue;   // wholly behind you
+        order[no++] = sl;
     }
-    if (maxG > 16) maxG = 16;
-    if (maxP > WALL3D_MAX_MOTES - maxG) maxP = WALL3D_MAX_MOTES - maxG;
-
-    // Glints: short twinkles at random spots on the side walls and ceiling ahead of you
-    for (int i = 0; i < maxG && n < WALL3D_MAX_MOTES; i++) {
-        int per = 70 + (int)(hash32(i * 31u + 7u) % 60u);
-        int tt = frame + (int)(hash32(i * 977u + 3u) % (unsigned)per);
-        unsigned cyc = (unsigned)(tt / per);
-        float age = (float)(tt % per) / per;
-        unsigned h = hash32(i * 7919u + cyc * 104729u + 17u);
-        float r1 = hashf(h), r2 = hashf(h + 1), r3 = hashf(h + 2), r4 = hashf(h + 3);
-        float z = eye[2] + fwdZ * (1.0f + r2 * 10.0f) + (r3 - 0.5f) * 4.0f;
-        int sec = sectionAt(z, &hw);
-        if (sec < 0 || i >= ANIM[sec].glints) continue;
-        const WallAnim* a = &ANIM[sec];
-        float x, y, cx, cy;                        // (cx, cy) = a point in the air just off that spot
-        if (r1 < 0.2f) { y = CEIL_Y - 0.05f; x = -hw + 0.4f + r4 * (2 * hw - 0.8f); cx = x; cy = CEIL_Y - 0.3f; }
-        else { x = r1 < 0.6f ? -hw + 0.05f : hw - 0.05f; y = 0.25f + r4 * (CEIL_Y - 0.5f); cx = x < 0 ? x + 0.3f : x - 0.3f; cy = y; }
-        if (!open(cx, cy, z)) continue;
-        float env = tsin(age * 0.5f);              // 0 -> 1 -> 0
-        env = env * env * env;
-        if (env < 0.12f) continue;
-        put(&out[n++], x, y, z, a->glintSize * env, (h & 64) ? a->glintCol : a->glintCol2, 0.6f + 0.5f * env, MT_SPARK);
-    }
-
-    // Particles floating in the tunnel around you
-    for (int j = 0; j < maxP && n < WALL3D_MAX_MOTES; j++) {
-        unsigned salt = 5000u + j * 131u;
-        float r0 = hashf(salt);
-        float zGuess = eye[2] + fwdZ * (0.5f + r0 * 7.0f);
-        int sec0 = sectionAt(zGuess, &hw);
-        if (sec0 < 0) continue;
-        const WallAnim* a = &ANIM[sec0];
-        if (a->part == P_NONE || j >= a->parts) continue;
-        static const int LIFE[] = { 0, 260, 80, 170, 320, 280, 150 };
-        int per = LIFE[a->part] + (int)(hash32(salt + 1) % 40u);
-        int tt = frame + (int)(hash32(salt + 2) % (unsigned)per);
-        unsigned cyc = (unsigned)(tt / per);
-        float age = (float)(tt % per) / per;
-        unsigned h = hash32(salt * 3u + cyc * 2654435u);
-        float r1 = hashf(h), r2 = hashf(h + 1), r3 = hashf(h + 2), r4 = hashf(h + 3);
-        float z = eye[2] + fwdZ * (0.5f + r2 * 7.0f) + (r3 - 0.5f) * 3.0f;
-        int sec = sectionAt(z, &hw);
-        if (sec != sec0) continue;
-        float x = -hw + 0.3f + r1 * (2 * hw - 0.6f), y, size = a->partSize;
-        float fade = tsin(age * 0.5f) * 3.0f;      // grow in, shrink out
-        if (fade > 1) fade = 1;
-        switch (a->part) {
-        case P_DUST:   y = CEIL_Y - 0.1f - age * 2.9f; x += 0.15f * tsin(age * 1.5f + r4); break;
-        case P_SNOW:   y = CEIL_Y - 0.1f - age * 2.9f; x += 0.3f * tsin(age * 2.0f + r4); z += 0.2f * tsin(age * 1.3f + r4 + 0.25f); break;
-        case P_DRIP:                               // swells on the ceiling, then falls
-            if (age < 0.55f) { y = CEIL_Y - 0.04f; size *= 0.4f + age; fade = 1; }
-            else { float f = (age - 0.55f) / 0.45f; y = CEIL_Y - 0.04f - f * f * CEIL_Y; fade = 1; }
-            break;
-        case P_EMBER:  y = 0.1f + age * 2.8f; x += 0.25f * tsin(age * 1.5f + r4); size *= 0.75f + 0.25f * tsin(age * 7.0f + r4); break;
-        case P_SPORE:  y = 0.3f + age * 2.4f; x += 0.4f * tsin(age * 1.2f + r4); z += 0.3f * tsin(age * 0.9f + r4 + 0.3f); break;
-        default:       y = 0.05f + age * 1.6f; size *= 0.5f + age; if (age > 0.94f) size *= 1.6f; break;   // bubble (pops at the top)
+    for (int i = 1; i < no; i++)
+        for (int j = i; j > 0 && fabsf((order[j] + 0.5f) * MOTE_SLICE - eye[2]) < fabsf((order[j - 1] + 0.5f) * MOTE_SLICE - eye[2]); j--) {
+            int t = order[j]; order[j] = order[j - 1]; order[j - 1] = t;
         }
-        if (y < 0.02f || y > CEIL_Y - 0.02f) continue;
-        if (!open(x, y, z)) continue;              // not inside an ore block
-        size *= fade;
-        if (size < 0.012f) continue;
-        put(&out[n++], x, y, z, size, (h & 128) ? a->partCol : a->partCol2, 1.0f, MT_DOT);
+    for (int oi = 0; oi < no && n < WALL3D_MAX_MOTES; oi++) {
+        int sl = order[oi];
+        float zc = (sl + 0.5f) * MOTE_SLICE;
+        int sec = sectionAt(zc, &hw);
+        if (sec < 0 || sec >= NUM_SECTIONS) continue;
+        const WallAnim* a = &ANIM[sec];
+        unsigned base = (unsigned)(sl * 7919 + 100000);
+        // Glints: short twinkles at spots on the side walls and ceiling (about glints per 12 units)
+        float gq = a->glints * MOTE_SLICE / 12.0f;
+        int ng = (int)gq + (hashf(base * 3u + 1u) < gq - (int)gq ? 1 : 0);
+        for (int i = 0; i < ng && n < WALL3D_MAX_MOTES; i++) {
+            unsigned salt = base * 31u + (unsigned)i * 977u;
+            int per = 70 + (int)(hash32(salt) % 60u);
+            int tt = frame + (int)(hash32(salt + 3u) % (unsigned)per);
+            unsigned cyc = (unsigned)(tt / per);
+            float age = (float)(tt % per) / per;
+            unsigned h = hash32(salt * 7u + cyc * 104729u + 17u);
+            float r1 = hashf(h), r2 = hashf(h + 1), r4 = hashf(h + 3);
+            float z = sl * MOTE_SLICE + r2 * MOTE_SLICE;
+            if (sectionAt(z, &hw) != sec) continue;
+            float x, y, cx, cy;                        // (cx, cy) = a point in the air just off that spot
+            if (r1 < 0.2f) { y = CEIL_Y - 0.05f; x = -hw + 0.4f + r4 * (2 * hw - 0.8f); cx = x; cy = CEIL_Y - 0.3f; }
+            else { x = r1 < 0.6f ? -hw + 0.05f : hw - 0.05f; y = 0.25f + r4 * (CEIL_Y - 0.5f); cx = x < 0 ? x + 0.3f : x - 0.3f; cy = y; }
+            float fade;
+            if (!moteSeen(x, z, eye, fwdX, fwdZ, &fade)) continue;
+            if (!open(cx, cy, z)) continue;
+            float env = tsin(age * 0.5f);              // 0 -> 1 -> 0
+            env = env * env * env * fade;
+            if (env < 0.12f) continue;
+            put(&out[n++], x, y, z, a->glintSize * env, (h & 64) ? a->glintCol : a->glintCol2, 0.6f + 0.5f * env, MT_SPARK);
+        }
+        // Particles floating in the tunnel (about parts per 7 units)
+        if (a->part == P_NONE) continue;
+        float pq = a->parts * MOTE_SLICE / 7.0f;
+        int np = (int)pq + (hashf(base * 5u + 2u) < pq - (int)pq ? 1 : 0);
+        for (int j = 0; j < np && n < WALL3D_MAX_MOTES; j++) {
+            unsigned salt = base * 131u + 5000u + (unsigned)j * 131u;
+            static const int LIFE[] = { 0, 260, 80, 170, 320, 280, 150 };
+            int per = LIFE[a->part] + (int)(hash32(salt + 1) % 40u);
+            int tt = frame + (int)(hash32(salt + 2) % (unsigned)per);
+            unsigned cyc = (unsigned)(tt / per);
+            float age = (float)(tt % per) / per;
+            unsigned h = hash32(salt * 3u + cyc * 2654435u);
+            float r1 = hashf(h), r2 = hashf(h + 1), r4 = hashf(h + 3);
+            float z = sl * MOTE_SLICE + r2 * MOTE_SLICE;
+            if (sectionAt(z, &hw) != sec) continue;
+            float x = -hw + 0.3f + r1 * (2 * hw - 0.6f), y, size = a->partSize;
+            float fade = tsin(age * 0.5f) * 3.0f;      // grow in, shrink out
+            if (fade > 1) fade = 1;
+            switch (a->part) {
+            case P_DUST:   y = CEIL_Y - 0.1f - age * 2.9f; x += 0.15f * tsin(age * 1.5f + r4); break;
+            case P_SNOW:   y = CEIL_Y - 0.1f - age * 2.9f; x += 0.3f * tsin(age * 2.0f + r4); z += 0.2f * tsin(age * 1.3f + r4 + 0.25f); break;
+            case P_DRIP:                               // swells on the ceiling, then falls
+                if (age < 0.55f) { y = CEIL_Y - 0.04f; size *= 0.4f + age; fade = 1; }
+                else { float f = (age - 0.55f) / 0.45f; y = CEIL_Y - 0.04f - f * f * CEIL_Y; fade = 1; }
+                break;
+            case P_EMBER:  y = 0.1f + age * 2.8f; x += 0.25f * tsin(age * 1.5f + r4); size *= 0.75f + 0.25f * tsin(age * 7.0f + r4); break;
+            case P_SPORE:  y = 0.3f + age * 2.4f; x += 0.4f * tsin(age * 1.2f + r4); z += 0.3f * tsin(age * 0.9f + r4 + 0.3f); break;
+            default:       y = 0.05f + age * 1.6f; size *= 0.5f + age; if (age > 0.94f) size *= 1.6f; break;   // bubble (pops at the top)
+            }
+            if (y < 0.02f || y > CEIL_Y - 0.02f) continue;
+            float vf;
+            if (!moteSeen(x, z, eye, fwdX, fwdZ, &vf)) continue;
+            if (!open(x, y, z)) continue;              // not inside an ore block
+            size *= fade * vf;
+            if (size < 0.012f) continue;
+            put(&out[n++], x, y, z, size, (h & 128) ? a->partCol : a->partCol2, 1.0f, MT_DOT);
+        }
     }
     return n;
 }

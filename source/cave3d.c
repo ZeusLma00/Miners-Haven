@@ -1502,14 +1502,20 @@ static void buildWeather(const C3Camera* cam) {
         }
     }
     if (cam->caveAmount > 0.4f) {                                  // dust motes in the lamp light
+        // anchored in the tunnel (2-unit slices along z, 2 motes each), only the slices in front of you
         float col[3] = { 1.0f, 0.9f, 0.7f };
-        for (int i = 0; i < 16; i++) {
-            float t = s->frame * 0.004f;
-            float x = c3p.x + sinf(t * 3 + i * 2.1f) * 3 + (hashf(i) - 0.5f) * 4;
-            float y = 0.4f + fmodf(hashf(i + 50) * 2.5f + t * (0.2f + hashf(i + 9) * 0.3f), 2.4f);
-            float z = c3p.z + cosf(t * 2 + i) * 3 + (hashf(i + 20) - 0.5f) * 4;
-            spriteMisc(MT_DOT, x, y, z, 0.04f, col);
-        }
+        float fx = -sinf(cam->yaw), fz = -cosf(cam->yaw), t = s->frame * 0.004f;
+        int sl0 = (int)floorf((cam->eye[2] - 9.0f) / 2.0f), sl1 = (int)floorf((cam->eye[2] + 9.0f) / 2.0f);
+        for (int sl = sl0; sl <= sl1; sl++)
+            for (int j = 0; j < 2; j++) {
+                unsigned h = hash32((unsigned)(sl * 2 + j) * 2654435761u + 99u);
+                float x = -2.0f + hashf(h) * 4.0f + sinf(t * 3 + hashf(h + 1) * 6.3f) * 0.6f;
+                float y = 0.4f + fmodf(hashf(h + 2) * 2.5f + t * (0.2f + hashf(h + 3) * 0.3f), 2.4f);
+                float z = sl * 2.0f + hashf(h + 4) * 2.0f + cosf(t * 2 + hashf(h + 5) * 6.3f) * 0.5f;
+                float dx = x - cam->eye[0], dz = z - cam->eye[2], d = sqrtf(dx * dx + dz * dz);
+                if (d > 9.0f || dx * fx + dz * fz < 0.5f * d - 0.5f) continue;
+                spriteMisc(MT_DOT, x, y, z, 0.04f * (d > 7.0f ? (9.0f - d) / 2.0f : 1.0f), col);
+            }
     }
 }
 
