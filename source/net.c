@@ -15,7 +15,7 @@
 #define NET_CHANNEL        1
 #define NET_FRAME_MAGIC    0x4D49u            // "MI" (v4 frames carry the sender id; v3's "MH" frames are ignored)
 #define NET_FRAME_MAX      1400               // under UDS_DATAFRAME_MAXSIZE (0x5C6)
-#define NET_QUEUE          64                 // reliable messages waiting for an ack, per link
+#define NET_QUEUE          128                // reliable messages waiting for an ack, per link
 #define NET_UNREL_MAX      16                 // unreliable messages per frame, per link (4 senders x poses + status)
 #define NET_RESEND_FRAMES  8                  // resend an unacked message after ~130 ms
 #define NET_HEARTBEAT      4                  // send at least every 4 frames (acks + keep-alive)
@@ -49,6 +49,7 @@ typedef struct {
     int  unrelN;
     int  lastRecvFrame, lastSendFrame;
     int  resendCount, quality;
+    int  graceUntil;            // netGrace: no timeout before this frame (they're typing on the keyboard)
 } Peer;
 
 static NetState         state = NET_OFF;
@@ -84,6 +85,7 @@ static void peerReset(Peer* p, u8 id) {
     p->lastRecvFrame = p->lastSendFrame = frame;
     p->resendCount = 0;
     p->quality = 3;
+    p->graceUntil = 0;
 }
 
 static void clearPeers(void) {
@@ -332,6 +334,15 @@ static void dropPeer(u8 id, bool kick) {
     if (hosting && state == NET_CONNECTED && netPeerCount() == 0) state = NET_HOSTING;
 }
 
+// That player's console went quiet on purpose (the chat keyboard pauses its game): don't time
+// it out for this many frames (0 = back to normal). Only links this console has (guests: the host).
+void netGrace(u8 id, int frames) {
+    Peer* p = findPeer(id);
+    if (!p) return;
+    p->graceUntil = frames > 0 ? frame + frames : 0;
+    if (!frames) p->lastRecvFrame = frame;
+}
+
 void netKick(u8 id) {
     if (!hosting || id == NET_HOST_ID) return;
     dropPeer(id, true);
@@ -480,7 +491,7 @@ void netPump(void) {
     for (int i = 0; i < NET_MAX_PEERS && state == NET_CONNECTED; i++) {
         Peer* p = &peers[i];
         if (!p->used) continue;
-        if (frame - p->lastRecvFrame > NET_TIMEOUT) {
+        if (frame - p->lastRecvFrame > NET_TIMEOUT && frame >= p->graceUntil) {
             if (hosting) { setErr("A player timed out", 0); dropPeer(p->id, true); continue; }
             setErr("Host timed out", 0);
             state = NET_LOST;

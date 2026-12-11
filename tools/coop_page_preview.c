@@ -7,7 +7,7 @@
 #include "font_data.h"
 #include "ore_rgb.h"
 void blockArtInit(void);
-void blockArtBake(const unsigned char rgb[][3], int tintPct, int tr, int tg, int tb);
+void blockArtBake(int cave, const unsigned char rgb[][3], int tintPct, int tr, int tg, int tb);
 void drawOreBlock(int ore, float x, float y, int shadePct, int crackStage);
 void drawPetSprite(int pet, float cx, float cy, int anim, bool faceLeft, bool lit);
 
@@ -72,6 +72,8 @@ void netSetPeerHandler(NetPeerHandler h) { (void)h; }
 void netPump(void) {}
 bool netSend(u8 type, const void* data, u16 len, bool reliable) { (void)type; (void)data; (void)len; (void)reliable; return true; }
 void netKick(u8 id) { (void)id; }
+void netGrace(u8 id, int frames) { (void)id; (void)frames; }
+const char* mhcFishName(int s, bool d) { (void)s; (void)d; return "Fish"; }
 NetState netState(void) { return NET_CONNECTED; }
 bool netIsHost(void) { return host; }
 u8   netLocalId(void) { return host ? 1 : 2; }
@@ -184,7 +186,7 @@ static Mate* stat(Mate* m, long long money, long long worth, u8 pets, s8 out0, i
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
     blockArtInit();
-    blockArtBake(ORE_RGB, 0, 0, 0, 0);
+    blockArtBake(0, ORE_RGB, 0, 0, 0, 0);
     phase = CP_PLAYING; floorValid = true; frame = 1010;
     petOwn[0] = petOwn[1] = true; petA = 1;
     // 4 players, you are the host; Mason picked
@@ -210,6 +212,27 @@ int main(int argc, char** argv) {
     trTheirsPets = 0x08; trTheirsPetXp[3] = 600; trTheirs[9] = 2; trTheirs[10] = 4; trTheirRev = 3;
     trTheirReady = true; trTheirReadyRev = 3; trTheirReadySeen = 4;
     shot(dir, "coop_tab_3_trade_window");
+    // chat (#30): the header's Chat button with 3 unread, then the chat window
+    trWindow = false; tradeReset();
+    chatHead = chatN = 0;
+    chatAdd(CHAT_SYSTEM, 0, "", "Co-op started. Tap \"Type a message\" to chat.", false);
+    chatAdd(CHAT_PLAYER, coopMateColor(0), "Mason", "anyone got diamonds? need 4 for the next pick", true);
+    chatAdd(CHAT_PLAYER, coopMyColor(), myNameP, "I have 9, trade you for gold?", false);
+    chatAdd(CHAT_PLAYER, coopMateColor(0), "Mason", "deal! sending a trade now", true);
+    chatAdd(CHAT_PLAYER, coopMateColor(1), "Lily", "Nice!", false);
+    chatAdd(CHAT_PLAYER, coopMateColor(1), "Lily", "boss floor in 2, everyone meet at the gong before we start okay?", true);
+    chatAdd(CHAT_PLAYER, coopMateColor(0), "Mason", "omw", true);
+    pickSlot = 0;
+    shot(dir, "coop_chat_1_badge");
+    mates[1].typing = true;
+    shot(dir, "coop_chat_2_typing_card");
+    chatOpen = true;
+    shot(dir, "coop_chat_3_window");
+    for (int i = 0; i < 14; i++) chatAdd(CHAT_PLAYER, coopMateColor(i % 2), i % 2 ? "Lily" : "Mason", i % 3 ? "scrolling test line, the log keeps 40 messages" : "ok", true);
+    chatScroll = 6;
+    mates[0].typing = true;
+    shot(dir, "coop_chat_4_scrolled_two_typing");
+    chatOpen = false; mates[0].typing = mates[1].typing = false;
     keysDown = KEY_TOUCH;
     touchPosition ok = { TW_OK_X + 20, TW_BTN_Y + 10 };
     coopTouchPage(ok);

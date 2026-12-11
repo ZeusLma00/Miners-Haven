@@ -17,7 +17,7 @@
 #include <3ds.h>
 #include <stdbool.h>
 
-#define NET_PROTO_VERSION  7         // 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush), 7 (V1.1.3): 4-tall floors + standing on blocks, synced fishing, next-floor seed
+#define NET_PROTO_VERSION  8         // 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush), 7 (V1.1.3): 4-tall floors + standing on blocks, synced fishing, next-floor seed, 8 (V1.1.4): chat
 #define NET_MSG_MAX        1200      // biggest single message payload (a full floor is ~1,070 bytes)
 #define NET_MAX_HOSTS      8         // games shown in the Join list
 #define NET_MAX_PLAYERS    4         // host + 3 guests (= COOP_MAX_PLAYERS)
@@ -62,6 +62,7 @@ void        netSetPeerHandler(NetPeerHandler h);
 void        netPump(void);                     // once per frame: receive, deliver, relay, resend, send
 bool        netSend(u8 type, const void* data, u16 len, bool reliable);   // to every other player
 void        netKick(u8 id);                    // host: drop this guest
+void        netGrace(u8 id, int frames);       // don't time this player out for a while (chat keyboard open)
 NetState    netState(void);
 bool        netIsHost(void);
 u8          netLocalId(void);                  // this console's player id (1 = host, 0 = not linked)
