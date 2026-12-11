@@ -1,19 +1,24 @@
-// Miner's Haven 3D beta - save slots.
-// Three separate games, each its own file in sdmc:/3ds/MinersHaven3D/:
-//   slot1.sav slot2.sav slot3.sav   (+ .tmp while writing, like before)
-//   slots.cfg                       which slot you played last
-// main.c's save code writes to saveSlotPath(), so everything it does
-// (background saves, the .tmp safety copy, wiping) only ever touches the
-// active slot. The stable game's sdmc:/3ds/MinersHaven.sav is never used.
+// Miner's Haven 3D - save files (chase #38, V1.2.0: as many saves as you like).
+// Two separate lists in sdmc:/3ds/MinersHaven3D/, never mixed:
+//   saves/<id>.sav     single-player games (+ .tmp while writing, like before)
+//   coop/<id>.sav      co-op games (each console keeps its own co-op miners)
+//   slots.cfg          which save (and which co-op save) you played last
+// Ids are 1, 2, 3... (a new save takes the next free one). main.c's save code
+// writes to saveSlotPath(), so everything it does (background saves, the .tmp
+// safety copy, wiping) only ever touches the active save.
+// Older layouts move in by themselves at launch: slot1-3.sav -> saves/1-3.sav,
+// coop.sav -> coop/1.sav, the very first MinersHaven3D.sav -> saves/1.sav.
 #pragma once
 #include <stdbool.h>
 
-#define SAVE_SLOTS 3
 #ifndef SAVE_DIR
 #define SAVE_DIR   "sdmc:/3ds/MinersHaven3D"
 #endif
+#define SAVE_LIST_MAX 200            // most saves a list shows (per kind)
 
-// What the slot picker shows, read straight from a slot's file
+enum { SAVE_SOLO, SAVE_COOP };       // the two lists
+
+// What the save picker shows, read straight from a save's file
 typedef struct {
     bool      used;          // a save file is there
     bool      damaged;       // ...but it failed its checksum (loading it starts fresh)
@@ -26,12 +31,16 @@ typedef struct {
     int       look[4];       // look.0..3: character, hat, outfit, pickaxe skin
 } SlotSummary;
 
-void        saveSlotsInit(void);          // call once at launch: makes the folder, reads the last slot
-int         saveSlotActive(void);         // 0..SAVE_SLOTS-1
-void        saveSlotSelect(int slot);     // play this slot (and remember it for next launch)
-const char* saveSlotPath(void);           // the active slot's file
-void        saveSlotSelectCoop(void);     // play the co-op game: sdmc:/3ds/MinersHaven3D/coop.sav
+void        saveSlotsInit(void);                 // once at launch: makes the folders, moves old saves in, reads slots.cfg
+// The ids in one list, most recently saved first (summaries too, if sums isn't NULL). Returns how many.
+int         saveList(int kind, int* ids, SlotSummary* sums, int max);
+void        saveSlotScanId(int kind, int id, SlotSummary* out);
+int         saveSlotNewId(int kind);             // the next free id (no file yet: the game writes it on start)
+void        saveSlotSelect(int id);              // play this single-player save (remembered for next launch)
+void        saveSlotSelectCoop(int id);          // play this co-op save
+int         saveSlotActive(void);                // the last single-player save's id (0 = none yet)
+int         saveSlotActiveCoop(void);            // the last co-op save's id (0 = none yet)
 bool        saveSlotIsCoop(void);
-void        saveSlotScan(int slot, SlotSummary* out);
-bool        saveSlotDelete(int slot);
-bool        saveSlotCopy(int from, int to);   // overwrites "to"
+const char* saveSlotPath(void);                  // the active save's file
+bool        saveSlotDelete(int kind, int id);
+int         saveSlotCopy(int kind, int from);    // copies into a new save: its id, or 0 if it failed

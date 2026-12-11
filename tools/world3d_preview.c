@@ -151,6 +151,7 @@ static void drawTri(const Vtx3* in[3], const Tex* t, bool blend) {
 
 static void drawBatch(int texId, bool blend) {
     Batch3* b = meshBatch(texId);
+    if (!tex[texId].pix) return;          // a batch this preview has no texture for (board writing)
     for (int q = 0; q + 3 < b->n; q += 4) {
         const Vtx3* t0[3] = { &b->v[q], &b->v[q + 1], &b->v[q + 2] };
         const Vtx3* t1[3] = { &b->v[q], &b->v[q + 2], &b->v[q + 3] };
@@ -203,7 +204,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     fclose(f);
     int q = 0;
     for (int t = 0; t < NUM_TEX3; t++) q += meshQuadCount(t);
-    printf("%-28s sky rects %d, quads %d (ores %d, misc %d, facade %d)\n", name, skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE));
+    printf("%-28s sky rects %d, quads %d (ores %d, misc %d, facade %d, voxw %d)\n", name, skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE), meshQuadCount(TEX_VOXW));
     for (int t = 0; t < NUM_TEX3; t++) if (meshQuadCount(t) >= MESH_CAP[t]) printf("   !! batch %d full (%d)\n", t, MESH_CAP[t]);
 }
 
@@ -233,6 +234,7 @@ static void setupWorld(int world, C3State* s) {
     for (int t = 0; t < NUM_TX; t++) {
         tex[MAP[t]].pix = txPix[t]; tex[MAP[t]].w = tex[MAP[t]].h = tex3dSize(t); tex[MAP[t]].repeat = t != TX_MISC;
     }
+    tex[TEX_VOXW] = tex[TEX_MISC];      // deco3d voxel models use the misc texture
     static uint32_t decoPix[DECO_ATLAS * DECO_ATLAS];
     deco3dBake(world, decoPix);
     tex[TEX_DECO].pix = decoPix; tex[TEX_DECO].w = tex[TEX_DECO].h = DECO_ATLAS;

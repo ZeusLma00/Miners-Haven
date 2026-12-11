@@ -30,7 +30,10 @@ enum {
     M_BOSS_CLOCK, M_BOSS_FAIL, M_BOSS_VOTE,
     M_LEFT,                                  // host -> everyone: this player's link is gone
     M_COLORS,                                // host -> everyone: each player's tag color (fixed per player, same on every 3DS)
-    M_FISH                                   // anyone: my fishing game at the dock (rod, bobber, bites, catches)
+    M_FISH,                                  // anyone: my fishing game at the dock (rod, bobber, bites, catches)
+    M_WORLD,                                 // guest -> host: "take us to this world" (req); host -> all: everyone moved there
+    M_CHAT,                                  // anyone: a chat message (typed on the 3DS keyboard)
+    M_TYPING                                 // anyone: my chat keyboard is open / closed (my game is paused meanwhile)
 };
 
 typedef struct {
@@ -80,7 +83,16 @@ typedef struct {
     float castDist, castSide, fishPos, fishVel, zonePos, zoneW, progress;
 } MsgFish;
 
+typedef struct { u8 cave, by, req, pad; } MsgWorld;   // by = the player who picked the world (net id)
+
 typedef struct { s8 cx, cy; u8 kind; } MsgPing;
+
+// chat (#30, proto 8): one Chat button on the Co-op tab; new messages only light its badge
+#define CHAT_LEN    64                     // characters in one message (incl. the end)
+#define CHAT_LOG    40                     // messages kept
+#define CHAT_GRACE  (60 * 180)             // a teammate at the keyboard isn't timed out for 3 minutes
+typedef struct { char text[CHAT_LEN]; } MsgChat;
+typedef struct { u8 on; } MsgTyping;
 typedef struct { u8 id; } MsgEmote;
 
 // boss clock + rematch (Dec 7)
@@ -152,6 +164,7 @@ typedef struct {
     CoopFish fishT;                        // ...as last heard
     bool  fishSeen;
     int   fishAt;                          // frame it was heard
+    bool  typing;                          // their chat keyboard is open
 } Mate;
 static Mate   mates[COOP_MATES];
 static int    mateTrips;                   // every teammate auto-sell added up (the shared cart's trips)
@@ -175,6 +188,19 @@ static bool   tandemTold;
 
 typedef struct { int cx, cy, kind, age; int who; bool used; } Ping;   // who: -1 = you, else a mate slot
 static Ping   pings[COOP_PING_MAX];
+
+// the chat log (oldest first in a ring)
+enum { CHAT_PLAYER, CHAT_SYSTEM };
+typedef struct { u8 kind; u32 color; char name[24]; char text[CHAT_LEN]; } ChatLine;
+static ChatLine chatLog[CHAT_LOG];
+static int    chatHead, chatN;             // ring start, lines in it
+static int    chatUnread;                  // messages from others since you last looked at the chat
+static bool   chatOpen;                    // the chat window is up on the Co-op tab
+static int    chatSeenAt = -100;           // frame the chat window was last drawn (= you're reading it)
+static int    chatScroll;                  // lines scrolled up from the newest
+static bool   chatWantType;                // open the keyboard at the start of the next frame
+static int    chatResync;                  // guest: frames until asking the host for the floor after typing
+static void chatAdd(int kind, u32 color, const char* name, const char* text, bool fromOther);
 
 static const char* const EMOTES[] = { "Over here!", "Nice!", "Thanks!", "Sell run!" };
 // Player tag colors (lobby squares, strip, name tags, maps). Fixed per player and
@@ -622,6 +648,10 @@ static void resetShared(void) {
 
 static void beginPlaying(void) {
     phase = CP_PLAYING;
+    chatHead = chatN = chatUnread = chatScroll = 0;
+    chatOpen = chatWantType = false;
+    chatResync = 0;
+    chatAdd(CHAT_SYSTEM, 0, "", "Co-op started. Tap \"Type a message\" to chat.", false);
     lobbyOpen = false;
     tradeReset();
     if (host) {
@@ -696,6 +726,9 @@ static void mateLeft(u8 id, bool told) {
     if (phase == CP_PLAYING) {
         if (host && mateCount() == 0) { endSession("Everyone else left the game. Your co-op game is saved."); return; }
         toastf("%s left co-op", name);
+        char line[CHAT_LEN];
+        snprintf(line, sizeof(line), "%s left co-op", name);
+        chatAdd(CHAT_SYSTEM, 0, "", line, false);
         mhcSfx(3);
         hostRescale();
         tryRebirthGo();                       // the ones still here may all be ready now
@@ -967,7 +1000,25 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         if (e->id >= sizeof(EMOTES) / sizeof(EMOTES[0])) return;
         m->emoteId = e->id; m->emoteAge = 0;
         toastf("%s: %s", m->name, EMOTES[e->id]);
+        chatAdd(CHAT_PLAYER, coopMateColor(mateSlot(m)), m->name, EMOTES[e->id], false);   // in the log too (no badge)
         mhcSfx(0);
+        break;
+    }
+    case M_CHAT: {
+        if (len < sizeof(MsgChat) || !m || phase != CP_PLAYING) return;
+        MsgChat c;
+        memcpy(&c, data, sizeof c);
+        c.text[CHAT_LEN - 1] = 0;
+        m->typing = false;
+        chatAdd(CHAT_PLAYER, coopMateColor(mateSlot(m)), m->name, c.text, true);
+        mhcSfx(0);                                // a soft blip; the Chat button's badge does the rest
+        break;
+    }
+    case M_TYPING: {
+        if (len < sizeof(MsgTyping) || !m) return;
+        const MsgTyping* t = data;
+        m->typing = t->on != 0;
+        netGrace(from, t->on ? CHAT_GRACE : 0);  // their game stands still while they type: don't time them out
         break;
     }
     case M_TRADE:
@@ -1003,6 +1054,20 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         myBossVote = false;
         for (int i = 0; i < COOP_MATES; i++) mates[i].bossVote = false;
         mhcBossFailed(f->floor);                          // the host's new floor (the one before the boss) follows
+        break;
+    }
+    case M_WORLD: {
+        if (len < sizeof(MsgWorld) || phase != CP_PLAYING) return;
+        const MsgWorld* w = data;
+        if (w->req) {                                     // a guest picked a world (the others see the relay: skip)
+            if (!host || !m) return;
+            mhcSwitchCaveFor(w->cave, m->name);           // new floor -> everyone (generateFloor hook)
+            coopOnCaveSwitched(w->cave, from);
+        } else if (fromHost && !host) {                   // the host moved everyone (its floor came first)
+            const Mate* who = findMate(w->by);
+            bool me = w->by == netLocalId();
+            mhcWorldMoved(w->cave, me ? "You" : who ? who->name : "A teammate", me);
+        }
         break;
     }
     case M_BOSS_VOTE: {
@@ -1356,10 +1421,78 @@ static void lobbyInput(void) {
 }
 
 // ---------------------------------------------------------------------------
+//  Chat (#30)
+// ---------------------------------------------------------------------------
+static void chatAdd(int kind, u32 color, const char* name, const char* text, bool fromOther) {
+    ChatLine* l;
+    if (chatN < CHAT_LOG) l = &chatLog[(chatHead + chatN++) % CHAT_LOG];
+    else { l = &chatLog[chatHead]; chatHead = (chatHead + 1) % CHAT_LOG; }   // full: the oldest goes
+    l->kind = (u8)kind;
+    l->color = color;
+    snprintf(l->name, sizeof(l->name), "%s", name ? name : "");
+    snprintf(l->text, sizeof(l->text), "%s", text ? text : "");
+    if (chatScroll > 0) chatScroll++;                 // scrolled back: keep the same lines in view
+    if (fromOther && !(chatOpen && frame - chatSeenAt < 3)) chatUnread++;   // not looking at the chat right now
+}
+
+// Keep what the font can draw: printable ASCII; anything else (accents, emoji) becomes '?'.
+// Runs of spaces shrink to one; false = nothing left to send.
+static bool chatClean(char* s) {
+    char* o = s;
+    for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+        unsigned char ch = *p;
+        if (ch >= 0x80) {                              // a UTF-8 sequence: one '?' for the whole character
+            if ((ch & 0xC0) == 0x80) continue;
+            ch = '?';
+        } else if (ch < 32 || ch == 127) ch = ' ';
+        if (ch == ' ' && (o == s || o[-1] == ' ')) continue;
+        *o++ = (char)ch;
+    }
+    while (o > s && o[-1] == ' ') o--;
+    *o = 0;
+    return o > s;
+}
+
+// The 3DS keyboard. It pauses this console's game while it's up, so the others are told
+// first (they won't time us out), and a guest asks the host for the floor once it's back.
+static void chatType(void) {
+    chatWantType = false;
+    MsgTyping t = { 1 };
+    netSend(M_TYPING, &t, sizeof(t), true);
+    netPump();                                         // out now, before the keyboard takes over
+    char buf[CHAT_LEN * 3] = "";                       // room for UTF-8 from the keyboard
+    bool sent = false;
+#ifdef __3DS__
+    SwkbdState kb;
+    swkbdInit(&kb, SWKBD_TYPE_NORMAL, 2, CHAT_LEN - 1);
+    swkbdSetHintText(&kb, "Message your team");
+    swkbdSetButton(&kb, SWKBD_BUTTON_LEFT, "Cancel", false);
+    swkbdSetButton(&kb, SWKBD_BUTTON_RIGHT, "Send", true);
+    swkbdSetValidation(&kb, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
+    SwkbdButton b = swkbdInputText(&kb, buf, sizeof(buf));
+    sent = b == SWKBD_BUTTON_RIGHT || b == SWKBD_BUTTON_CONFIRM;
+#endif
+    t.on = 0;
+    netSend(M_TYPING, &t, sizeof(t), true);
+    if (sent && chatClean(buf)) {
+        MsgChat c;
+        memset(&c, 0, sizeof c);
+        snprintf(c.text, sizeof(c.text), "%.*s", CHAT_LEN - 1, buf);
+        netSend(M_CHAT, &c, sizeof(c), true);
+        chatAdd(CHAT_PLAYER, coopMyColor(), netLocalName(), c.text, false);
+        chatScroll = 0;
+        mhcSfx(0);
+    }
+    if (!host) chatResync = 45;                        // after the host's queued messages are in
+}
+
+// ---------------------------------------------------------------------------
 //  Per frame
 // ---------------------------------------------------------------------------
 void coopTick(void) {
     frame++;
+    if (phase == CP_PLAYING && chatWantType) chatType();
+    if (phase != CP_PLAYING) chatWantType = false;
 
     if (phase == CP_SCAN_PENDING && lobbyOpen) {
         static int wait;
@@ -1448,6 +1581,8 @@ void coopTick(void) {
             if (down & KEY_DDOWN)  sendEmote(3);
         }
     }
+
+    if (chatResync > 0 && --chatResync == 0 && !host) netSend(M_REQFLOOR, NULL, 0, true);
 
     flushHits();
     if (frame % POSE_EVERY == 0) {
@@ -1627,11 +1762,20 @@ void coopBossClockRequest(void) {
     netSend(M_BOSS_CLOCK, &c, sizeof(c), true);
 }
 
-bool coopBlockCaveSwitch(void) {
+// World switches (chase, Dec 10): anyone can pick a world, and EVERYONE goes there and lands in
+// the plaza. A guest asks the host (M_WORLD req); the host switches (its floor goes to everyone),
+// then tells everyone who picked it (M_WORLD), and each 3DS moves its player to the plaza.
+bool coopBlockCaveSwitch(int cave) {
     if (!coopActive() || host) return false;
-    toastf("In co-op, the host (%s) picks the world", coopNames(COOP_NAMES_HOST));
-    mhcSfx(3);
+    MsgWorld w = { (u8)cave, netLocalId(), 1, 0 };
+    netSend(M_WORLD, &w, sizeof(w), true);
+    toastf("Taking everyone to %s...", mhcCaveName(cave));
     return true;
+}
+void coopOnCaveSwitched(int cave, u8 by) {
+    if (!coopActive() || !host) return;
+    MsgWorld w = { (u8)cave, by ? by : netLocalId(), 0, 0 };
+    netSend(M_WORLD, &w, sizeof(w), true);
 }
 
 // ---------------------------------------------------------------------------
@@ -1856,6 +2000,14 @@ void coopDrawLobbyTop(void) {
 #define MENU_BTN_X  194
 #define MENU_BTN_W  74
 // trade window
+#define CHAT_BTN_X  144                    // the Chat button, left of "Co-op menu"
+#define CHAT_BTN_W  46
+#define CW_LOG_Y    24                     // chat window: the log box...
+#define CW_LOG_H    178
+#define CW_LINE_H   13
+#define CW_SC       0.36f
+#define CW_TEXT_W   238                    // ...text width (the scroll arrows sit right of it)
+#define CW_ARROW_X  248
 #define TW_ROWS     8
 #define TW_ROW_H    16
 #define TW_LIST_Y   38
@@ -2132,8 +2284,142 @@ static void drawTradeWindow(void) {
     textC(trMyReady ? "Accepted" : "Accept trade", TW_OK_X + TW_OK_W / 2.0f, TW_BTN_Y + 7, 0.45f, canOk ? rgb(255, 255, 255) : DIM);
 }
 
+// The unread count on the Chat button: a red pill at its top-right corner
+static void chatBadge(float x, float y) {
+    if (chatUnread <= 0) return;
+    char b[8];
+    snprintf(b, sizeof(b), chatUnread > 9 ? "9+" : "%d", chatUnread);
+    float w = fontWidth(b, 0.28f) + 6;
+    if (w < 11) w = 11;
+    float bx = x - w / 2;
+    rect(bx + 1, y, w - 2, 11, rgb(120, 10, 10));
+    rect(bx, y + 1, w, 9, rgb(120, 10, 10));
+    rect(bx + 1, y + 1, w - 2, 9, rgb(220, 40, 40));
+    rect(bx + 2, y + 1, w - 4, 1, rgb(255, 120, 110));
+    textC(b, x, y + 1, 0.28f, rgb(255, 255, 255));
+}
+
+// Word-wraps one chat line into rows of at most maxW pixels. first = the prefix ("Name: ")
+// already on the first row. Returns the rows (pointers into buf, each row ends with a 0).
+#define CHAT_ROWS_MAX 6
+static int chatWrap(const char* s, float firstW, float maxW, char buf[CHAT_ROWS_MAX][CHAT_LEN]) {
+    int n = 0;
+    const char* p = s;
+    float avail = maxW - firstW;
+    while (*p && n < CHAT_ROWS_MAX) {
+        int len = (int)strlen(p), take = len, lastSpace = -1;
+        char tmp[CHAT_LEN];
+        for (int i = 1; i <= len; i++) {               // the longest piece that fits
+            snprintf(tmp, sizeof(tmp), "%.*s", i, p);
+            if (p[i - 1] == ' ') lastSpace = i - 1;
+            if (fontWidth(tmp, CW_SC) > avail) { take = i - 1; break; }
+        }
+        if (take < len && lastSpace > 0) take = lastSpace;   // break at a space when there is one
+        if (take <= 0) take = (n == 0 && firstW > 0) ? 0 : 1;   // a long word right after the name: start on the next row
+        snprintf(buf[n++], CHAT_LEN, "%.*s", take, p);
+        p += take;
+        while (*p == ' ') p++;
+        avail = maxW;
+    }
+    return n;
+}
+
+static int chatRows(const ChatLine* l, char rows[CHAT_ROWS_MAX][CHAT_LEN], float* nameW) {
+    char pre[32];
+    *nameW = 0;
+    if (l->kind == CHAT_PLAYER) { snprintf(pre, sizeof(pre), "%.12s: ", l->name); *nameW = fontWidth(pre, CW_SC); }
+    return chatWrap(l->text, *nameW, CW_TEXT_W, rows);
+}
+
+static void drawChatWindow(void) {
+    chatSeenAt = frame;
+    chatUnread = 0;
+    rect(0, 0, PAGE_W, 20, rgb(60, 40, 24));
+    rect(0, 20, PAGE_W, 2, rgb(200, 150, 60));
+    text("Team chat", 5, 3, 0.4f, rgb(255, 255, 255));
+    woodButton(MENU_BTN_X, 2, MENU_BTN_W, 16, "Back", 0.32f, false, true);
+
+    // the log, newest at the bottom
+    panelBox(2, CW_LOG_Y, 268, CW_LOG_H);
+    int visRows = (CW_LOG_H - 8) / CW_LINE_H;
+    // every row of every line, newest last (only as many as fit + the scroll)
+    int total = 0;
+    for (int i = 0; i < chatN; i++) {
+        char rows[CHAT_ROWS_MAX][CHAT_LEN]; float nw;
+        total += chatRows(&chatLog[(chatHead + i) % CHAT_LOG], rows, &nw);
+    }
+    int maxScroll = total > visRows ? total - visRows : 0;
+    if (chatScroll > maxScroll) chatScroll = maxScroll;
+    int first = total - visRows - chatScroll;          // row index at the top of the box
+    int r = 0;
+    for (int i = 0; i < chatN; i++) {
+        const ChatLine* l = &chatLog[(chatHead + i) % CHAT_LOG];
+        char rows[CHAT_ROWS_MAX][CHAT_LEN]; float nw;
+        int n = chatRows(l, rows, &nw);
+        for (int k = 0; k < n; k++, r++) {
+            int vr = r - first;
+            if (vr < 0 || vr >= visRows) continue;
+            float y = CW_LOG_Y + 5 + vr * CW_LINE_H;
+            if (l->kind == CHAT_SYSTEM) { text(rows[k], 8, y, CW_SC, DIM); continue; }
+            float x = 8;
+            if (k == 0) {
+                char pre[32]; snprintf(pre, sizeof(pre), "%.12s:", l->name);
+                text(pre, 8, y, CW_SC, l->color);
+                x += nw;
+            }
+            text(rows[k], x, y, CW_SC, CREAM);
+        }
+    }
+    if (!chatN) textC("No messages yet", 136, CW_LOG_Y + CW_LOG_H / 2 - 6, 0.36f, DIM);
+    // scroll arrows (only when there's more)
+    bool up = chatScroll < maxScroll, dn = chatScroll > 0;
+    woodButton(CW_ARROW_X, CW_LOG_Y + 6, 18, 22, "^", 0.4f, false, up);
+    woodButton(CW_ARROW_X, CW_LOG_Y + CW_LOG_H - 28, 18, 22, "v", 0.36f, false, dn);
+    if (maxScroll > 0) {                               // where you are in the log
+        float track = CW_LOG_H - 64, th = track * visRows / total;
+        if (th < 6) th = 6;
+        float ty = CW_LOG_Y + 32 + (track - th) * (maxScroll - chatScroll) / maxScroll;
+        rect(CW_ARROW_X + 8, CW_LOG_Y + 32, 2, track, rgb(60, 44, 32));
+        rect(CW_ARROW_X + 7, ty, 4, th, BRASS);
+    }
+
+    // who's typing right now
+    char who[64] = "";
+    int typers = 0;
+    for (int i = 0; i < COOP_MATES; i++)
+        if (mates[i].used && mates[i].typing) {
+            if (typers++ == 0) snprintf(who, sizeof(who), "%.12s is typing...", mates[i].name);
+            else snprintf(who, sizeof(who), "%d players are typing...", typers);
+        }
+
+    // the one button: type a message on the 3DS keyboard
+    float bx = 6, bw = 260;
+    rect(bx, TW_BTN_Y, bw, TW_BTN_H, BRASS);
+    rect(bx + 1, TW_BTN_Y + 1, bw - 2, TW_BTN_H - 2, rgb(56, 120, 150));
+    rect(bx + 1, TW_BTN_Y + 1, bw - 2, 2, rgb(130, 200, 230));
+    textC("Type a message", bx + bw / 2, TW_BTN_Y + (typers ? 3 : 7), 0.45f, rgb(255, 255, 255));
+    if (typers) textC(who, bx + bw / 2, TW_BTN_Y + 17, 0.28f, rgb(200, 235, 250));
+}
+
+static bool chatTouch(touchPosition t, bool down) {
+    if (!down) return true;
+    if (t.py < 20 && t.px >= MENU_BTN_X && t.px < MENU_BTN_X + MENU_BTN_W) { chatOpen = false; mhcSfx(1); return true; }
+    if (t.px >= CW_ARROW_X - 4 && t.px < CW_ARROW_X + 22) {
+        if (t.py >= CW_LOG_Y + 2 && t.py < CW_LOG_Y + 32) { chatScroll += 3; mhcSfx(0); return true; }     // older (clamped when drawn)
+        if (t.py >= CW_LOG_Y + CW_LOG_H - 32 && t.py < CW_LOG_Y + CW_LOG_H) {
+            chatScroll = chatScroll > 3 ? chatScroll - 3 : 0; mhcSfx(0); return true;
+        }
+    }
+    if (t.py >= TW_BTN_Y && t.py < TW_BTN_Y + TW_BTN_H && t.px >= 6 && t.px < 266) {
+        chatWantType = true;                               // opens at the start of the next frame
+        mhcSfx(1);
+    }
+    return true;
+}
+
 void coopDrawPage(void) {
     if (!coopActive()) return;
+    if (chatOpen) { drawChatWindow(); return; }
     if (trOn && trWindow) { drawTradeWindow(); return; }
     char buf[64];
     // header: the team, or a vote that's going on
@@ -2149,11 +2435,13 @@ void coopDrawPage(void) {
         else snprintf(buf, sizeof(buf), "Rang the gong: %s", coopNames(COOP_NAMES_GONG));
         status = buf;
     } else if (!floorValid) status = "Getting the floor...";
-    if (status) text(status, 5, 4, fontWidth(status, 0.34f) > MENU_BTN_X - 10 ? 0.28f : 0.34f, rgb(255, 180, 220));
+    if (status) text(status, 5, 4, fontWidth(status, 0.34f) > CHAT_BTN_X - 8 ? 0.28f : 0.34f, rgb(255, 180, 220));
     else {
-        snprintf(buf, sizeof(buf), "Co-op  -  %d players, x%d health", playersInGame(), hpMult);
+        snprintf(buf, sizeof(buf), "%d players, x%d health", playersInGame(), hpMult);
         text(buf, 5, 4, 0.36f, rgb(255, 255, 255));
     }
+    woodButton(CHAT_BTN_X, 2, CHAT_BTN_W, 16, "Chat", 0.34f, chatUnread > 0 && (frame / 20) % 2, true);
+    chatBadge(CHAT_BTN_X + CHAT_BTN_W - 3, 0);
     woodButton(MENU_BTN_X, 2, MENU_BTN_W, 16, "Co-op menu", 0.32f, false, true);
 
     // pick: keep it on a player who's still here (first teammate by default)
@@ -2181,7 +2469,7 @@ void coopDrawPage(void) {
     for (int i = 0; i < COOP_MATES; i++) {
         const Mate* m = &mates[i];
         if (cardRowOfSlot[i] < 0) continue;
-        const char* vote = m->ready ? "Ready to rebirth" : m->bossVote ? "Rang the Boss Gong" : NULL;
+        const char* vote = m->ready ? "Ready to rebirth" : m->bossVote ? "Rang the Boss Gong" : m->typing ? "Typing a chat message..." : NULL;
         playerCard(cardRowOfSlot[i], pickSlot == i, m->name, m->id == NET_HOST_ID ? " (host)" : NULL, coopMateColor(i),
                    placeText(m->scene, m->anim, m->pZ, m->poseSeen), vote, m->packUsed, m->packCap, mateSignal(m));
     }
@@ -2235,8 +2523,10 @@ bool coopTouchPage(touchPosition t) {
     if (!coopActive() || t.px >= PAGE_W) return false;
     bool down = (hidKeysDown() & KEY_TOUCH) != 0;
     holdFrames = down ? 0 : holdFrames + 1;
+    if (chatOpen) return chatTouch(t, down);
     if (trOn && trWindow) return pageTouchWindow(t, down);
     if (!down) return true;
+    if (t.px >= CHAT_BTN_X && t.px < CHAT_BTN_X + CHAT_BTN_W && t.py < 20) { chatOpen = true; chatScroll = 0; mhcSfx(1); return true; }
     if (t.px >= MENU_BTN_X && t.px < MENU_BTN_X + MENU_BTN_W && t.py < 20) { coopOpenLobby(); return true; }
     if (t.py >= CARD_Y0 && t.py < PANEL_Y - 2) {                       // tap a card: pick that player
         int row = (t.py - CARD_Y0) / (CARD_H + CARD_GAP);
@@ -2260,5 +2550,5 @@ bool coopTouchPage(touchPosition t) {
 bool coopPageAlert(void) {
     if (!coopActive()) return false;
     bool theyOk = trOn && trTheirReady && !trMyReady && trTheirReadyRev == trTheirRev && trTheirReadySeen == trMyRev;
-    return trNew || theyOk || (!myReady && anyMate(mateReady)) || (!myBossVote && anyMate(mateGong));
+    return trNew || theyOk || chatUnread > 0 || (!myReady && anyMate(mateReady)) || (!myBossVote && anyMate(mateGong));
 }

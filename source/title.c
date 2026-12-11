@@ -241,9 +241,12 @@ static bool inputEaten;             // the menu used this frame's buttons: the s
 static TitleInfo info;
 
 // save slot picker (see title.h)
-enum { SS_PICK, SS_DELETE_ASK, SS_COPY_DEST, SS_COPY_ASK };
+// Rows: 0 = "New Game", then one per save (slots[row - 1]), most recent first.
+enum { SS_PICK, SS_DELETE_ASK, SS_COPY_ASK };
 static TitleSlot slots[TITLE_MAX_SLOTS];
-static int  nSlots, slotSel, slotMode, copyDest, chosenSlot = -1;
+static int  nSlots, slotSel, slotMode, chosenSlot = -1, chosenCoop = -1, scrollTop;
+static bool slotsOn;          // titleSetSlots() was called: Play opens the picker
+static bool pickerCoop;       // the picker shows the co-op list
 static int  pendAct, pendA, pendB;
 static int  slotT;            // frames since the picker opened (cards slide in)
 static int  skyWorld = -1, skyFade;   // top screen: world being shown, and a quick dip to black on change
@@ -330,7 +333,10 @@ void titleStart(const TitleInfo* in) {
     phase = PH_INTRO;
     t = idleT = leaveT = fadeIn = shakeT = 0;
     nSlots = 0;
-    chosenSlot = -1;
+    slotsOn = false;
+    pickerCoop = false;
+    chosenSlot = chosenCoop = -1;
+    slotSel = scrollTop = 0;
     pendAct = TSA_NONE;
     slotMode = SS_PICK;
     skyWorld = info.world;
@@ -450,7 +456,7 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
             menuSel = 0;
             menuT = 0;
             if (play) play(SFX_TAB);
-        } else if (confirm && nSlots > 0) {   // pick a save first (titleSlotInput)
+        } else if (confirm && slotsOn) {      // pick a save first (titleSlotInput)
             phase = PH_SLOTS;
             slotMode = SS_PICK;
             slotT = 0;
@@ -769,9 +775,9 @@ void titleDrawTopEye(float eye) {
 
     int world = info.world;
     const int* look = info.look;
-    if (nSlots > 0 && (phase == PH_SLOTS || phase == PH_LEAVE)) {
-        int k = slotMode == SS_COPY_DEST || slotMode == SS_COPY_ASK ? copyDest : slotSel;
-        if (slots[k].used && !slots[k].damaged) { world = slots[k].world; look = slots[k].look; }
+    if (slotsOn && slotSel > 0 && slotSel <= nSlots && (phase == PH_SLOTS || phase == PH_LEAVE)) {
+        const TitleSlot* k = &slots[slotSel - 1];
+        if (k->used && !k->damaged) { world = k->world; look = k->look; }
     }
     if (world != skyWorld) { skyWorld = world; skyFade = 10; }
     scenerySetLook(look[0], look[1], look[2], look[3]);
@@ -877,15 +883,32 @@ static void drawButton(float cx, float cy, int pulse, bool flash) {
 #define CARD_H   50
 #define CARD_Y0  30
 #define CARD_GAP 58
+#define CARD_ROWS 3           // cards on screen at once; the list scrolls
 
-void titleSetSlots(const TitleSlot* in, int n, int sel) {
+static int nRows(void) { return nSlots + 1; }                        // + the "New Game" row
+static const TitleSlot* rowSlot(int r) { return r >= 1 && r <= nSlots ? &slots[r - 1] : NULL; }
+static void keepVisible(void) {
+    if (slotSel < scrollTop) scrollTop = slotSel;
+    if (slotSel >= scrollTop + CARD_ROWS) scrollTop = slotSel - CARD_ROWS + 1;
+    int maxTop = nRows() - CARD_ROWS;
+    if (scrollTop > maxTop) scrollTop = maxTop;
+    if (scrollTop < 0) scrollTop = 0;
+}
+
+void titleSetSlots(const TitleSlot* in, int n, int selId) {
     if (n > TITLE_MAX_SLOTS) n = TITLE_MAX_SLOTS;
     if (n < 0) n = 0;
+    slotsOn = true;
     nSlots = n;
     for (int i = 0; i < n; i++) slots[i] = in[i];
-    if (sel >= 0 && sel < n) slotSel = sel;
-    if (slotSel >= n) slotSel = 0;
+    if (selId > 0) {
+        for (int i = 0; i < n; i++) if (slots[i].id == selId) slotSel = i + 1;
+    } else if (selId == 0) slotSel = 0;
+    if (slotSel >= nRows()) slotSel = nRows() - 1;
+    if (slotSel < 0) slotSel = 0;
+    keepVisible();
 }
+bool titlePickerCoop(void) { return pickerCoop; }
 
 int titleSlotAction(int* a, int* b) {
     int act = pendAct;
@@ -896,6 +919,7 @@ int titleSlotAction(int* a, int* b) {
 }
 
 int titleChosenSlot(void) { return chosenSlot; }
+int titleChosenCoop(void) { int c = chosenCoop; chosenCoop = -1; return c; }
 
 static void setMsg(const char* m) {
     strncpy(msg, m, sizeof msg - 1);
@@ -904,30 +928,30 @@ static void setMsg(const char* m) {
 }
 
 static void chooseSlot(void (*play)(int)) {
-    chosenSlot = slotSel;
-    if (slots[slotSel].used && !slots[slotSel].damaged) {
-        info.world = slots[slotSel].world;
-        for (int i = 0; i < 4; i++) info.look[i] = slots[slotSel].look[i];
+    const TitleSlot* S = rowSlot(slotSel);
+    int id = S ? S->id : 0;
+    float cy = CARD_Y0 + (slotSel - scrollTop) * CARD_GAP + CARD_H / 2;
+    for (int k = 0; k < 24; k++) {
+        float a = frand(&rng) * 6.2832f, sp = 1.0f + frand(&rng) * 2.5f;
+        spawn(160 + cosf(a) * 120, cy + sinf(a) * 18, cosf(a) * sp, sinf(a) * sp, 0.05f, 30, 255, 236, 140, 2, true);
+    }
+    if (pickerCoop) {                             // co-op: main.c loads it and opens the lobby
+        chosenCoop = id;
+        phase = PH_COOP;
+        menuT = 0;
+        if (play) play(SFX_TAB);
+        return;
+    }
+    chosenSlot = id;
+    if (S && S->used && !S->damaged) {
+        info.world = S->world;
+        for (int i = 0; i < 4; i++) info.look[i] = S->look[i];
     } else {
         memset(info.look, 0, sizeof info.look);       // a new miner
     }
     phase = PH_LEAVE;
     leaveT = 0;
     if (play) play(SFX_TITLE_START);
-    float cy = CARD_Y0 + slotSel * CARD_GAP + CARD_H / 2;
-    for (int k = 0; k < 24; k++) {
-        float a = frand(&rng) * 6.2832f, sp = 1.0f + frand(&rng) * 2.5f;
-        spawn(160 + cosf(a) * 120, cy + sinf(a) * 18, cosf(a) * sp, sinf(a) * sp, 0.05f, 30, 255, 236, 140, 2, true);
-    }
-}
-
-static int nextOther(int from, int dir, int skip) {   // next slot that isn't "skip"
-    int k = from;
-    for (int n = 0; n < nSlots; n++) {
-        k = (k + dir + nSlots) % nSlots;
-        if (k != skip) return k;
-    }
-    return from;
 }
 
 // Dialog buttons drawn by drawAsk(): left = confirm, right = cancel
@@ -936,69 +960,63 @@ static int nextOther(int from, int dir, int skip) {   // next slot that isn't "s
 static bool inBox(int tx, int ty, float x, float y, float w, float h) {
     return tx >= x && tx < x + w && ty >= y && ty < y + h;
 }
+// scroll arrows at the right edge of the header / footer
+#define ARROW_X 268
+static bool canUp(void)   { return scrollTop > 0; }
+static bool canDown(void) { return scrollTop + CARD_ROWS < nRows(); }
 
 void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
     if (inputEaten) { inputEaten = false; return; }
-    if (phase != PH_SLOTS || nSlots <= 0 || keys == 0) return;
+    if (phase != PH_SLOTS || !slotsOn || keys == 0) return;
     bool tap = (keys & TK_TOUCH) != 0;
+    const TitleSlot* S = rowSlot(slotSel);
 
     if (slotMode == SS_PICK) {
         int tapped = -1;
-        if (tap) for (int i = 0; i < nSlots; i++)
-            if (inBox(tx, ty, CARD_X, CARD_Y0 + i * CARD_GAP, CARD_W, CARD_H)) tapped = i;
-        if (keys & TK_UP)   { slotSel = (slotSel + nSlots - 1) % nSlots; if (play) play(SFX_CURSOR); }
-        else if (keys & TK_DOWN) { slotSel = (slotSel + 1) % nSlots; if (play) play(SFX_CURSOR); }
-        else if (tapped >= 0 && tapped != slotSel) { slotSel = tapped; if (play) play(SFX_CURSOR); }
+        if (tap) {
+            for (int i = 0; i < CARD_ROWS && scrollTop + i < nRows(); i++)
+                if (inBox(tx, ty, CARD_X, CARD_Y0 + i * CARD_GAP, CARD_W, CARD_H)) tapped = scrollTop + i;
+            if (tapped < 0 && canUp() && inBox(tx, ty, ARROW_X - 6, 0, 52, 28)) {        // page up
+                slotSel = scrollTop - CARD_ROWS < 0 ? 0 : scrollTop - CARD_ROWS; scrollTop = slotSel; keepVisible();
+                if (play) play(SFX_CURSOR);
+                return;
+            }
+            if (tapped < 0 && canDown() && inBox(tx, ty, ARROW_X - 6, 202, 52, 18)) {    // page down
+                scrollTop += CARD_ROWS; slotSel = scrollTop; keepVisible();
+                if (play) play(SFX_CURSOR);
+                return;
+            }
+        }
+        if (keys & TK_UP)   { slotSel = (slotSel + nRows() - 1) % nRows(); keepVisible(); if (play) play(SFX_CURSOR); }
+        else if (keys & TK_DOWN) { slotSel = (slotSel + 1) % nRows(); keepVisible(); if (play) play(SFX_CURSOR); }
+        else if (tapped >= 0 && tapped != slotSel) { slotSel = tapped; keepVisible(); if (play) play(SFX_CURSOR); }
         else if ((keys & TK_A) || tapped == slotSel) chooseSlot(play);
-        else if (keys & TK_B) { phase = menuOn ? PH_MENU : PH_IDLE; if (play) play(SFX_CURSOR); }
+        else if (keys & TK_B) { phase = menuOn ? PH_MENU : PH_IDLE; menuT = 0; if (play) play(SFX_CURSOR); }
         else if (keys & TK_X) {
-            if (slots[slotSel].used) { slotMode = SS_DELETE_ASK; if (play) play(SFX_TAB); }
+            if (S && S->used) { slotMode = SS_DELETE_ASK; if (play) play(SFX_TAB); }
             else if (play) play(SFX_DENY);
         } else if (keys & TK_Y) {
-            if (slots[slotSel].used && !slots[slotSel].damaged && nSlots > 1) {
-                slotMode = SS_COPY_DEST;
-                copyDest = nextOther(slotSel, 1, slotSel);
-                for (int n = 0; n < nSlots; n++)              // prefer an empty slot
-                    if (n != slotSel && !slots[n].used) { copyDest = n; break; }
-                if (play) play(SFX_TAB);
-            } else if (play) play(SFX_DENY);
+            if (S && S->used && !S->damaged) { slotMode = SS_COPY_ASK; if (play) play(SFX_TAB); }
+            else if (play) play(SFX_DENY);
         }
     } else if (slotMode == SS_DELETE_ASK || slotMode == SS_COPY_ASK) {
         bool yes = (keys & TK_Y) || (tap && inBox(tx, ty, 40, BTN_Y, 112, 26));
         bool no  = (keys & (TK_B | TK_A)) || (tap && inBox(tx, ty, 168, BTN_Y, 112, 26));
-        if (yes) {
+        if (yes && S) {
             if (slotMode == SS_DELETE_ASK) {
-                pendAct = TSA_DELETE; pendA = slotSel; pendB = -1;
-                setMsg("Slot deleted");
+                pendAct = TSA_DELETE; pendA = S->id; pendB = -1;
+                setMsg("Save deleted");
                 if (play) play(SFX_BREAK);
             } else {
-                pendAct = TSA_COPY; pendA = slotSel; pendB = copyDest;
-                slotSel = copyDest;
+                pendAct = TSA_COPY; pendA = S->id; pendB = -1;
                 setMsg("Save copied");
                 if (play) play(SFX_BUY);
             }
             slotMode = SS_PICK;
-        } else if (no) {
-            slotMode = slotMode == SS_COPY_ASK ? SS_COPY_DEST : SS_PICK;
+        } else if (yes || no) {
+            slotMode = SS_PICK;
             if (play) play(SFX_CURSOR);
         }
-    } else if (slotMode == SS_COPY_DEST) {
-        int tapped = -1;
-        if (tap) for (int i = 0; i < nSlots; i++)
-            if (i != slotSel && inBox(tx, ty, CARD_X, CARD_Y0 + i * CARD_GAP, CARD_W, CARD_H)) tapped = i;
-        if (keys & TK_UP)        { copyDest = nextOther(copyDest, -1, slotSel); if (play) play(SFX_CURSOR); }
-        else if (keys & TK_DOWN) { copyDest = nextOther(copyDest, 1, slotSel);  if (play) play(SFX_CURSOR); }
-        else if (tapped >= 0 && tapped != copyDest) { copyDest = tapped; if (play) play(SFX_CURSOR); }
-        else if ((keys & TK_A) || tapped == copyDest) {
-            if (slots[copyDest].used) { slotMode = SS_COPY_ASK; if (play) play(SFX_TAB); }
-            else {
-                pendAct = TSA_COPY; pendA = slotSel; pendB = copyDest;
-                slotSel = copyDest;
-                slotMode = SS_PICK;
-                setMsg("Save copied");
-                if (play) play(SFX_BUY);
-            }
-        } else if (keys & (TK_B | TK_Y)) { slotMode = SS_PICK; if (play) play(SFX_CURSOR); }
     }
 }
 
@@ -1031,44 +1049,44 @@ static void textC(const char* s, float cx, float y, float sc, u32 col) {
     fontDraw(s, cx - fontWidthC(s, sc, col) / 2, y, sc, col);
 }
 
-static void drawCard(int i, float x, float y) {
-    const TitleSlot* S = &slots[i];
-    bool copying = slotMode == SS_COPY_DEST || slotMode == SS_COPY_ASK;
-    bool sel = copying ? i == copyDest : i == slotSel;
-    bool src = copying && i == slotSel;
-    bool chosen = phase == PH_LEAVE && i == chosenSlot;
+static void drawCard(int row, float x, float y) {
+    const TitleSlot* S = rowSlot(row);
+    bool sel = row == slotSel;
+    bool chosen = phase == PH_LEAVE && sel;
     int pulse = (int)(127 + 127 * sinf(idleT * 0.12f));
 
-    plank(x, y, CARD_W, CARD_H, sel || src ? 256 : 200);
+    plank(x, y, CARD_W, CARD_H, sel ? 256 : 200);
     if (sel) goldFrame(x, y, CARD_W, CARD_H, 150 + pulse / 3);
     if (chosen && (leaveT / 3) % 2 == 0 && leaveT < 14) R(x, y, CARD_W, CARD_H, 255, 255, 240, 120);
 
-    // slot number tab
+    // save number tab ("+" on the New Game card)
     char num[8];
-    snprintf(num, sizeof num, "%d", i + 1);
+    if (S) snprintf(num, sizeof num, "%d", S->id);
+    else snprintf(num, sizeof num, "+");
     R(x + 6, y + 6, 22, CARD_H - 12, 46, 26, 18, 200);
     R(x + 7, y + 7, 20, 2, GOLD_DK, 255);
-    textC(num, x + 17, y + 13, 0.62f, C2D_Color32(255, 220, 110, 255));
+    float ns = strlen(num) >= 3 ? 0.40f : strlen(num) == 2 ? 0.52f : 0.62f;
+    textC(num, x + 17, y + 13 + (0.62f - ns) * 14, ns, C2D_Color32(255, 220, 110, 255));
 
     // portrait niche: that save's miner, or an empty dark hollow
     float px = x + 34, py = y + 3, pw = 34, ph = CARD_H - 6;
     R(px, py, pw, ph, 30, 22, 20, 255);
     R(px, py, pw, 2, 18, 12, 10, 255);
-    if (S->used && !S->damaged) {
+    if (S && S->used && !S->damaged) {
         const unsigned char* oc = WORLD_ORE[S->world < 0 || S->world > 4 ? 0 : S->world][0];
         R(px, py + ph - 6, pw, 6, oc[0] / 3, oc[1] / 3, oc[2] / 3, 255);   // world-tinted floor
         int pose = sel && phase == PH_SLOTS ? idleT : 0;
         drawMinerPreview(px + pw / 2, py + ph - 2, 2, pose, S->look[0], S->look[1], S->look[2], S->look[3]);
     } else {
-        R(px + 13, py + 10, 8, 2, 120, 100, 80, 200);                    // a little "+" chalk mark
-        R(px + 16, py + 7, 2, 8, 120, 100, 80, 200);
+        R(px + 11, py + 19, 12, 3, 160, 130, 90, 220);                   // a chalk "+"
+        R(px + 15, py + 15, 4, 11, 160, 130, 90, 220);
     }
 
     float tx = x + 76;
     u32 white = C2D_Color32(255, 244, 220, 255), dim = C2D_Color32(230, 205, 170, 255);
-    if (!S->used) {
-        fontDraw("New Game", tx, y + 8, 0.58f, white);
-        fontDraw("Empty slot - start a fresh miner", tx, y + 28, 0.38f, dim);
+    if (!S) {
+        fontDraw(pickerCoop ? "New Co-op Game" : "New Game", tx, y + 8, 0.58f, white);
+        fontDraw(pickerCoop ? "A fresh co-op miner, its own save" : "Start a fresh miner in a new save", tx, y + 28, 0.38f, dim);
     } else if (S->damaged) {
         fontDraw("Damaged save", tx, y + 8, 0.58f, C2D_Color32(255, 150, 130, 255));
         fontDraw("Can't be read. Playing starts fresh.", tx, y + 28, 0.38f, dim);
@@ -1076,19 +1094,11 @@ static void drawCard(int i, float x, float y) {
         fontDraw(S->name, tx, y + 4, 0.56f, white);
         fontDraw(S->line1, tx, y + 21, 0.38f, dim);
         fontDraw(S->line2, tx, y + 34, 0.38f, dim);
-        oreBlock(x + CARD_W - 32, y + 15, S->world, 18, i * 7 + 3);      // the world's ore
-        int ph2 = (idleT + i * 41) % 140;
-        if (ph2 < 20 && sel) sparkle(x + CARD_W - 26 + (i * 5) % 7, y + 19, (20 - ph2) * 12, 2);
+        oreBlock(x + CARD_W - 32, y + 15, S->world, 18, row * 7 + 3);    // the world's ore
+        int ph2 = (idleT + row * 41) % 140;
+        if (ph2 < 20 && sel) sparkle(x + CARD_W - 26 + (row * 5) % 7, y + 19, (20 - ph2) * 12, 2);
     }
 
-    if (src) {                                    // copying from this one
-        R(x + CARD_W - 76, y - 7, 70, 13, 46, 26, 18, 255);
-        textC("COPY FROM", x + CARD_W - 41, y - 7, 0.34f, C2D_Color32(140, 220, 255, 255));
-    }
-    if (sel && copying) {
-        R(x + CARD_W - 76, y - 7, 70, 13, 46, 26, 18, 255);
-        textC("COPY TO", x + CARD_W - 41, y - 7, 0.34f, C2D_Color32(255, 220, 110, 255));
-    }
     if (sel && phase == PH_SLOTS) {               // nudging arrow on the left
         float nudge = 2.0f * sinf(idleT * 0.15f);
         for (int k = 0; k < 4; k++) R(x - 10 + nudge + k, y + CARD_H / 2 - 4 + k, 1, 8 - 2 * k, GOLD_HI, 255);
@@ -1108,37 +1118,59 @@ static void drawAsk(const char* title, const char* line, const char* yes) {
     textC("B  Keep", 224, BTN_Y + 5, 0.44f, C2D_Color32(255, 240, 220, 255));
 }
 
+// little gold triangle pointing up (dir -1) or down (dir 1)
+static void arrowTri(float cx, float cy, int dir, int a) {
+    for (int k = 0; k < 6; k++) {
+        float w = 2 + k * 2;
+        R(cx - w / 2, cy + (dir < 0 ? k : 5 - k), w, 1, GOLD_HI, a);
+    }
+}
+
 static void drawSlotPicker(void) {
     R(0, 0, 320, 240, 0, 0, 0, 110);              // dim the chamber behind the cards
     // header
-    plank(90, 4, 140, 20, 256);
-    textC(slotMode == SS_COPY_DEST || slotMode == SS_COPY_ASK ? "Copy to which slot?" : "Choose a Save",
-          160, 6, 0.46f, C2D_Color32(255, 230, 140, 255));
-    for (int i = 0; i < nSlots; i++) {
+    plank(80, 4, 160, 20, 256);
+    textC(pickerCoop ? "Co-op Saves" : "Choose a Save", 160, 6, 0.46f,
+          pickerCoop ? C2D_Color32(150, 220, 255, 255) : C2D_Color32(255, 230, 140, 255));
+    {   // how many saves this list has, small on the left
+        char cnt[24];
+        snprintf(cnt, sizeof cnt, nSlots == 1 ? "1 save" : "%d saves", nSlots);
+        fontDraw(cnt, 8, 9, 0.36f, C2D_Color32(230, 210, 180, 255));
+    }
+    int bob = (idleT / 12) % 2;
+    if (canUp())   arrowTri(ARROW_X + 20, 9 - bob, -1, 255);
+    for (int i = 0; i < CARD_ROWS && scrollTop + i < nRows(); i++) {
         // cards slide in from the right, one after another, when the picker opens
         int d = phase == PH_SLOTS ? slotT - i * 4 : 99;
         float slide = d >= 12 ? 0 : d <= 0 ? 330 : 330 * (1.0f - d / 12.0f) * (1.0f - d / 12.0f);
-        drawCard(i, CARD_X + slide, CARD_Y0 + i * CARD_GAP);
+        drawCard(scrollTop + i, CARD_X + slide, CARD_Y0 + i * CARD_GAP);
+    }
+    if (canDown()) arrowTri(ARROW_X + 20, 206 + bob, 1, 255);
+    if (nRows() > CARD_ROWS) {                    // scroll bar on the far right
+        float h = 168.0f * CARD_ROWS / nRows(), y = CARD_Y0 + 168.0f * scrollTop / nRows();
+        R(312, CARD_Y0, 3, 168, 0, 0, 0, 120);
+        R(312, y, 3, h, GOLD_HI, 220);
     }
     // footer hints / note
-    const char* hint = slotMode == SS_COPY_DEST ? "A  Copy here     B  Cancel"
-                                                : "A  Play    X  Delete    Y  Copy    B  Back";
+    const char* hint = pickerCoop ? "A  Pick    X  Delete    Y  Copy    B  Back"
+                                  : "A  Play    X  Delete    Y  Copy    B  Back";
     if (msgT > 0) {
         float w = fontWidth(msg, 0.42f);
-        R(160 - w / 2 - 8, 199, w + 16, 16, 30, 60, 30, 220);
-        textC(msg, 160, 200, 0.42f, C2D_Color32(190, 255, 170, 255));
+        R(160 - w / 2 - 8, 201, w + 16, 16, 30, 60, 30, 220);
+        textC(msg, 160, 202, 0.42f, C2D_Color32(190, 255, 170, 255));
     }
     R(0, 220, 320, 20, 0, 0, 0, 150);
     textC(hint, 160, 222, 0.40f, C2D_Color32(255, 236, 190, 255));
 
-    if (slotMode == SS_DELETE_ASK) {
+    const TitleSlot* S = rowSlot(slotSel);
+    if (slotMode == SS_DELETE_ASK && S) {
         char t1[40];
-        snprintf(t1, sizeof t1, "Delete Slot %d?", slotSel + 1);
+        snprintf(t1, sizeof t1, "Delete Save %d?", S->id);
         drawAsk(t1, "This miner is gone for good.", "Y  Delete");
-    } else if (slotMode == SS_COPY_ASK) {
+    } else if (slotMode == SS_COPY_ASK && S) {
         char t1[40];
-        snprintf(t1, sizeof t1, "Overwrite Slot %d?", copyDest + 1);
-        drawAsk(t1, "Its save is replaced by the copy.", "Y  Overwrite");
+        snprintf(t1, sizeof t1, "Copy Save %d?", S->id);
+        drawAsk(t1, "The copy becomes a new save.", "Y  Copy");
     }
 }
 
@@ -1252,10 +1284,11 @@ void titleMenuInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
     if (pick < 0) return;
     inputEaten = true;
     if (pick == TM_PLAY) {
-        if (nSlots > 0) { phase = PH_SLOTS; slotMode = SS_PICK; slotT = 0; if (play) play(SFX_TAB); }
+        if (slotsOn) { pickerCoop = false; phase = PH_SLOTS; slotMode = SS_PICK; slotT = 0; if (play) play(SFX_TAB); }
         else titleLeave(play);
-    } else if (pick == TM_COOP) {
-        phase = PH_COOP;                  // main.c shows the co-op lobby on the bottom screen
+    } else if (pick == TM_COOP) {        // the co-op saves first (main.c fills the list), then the lobby
+        pickerCoop = true; chosenCoop = -1;
+        phase = PH_SLOTS; slotMode = SS_PICK; slotT = 0;
         if (play) play(SFX_TAB);
     } else {
         if (play) play(pick == TM_QUIT ? SFX_CURSOR : SFX_TAB);
@@ -1271,6 +1304,11 @@ void titleEnterCoop(void) {           // back from a co-op game: straight to the
     menuT = 0;
 }
 void titleBackToMenu(void) { if (phase == PH_COOP) { phase = PH_MENU; menuT = 0; } }
+void titleBackToCoopPicker(void) {    // co-op lobby closed without starting: pick another co-op save
+    if (phase != PH_COOP) return;
+    pickerCoop = true; chosenCoop = -1;
+    phase = PH_SLOTS; slotMode = SS_PICK; slotT = 0;
+}
 
 void titleLeave(void (*play)(int sfx)) {   // into the game (main.c already loaded the save)
     if (phase == PH_LEAVE || phase == PH_DONE) return;

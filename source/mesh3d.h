@@ -16,7 +16,8 @@ enum {
     TEX_MISC,        // tex3d.c misc atlas (chests, lanterns, rails, particles, signs)
     TEX_BOARD,       // boards3d.c: the writing on the Stats + Quest Boards and shop signs (painted on the CPU)
     TEX_WALL, TEX_STONE, TEX_ROOF,   // tex3d.c, repeating: building outsides (plaster + timber, dressed stone, slates)
-    TEX_DECO,        // deco3d.c atlas: each world's extra decorations + the plaza medallion (alpha-tested)
+    TEX_DECO,        // deco3d.c atlas: the plaza medallion
+    TEX_VOXW,        // deco3d.c voxel town models (props, trees, lamps): drawn with the TEX_MISC texture
     NUM_TEX3
 };
 

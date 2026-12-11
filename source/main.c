@@ -355,6 +355,14 @@ static int  upgradeLevel[NUM_UPGRADES];
 static int  rebirths = 0;
 static bool rebirthUnlocked = false;
 static bool cavesPortalCheat = false;   // debug cheat: Caves portal shows before the first rebirth
+// World keys (chase #42): each world's final boss (its last floor) drops that world's key.
+// A rebirth costs money AND the key of your newest world (it's used up), so every run ends
+// with beating the final boss. 0 = never had it, 1 = holding it, 2 = used on a rebirth.
+enum { KEY_NONE, KEY_HELD, KEY_USED };
+static u8   worldKey[5];                // = NUM_CAVES
+static int  keyBanner;                  // frames left of the "you got the key" banner (top screen)
+static int  keyBannerWorld;
+static int  bossKeyWorld = -1;          // the boss on this floor dropped this world's key (cleared overlay)
 static bool cavesAllCheat = false;      // debug cheat: every cave is open in the Caves portal
 static int  potions[NUM_POTIONS];
 static int  potMult[NUM_PKINDS];       // active multiplier (0 = none)
@@ -368,7 +376,7 @@ static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current flo
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
        MENU_WARDROBE, MENU_PETS, MENU_TALK };   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
 enum { SCENE_TOWN, SCENE_ROOM };
-enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE };
+enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE };   // BROKE = short of the money or the world key
 
 static int   menu = MENU_NONE;
 static int   menuSel;
@@ -382,6 +390,13 @@ static float roomX = 160.0f, roomY = 220.0f;
 static int   roomPrompt = PROMPT_NONE;
 static bool  promptCooldown;
 static int   fxTimer;                  // rebirth explosion timeline (0 = not running)
+// The rebirth blast timeline (chase #41): flash, ~1.3 s of the blast tearing through the
+// Rebirth Room (room3d.c buildBlast), fade to white, white to black, reborn, fade back in
+#define FX_WHITE    78                   // start fading to white
+#define FX_BLACK   104                   // fully white: start fading to black
+#define FX_REBIRTH 128                   // fully black: the rebirth happens here
+#define FX_FADEIN  152
+#define FX_END     212
 
 static int  holdTimer;
 static int  frameCount;
@@ -842,6 +857,11 @@ static long long rebirthCost(void) {
     return c > (double)MONEY_CAP ? MONEY_CAP : (long long)c;
 }
 
+// The key a rebirth needs: your newest world's (after the last world: Celestial's, every time)
+static const char* const KEY_NAMES[NUM_CAVES] = { "Haven Key", "Crimson Key", "Frost Key", "Fungal Key", "Celestial Key" };
+static int  rebirthKeyWorld(void) { return rebirths < NUM_CAVES ? rebirths : NUM_CAVES - 1; }
+static bool hasRebirthKey(void)   { return worldKey[rebirthKeyWorld()] == KEY_HELD; }
+
 // Money text: "12,345" below a million, then "1.25M", "3.40B", "7.0T", "2.5Qa", "1.1Qi"
 static const char* moneyStr(long long v) {
     static char bufs[4][24];
@@ -949,7 +969,7 @@ static void buildPool(void) {
 //  Needs dspfirm.cdc on the console; if it's missing the game is just silent.
 // ===================================================================
 #define SFX_RATE        22050
-#define SFX_SAMPLES     (SFX_RATE * 2)
+#define SFX_SAMPLES     (SFX_RATE * 5)     // the rebirth blast: 5 s, rolling thunder and all
 #define SFX_CH_FIRST    1
 #define SFX_CH_COUNT    4
 #define MUSIC_CH        8
@@ -983,6 +1003,66 @@ static void setupChannel(int ch, float vol) {
     ndspChnSetMix(ch, mix);
 }
 
+// The rebirth blast (chase #41: "nuclear magnitude"): a split-second white crack, a sub-bass
+// boom that falls through the floor, a roaring fireball that swells for half a second and rolls
+// on for seconds, the shock front slamming back off the walls twice, rubble raining down, and
+// thunder rumbling away into the distance. Soft-clipped so it's as loud as the 3DS speakers go.
+static void renderRebirthBlast(s16* out, int n) {
+    uint32_t seed = 0x5eed1234u;
+    float lp1 = 0, lp2 = 0, lp3 = 0, hp = 0, ph = 0, ph2 = 0;
+    // rubble: fixed hit times so it sounds the same every time
+    float rt[48], rf[48], ra[48];
+    for (int k = 0; k < 48; k++) {
+        seed = seed * 1664525u + 1013904223u; float u = (seed >> 8) / 16777216.0f;
+        seed = seed * 1664525u + 1013904223u; float v = (seed >> 8) / 16777216.0f;
+        rt[k] = 0.35f + u * u * 2.6f; rf[k] = 90.0f + v * 260.0f; ra[k] = 0.35f + 0.65f * (1.0f - u);
+    }
+    for (int i = 0; i < n; i++) {
+        float t = (float)i / SFX_RATE;
+        seed = seed * 1664525u + 1013904223u;
+        float nz = (float)(int)(seed >> 9) / 4194304.0f - 1.0f;      // white noise -1..1
+        // 1. the crack: bright noise for the first ~40 ms
+        hp += (nz - hp) * 0.6f;
+        float crack = (nz - hp) * expf(-t * 70.0f) * 1.6f;
+        // 2. the boom: a sine dropping from 70 Hz to ~24 Hz, ringing for 2 s, plus its octave
+        float f = 24.0f + 46.0f * expf(-t * 3.5f);
+        ph += f / SFX_RATE; if (ph >= 1) ph -= 1;
+        ph2 += f * 2.02f / SFX_RATE; if (ph2 >= 1) ph2 -= 1;
+        float boomEnv = (1.0f - expf(-t * 120.0f)) * expf(-t * 1.25f);
+        float boom = (sinf(6.2832f * ph) * 1.25f + sinf(6.2832f * ph2) * 0.35f) * boomEnv;
+        // 3. the roar: dark noise swelling for 0.4 s, then rolling (slow wobble) for seconds
+        lp1 += (nz - lp1) * 0.035f;
+        lp2 += (lp1 - lp2) * 0.08f;
+        float roarEnv = (1.0f - expf(-t * 7.0f)) * expf(-t * 0.75f);
+        float roll = 0.75f + 0.25f * sinf(t * 6.2832f * 3.1f) * sinf(t * 6.2832f * 0.7f + 1.0f);
+        float roar = lp2 * 5.5f * roarEnv * roll;
+        // 4. the shock front coming back off the walls / hills: two big thumps
+        float echo = 0;
+        static const float ET[2] = { 0.42f, 1.05f }, EA[2] = { 0.8f, 0.45f };
+        for (int k = 0; k < 2; k++) {
+            float u = t - ET[k];
+            if (u > 0 && u < 1.2f) echo += sinf(6.2832f * (38.0f - 10.0f * u) * u) * expf(-u * 4.5f) * EA[k]
+                                           + lp1 * 2.0f * expf(-u * 9.0f) * EA[k];
+        }
+        // 5. rubble raining down: short dull knocks
+        lp3 += (nz - lp3) * 0.3f;
+        float rub = 0;
+        for (int k = 0; k < 48; k++) {
+            float u = t - rt[k];
+            if (u < 0 || u > 0.07f) continue;
+            rub += (sinf(6.2832f * rf[k] * u) * 0.6f + lp3 * 1.2f) * expf(-u * 70.0f) * ra[k] * 0.5f;
+        }
+        // 6. distant thunder rumbling away at the end
+        float thEnv = t > 1.6f ? (1.0f - expf(-(t - 1.6f) * 2.0f)) * expf(-(t - 1.6f) * 0.9f) : 0;
+        float thunder = lp2 * 3.0f * thEnv * (0.6f + 0.4f * sinf(t * 6.2832f * 1.3f));
+        float sOut = crack + boom + roar + echo + rub + thunder;
+        float fade = t > 4.6f ? (5.0f - t) / 0.4f : 1.0f;            // no click at the end
+        if (fade < 0) fade = 0;
+        sOut = tanhf(sOut * 1.15f) * fade;                           // soft clip: loud, never harsh
+        out[i] = (s16)(sOut * 31000.0f);
+    }
+}
+
 static void audioInit(void) {
     if (R_FAILED(ndspInit())) return;
     sfxBuf = (s16*)linearAlloc(SFX_SAMPLES * sizeof(s16));
@@ -994,18 +1074,7 @@ static void audioInit(void) {
         return;
     }
 
-    float lp = 0.0f;
-    for (int i = 0; i < SFX_SAMPLES; i++) {
-        float t = (float)i / SFX_RATE;
-        float noise = (float)(rand() % 20001 - 10000) / 10000.0f;
-        float a = 0.5f * expf(-t * 2.5f) + 0.04f;
-        lp += (noise - lp) * a;                                           // rumbling noise
-        float boom = sinf(6.2832f * (60.0f - 25.0f * t) * t) * expf(-t * 3.0f);
-        float s = lp * 1.6f * expf(-t * 2.2f) + boom * 0.9f;
-        if (s > 1.0f) s = 1.0f;
-        if (s < -1.0f) s = -1.0f;
-        sfxBuf[i] = (s16)(s * 28000.0f);
-    }
+    renderRebirthBlast(sfxBuf, SFX_SAMPLES);
     DSP_FlushDataCache(sfxBuf, SFX_SAMPLES * sizeof(s16));
 
     // The other effects (mining, selling, potions, portals)
@@ -1446,6 +1515,7 @@ static bool buildSave(void) {
     for (int c = 0; c < NUM_CAVES; c++) {
         putNamed("caveFloor", CAVES[c].name, caveFloor[c]);
         putNamed("deepest", CAVES[c].name, deepest[c]);
+        if (worldKey[c]) putNamed("key", CAVES[c].name, worldKey[c]);
     }
     for (int t = STONE; t < NUM_TYPES; t++) {
         if (inventory[t]) putNamed("inv", BLOCKS[t].name, inventory[t]);
@@ -1785,6 +1855,7 @@ static void applySave(void) {
         long long oldDeep = getNamed("deepest", CAVE_OLD_NAMES[c], defDeep);
         deepest[c]   = (int)clampLL(getNamed("deepest", CAVES[c].name, oldDeep), 0, CAVES[c].maxFloor);
         floorBannered[c] = caveFloor[c];          // the floor you saved on was already announced
+        worldKey[c] = (u8)clampLL(getNamed("key", CAVES[c].name, KEY_NONE), KEY_NONE, KEY_USED);
     }
     floorNum = (int)clampLL(getInt("floorNum", 1), CAVES[curCave].minFloor, CAVES[curCave].maxFloor);
     caveFloor[curCave] = floorNum;
@@ -2036,79 +2107,91 @@ static void resetToNewGame(void) {
     jumpH = jumpV = 0.0f;
 }
 
-// ---- Save slots on the title screen (title.c draws them, saveslots.c
-//      owns the files). Fills one card per slot from its save file.
-static void buildTitleSlots(TitleSlot* out) {
-    for (int i = 0; i < SAVE_SLOTS && i < TITLE_MAX_SLOTS; i++) {
-        SlotSummary ss;
-        saveSlotScan(i, &ss);
+// ---- Saves on the title screen (title.c draws the picker, saveslots.c owns
+//      the files). One card per save in that list, most recent first.
+static TitleSlot titleSlots[TITLE_MAX_SLOTS];
+static int buildTitleSlots(int kind, TitleSlot* out) {
+    static int ids[SAVE_LIST_MAX];
+    static SlotSummary sums[SAVE_LIST_MAX];
+    int n = saveList(kind, ids, sums, TITLE_MAX_SLOTS);
+    for (int i = 0; i < n; i++) {
+        const SlotSummary* ss = &sums[i];
         TitleSlot* T = &out[i];
         memset(T, 0, sizeof *T);
-        T->used = ss.used;
-        T->damaged = ss.damaged;
-        if (!ss.used || ss.damaged) continue;
+        T->id = ids[i];
+        T->used = ss->used;
+        T->damaged = ss->damaged;
+        if (!ss->used || ss->damaged) continue;
         T->world = 0;
         for (int c = 0; c < NUM_CAVES; c++)
-            if (strcmp(ss.cave, CAVES[c].name) == 0 || strcmp(ss.cave, CAVE_OLD_NAMES[c]) == 0) T->world = c;
+            if (strcmp(ss->cave, CAVES[c].name) == 0 || strcmp(ss->cave, CAVE_OLD_NAMES[c]) == 0) T->world = c;
         if (T->world > 4) T->world = 4;                 // title.c draws 5 worlds
         for (int k = 0; k < 4 && k < NUM_LOOK_SLOTS; k++)
-            T->look[k] = ss.look[k] < LOOK_N[k] ? ss.look[k] : 0;
+            T->look[k] = ss->look[k] < LOOK_N[k] ? ss->look[k] : 0;
         snprintf(T->name, sizeof T->name, "%s", CAVES[T->world].name);
-        if (ss.rebirths > 0) snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", ss.floor, ss.rebirths);
-        else                 snprintf(T->line1, sizeof T->line1, "Floor %d  -  No rebirths yet", ss.floor);
-        long long mins = ss.playFrames / 3600;
-        snprintf(T->line2, sizeof T->line2, "$%s  -  %lldh %02lldm played", moneyStr(ss.money), mins / 60, mins % 60);
+        if (ss->rebirths > 0) snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", ss->floor, ss->rebirths);
+        else                  snprintf(T->line1, sizeof T->line1, "Floor %d  -  No rebirths yet", ss->floor);
+        long long mins = ss->playFrames / 3600;
+        snprintf(T->line2, sizeof T->line2, "$%s  -  %lldh %02lldm played", moneyStr(ss->money), mins / 60, mins % 60);
     }
+    return n;
+}
+// Fills the title's picker with one list (selId: highlight it, 0 = New Game, -1 = keep the row)
+static void refreshTitleSlots(int kind, int selId) {
+    int n = buildTitleSlots(kind, titleSlots);
+    titleSetSlots(titleSlots, n, selId);
 }
 
-// The player picked a slot: load it, or start a brand new miner there
-static void startSlot(int slot) {
+// The player picked a save (0 = a brand new one): load it, or start a new miner there
+static void startSlot(int id) {
     saveWorkerWait();
     saveDirty = savePending = false;
-    saveSlotSelect(slot);
-    resetToNewGame();                 // nothing from the last slot leaks into this one
-    if (!loadGame()) saveDirty = true;   // new game: write the slot file right away
+    saveSlotSelect(id);
+    resetToNewGame();                 // nothing from the last save leaks into this one
+    if (!loadGame()) saveDirty = true;   // new game: write the save file right away
 }
 
-// Title screen: the player deleted or copied a slot; do it and refresh the cards
+// Title screen: the player deleted or copied a save; do it and refresh the cards
 static void doTitleSlotAction(void) {
     int a, b;
     int act = titleSlotAction(&a, &b);
     if (act == TSA_NONE) return;
-    if (act == TSA_DELETE) saveSlotDelete(a);
-    if (act == TSA_COPY)   saveSlotCopy(a, b);
-    TitleSlot ts[TITLE_MAX_SLOTS];
-    buildTitleSlots(ts);
-    titleSetSlots(ts, SAVE_SLOTS, -1);
+    int kind = titlePickerCoop() ? SAVE_COOP : SAVE_SOLO;
+    int sel = -1;
+    if (act == TSA_DELETE) saveSlotDelete(kind, a);
+    if (act == TSA_COPY) { int to = saveSlotCopy(kind, a); if (to > 0) sel = to; }
+    refreshTitleSlots(kind, sel);
 }
 
-// Co-op has its own game file (coop.sav): load it as soon as Co-op is picked
-// on the title, so the lobby already shows this co-op miner's world and floor
-static void startCoopSave(void) {
+// Co-op saves are their own list (coop/<id>.sav, never mixed with single-player):
+// the picked one loads before the lobby opens, so the lobby already shows its world and floor
+static void startCoopSave(int id) {
     saveWorkerWait();
     saveDirty = savePending = false;
-    saveSlotSelectCoop();
+    saveSlotSelectCoop(id);
     resetToNewGame();
-    if (!loadGame()) saveDirty = true;   // first co-op game: write coop.sav right away
+    if (!loadGame()) saveDirty = true;   // a new co-op game: write its file right away
 }
 
 // The title screen (intro, Play / Co-op / Settings / Quit, save slots)
 static void openTitle(bool coopLobby) {
-    TitleSlot ts[TITLE_MAX_SLOTS];
-    buildTitleSlots(ts);
-    int last = saveSlotActive();
+    int n = buildTitleSlots(SAVE_SOLO, titleSlots);
+    int last = saveSlotActive(), li = -1;
+    for (int i = 0; i < n; i++) if (titleSlots[i].id == last) li = i;
     TitleInfo ti;
     memset(&ti, 0, sizeof ti);
-    if (ts[last].used && !ts[last].damaged) {
-        ti.world = ts[last].world;
-        for (int s = 0; s < 4; s++) ti.look[s] = ts[last].look[s];
-        snprintf(ti.line, sizeof ti.line, "Last played: Slot %d - %s", last + 1, ts[last].name);
+    if (li >= 0 && titleSlots[li].used && !titleSlots[li].damaged) {
+        ti.world = titleSlots[li].world;
+        for (int s = 0; s < 4; s++) ti.look[s] = titleSlots[li].look[s];
+        snprintf(ti.line, sizeof ti.line, "Last played: Save %d - %s", last, titleSlots[li].name);
+    } else if (n > 0) {
+        snprintf(ti.line, sizeof ti.line, n == 1 ? "1 save" : "%d saves", n);
     } else {
-        snprintf(ti.line, sizeof ti.line, "%d save slots", SAVE_SLOTS);
+        snprintf(ti.line, sizeof ti.line, "No saves yet - start a new miner");
     }
     ti.version = APP_VERSION_STR;   // set in the Makefile (APP_VERSION)
     titleStart(&ti);
-    titleSetSlots(ts, SAVE_SLOTS, last);
+    titleSetSlots(titleSlots, n, li >= 0 ? last : 0);
     titleEnableMenu(true);
     if (coopLobby) titleEnterCoop();
 }
@@ -2135,12 +2218,13 @@ static void nextFloor(void) {
 
 #if DEBUG_CHEATS
 // ---- Debug cheat menu (ZL) ----
-enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, NUM_CHEATS };
+enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, NUM_CHEATS };
 static const char* const CHEAT_NAMES[NUM_CHEATS] = {
     "+$100,000", "Next floor", "+10 floors", "Skip to floor 100",
     "Spawn Rebirth Portals", "Unlock all worlds", "+20 potion ingredients", "Clock +1 minute",
     "Spawn treasure chest", "+1,000 pet XP", "Start a weather event", "Bring the merchant now", "Golden floor",
     "Unlock all looks", "Go to the next boss floor", "Boss clock: 5 seconds left",
+    "Get the rebirth key",
 };
 
 static void cheatJumpFloor(int f) {
@@ -2201,6 +2285,11 @@ static void runCheat(int id) {
             coopBossClockSync();
             setToast("Debug: 5 seconds left on the boss clock");
             break;
+        case CH_KEY:
+            worldKey[rebirthKeyWorld()] = KEY_HELD;
+            keyBanner = 360; keyBannerWorld = rebirthKeyWorld();
+            setToast("Debug: got the %s", KEY_NAMES[rebirthKeyWorld()]);
+            break;
         case CH_LOOKS:
             looksCheat = true;
             for (int i = 0; i < NUM_LOOK_SLOTS; i++) lookSeen[i] = 0xFFFFFFFFu;   // no toast for each one
@@ -2232,8 +2321,9 @@ static void runCheat(int id) {
 
 #endif
 
-static void switchCave(int c) {
-    if (coopBlockCaveSwitch()) return;          // co-op guest: the host picks the world
+static void worldMoveToPlaza(void);   // co-op world switch: everyone to the plaza (below the fishing code)
+
+static void switchCaveNow(int c) {
     caveFloor[curCave] = floorNum;
     curCave = c;
     floorNum = caveFloor[c];
@@ -2242,6 +2332,11 @@ static void switchCave(int c) {
     playSfx(SFX_PORTAL);
     setToast("Entered %s", CAVES[c].name);
     saveDirty = true;
+}
+static void switchCave(int c) {
+    if (coopBlockCaveSwitch(c)) return;         // co-op guest: asks the host, who moves everyone
+    switchCaveNow(c);
+    if (coopActive()) { coopOnCaveSwitched(c, 0); worldMoveToPlaza(); setToast("You took everyone to %s", CAVES[c].name); }
 }
 
 // ===================================================================
@@ -2318,6 +2413,7 @@ static void setupBossFloor(void) {
     bossActive = false;
     bossFlash = 0;
     bossPayout = 0;
+    bossKeyWorld = -1;
     if (!isBossFloor(floorNum) || poolN <= 0 || bossRedig) return;
     bossType = pool[0];
     for (int i = 1; i < poolN; i++) if (BLOCKS[pool[i]].value > BLOCKS[bossType].value) bossType = pool[i];
@@ -2369,6 +2465,15 @@ static void defeatBoss(void) {
     playSfx(SFX_SELL);
     if (timed) setToast("BOSS DEFEATED with %ds to spare! +$%s", left, moneyStr(bossPayout));
     else setToast("BOSS DEFEATED! +$%s", moneyStr(bossPayout));
+    if (floorNum >= maxFloor()) {               // the world's final boss drops its key (co-op: everyone gets one)
+        bossKeyWorld = curCave;
+        if (worldKey[curCave] != KEY_HELD) {
+            worldKey[curCave] = KEY_HELD;
+            keyBanner = 360;
+            keyBannerWorld = curCave;
+            playSfx(SFX_POTION);
+        }
+    }
     onFloorCleared();
 }
 
@@ -2846,6 +2951,7 @@ void mhcLoadFloor(const CoopFloor* f) {
     bossType = f->bossType;
     bossFlash = 0;
     bossPayout = 0;
+    bossKeyWorld = -1;
     targetsLeft = 0;
     for (int y = 0; y < ROWS; y++)
         for (int x = 0; x < COLS; x++) {
@@ -2893,6 +2999,10 @@ void mhcNextFloor(void) { if (floorNum < maxFloor()) nextFloor(); }
 bool mhcFloorCleared(void) { return floorCleared; }
 bool mhcRebirthEligible(char* why, int n) {
     if (!rebirthUnlocked) { if (why) snprintf(why, n, "Clear floor %d first to rebirth", REBIRTH_UNLOCK_FLOOR); return false; }
+    if (!hasRebirthKey()) {
+        if (why) snprintf(why, n, "You need the %s (final boss of %s)", KEY_NAMES[rebirthKeyWorld()], CAVES[rebirthKeyWorld()].name);
+        return false;
+    }
     if (money < rebirthCost()) { if (why) snprintf(why, n, "You need $%s to rebirth", moneyStr(rebirthCost())); return false; }
     return true;
 }
@@ -2961,6 +3071,20 @@ void mhcSoloRestore(void) {
     bossRedig = false;
     generateFloor();
     saveDirty = true;
+}
+// Co-op world switch (coop.c M_WORLD): host = a guest asked for this world; guest = the host moved everyone
+void mhcSwitchCaveFor(int c, const char* who) {
+    if (c < 0 || c >= NUM_CAVES || fxTimer > 0) return;
+    if (c != curCave) switchCaveNow(c);
+    worldMoveToPlaza();
+    setToast("%s went to %s", who, CAVES[c].name);
+}
+void mhcWorldMoved(int c, const char* who, bool me) {
+    if (c < 0 || c >= NUM_CAVES) return;
+    worldMoveToPlaza();
+    playSfx(SFX_PORTAL);
+    if (me) setToast("You took everyone to %s", CAVES[c].name);
+    else    setToast("%s went to %s", who, CAVES[c].name);
 }
 int mhcCave(void) { return curCave; }
 const char* mhcCaveName(int c) { return CAVES[c >= 0 && c < NUM_CAVES ? c : 0].name; }
@@ -3238,6 +3362,7 @@ static void drinkPotion(int id) {
 }
 
 static void doRebirth(void) {
+    worldKey[rebirthKeyWorld()] = KEY_USED;    // the key opens the way (Celestial's comes back from its boss)
     rebirths++;
     bossBackFloor = 0;                 // a fresh run: no boss is waiting for a rematch
     bossClockOn = false;
@@ -3284,6 +3409,10 @@ static void startRebirth(void) {
     roomPrompt = PROMPT_NONE;
     fxTimer = 1;
     playExplosion();
+    if (scene == SCENE_ROOM && gfx3dReady() && c3Room() == ROOM_REBIRTH) {   // 3D: turn round to watch the blast go up
+        c3p.yaw = (float)M_PI;                  // from the guide's dais toward the rune circle
+        c3p.pitch = 0.22f;
+    }
 }
 
 static void declineRebirth(void) {
@@ -3408,6 +3537,8 @@ static void petAction(int id) {
     money -= PETS[id].cost;
     petOwned[id] = true;
     petCallOut(id, true);
+    places3dAdoptPet(id);                // 3D: it trots out of Willow's pen to you (gate and all)
+    places3dSay(NPC_WILLOW, "Off you go! Say hi to your new friend!");
     playSfx(SFX_BUY);
     setToast("You adopted a %s!", PETS[id].name);
     saveDirty = true;
@@ -4023,6 +4154,22 @@ static void startFishing(void) {
     fishMsg[0] = 0;
     playSfx(SFX_TAB);
     fishSync3D();
+}
+
+// Co-op (chase, Dec 10): when anyone switches worlds, EVERY player goes to that world and lands
+// in the middle of the plaza (side by side, by player color), out of any menu, room or fishing.
+static void worldMoveToPlaza(void) {
+    if (fxTimer > 0) return;                    // mid-rebirth: the rebirth puts you somewhere anyway
+    places3dSetTalking(NPC_BARNABY, false); places3dSetTalking(NPC_WILLOW, false);
+    menu = MENU_NONE; invOpen = false;
+    fishState = FS_READY; fishLogFromFishing = false;
+    if (scene == SCENE_ROOM) { roomPrompt = PROMPT_NONE; scene = SCENE_TOWN; }
+    c3ForgetRoom();
+    c3ResetPlayer();
+    int spot = coopMyDockSpot();                // player color 0..3: stand side by side, not inside each other
+    if (spot >= 0) c3p.x = (spot - 1.5f) * 1.3f;
+    townArea = 0;
+    saveDirty = true;
 }
 
 // ---- Traveling merchant: visits on some nights ----
@@ -4947,7 +5094,7 @@ static void roomTalk(void) {
         playSfx(SFX_DENY);
         return;
     }
-    roomPrompt = (money >= rebirthCost()) ? PROMPT_ASK : PROMPT_BROKE;
+    roomPrompt = (money >= rebirthCost() && hasRebirthKey()) ? PROMPT_ASK : PROMPT_BROKE;
     playSfx(SFX_TAB);
 }
 
@@ -5050,6 +5197,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (toastTimer > 0) toastTimer--;
     if (critFlash > 0) critFlash--;
     if (noticeTimer > 0) noticeTimer--;
+    if (keyBanner > 0) keyBanner--;
     for (int k = 0; k < NUM_PKINDS; k++)
         if (potFrames[k] > 0 && --potFrames[k] == 0) potMult[k] = 0;
 
@@ -5058,8 +5206,9 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     // Rebirth explosion: nothing else happens until it finishes
     if (fxTimer > 0) {
         fxTimer++;
-        if (fxTimer == 70) doRebirth();          // the screen is fully black here
-        if (fxTimer >= 160) fxTimer = 0;
+        if (fxTimer < FX_WHITE) c3Shake(fxTimer < 12 ? 0.45f : 0.45f * (FX_WHITE - fxTimer) / (FX_WHITE - 12.0f) + 0.05f);   // the ground heaves
+        if (fxTimer == FX_REBIRTH) doRebirth();  // the screen is fully black here
+        if (fxTimer >= FX_END) fxTimer = 0;
         return;
     }
 
@@ -5242,6 +5391,47 @@ static u32 grey(void)   { return C2D_Color32(205, 205, 222, 255); }
 static u32 green(void)  { return C2D_Color32(130, 238, 130, 255); }
 static u32 red(void)    { return C2D_Color32(255, 125, 120, 255); }
 static u32 gold(void)   { return C2D_Color32(255, 200, 70, 255); }
+
+// A world key (#42), 16 x 9 pixels of size s, top-left at (x, y). Each world's key has its own
+// bow (ring, ruby diamond, snowflake, spotted mushroom cap, star), colors and teeth.
+// dim = a used key (greyed out)
+static void drawWorldKey(float x, float y, float s, int world, bool dim) {
+    static const char* const BOW[5][9] = {
+        { "..XXX..", ".XhhhX.", "Xh...dX", "Xh...dX", "Xh...dX", "Xh...dX", "Xh...dX", ".XdddX.", "..XXX.." },   // Haven: gold ring
+        { "...X...", "..XhX..", ".XhgdX.", "XhgggdX", "XhgggdX", "XhgggdX", ".XhgdX.", "..XdX..", "...X..." },   // Crimson: ruby diamond
+        { "X..X..X", ".XhXdX.", "..XhX..", "XhXgXdX", "XXgggXX", "XhXgXdX", "..XdX..", ".XhXdX.", "X..X..X" },   // Frost: snowflake
+        { "..XX...", ".XgXX..", "XXXXgX.", "XgXXXXg", "XXXgXXg", "XgXXXXg", "XXXXgX.", ".XgXX..", "..XX..." },   // Fungal: spotted mushroom cap
+        { "...X...", "...X...", "..XhX..", "XXhgdXX", ".XgggXX", "..XgX..", ".XX.XX.", ".X...X.", "......." },   // Celestial: star
+    };
+    static const u8 COL[5][4][3] = {   // X, h (light), d (dark), g (gem)
+        { { 228, 176,  58 }, { 255, 236, 140 }, { 146,  98,  30 }, { 255, 250, 210 } },
+        { { 196,  58,  48 }, { 255, 128, 110 }, { 104,  16,  22 }, { 255,  60, 110 } },
+        { { 136, 206, 255 }, { 232, 250, 255 }, {  58, 118, 188 }, { 255, 255, 255 } },
+        { { 118, 198,  70 }, { 200, 255, 140 }, {  48, 108,  40 }, { 244, 232, 170 } },
+        { { 186, 138, 255 }, { 246, 226, 255 }, {  98,  58, 168 }, { 255, 236, 140 } },
+    };
+    static const u16 TEETH[5] = { 0x1A, 0x15, 0x1B, 0x0D, 0x17 };   // which of the 5 tooth spots (shaft x 10-14) hang down
+    if (world < 0 || world > 4) return;
+    for (int pass = 0; pass < 2; pass++) {             // a soft shadow, then the key
+        float ox = pass ? 0 : s * 0.6f, oy = pass ? 0 : s * 0.6f;
+        for (int r = 0; r < 9; r++)
+            for (int c = 0; c < 16; c++) {
+                char k = '.';
+                if (c < 7) k = BOW[world][r][c];
+                else if (r == 3) k = 'X';
+                else if (r == 4) k = c == 15 ? 'X' : 'h';
+                else if (r == 5) k = 'd';
+                else if ((r == 6 || r == 7) && c >= 10 && c <= 14 && (TEETH[world] >> (c - 10) & 1)) k = r == 7 ? 'd' : 'X';
+                if (k == '.') continue;
+                int ci = k == 'h' ? 1 : k == 'd' ? 2 : k == 'g' ? 3 : 0;
+                const u8* q = COL[world][ci];
+                int R = q[0], G = q[1], B = q[2];
+                if (dim) { int g = (R + G + B) / 3; R = G = B = g * 6 / 10; }
+                if (!pass) C2D_DrawRectSolid(x + c * s + ox, y + r * s + oy, 0, s, s, C2D_Color32(0, 0, 0, 120));
+                else C2D_DrawRectSolid(x + c * s, y + r * s, 0, s, s, C2D_Color32(R, G, B, 255));
+            }
+    }
+}
 static u32 purple(void) { return C2D_Color32(225, 175, 255, 255); }
 
 // ===================================================================
@@ -6323,6 +6513,27 @@ static void drawTownHud(void) {
 
     if (noticeTimer > 0)
         drawTextf(AL_CENTER, 200, 218, 0.42f, purple(), "Rebirthing has been unlocked! Walk to the right and press X.");
+    if (keyBanner > 0) {                     // a world key: slides in, bobs, fades out
+        int age = 360 - keyBanner;
+        float in = age < 20 ? age / 20.0f : 1.0f;
+        int a = keyBanner < 40 ? keyBanner * 6 : 240;
+        float by = 96 - (1.0f - in) * 30;
+        rect(70, by, 260, 64, 12, 8, 20, (u8)(a * 0.85f));
+        rect(70, by, 260, 2, 255, 200, 90, (u8)a);
+        rect(70, by + 62, 260, 2, 255, 200, 90, (u8)a);
+        if (a > 120) {
+            float bob = sinf(age * 0.12f) * 2;
+            drawWorldKey(82, by + 14 + bob, 3, keyBannerWorld, false);
+            for (int i = 0; i < 3; i++) {    // glints
+                float t = (age * 0.05f + i * 2.1f);
+                float gx = 82 + 24 + cosf(t) * 30, gy = by + 28 + sinf(t * 1.3f) * 16;
+                rect(gx, gy, 2, 2, 255, 250, 200, 200);
+            }
+            drawTextf(AL_LEFT, 140, by + 10, 0.5f, gold(), "%s obtained!", KEY_NAMES[keyBannerWorld]);
+            drawTextf(AL_LEFT, 140, by + 30, 0.36f, white(), "Bring it to the Rebirth Room:");
+            drawTextf(AL_LEFT, 140, by + 44, 0.36f, white(), "it opens the way to a rebirth.");
+        }
+    }
 
     // HUD
     // Floor and world name live on the bottom screen; the top-left corner holds weather events
@@ -6382,10 +6593,12 @@ static void drawRoomTop(void) {
     // info
     drawTextf(AL_CENTER, 200, 4, 0.65f, purple(), "REBIRTH ROOM");
     int next = moneyPct() * REBIRTH_MONEY_PCT / 100;
-    rect(110, 26, 180, 52, 8, 4, 16, 200);
+    rect(110, 26, 180, 66, 8, 4, 16, 200);
     drawTextf(AL_CENTER, 200, 28, 0.42f, gold(), "Cost: $%s", moneyStr(rebirthCost()));
     drawTextf(AL_CENTER, 200, 42, 0.38f, money >= rebirthCost() ? green() : red(), "You have: $%s", moneyStr(money));
-    drawTextf(AL_CENTER, 200, 55, 0.36f, grey(), "Next: Click damage x%d,  Ore value x%d.%02d", damageMult() * REBIRTH_DMG_MULT, next / 100, next % 100);
+    drawWorldKey(140, 56, 1.5f, rebirthKeyWorld(), !hasRebirthKey());
+    drawTextf(AL_LEFT, 168, 56, 0.36f, hasRebirthKey() ? green() : red(), "%s %s", KEY_NAMES[rebirthKeyWorld()], hasRebirthKey() ? "(got it)" : "(needed)");
+    drawTextf(AL_CENTER, 200, 72, 0.36f, grey(), "Next: Click damage x%d,  Ore value x%d.%02d", damageMult() * REBIRTH_DMG_MULT, next / 100, next % 100);
     drawTextf(AL_LEFT, 8, 226, 0.4f, grey(), "B: leave");
 }
 
@@ -6662,7 +6875,11 @@ static void drawRoomHud3(float iod) {
         drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE GUIDE");
         if (roomPrompt == PROMPT_ASK) {
             drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "You have dug deep, miner. Will you be reborn?");
-            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Cost $%s       A: Yes     B: No", moneyStr(rebirthCost()));
+            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Cost $%s + the %s     A: Yes   B: No", moneyStr(rebirthCost()), KEY_NAMES[rebirthKeyWorld()]);
+        } else if (roomPrompt == PROMPT_BROKE && !hasRebirthKey()) {
+            int kw = rebirthKeyWorld();
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Not yet... bring me the %s.", KEY_NAMES[kw]);
+            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Beat the boss on floor %d of %s       A: OK", CAVES[kw].maxFloor, CAVES[kw].name);
         } else if (roomPrompt == PROMPT_BROKE) {
             drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Not yet... the earth asks more of you.");
             drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Come back with $%s       A: OK", moneyStr(rebirthCost()));
@@ -6812,10 +7029,12 @@ static void drawRoomBottom(void) {
     drawRoomPlayer(RMAP_CX + (c3p.x - R3_ORIGIN_X) * RMAP_S, RMAP_DOOR_Y + (c3p.z - R3_ORIGIN_Z) * RMAP_S - 4, frameCount);
     if (roomPrompt == PROMPT_NONE) {        // what a rebirth costs and gives, either side of the hall
         int next = moneyPct() * REBIRTH_MONEY_PCT / 100;
-        rect(4, 96, 92, 70, 8, 4, 16, 220);
+        rect(4, 96, 92, 96, 8, 4, 16, 220);
         drawTextf(AL_CENTER, 50, 100, 0.36f, purple(), "REBIRTH");
         drawTextf(AL_CENTER, 50, 118, 0.34f, gold(), "$%s", moneyStr(rebirthCost()));
         drawTextf(AL_CENTER, 50, 136, 0.32f, money >= rebirthCost() ? green() : red(), "You: $%s", moneyStr(money));
+        drawWorldKey(34, 152, 2, rebirthKeyWorld(), !hasRebirthKey());   // + your newest world's key
+        drawTextf(AL_CENTER, 50, 174, 0.3f, hasRebirthKey() ? green() : red(), hasRebirthKey() ? "Key: got it" : "Key: needed");
         rect(224, 96, 92, 70, 8, 4, 16, 220);
         drawTextf(AL_CENTER, 270, 100, 0.36f, purple(), "NEXT");
         drawTextf(AL_CENTER, 270, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
@@ -6832,14 +7051,21 @@ static void drawRoomPrompt(void) {
     rect(20, 92, 280, 136, 8, 4, 16, 240);
     if (roomPrompt == PROMPT_ASK) {
         drawTextf(AL_CENTER, 160, 98, 0.6f, purple(), "Ready to be reborn?");
-        drawTextf(AL_CENTER, 160, 124, 0.45f, gold(), "Cost: $%s", moneyStr(rebirthCost()));
+        drawTextf(AL_CENTER, 160, 120, 0.45f, gold(), "Cost: $%s + the %s", moneyStr(rebirthCost()), KEY_NAMES[rebirthKeyWorld()]);
         drawTextf(AL_CENTER, 160, 142, 0.38f, grey(), "Everything resets, but you keep your rebirth bonuses.");
         rect(YES_X, PBTN_Y, PBTN_W, PBTN_H, 40, 140, 70, 255);
         drawTextf(AL_CENTER, YES_X + PBTN_W / 2, PBTN_Y + 10, 0.6f, white(), "Yes (A)");
         rect(NO_X, PBTN_Y, PBTN_W, PBTN_H, 150, 50, 50, 255);
         drawTextf(AL_CENTER, NO_X + PBTN_W / 2, PBTN_Y + 10, 0.6f, white(), "No (B)");
     } else {
-        drawTextf(AL_CENTER, 160, 104, 0.55f, purple(), "Not yet...");
+        int kw = rebirthKeyWorld();
+        drawTextf(AL_CENTER, 160, 100, 0.55f, purple(), "Not yet...");
+        if (!hasRebirthKey()) {
+            drawWorldKey(30, 124, 2, kw, true);
+            drawTextf(AL_LEFT, 72, 120, 0.42f, gold(), "Bring me the %s", KEY_NAMES[kw]);
+            drawTextf(AL_LEFT, 72, 136, 0.34f, white(), "The boss of floor %d, %s", CAVES[kw].maxFloor, CAVES[kw].name);
+            if (money < rebirthCost()) drawTextf(AL_LEFT, 72, 150, 0.34f, white(), "...and $%s", moneyStr(rebirthCost()));
+        } else
         drawTextf(AL_CENTER, 160, 132, 0.45f, gold(), "Come back with $%s", moneyStr(rebirthCost()));
         rect(OK_X, PBTN_Y, PBTN_W, PBTN_H, 70, 80, 130, 255);
         drawTextf(AL_CENTER, OK_X + PBTN_W / 2, PBTN_Y + 10, 0.6f, white(), "OK");
@@ -7258,7 +7484,12 @@ static void drawClearedOverlay(void) {
         } else
         drawTextf(AL_CENTER, 160, 40, 0.8f, white(), "FLOOR %d CLEARED!", floorNum);
         bool farm = bossRetryReady();                      // knocked back by a boss: dig again, or fight it now
-        if (farm)
+        if (bossKeyWorld >= 0 && bossPayout > 0) {         // the final boss dropped its world's key
+            float w = fontWidth(KEY_NAMES[bossKeyWorld], 0.45f) + 12;
+            float kx = 160 - (32 + 6 + w) / 2;
+            drawWorldKey(kx, 76, 2, bossKeyWorld, false);
+            drawTextf(AL_LEFT, kx + 38, 78, 0.45f, gold(), "+ %s", KEY_NAMES[bossKeyWorld]);
+        } else if (farm)
             drawTextf(AL_CENTER, 160, 80, 0.42f, C2D_Color32(255, 170, 120, 255), "The boss of floor %d is waiting for a rematch", bossBackFloor);
         else if (last)
             drawTextf(AL_CENTER, 160, 80, 0.45f, grey(), "Last floor of this world. Dig again to farm.");
@@ -7378,27 +7609,17 @@ static void drawBottom(C3D_RenderTarget* bot) {
 //  Rebirth explosion + fade (drawn on both screens)
 // ===================================================================
 static void drawFx(float cx, float cy) {
+    (void)cx; (void)cy;
     if (fxTimer <= 0) return;
     int t = fxTimer;
-
-    if (t < 45) {
-        float s = t * 9.0f;
-        rect(cx - s, cy - s, s * 2, s * 2, 255, 120, 30, 255);
-        rect(cx - s * 0.7f, cy - s * 0.7f, s * 1.4f, s * 1.4f, 255, 200, 60, 255);
-        rect(cx - s * 0.35f, cy - s * 0.35f, s * 0.7f, s * 0.7f, 255, 255, 220, 255);
-        for (int i = 0; i < 28; i++) {
-            float a = i * 0.2244f;
-            float d = t * (2.0f + (i % 5)) * 2.4f;
-            rect(cx + cosf(a) * d - 3, cy + sinf(a) * d - 3, 6, 6, 255, (i % 2) ? 200 : 90, 40, 255);
-        }
-    }
-
-    // Screen overlay: flash to white, fade to black, hold, fade back in
-    int r = 0, g = 0, b = 0, a = 0;
-    if (t < 40)       { r = g = b = 255; a = 255 * t / 40; }
-    else if (t < 70)  { r = g = b = 255 * (70 - t) / 30; a = 255; }
-    else if (t < 110) { a = 255; }
-    else if (t < 160) { a = 255 * (160 - t) / 50; }
+    // Screen overlay: a blinding flash, the blast itself (3D, room3d.c), then white, black, back in
+    int r = 255, g = 255, b = 255, a = 0;
+    if (t < 12)              { a = 235 - t * 18; g = 250; b = 230; }                 // the flash
+    else if (t < FX_WHITE)   { a = 0; }
+    else if (t < FX_BLACK)   { a = 255 * (t - FX_WHITE) / (FX_BLACK - FX_WHITE); g = 240; b = 215; }
+    else if (t < FX_REBIRTH) { r = g = b = 255 * (FX_REBIRTH - t) / (FX_REBIRTH - FX_BLACK); a = 255; }
+    else if (t < FX_FADEIN)  { r = g = b = 0; a = 255; }
+    else if (t < FX_END)     { r = g = b = 0; a = 255 * (FX_END - t) / (FX_END - FX_FADEIN); }
     if (a > 0) rect(0, 0, 400, 240, r, g, b, a);
 }
 
@@ -7593,11 +7814,14 @@ int main(void) {
             }
 #endif
             if (titleInCoop()) {           // co-op lobby: it reads the buttons itself
-                if (coopTakeStart()) {     // both players in: coop.sav is already loaded
+                if (coopTakeStart()) {     // everyone in: the picked co-op save is already loaded
                     slotLoaded = true;
                     coopBegin();
                     titleLeave(playSfx);
-                } else if (!coopLobbyOpen()) titleBackToMenu();
+                } else if (!coopLobbyOpen()) {   // lobby closed: back to the co-op saves
+                    refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : -1);
+                    titleBackToCoopPicker();
+                }
             } else {   // title menu + save slot picker
                 unsigned tk = 0;
                 if (kDown & (KEY_UP | KEY_CPAD_UP))     tk |= TK_UP;
@@ -7613,7 +7837,8 @@ int main(void) {
             }
             {   // Play / Co-op / Settings / Quit
                 int pick = titleMenuChoice();
-                if (pick == TM_COOP) { startCoopSave(); coopOpenLobby(); }
+                if (pick == TM_COOP) refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : 0);   // co-op saves first
+                else if (pick == TM_PLAY) refreshTitleSlots(SAVE_SOLO, saveSlotActive() > 0 ? saveSlotActive() : -1);
 #ifdef HAVE_SETTINGS
                 else if (pick == TM_SETTINGS) settingsOpen();
 #endif
@@ -7623,6 +7848,10 @@ int main(void) {
             titleUpdate(!lobby && (kDown & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_TOUCH)),
                         !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playSfx);
             if (!slotLoaded && titleChosenSlot() >= 0) { startSlot(titleChosenSlot()); slotLoaded = true; }
+            {   // a co-op save was picked: load it, then the lobby
+                int cs = titleChosenCoop();
+                if (cs >= 0) { startCoopSave(cs); coopOpenLobby(); }
+            }
             audioUpdate(titleMusic());
             C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
             C2D_TextBufClear(textBuf);

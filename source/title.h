@@ -33,11 +33,14 @@ void titleDrawBottom(void);   // whole bottom screen (320x240)
 // short fade in from black. Draws nothing once the fade is over.
 void titleDrawFadeIn(int w);
 
-// ---- Save slots (3D beta). After "Press A" the bottom screen shows one card
-// per slot; the top screen's sky switches to the highlighted slot's world.
-// Call titleSetSlots() after titleStart() (and again after a delete/copy).
-// Without it, A goes straight into the game like before.
+// ---- Save picker (3D beta, unlimited saves since V1.2.0). The bottom screen
+// shows a scrolling list: a "New Game" card, then one card per save (most
+// recent first); the top screen's sky switches to the highlighted save's world.
+// Play shows the single-player list, Co-op the co-op list (main.c fills it:
+// titlePickerCoop() says which). Call titleSetSlots() after titleStart() (and
+// again after a delete/copy). Without it, A goes straight into the game.
 typedef struct {
+    int  id;                  // the save's number (saveslots.c)
     bool used, damaged;
     int  world;               // 0..4, sky + ore color on the card
     int  look[4];             // that save's miner
@@ -46,8 +49,10 @@ typedef struct {
     char line2[48];           // "$1.2M  -  3h 12m played"
 } TitleSlot;
 
-#define TITLE_MAX_SLOTS 3
-void titleSetSlots(const TitleSlot* slots, int n, int sel);
+#define TITLE_MAX_SLOTS 200   // = SAVE_LIST_MAX
+// selId: highlight this save (0 = the New Game card, -1 = keep the current row)
+void titleSetSlots(const TitleSlot* slots, int n, int selId);
+bool titlePickerCoop(void);   // the picker is showing (or about to show) the co-op list
 
 // Buttons for the slot picker (main.c maps 3DS keys to these)
 enum { TK_UP = 1, TK_DOWN = 2, TK_A = 4, TK_B = 8, TK_X = 16, TK_Y = 32, TK_TOUCH = 64 };
@@ -57,8 +62,9 @@ void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx));
 // Things the player asked for that main.c does on the SD card, then calls
 // titleSetSlots() again. Returns TSA_NONE when nothing is waiting.
 enum { TSA_NONE, TSA_DELETE, TSA_COPY };
-int  titleSlotAction(int* slotA, int* slotB);   // DELETE: a; COPY: a -> b
-int  titleChosenSlot(void);   // -1 until a slot is picked (then main loads it)
+int  titleSlotAction(int* idA, int* unused);    // DELETE / COPY save id a (in the list titlePickerCoop() shows)
+int  titleChosenSlot(void);   // -1 until a single-player save is picked (0 = new game, else its id)
+int  titleChosenCoop(void);   // -1, or once after a co-op save is picked (0 = new): main loads it + opens the lobby
 
 // ---- Title menu (between "Press A" and the slot picker) ----
 // Play -> slot picker, Co-op -> main.c shows the co-op lobby (titleInCoop()),
@@ -68,7 +74,8 @@ void titleEnableMenu(bool on);    // call after titleStart(); off = old behavior
 void titleMenuInput(unsigned keys, int tx, int ty, void (*play)(int sfx));
 int  titleMenuChoice(void);       // TM_* once after a pick, else TM_NONE
 bool titleInCoop(void);           // Co-op picked: main.c draws the co-op lobby on the bottom screen
-void titleBackToMenu(void);       // co-op lobby closed without starting
+void titleBackToMenu(void);       // co-op lobby closed without starting (to the menu)
+void titleBackToCoopPicker(void); // co-op lobby closed without starting (to the co-op saves)
 void titleEnterCoop(void);        // after titleStart(): skip the intro, show the co-op lobby
 void titleLeave(void (*play)(int sfx));   // fade out into the game (co-op start)
 void titleDrawMenu(void);

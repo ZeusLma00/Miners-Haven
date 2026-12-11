@@ -18,6 +18,7 @@ void  places3dSpotLabel(int spot, float out[3]);
 const char* places3dSpotName(int spot);
 void  places3dBuildTown(const C3State* s);                      // board writing, Wardrobe, Pet Corner
 bool  places3dKeepClear(float x, float z);                      // no bushes here
+bool  places3dWagonSolid(bool merchantHere, float x, float z);   // the merchant's wagon (or the empty camp)
 
 // ---- called by main.c ----
 void  places3dInit(void);                     // registers the Shop room
@@ -30,6 +31,12 @@ void  places3dSetShopInfo(int numPicks, const unsigned char (*pickRgb)[3], int p
 // A speech bubble over an NPC's head: false if they're quiet. pos = world point above the head.
 bool  places3dBubble(int npc, float pos[3], const char** text, int* age);
 void  places3dSay(int npc, const char* text);  // pop a bubble now
+// A pet bought at the Pet Corner walks out of the pen (gate opens) and over to you (chase #26).
+// actors3d.c: state 1 = still walking (don't show it as a follower yet), 2 = it reached you:
+// take it over from (x, y, z, yaw) and call places3dAdoptDone(). 0 = nothing going on for that pet.
+void  places3dAdoptPet(int pet);
+int   places3dAdoptState(int pet, float* x, float* y, float* z, float* yaw);
+void  places3dAdoptDone(void);
 // The NPC's 8 x 8 face (dialogue portrait): rows of palette letters, palette lookup
 const char* const* places3dFace(int npc);
 bool  places3dFaceColor(int npc, char c, unsigned char rgb[3]);

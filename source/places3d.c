@@ -6,6 +6,7 @@
 #include "tex3d.h"
 #include "vox3d.h"
 #include "actors3d.h"       // voxel pets in the pen
+#include "pets3d.h"         // pet speeds / hover heights (a newly adopted pet walks out of the pen)
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -34,6 +35,22 @@ static float angWrap(float a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI
 #define PEN_Z0       9.2f
 #define PEN_Z1      15.8f
 #define PEN_PETS_DIST 16.0f   // pen pets are drawn within this of the pen's middle
+// the pen's gate: the last stretch of the east fence (toward the lantern), hinged on the corner post
+#define GATE_W      ((PEN_Z1 - PEN_Z0) / 6)
+#define GATE_Z      (PEN_Z1 - GATE_W * 0.5f)
+// the traveling merchant's wagon (by the Riverside path, facing the plaza)
+#define WAG_X0  17.5f            // body (west side = the counter)
+#define WAG_X1  19.3f
+#define WAG_Z0  27.6f
+#define WAG_Z1  32.4f
+#define WAG_Y0  0.78f            // body bottom
+#define WAG_Y1  1.95f            // body top (the roof starts here)
+#define WAG_WIN_Z0 28.5f         // counter window
+#define WAG_WIN_Z1 31.5f
+#define MERCH_X 16.95f           // where the merchant stands (by the front corner)
+#define MERCH_Z 32.95f
+static float merchHeadYaw;
+static int   merchWave;
 // The Shop room (its own coordinates, far from the town)
 #define SHOP_Z0    294.0f                  // back wall (counter side)
 #define SHOP_Z1    302.0f                  // front wall (door)
@@ -194,13 +211,18 @@ static void lanternGlow(float x, float y, float z, float size, bool lit) {
 // ===================================================================
 enum { PC_NONE, PC_SKIN, PC_GREYHAIR, PC_SHIRT, PC_APRON, PC_POCKET, PC_PANTS, PC_BOOTS, PC_CAP, PC_EYE, PC_STACHE,
        PC_BOWTIE, PC_NOSE, PC_WHITE, PC_AUBURN, PC_OVERALL, PC_BLUESHIRT, PC_STRAW, PC_BAND, PC_BLUSH, PC_MOUTH,
-       PC_FLOWER, PC_STRAP, PC_SOLE, PC_CAPDARK, NUM_PC };
+       PC_FLOWER, PC_STRAP, PC_SOLE, PC_CAPDARK,
+       PC_COAT, PC_HAT, PC_BEARD, PC_POT1, PC_GOLD, PC_COATDARK, PC_TAN, PC_POT2, PC_POT3, PC_HATBAND, PC_FEATHER,
+       PC_SATCHEL, NUM_PC };   // + the traveling merchant (Dec 11 redesign: a feathered-hat peddler)
 static const VoxCol PAL[NUM_PC] = {
     { 0, 0, 0, 0 }, { 238, 190, 150, 0 }, { 196, 196, 204, 0 }, { 228, 216, 188, 0 }, { 128, 84, 48, 0 },
     { 96, 62, 36, 0 }, { 74, 56, 46, 0 }, { 54, 40, 30, 0 }, { 62, 96, 74, 0 }, { 38, 30, 34, 0 },
     { 214, 214, 220, 0 }, { 196, 48, 48, 0 }, { 214, 160, 124, 0 }, { 250, 250, 245, 0 }, { 176, 92, 48, 0 },
     { 82, 140, 84, 0 }, { 150, 192, 232, 0 }, { 232, 202, 120, 0 }, { 200, 62, 62, 0 }, { 238, 150, 132, 0 },
     { 168, 64, 64, 0 }, { 250, 140, 190, 0 }, { 62, 112, 66, 0 }, { 36, 28, 22, 0 }, { 44, 74, 56, 0 },
+    { 38, 124, 118, 0 }, { 128, 34, 44, 0 }, { 92, 54, 34, 0 }, { 120, 230, 255, 1 }, { 230, 190, 90, 0 }, { 24, 86, 84, 0 },
+    { 214, 160, 118, 0 }, { 255, 110, 200, 1 }, { 130, 255, 140, 1 }, { 236, 196, 90, 0 }, { 70, 170, 210, 0 },
+    { 140, 92, 52, 0 },
 };
 static const char* const FACE_B[8] = {           // Barnaby: grey hair, kind eyes, big grey moustache
     "HHHHHHHH", "HH....HH", "H......H", ".WE..EW.", "...NN...", ".MMMMMM.", "MM.MM.MM", "........" };
@@ -224,10 +246,11 @@ static void paintFront(const char* const* rows, int nRows, int x0, int yTop, int
         }
 }
 
-static VoxQuad quadBuf[1400];
-static VoxMesh M = { quadBuf, 0, 1400 };
+static VoxQuad quadBuf[1800];
+static VoxMesh M = { quadBuf, 0, 1800 };
 typedef struct { int q0, q1; } Part;
-enum { BP_BODY, BP_ARM_L, BP_ARM_R, BP_HEAD, WP_BODY, WP_SHIN_L, WP_SHIN_R, WP_ARM_L, WP_ARM_R, WP_HEAD, NUM_PARTS };
+enum { BP_BODY, BP_ARM_L, BP_ARM_R, BP_HEAD, WP_BODY, WP_SHIN_L, WP_SHIN_R, WP_ARM_L, WP_ARM_R, WP_HEAD,
+       MP_BODY, MP_ARM_L, MP_ARM_R, MP_HEAD, NUM_PARTS };
 static Part parts[NUM_PARTS];
 static bool modelsBuilt;
 
@@ -313,6 +336,63 @@ static void buildModels(void) {
     voxSet(10, 10, 11, PC_FLOWER); voxSet(11, 10, 10, PC_FLOWER); voxSet(11, 10, 11, PC_FLOWER);
     voxMesh(&M, -7, 0, -6.5f, 1);
     partEnd(WP_HEAD);
+
+    // ---- the traveling merchant: a round, cheerful peddler (chase: NOT a hooded figure like the
+    //      rebirth guide). Teal long coat with gold buttons and a red sash over a big belly, a
+    //      leather satchel of glowing potions, bushy brown beard, gold monocle, and a wide
+    //      maroon hat with a gold band and a long blue feather. ----
+    partBegin(MP_BODY);
+    voxBegin(14, 17, 11);
+    voxBox(3, 0, 3, 6, 2, 8, PC_BOOTS); voxBox(8, 0, 3, 11, 2, 8, PC_BOOTS);          // boots, toes forward
+    voxBox(3, 2, 3, 6, 5, 7, PC_PANTS); voxBox(8, 2, 3, 11, 5, 7, PC_PANTS);          // trousers
+    voxBox(2, 4, 2, 12, 16, 8, PC_COAT);                                              // coat
+    voxBox(1, 6, 2, 13, 13, 10, PC_COAT);                                             // the belly
+    voxBox(2, 7, 10, 12, 12, 11, PC_COAT);
+    voxBox(2, 2, 1, 12, 5, 3, PC_COATDARK);                                           // coat tails at the back
+    voxBox(6, 4, 9, 8, 16, 11, PC_COATDARK);                                          // the coat's front edge
+    for (int y = 6; y <= 14; y += 3) voxSet(8, y, 10, PC_GOLD), voxSet(8, y, 11, PC_GOLD);   // gold buttons
+    voxBox(1, 10, 2, 13, 12, 11, PC_BOWTIE);                                          // red sash
+    voxBox(11, 8, 9, 13, 12, 11, PC_BOWTIE);                                          // its knot hanging down
+    voxBox(2, 14, 7, 12, 16, 9, PC_COATDARK);                                         // collar
+    voxBox(0, 6, 3, 2, 10, 8, PC_SATCHEL);                                            // satchel on the hip
+    voxSet(0, 10, 4, PC_POT1); voxSet(0, 10, 6, PC_POT2); voxSet(1, 10, 5, PC_POT3);  // potions peeking out
+    voxBox(12, 4, 3, 13, 15, 4, PC_SATCHEL);                                          // its strap across the back
+    voxMesh(&M, -7, 0, -5.5f, 1);
+    partEnd(MP_BODY);
+    for (int k = 0; k < 2; k++) {                             // coat sleeves: pivot at the shoulder top
+        partBegin(k ? MP_ARM_R : MP_ARM_L);
+        voxBegin(4, 9, 4);
+        voxBox(0, 0, 0, 4, 2, 4, PC_TAN);
+        voxBox(0, 2, 0, 4, 4, 4, PC_GOLD);                    // big gold cuff
+        voxBox(0, 4, 0, 4, 9, 4, PC_COAT);
+        voxMesh(&M, -2, -9, -2, 1);
+        partEnd(k ? MP_ARM_R : MP_ARM_L);
+    }
+    partBegin(MP_HEAD);                                       // pivot at the neck
+    voxBegin(16, 17, 16);
+    voxBox(4, 0, 4, 12, 9, 12, PC_TAN);                       // face
+    voxBox(4, 4, 4, 12, 9, 6, PC_BEARD);                      // hair round the back
+    voxBox(3, 4, 6, 4, 8, 9, PC_BEARD); voxBox(12, 4, 6, 13, 8, 9, PC_BEARD);   // sideburns
+    voxBox(3, 0, 7, 13, 4, 13, PC_BEARD);                     // a big bushy beard
+    voxBox(5, 0, 13, 11, 3, 14, PC_BEARD);                    // its round front
+    voxBox(5, 3, 12, 11, 5, 13, PC_BEARD);                    // a curly moustache
+    voxSet(4, 4, 12, PC_BEARD); voxSet(11, 4, 12, PC_BEARD); voxSet(3, 5, 12, PC_BEARD); voxSet(12, 5, 12, PC_BEARD);
+    voxBox(7, 5, 12, 9, 7, 14, PC_NOSE);                      // a big friendly nose
+    voxSet(6, 7, 12, PC_WHITE); voxSet(5, 7, 12, PC_EYE);     // eyes
+    voxSet(10, 7, 12, PC_WHITE); voxSet(11, 7, 12, PC_EYE);
+    voxBox(4, 8, 12, 7, 9, 13, PC_BEARD); voxBox(9, 8, 12, 12, 9, 13, PC_BEARD);    // bushy eyebrows
+    voxBox(9, 6, 13, 13, 7, 14, PC_GOLD); voxBox(9, 8, 13, 13, 9, 14, PC_GOLD);    // gold monocle ring
+    voxSet(9, 7, 13, PC_GOLD); voxSet(12, 7, 13, PC_GOLD);
+    voxSet(12, 2, 13, PC_GOLD); voxSet(12, 4, 13, PC_GOLD); voxSet(12, 5, 13, PC_GOLD);   // its chain
+    voxBox(0, 9, 0, 16, 10, 16, PC_HAT);                      // wide hat brim
+    voxBox(4, 10, 4, 12, 14, 12, PC_HAT);                     // crown
+    voxBox(4, 10, 4, 12, 11, 12, PC_HATBAND);                 // gold band
+    voxBox(5, 14, 5, 11, 15, 11, PC_HAT);
+    voxBox(12, 11, 6, 13, 16, 8, PC_FEATHER);                 // the long feather tucked in the band
+    voxBox(13, 14, 5, 14, 17, 7, PC_FEATHER);
+    voxSet(12, 12, 7, PC_WHITE);
+    voxMesh(&M, -8, 0, -8, 1);
+    partEnd(MP_HEAD);
     modelsBuilt = true;
 }
 
@@ -424,6 +504,85 @@ typedef struct { float x, z, tx, tz, yaw, walk; int wait; } PenPet;
 static PenPet pen[5];
 static bool penInit;
 
+// A pet you just adopted (chase #26): it trots to the gate, the gate swings open, it walks out and
+// over to you, and only then becomes your following pet (actors3d.c asks places3dAdoptState).
+enum { AD_NONE, AD_TO_GATE, AD_THROUGH, AD_TO_YOU, AD_ARRIVED };
+typedef struct { int pet, phase, t, hop; float x, y, z, yaw, walk; } Adopt;
+static Adopt adopt = { -1, AD_NONE, 0, 0, 0, 0, 0, 0, 0 };
+static float gateOpen;                     // 0 shut .. 1 wide open
+
+void places3dAdoptPet(int pet) {
+    if (pet < 0 || pet >= 5 || !penInit) return;
+    float mx = (PEN_X0 + PEN_X1) * 0.5f - c3p.x, mz = (PEN_Z0 + PEN_Z1) * 0.5f - c3p.z;
+    if (mx * mx + mz * mz > 20.0f * 20.0f) return;            // not at the Pet Corner: it just pops out by you
+    adopt.pet = pet; adopt.phase = AD_TO_GATE; adopt.t = 0; adopt.hop = 0;
+    adopt.x = pen[pet].x; adopt.z = pen[pet].z; adopt.yaw = pen[pet].yaw; adopt.walk = pen[pet].walk;
+    adopt.y = actors3dPetFlies(pet) ? 0.75f : 0.0f;
+}
+int places3dAdoptState(int pet, float* x, float* y, float* z, float* yaw) {
+    if (adopt.phase == AD_NONE || pet != adopt.pet) return 0;
+    if (x) *x = adopt.x;
+    if (y) *y = adopt.y;
+    if (z) *z = adopt.z;
+    if (yaw) *yaw = adopt.yaw;
+    return adopt.phase == AD_ARRIVED ? 2 : 1;
+}
+void places3dAdoptDone(void) {
+    if (adopt.phase == AD_NONE) return;
+    if (adopt.pet >= 0 && adopt.pet < 5) {                      // back in the pen for the next time it rests
+        pen[adopt.pet].x = pen[adopt.pet].tx = PEN_X0 + 0.8f;
+        pen[adopt.pet].z = pen[adopt.pet].tz = PEN_Z0 + 1.7f;   // by the doghouse
+        pen[adopt.pet].wait = 120;
+    }
+    adopt.phase = AD_NONE; adopt.pet = -1;
+}
+static void adoptTick(const C3State* s) {
+    bool following = adopt.pet >= 0 && (s->pets[0] == adopt.pet || s->pets[1] == adopt.pet);
+    if (adopt.phase == AD_NONE) { gateOpen += (0 - gateOpen) * 0.06f; return; }
+    if (!following) { places3dAdoptDone(); return; }            // sent to rest / traded mid-walk
+    adopt.t++;
+    if (adopt.hop > 0) adopt.hop--;
+    bool flies = actors3dPetFlies(adopt.pet);
+    float gx, gz, stop = 0.03f;
+    if (adopt.phase == AD_TO_GATE)       { gx = PEN_X1 - 0.65f; gz = GATE_Z; }
+    else if (adopt.phase == AD_THROUGH)  { gx = PEN_X1 + 0.9f;  gz = GATE_Z; }
+    else {                                                      // to you: stop a little short, at your side
+        float dx = c3p.x - adopt.x, dz = c3p.z - adopt.z, d = sqrtf(dx * dx + dz * dz);
+        gx = c3p.x; gz = c3p.z; stop = flies ? 1.4f : 1.0f;   // (a flying pet not right in your face)
+        if (d > 18.0f || s->room || adopt.t > 60 * 14) adopt.phase = AD_ARRIVED;   // you walked off: it pops over
+    }
+    // the gate opens as the pet gets to it, and swings shut once it's out
+    float wantGate = adopt.phase <= AD_THROUGH ? 1.0f : 0.0f;
+    if (adopt.phase == AD_TO_GATE) {
+        float d2 = (adopt.x - gx) * (adopt.x - gx) + (adopt.z - gz) * (adopt.z - gz);
+        if (d2 > 2.5f * 2.5f) wantGate = 0;
+    }
+    gateOpen += (wantGate - gateOpen) * 0.08f;
+    if (adopt.phase == AD_ARRIVED) return;
+    float dx = gx - adopt.x, dz = gz - adopt.z, d = sqrtf(dx * dx + dz * dz);
+    if (adopt.phase == AD_TO_GATE && d < stop + 0.02f && gateOpen < 0.8f) d = 0;   // wait for the gate
+    else if (d <= stop + 0.01f) {
+        if (adopt.phase == AD_TO_GATE) adopt.phase = AD_THROUGH;
+        else if (adopt.phase == AD_THROUGH) { adopt.phase = AD_TO_YOU; adopt.hop = 22; }   // out! a happy hop
+        else { adopt.phase = AD_ARRIVED; adopt.hop = 22; }
+        return;
+    }
+    if (d > 0) {
+        float sp = pets3dSpeed(adopt.pet) * 0.75f;
+        if (sp < 0.03f) sp = 0.03f;
+        if (sp > d - stop) sp = d - stop;
+        if (sp > 0) {
+            adopt.x += dx / d * sp; adopt.z += dz / d * sp;
+            adopt.walk += sp;
+            float want = atan2f(-dx, -dz), diff = angWrap(want - adopt.yaw);
+            adopt.yaw = angWrap(adopt.yaw + diff * 0.25f);
+        }
+    }
+    // flying pets: low over the pen, up to their follow height once they're out
+    float wantY = flies ? (adopt.phase == AD_TO_YOU ? c3p.y + pets3dHover(adopt.pet) : 0.75f) : 0.0f;
+    adopt.y += (wantY - adopt.y) * 0.06f;
+}
+
 void places3dTick(const C3State* s) {
     frameNow = s->frame;
     if (!modelsBuilt) buildModels();
@@ -444,6 +603,19 @@ void places3dTick(const C3State* s) {
             places3dSay(NPC_WILLOW, WILLOW_LINES[(hsh((unsigned)s->frame) >> 3) % 4]);
         }
         w->near = near;
+        {   // the merchant: looks at you and waves when you come over
+            float want = atan2f(-(c3p.x - MERCH_X), -(c3p.z - MERCH_Z)) - (float)M_PI * 0.5f;
+            want = angWrap(want);
+            float md2 = (c3p.x - MERCH_X) * (c3p.x - MERCH_X) + (c3p.z - MERCH_Z) * (c3p.z - MERCH_Z);
+            if (md2 > 100.0f || fabsf(want) > 2.0f) want = 0;
+            want = clampf(want, -1.0f, 1.0f);
+            merchHeadYaw += (want - merchHeadYaw) * 0.08f;
+            static bool merchNear;
+            bool nearM = md2 < 30.0f && s->merchantHere;
+            if (nearM && !merchNear) merchWave = 80;
+            merchNear = nearM;
+            if (merchWave > 0) merchWave--;
+        }
         // pets in the pen
         if (!penInit) {
             for (int i = 0; i < 5; i++) {
@@ -453,6 +625,7 @@ void places3dTick(const C3State* s) {
             }
             penInit = true;
         }
+        adoptTick(s);
         for (int i = 0; i < 5; i++) {
             PenPet* p = &pen[i];
             float dx = p->tx - p->x, dz = p->tz - p->z, d = sqrtf(dx * dx + dz * dz);
@@ -643,10 +816,30 @@ static void buildPetCorner(const C3State* s) {
         for (float xx = PEN_X0 + (PEN_X1 - PEN_X0) / 3; xx < PEN_X1 - 0.01f; xx += (PEN_X1 - PEN_X0) / 3) { fencePost(xx, PEN_Z0); fencePost(xx, PEN_Z1); }
         for (int r = 0; r < 2; r++) {
             float y = 0.4f + r * 0.38f;
-            tbox(TEX_PLANK, PEN_X1 - 0.04f, y, PEN_Z0, PEN_X1 + 0.04f, y + 0.1f, PEN_Z1, 0.6f);
+            tbox(TEX_PLANK, PEN_X1 - 0.04f, y, PEN_Z0, PEN_X1 + 0.04f, y + 0.1f, PEN_Z1 - GATE_W, 0.6f);   // (the gate is the last stretch)
             tbox(TEX_PLANK, PEN_X0 - 0.04f, y, PEN_Z0, PEN_X0 + 0.04f, y + 0.1f, PEN_Z1, 0.6f);
             tbox(TEX_PLANK, PEN_X0, y, PEN_Z0 - 0.04f, PEN_X1, y + 0.1f, PEN_Z0 + 0.04f, 0.6f);
             tbox(TEX_PLANK, PEN_X0, y, PEN_Z1 - 0.04f, PEN_X1, y + 0.1f, PEN_Z1 + 0.04f, 0.6f);
+        }
+        // the gate: hinged on the corner post, swings out toward the lantern when a pet comes out
+        {
+            float a = gateOpen * 1.45f, w = GATE_W - 0.1f;
+            float hx = PEN_X1, hz = PEN_Z1 - 0.06f;
+            float ux = sinf(a) * w, uz = -cosf(a) * w;            // hinge -> latch end
+            for (int r = 0; r < 2; r++) {                        // two rails
+                float y = 0.4f + r * 0.38f;
+                float o[3] = { hx, y + 0.1f, hz }, U[3] = { ux, 0, uz }, V[3] = { 0, -0.1f, 0 };
+                c3pFace(TEX_PLANK, o, U, V, 0, 0.06f, w * 0.6f, 0, 0.8f, 0);
+            }
+            for (int k = 0; k < 2; k++) {                        // stiles at both ends
+                float t = k ? 0.94f : 0.06f;
+                float o[3] = { hx + ux * (t - 0.04f), 0.92f, hz + uz * (t - 0.04f) }, U[3] = { ux * 0.08f, 0, uz * 0.08f }, V[3] = { 0, -0.82f, 0 };
+                c3pFace(TEX_PLANK, o, U, V, 0, 0.5f, 0.05f, 0, 0.72f, 0);
+            }
+            float p[4][3] = { { hx + ux * 0.08f, 0.82f, hz + uz * 0.08f }, { hx + ux * 0.08f, 0.72f, hz + uz * 0.08f },
+                              { hx + ux * 0.92f, 0.4f, hz + uz * 0.92f }, { hx + ux * 0.92f, 0.5f, hz + uz * 0.92f } };   // diagonal brace
+            float uv[4][2] = { { 0, 0.06f }, { 0, 0 }, { w * 0.6f, 0 }, { w * 0.6f, 0.06f } };
+            c3pQuadTint(TEX_PLANK, p, uv, 0.75f, NULL, 0);
         }
         // doghouse
         float hx0 = PEN_X0 + 0.2f, hx1 = PEN_X0 + 1.3f, hz0 = PEN_Z0 + 0.3f, hz1 = PEN_Z0 + 1.4f;
@@ -677,11 +870,19 @@ static void buildPetCorner(const C3State* s) {
         float pdx = eye[0] - (PEN_X0 + PEN_X1) * 0.5f, pdz = eye[2] - (PEN_Z0 + PEN_Z1) * 0.5f;
         bool penNear = pdx * pdx + pdz * pdz < PEN_PETS_DIST * PEN_PETS_DIST;
         for (int i = 0; i < 5 && penNear; i++) {
+            if (i == s->pets[0] || i == s->pets[1]) continue;    // out with you (or walking out to you, below)
             bool flies = actors3dPetFlies(i);
             float y = flies ? 0.75f : 0.0f, L[3];
             c3pLight(pen[i].x, y + 0.3f, pen[i].z, 1.0f, L);
             bool moving = pen[i].wait <= 0 || fabsf(pen[i].tx - pen[i].x) + fabsf(pen[i].tz - pen[i].z) > 0.05f;
             actors3dDrawPet(i, pen[i].x, y, pen[i].z, pen[i].yaw, moving ? pen[i].walk + 0.001f : 0.0f, 0, s->frame, L, eye);
+        }
+        if (adopt.phase != AD_NONE && adopt.phase != AD_ARRIVED) {   // the pet you just adopted, on its way out to you
+            float L[3];
+            c3pLight(adopt.x, adopt.y + 0.3f, adopt.z, 1.0f, L);
+            for (int k = 0; k < 3; k++) if (L[k] < 0.32f) L[k] = 0.32f;
+            float hop = adopt.hop > 0 ? 0.3f * sinf((1.0f - adopt.hop / 22.0f) * (float)M_PI) : 0.0f;
+            actors3dDrawPet(adopt.pet, adopt.x, adopt.y + hop, adopt.z, adopt.yaw, adopt.walk + 0.001f, 0, s->frame, L, eye);
         }
     }
     // Willow's stall: crate seat, table, sign arch, lantern
@@ -709,6 +910,264 @@ static void buildPetCorner(const C3State* s) {
     lanternGlow(-18.2f, 1.8f, ALLEY_Z + 1.5f, 0.38f, s->night);
 }
 
+// ===================================================================
+//  Town: the traveling merchant's wagon (chase #27: a real 3D build, not flat art)
+//  A purple caravan wagon on four spoked wheels with a striped canvas roof, an open
+//  counter window full of glowing potions, a hanging lantern, crates, a rug, and the
+//  hooded merchant beside it. When the merchant is away: a cold campfire and a signpost.
+//  Faces west (the plaza); the counter is on the west side.
+// ===================================================================
+
+bool places3dWagonSolid(bool here, float x, float z) {
+    if (here) return x >= 16.8f && x <= 19.75f && z >= 26.9f && z <= 33.45f;
+    return x >= 16.7f && x <= 18.75f && z >= 28.3f && z <= 30.95f;          // signpost + fire ring
+}
+
+// A spoked wheel in the plane x = wx (both sides drawn; no culling), axle at (wy, wz)
+static void wagonWheel(float wx, float wy, float wz, float r) {
+    const int N = 12;
+    float rimIn = r - 0.08f;
+    for (int i = 0; i < N; i++) {
+        float a0 = i * 2 * (float)M_PI / N, a1 = (i + 1) * 2 * (float)M_PI / N;
+        float c0 = cosf(a0), s0 = sinf(a0), c1 = cosf(a1), s1 = sinf(a1);
+        for (int side = -1; side <= 1; side += 2) {           // the rim's two faces
+            float x = wx + side * 0.05f;
+            float p[4][3] = { { x, wy + s0 * r, wz + c0 * r }, { x, wy + s1 * r, wz + c1 * r },
+                              { x, wy + s1 * rimIn, wz + c1 * rimIn }, { x, wy + s0 * rimIn, wz + c0 * rimIn } };
+            cquad(p, 92, 60, 36, 0.8f, 0);
+        }
+        float t[4][3] = { { wx - 0.05f, wy + s0 * r, wz + c0 * r }, { wx + 0.05f, wy + s0 * r, wz + c0 * r },
+                          { wx + 0.05f, wy + s1 * r, wz + c1 * r }, { wx - 0.05f, wy + s1 * r, wz + c1 * r } };   // tread
+        cquad(t, 58, 52, 50, 0.9f, 0);                         // an iron tyre
+    }
+    for (int i = 0; i < 6; i++) {                              // spokes
+        float a = i * (float)M_PI / 3 + 0.26f, c = cosf(a), sn = sinf(a), w = 0.035f;
+        float p[4][3] = { { wx, wy + sn * 0.08f - c * w, wz + c * 0.08f + sn * w }, { wx, wy + sn * rimIn - c * w, wz + c * rimIn + sn * w },
+                          { wx, wy + sn * rimIn + c * w, wz + c * rimIn - sn * w }, { wx, wy + sn * 0.08f + c * w, wz + c * 0.08f - sn * w } };
+        cquad(p, 150, 108, 62, 0.85f, 0);
+    }
+    cbox(wx - 0.09f, wy - 0.09f, wz - 0.09f, wx + 0.09f, wy + 0.09f, wz + 0.09f, 230, 190, 90);   // brass hub
+}
+
+// The striped canvas roof: an arch over the body, gold and purple stripes running across
+static void wagonRoof(void) {
+    const int N = 8;
+    float cx = (WAG_X0 + WAG_X1) * 0.5f, hw = (WAG_X1 - WAG_X0) * 0.5f + 0.12f, h = 0.78f;
+    const int STR = 6;                                         // stripes along the wagon
+    float zs = WAG_Z0 - 0.15f, ze = WAG_Z1 + 0.15f, dz = (ze - zs) / STR;
+    for (int k = 0; k < STR; k++) {
+        bool gold = k & 1;
+        int r = gold ? 236 : 96, g = gold ? 196 : 52, b = gold ? 90 : 150;
+        float z0 = zs + k * dz, z1 = z0 + dz;
+        for (int i = 0; i < N; i++) {
+            float a0 = i * (float)M_PI / N, a1 = (i + 1) * (float)M_PI / N;
+            float x0 = cx + cosf(a0) * hw, y0 = WAG_Y1 + sinf(a0) * h, x1 = cx + cosf(a1) * hw, y1 = WAG_Y1 + sinf(a1) * h;
+            float p[4][3] = { { x0, y0, z0 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y0, z1 } };
+            float sh = 0.62f + 0.38f * sinf((a0 + a1) * 0.5f) + (cosf((a0 + a1) * 0.5f) < 0 ? 0.05f : -0.08f);
+            cquad(p, r, g, b, sh, 0);
+        }
+    }
+    for (int e = 0; e < 2; e++) {                              // the two ends: canvas fans
+        float z = e ? ze : zs;
+        for (int i = 0; i < N; i++) {
+            float a0 = i * (float)M_PI / N, a1 = (i + 1) * (float)M_PI / N;
+            float p[4][3] = { { cx, WAG_Y1, z }, { cx + cosf(a0) * hw, WAG_Y1 + sinf(a0) * h, z },
+                              { cx + cosf(a1) * hw, WAG_Y1 + sinf(a1) * h, z }, { cx, WAG_Y1, z } };
+            cquad(p, 104, 58, 158, 0.75f, 0);
+        }
+        for (int i = 0; i <= N; i++) {                          // a wooden hoop around the end
+            float a = i * (float)M_PI / N;
+            float x = cx + cosf(a) * (hw + 0.02f), y = WAG_Y1 + sinf(a) * (h + 0.02f);
+            cbox(x - 0.05f, y - 0.05f, z - 0.04f, x + 0.05f, y + 0.05f, z + 0.04f, 110, 72, 40);
+        }
+    }
+    // gold fringe along the west eave, swaying a little
+    for (int i = 0; i < 16; i++) {
+        float z = zs + 0.15f + i * (ze - zs - 0.3f) / 15.0f;
+        float sw = 0.02f * sinf(frameNow * 0.05f + i * 0.9f);
+        float o[3] = { cx - hw - 0.01f + sw, WAG_Y1 + 0.02f, z - 0.05f }, U[3] = { 0, 0, 0.1f }, V[3] = { 0, -0.16f, 0 };
+        crect(o, U, V, 236, 196, 90, 0.9f);
+    }
+}
+
+static void drawMerchant(const C3State* s) {
+    float light[3];
+    c3pLight(MERCH_X, 1.2f, MERCH_Z, 1.0f, light);
+    for (int i = 0; i < 3; i++) if (light[i] < 0.45f) light[i] = 0.45f;   // the lantern lights him up
+    float yaw = (float)M_PI * 0.5f;                            // faces west (-x)
+    float bob = ((frameNow / 40) & 1) ? 0.25f : 0.0f;
+    VoxXf b, p;
+    baseXf(&b, MERCH_X, 0, MERCH_Z, yaw);
+    voxXfTrans(&b, 0, bob, 0);
+    drawPart(MP_BODY, &b, light);
+    for (int k = 0; k < 2; k++) {
+        p = b;
+        voxXfTrans(&p, k ? -7.0f : 7.0f, 15.5f, 0.0f);
+        float pitch = -0.1f + 0.05f * sinf(frameNow * 0.04f + k), roll = k ? -0.18f : 0.18f;
+        if (k == 1 && merchWave > 0) { pitch = -2.6f; roll = -0.35f * sinf(frameNow * 0.35f); }
+        else if (k == 0) { pitch = -0.45f + 0.08f * sinf(frameNow * 0.06f); roll = 0.3f; }   // hand on his belly
+        voxXfRotZ(&p, roll);
+        voxXfRotX(&p, pitch);
+        drawPart(k ? MP_ARM_R : MP_ARM_L, &p, light);
+    }
+    p = b;
+    voxXfTrans(&p, 0, 16, 0.0f);
+    voxXfRotY(&p, merchHeadYaw);
+    voxXfRotZ(&p, 0.05f * sinf(frameNow * 0.03f));          // a jolly little head tilt
+    drawPart(MP_HEAD, &p, light);
+    if (s->night) {                                         // the potions in his satchel glow at night
+        float gc[3] = { 0.22f, 0.3f, 0.35f };
+        c3pSprite(MT_GLOW, MERCH_X, (bob + 10) * VS, MERCH_Z - 7 * VS, 0.35f, gc);
+    }
+    (void)s;
+}
+
+static void buildWagon(const C3State* s) {
+    if (!s->merchantHere) {                                    // away: a cold campfire and a signpost
+        float fx = 18.0f, fz = 29.6f;
+        for (int i = 0; i < 9; i++) {                          // ring of stones
+            float a = i * 2 * (float)M_PI / 9;
+            float x = fx + cosf(a) * 0.55f, z = fz + sinf(a) * 0.55f, r = 0.11f + 0.03f * (i % 3);
+            cbox(x - r, 0, z - r, x + r, r * 1.3f, z + r, 118, 118, 126);
+        }
+        float o[3] = { fx - 0.4f, 0.02f, fz - 0.4f }, U[3] = { 0.8f, 0, 0 }, V[3] = { 0, 0, 0.8f };
+        crect(o, U, V, 60, 56, 58, 1.0f);                      // ashes
+        cbox(fx - 0.35f, 0.02f, fz - 0.06f, fx + 0.3f, 0.12f, fz + 0.06f, 70, 44, 28);   // charred logs
+        cbox(fx - 0.06f, 0.02f, fz - 0.3f, fx + 0.06f, 0.14f, fz + 0.35f, 58, 38, 24);
+        // signpost: "back tonight" board with a little potion painted on it
+        tbox(TEX_DARKWOOD, 16.92f, 0, 28.55f, 17.06f, 1.75f, 28.69f, 0.6f);
+        tbox(TEX_PLANK, 16.85f, 1.25f, 28.0f, 16.92f, 1.7f, 29.25f, 1.0f);
+        float po[3] = { 16.845f, 1.62f, 28.2f }, pU[3] = { 0, 0, 0.18f }, pV[3] = { 0, -0.26f, 0 };
+        crect(po, pU, pV, 170, 90, 200, 1.0f);
+        for (int r = 0; r < 3; r++) {                          // "writing"
+            float wo[3] = { 16.845f, 1.6f - r * 0.1f, 28.5f }, wU[3] = { 0, 0, 0.6f - r * 0.15f }, wV[3] = { 0, -0.03f, 0 };
+            crect(wo, wU, wV, 80, 60, 40, 1.0f);
+        }
+        return;
+    }
+    const float wheelR = 0.56f, axleY = wheelR + 0.01f;
+    // under-frame, axles, wheels
+    tbox(TEX_DARKWOOD, WAG_X0 + 0.15f, axleY + 0.08f, WAG_Z0 + 0.2f, WAG_X1 - 0.15f, WAG_Y0, WAG_Z1 - 0.2f, 0.8f);
+    static const float WZ[2] = { 28.45f, 31.55f };
+    for (int k = 0; k < 2; k++) {
+        cbox(WAG_X0 - 0.2f, axleY - 0.05f, WZ[k] - 0.05f, WAG_X1 + 0.2f, axleY + 0.05f, WZ[k] + 0.05f, 60, 44, 30);
+        wagonWheel(WAG_X0 - 0.18f, axleY, WZ[k], wheelR);
+        wagonWheel(WAG_X1 + 0.18f, axleY, WZ[k], wheelR);
+    }
+    // the body: purple panels, a darker skirt, gold trim, the counter window on the west side
+    float bx0 = WAG_X0, bx1 = WAG_X1;
+    cbox(bx0, WAG_Y0, WAG_Z0, bx1, WAG_Y0 + 0.16f, WAG_Z1, 90, 50, 80);                    // skirt
+    cbox(bx0 + 0.04f, WAG_Y0 + 0.16f, WAG_Z0, bx1, WAG_Y1, WAG_Z1, 128, 70, 110);          // east half + ends
+    // west wall around the window (left, right, below, above)
+    cbox(bx0, WAG_Y0 + 0.16f, WAG_Z0, bx0 + 0.06f, WAG_Y1, WAG_WIN_Z0, 128, 70, 110);
+    cbox(bx0, WAG_Y0 + 0.16f, WAG_WIN_Z1, bx0 + 0.06f, WAG_Y1, WAG_Z1, 128, 70, 110);
+    cbox(bx0, WAG_Y0 + 0.16f, WAG_WIN_Z0, bx0 + 0.06f, 1.15f, WAG_WIN_Z1, 128, 70, 110);
+    cbox(bx0, 1.78f, WAG_WIN_Z0, bx0 + 0.06f, WAG_Y1, WAG_WIN_Z1, 128, 70, 110);
+    {   // inside the window: a dark back wall and a shelf of potions
+        float o[3] = { bx0 + 0.5f, 1.78f, WAG_WIN_Z0 }, U[3] = { 0, 0, WAG_WIN_Z1 - WAG_WIN_Z0 }, V[3] = { 0, -0.63f, 0 };
+        crect(o, U, V, 40, 22, 40, 0.7f);
+        float so[3] = { bx0 + 0.06f, 1.16f, WAG_WIN_Z0 }, sU[3] = { 0, 0, WAG_WIN_Z1 - WAG_WIN_Z0 }, sV[3] = { 0.44f, 0, 0 };
+        crect(so, sU, sV, 70, 40, 60, 0.6f);                   // window floor
+        for (int side = 0; side < 2; side++) {                 // window jambs (inside faces)
+            float z = side ? WAG_WIN_Z1 : WAG_WIN_Z0;
+            float jo[3] = { bx0 + 0.06f, 1.78f, z }, jU[3] = { 0.44f, 0, 0 }, jV[3] = { 0, -0.62f, 0 };
+            crect(jo, jU, jV, 60, 34, 56, 0.55f);
+        }
+        float to[3] = { bx0 + 0.06f, 1.78f, WAG_WIN_Z0 }, tU[3] = { 0, 0, WAG_WIN_Z1 - WAG_WIN_Z0 }, tV[3] = { 0.44f, 0, 0 };
+        crect(to, tU, tV, 50, 28, 48, 0.5f);                   // window top
+        cbox(bx0 + 0.25f, 1.42f, WAG_WIN_Z0, bx0 + 0.5f, 1.46f, WAG_WIN_Z1, 150, 104, 60);   // back shelf
+    }
+    // gold trim: corner posts and pinstripes
+    for (int k = 0; k < 5; k++) {
+        float z = WAG_Z0 + k * (WAG_Z1 - WAG_Z0) / 4;
+        if (z > WAG_WIN_Z0 - 0.05f && z < WAG_WIN_Z1 + 0.05f) continue;
+        cbox(bx0 - 0.02f, WAG_Y0 + 0.16f, z - 0.04f, bx0 + 0.02f, WAG_Y1, z + 0.04f, 230, 190, 90);
+        cbox(bx1 - 0.02f, WAG_Y0 + 0.16f, z - 0.04f, bx1 + 0.02f, WAG_Y1, z + 0.04f, 230, 190, 90);
+    }
+    cbox(bx0 - 0.02f, WAG_Y1 - 0.06f, WAG_Z0, bx0 + 0.02f, WAG_Y1, WAG_Z1, 230, 190, 90);
+    cbox(bx1 - 0.02f, WAG_Y1 - 0.06f, WAG_Z0, bx1 + 0.02f, WAG_Y1, WAG_Z1, 230, 190, 90);
+    cbox(bx0 - 0.03f, WAG_Y0 + 0.14f, WAG_Z0, bx0 + 0.01f, WAG_Y0 + 0.2f, WAG_Z1, 230, 190, 90);
+    // window frame + the counter board folded down on chains
+    cbox(bx0 - 0.04f, 1.78f, WAG_WIN_Z0 - 0.06f, bx0 + 0.02f, 1.84f, WAG_WIN_Z1 + 0.06f, 230, 190, 90);
+    tbox(TEX_PLANK, bx0 - 0.5f, 1.1f, WAG_WIN_Z0 - 0.05f, bx0 + 0.02f, 1.17f, WAG_WIN_Z1 + 0.05f, 1.2f);
+    for (int k = 0; k < 2; k++) {
+        float z = k ? WAG_WIN_Z1 : WAG_WIN_Z0;
+        float p[4][3] = { { bx0, 1.8f, z }, { bx0, 1.77f, z }, { bx0 - 0.48f, 1.16f, z }, { bx0 - 0.48f, 1.19f, z } };
+        cquad(p, 70, 66, 70, 0.9f, 0);
+    }
+    // potions on the counter and the shelf: bobbing glints, glowing at night
+    static const unsigned char POT[6][3] = { { 255, 210, 60 }, { 120, 230, 255 }, { 120, 255, 140 }, { 255, 110, 200 }, { 255, 150, 60 }, { 180, 120, 255 } };
+    for (int i = 0; i < 10; i++) {
+        bool shelf = i >= 6;
+        int c = shelf ? (i * 2) % 6 : i;
+        float z = shelf ? WAG_WIN_Z0 + 0.5f + (i - 6) * 0.65f : WAG_WIN_Z0 + 0.3f + i * 0.48f;
+        float x = shelf ? bx0 + 0.38f : bx0 - 0.25f, y = shelf ? 1.46f : 1.17f;
+        float w = 0.07f + 0.015f * (i % 2), hgt = 0.16f + 0.05f * (i % 3);
+        float pulse = 0.75f + 0.25f * sinf(frameNow * 0.06f + i * 1.7f);
+        float rgb[3] = { POT[c][0] / 255.0f * pulse, POT[c][1] / 255.0f * pulse, POT[c][2] / 255.0f * pulse };
+        float o[3] = { x - w, y + hgt, z - w }, U[3] = { 0, 0, w * 2 }, V[3] = { 0, -hgt, 0 };
+        crectGlow(o, U, V, rgb[0], rgb[1], rgb[2]);            // the bottle's front, lit from within
+        float o2[3] = { x - w, y + hgt, z + w }, U2[3] = { w * 2, 0, 0 };
+        crectGlow(o2, U2, V, rgb[0] * 0.75f, rgb[1] * 0.75f, rgb[2] * 0.75f);
+        float o3[3] = { x + w, y + hgt, z - w };
+        crectGlow(o3, U, V, rgb[0] * 0.75f, rgb[1] * 0.75f, rgb[2] * 0.75f);
+        float o4[3] = { x - w, y + hgt, z - w }, U4[3] = { w * 2, 0, 0 };
+        crectGlow(o4, U4, V, rgb[0] * 0.75f, rgb[1] * 0.75f, rgb[2] * 0.75f);
+        cbox(x - w * 0.5f, y + hgt, z - w * 0.5f, x + w * 0.5f, y + hgt + 0.06f, z + w * 0.5f, 200, 190, 170);   // cork
+        if (s->night) { float gc[3] = { rgb[0] * 0.22f, rgb[1] * 0.22f, rgb[2] * 0.22f }; c3pSprite(MT_GLOW, x, y + hgt * 0.5f, z, 0.45f, gc); }
+    }
+    wagonRoof();
+    // steps at the back door, the shafts out front
+    tbox(TEX_PLANK, 18.0f, 0.38f, WAG_Z0 - 0.35f, 18.8f, 0.45f, WAG_Z0, 1.0f);
+    float dO[3] = { 18.05f, 1.75f, WAG_Z0 - 0.005f }, dU[3] = { 0.7f, 0, 0 }, dV[3] = { 0, -0.95f, 0 };
+    crect(dO, dU, dV, 92, 50, 80, 0.75f);                      // back door
+    cbox(18.6f, 1.2f, WAG_Z0 - 0.03f, 18.68f, 1.28f, WAG_Z0, 230, 190, 90);
+    for (int k = 0; k < 2; k++) {
+        float x = k ? 18.75f : 17.98f;
+        float p[4][3] = { { x, 0.86f, WAG_Z1 }, { x + 0.07f, 0.86f, WAG_Z1 }, { x + 0.07f, 0.3f, 33.35f }, { x, 0.3f, 33.35f } };
+        cquad(p, 110, 72, 40, 0.85f, 0);
+        float q[4][3] = { { x, 0.79f, WAG_Z1 }, { x, 0.86f, WAG_Z1 }, { x, 0.3f, 33.35f }, { x, 0.23f, 33.35f } };
+        cquad(q, 92, 60, 34, 0.7f, 0);
+    }
+    // lantern on a crooked pole at the front corner, lit at night
+    tbox(TEX_DARKWOOD, 17.08f, 0, 32.55f, 17.2f, 2.45f, 32.67f, 0.6f);
+    cbox(17.14f, 2.38f, 32.4f, 17.2f, 2.45f, 32.67f, 60, 46, 40);
+    lanternGlow(17.14f, 2.18f, 32.42f, 0.4f, true);
+    float sway = 0.04f * sinf(frameNow * 0.05f);
+    (void)sway;
+    // crates and a barrel by the wagon, a rug in front of the counter
+    tbox(TEX_PLANK, 18.55f, 0, 32.65f, 19.2f, 0.62f, 33.3f, 1.4f);
+    tbox(TEX_PLANK, 18.7f, 0.62f, 32.75f, 19.15f, 1.02f, 33.2f, 1.6f);
+    {
+        const int N = 8;
+        float bx = 17.25f, bz = 27.2f, r = 0.28f;
+        for (int i = 0; i < N; i++) {
+            float a0 = i * 2 * (float)M_PI / N, a1 = (i + 1) * 2 * (float)M_PI / N;
+            float p[4][3] = { { bx + cosf(a0) * r, 0.75f, bz + sinf(a0) * r }, { bx + cosf(a1) * r, 0.75f, bz + sinf(a1) * r },
+                              { bx + cosf(a1) * r, 0.0f, bz + sinf(a1) * r }, { bx + cosf(a0) * r, 0.0f, bz + sinf(a0) * r } };
+            cquad(p, 120, 80, 46, 0.65f + 0.3f * cosf((a0 + a1) * 0.5f + 2.6f), 0);
+            float t[4][3] = { { bx, 0.75f, bz }, { bx + cosf(a0) * r, 0.75f, bz + sinf(a0) * r }, { bx + cosf(a1) * r, 0.75f, bz + sinf(a1) * r }, { bx, 0.75f, bz } };
+            cquad(t, 140, 96, 56, 1.0f, 0);
+        }
+        cbox(bx - r - 0.01f, 0.15f, bz - r - 0.01f, bx + r + 0.01f, 0.2f, bz + r + 0.01f, 70, 66, 70);
+        cbox(bx - r - 0.01f, 0.55f, bz - r - 0.01f, bx + r + 0.01f, 0.6f, bz + r + 0.01f, 70, 66, 70);
+    }
+    {
+        float o[3] = { 15.75f, 0.02f, WAG_WIN_Z0 + 0.1f }, U[3] = { 0, 0, WAG_WIN_Z1 - WAG_WIN_Z0 - 0.2f }, V[3] = { 1.15f, 0, 0 };
+        crect(o, U, V, 236, 196, 90, 1.0f);
+        float o2[3] = { 15.83f, 0.025f, WAG_WIN_Z0 + 0.18f }, U2[3] = { 0, 0, WAG_WIN_Z1 - WAG_WIN_Z0 - 0.36f }, V2[3] = { 0.99f, 0, 0 };
+        crect(o2, U2, V2, 110, 50, 120, 1.0f);
+    }
+    drawMerchant(s);
+    // a twinkle over the roof so the wagon is easy to spot from the plaza
+    int tw = frameNow % 80;
+    if (tw < 40) {
+        float a = (tw < 20 ? tw : 40 - tw) / 20.0f;
+        float c[3] = { 1.0f * a, 0.94f * a, 0.62f * a };
+        c3pSprite(MT_SPARK, 18.4f, 3.05f, 30.0f, 0.35f, c);
+    }
+}
+
 void places3dBuildTown(const C3State* s) {
     float eye[3];
     c3pCamera(eye, NULL, NULL);
@@ -721,6 +1180,8 @@ void places3dBuildTown(const C3State* s) {
     if (dw < 60.0f * 60.0f) buildWardrobe(s);
     float dp = (eye[0] - WILLOW_X) * (eye[0] - WILLOW_X) + (eye[2] - ALLEY_Z) * (eye[2] - ALLEY_Z);
     if (dp < 60.0f * 60.0f) buildPetCorner(s);
+    float dm = (eye[0] - 18.4f) * (eye[0] - 18.4f) + (eye[2] - 30.0f) * (eye[2] - 30.0f);
+    if (dm < 60.0f * 60.0f) buildWagon(s);
 }
 
 // ===================================================================

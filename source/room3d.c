@@ -1021,6 +1021,191 @@ static void buildDust(void) {
     }
 }
 
+// ===================================================================
+//  The rebirth blast (chase #41): a nuclear-scale explosion that fills the hall.
+//  fxT counts frames from the moment you say yes (main.c R3_FX_* timeline): a white
+//  flash, a fireball swelling out of the rune circle, a shock ring racing across the
+//  floor and up the walls, glowing cracks, a mushroom column punching out through the
+//  ceiling opening, rubble thrown out and stones raining from the roof, embers, a wall
+//  of lit dust, and the whole hall washed in orange light. main.c fades to white, then
+//  black, then you're reborn.
+// ===================================================================
+static float boom01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+static void hotColor(float heat, float k, float out[3]) {     // 1 = white hot .. 0 = dull red
+    heat = boom01(heat);
+    out[0] = k * (0.55f + 0.45f * boom01(heat * 3.0f));
+    out[1] = k * (0.10f + 0.85f * boom01(heat * 1.6f - 0.15f));
+    out[2] = k * (0.04f + 0.9f * boom01(heat * 2.2f - 1.2f));
+}
+static void blastCube(float x, float y, float z, float h, float spin, const float col[3]) {
+    float cs = cosf(spin), sn = sinf(spin);
+    float P[8][3];
+    for (int k = 0; k < 8; k++) {
+        float a = (k & 1) ? h : -h, b = (k & 2) ? h : -h, c = (k & 4) ? h : -h;
+        P[k][0] = x + a * cs - c * sn; P[k][1] = y + b * cs - (a * sn) * 0.5f; P[k][2] = z + a * sn + c * cs;
+    }
+    static const int F[6][4] = { { 0, 1, 3, 2 }, { 4, 6, 7, 5 }, { 0, 4, 5, 1 }, { 2, 3, 7, 6 }, { 0, 2, 6, 4 }, { 1, 5, 7, 3 } };
+    static const float SH[6] = { 0.8f, 0.7f, 0.6f, 1.0f, 0.75f, 0.9f };
+    float u0, v0, u1, v1;
+    tileUV(T_WHITE, 0, 0, 1, 1, &u0, &v0, &u1, &v1);
+    for (int f = 0; f < 6; f++) {
+        float q[4][3], uv[4][2], c[4][3];
+        for (int k = 0; k < 4; k++) {
+            memcpy(q[k], P[F[f][k]], 12); uv[k][0] = u0; uv[k][1] = v0;
+            for (int j = 0; j < 3; j++) c[k][j] = col[j] * SH[f];
+        }
+        quadC(R3B_DYNAMIC, q, uv, c);
+    }
+}
+static void buildBlast(void) {
+    if (fxT <= 0 || fxT > 130) return;
+    float t = (float)fxT;
+    const float cx = 0, cz = CIRCLE_Z;
+    float fade = t < 95 ? 1.0f : boom01((130 - t) / 35.0f);   // (the screen is white / black by then anyway)
+    // ---- fireball: swells fast, rises, cools from white to orange to red ----
+    float R = 3.1f * (1.0f - expf(-t / 13.0f));
+    float fy = 1.2f + R * 0.55f + t * 0.012f;
+    float heat = 1.0f - t / 85.0f;
+    float c[3];
+    hotColor(heat + 0.3f, 1.0f * fade, c);
+    spriteFull(R3B_GLOW, T_GLOW, cx, fy, cz, R * 1.5f + 0.5f, c);
+    hotColor(heat, 0.8f * fade, c);
+    spriteFull(R3B_GLOW, T_GLOW, cx, fy, cz, R * 2.6f + 0.6f, c);
+    hotColor(heat - 0.3f, 0.3f * fade, c);
+    spriteFull(R3B_GLOW, T_GLOW, cx, fy, cz, R * 3.8f + 1.0f, c);
+    for (int k = 0; k < 22; k++) {                              // boiling puffs on its surface
+        float a = hashf(k * 11 + 1) * 6.2832f + t * (0.01f + 0.02f * hashf(k * 11 + 2));
+        float e = (hashf(k * 11 + 3) - 0.35f) * 2.2f;
+        float r = R * (0.75f + 0.25f * sinf(t * 0.15f + k));
+        float px = cx + cosf(a) * cosf(e) * r, py = fy + sinf(e) * r * 0.8f, pz = cz + sinf(a) * cosf(e) * r;
+        float fl = 0.7f + 0.3f * sinf(t * 0.4f + k * 2.1f);
+        hotColor(heat - 0.15f + 0.3f * hashf(k * 11 + 4), 0.55f * fl * fade, c);
+        spriteFull(R3B_GLOW, T_GLOW, px, py, pz, R * 0.9f + 0.4f, c);
+    }
+    // ---- the stem, and the mushroom cap rolling out above the ceiling opening ----
+    if (t > 12) {
+        float st = boom01((t - 12) / 40.0f);
+        for (int k = 0; k < 9; k++) {
+            float y = 0.3f + k * (fy / 9.0f);
+            float w = 1.2f + 0.5f * sinf(t * 0.2f + k) + st * 0.6f;
+            hotColor(heat - 0.35f, 0.35f * st * fade, c);
+            spriteFull(R3B_GLOW, T_GLOW, cx + 0.15f * sinf(t * 0.1f + k), y, cz, w, c);
+        }
+        float capY = HGT + 0.4f + (t - 12) * 0.06f, capR = 1.0f + st * 3.2f;
+        for (int k = 0; k < 14; k++) {                          // a rolling torus of fire
+            float a = k * (6.2832f / 14) + t * 0.03f;
+            float roll = sinf(t * 0.12f + k * 1.3f);
+            float px = cx + cosf(a) * capR, pz = cz + sinf(a) * capR, py = capY + roll * 0.5f;
+            hotColor(heat - 0.25f, 0.5f * st * fade, c);
+            spriteFull(R3B_GLOW, T_GLOW, px, py, pz, 2.4f + st * 1.4f, c);
+        }
+        for (int k = 0; k < 6; k++) {                           // the column up through the hole into the sky
+            float y = HGT - 1.0f + k * 0.9f;
+            hotColor(heat - 0.2f, 0.4f * st * fade, c);
+            spriteFull(R3B_GLOW, T_GLOW, cx, y, cz, 2.2f + st, c);
+        }
+    }
+    // ---- shock ring racing across the floor, and its echo up the walls ----
+    for (int ring = 0; ring < 2; ring++) {
+        float tt = t - ring * 9.0f;
+        if (tt <= 0 || tt > 70) continue;
+        float r = 0.4f + tt * 0.42f, w = 0.35f + tt * 0.02f;
+        float k = (1.0f - tt / 70.0f) * (ring ? 0.5f : 1.0f) * fade;
+        float col[3] = { 1.0f * k, 0.78f * k, 0.55f * k };
+        const int N = 36;
+        for (int i = 0; i < N; i++) {
+            float a0 = i * 6.2832f / N, a1 = (i + 1) * 6.2832f / N;
+            float o0[3] = { cx + cosf(a0) * (r - w), 0.07f, cz + sinf(a0) * (r - w) }, o1[3] = { cx + cosf(a1) * (r - w), 0.07f, cz + sinf(a1) * (r - w) };
+            float i0[3] = { cx + cosf(a0) * (r + w), 0.07f, cz + sinf(a0) * (r + w) }, i1[3] = { cx + cosf(a1) * (r + w), 0.07f, cz + sinf(a1) * (r + w) };
+            if (fabsf(o0[0]) > W && fabsf(o1[0]) > W) continue;   // past the side walls
+            float q[4][3], uv[4][2], cc[4][3];
+            memcpy(q[0], o0, 12); memcpy(q[1], o1, 12); memcpy(q[2], i1, 12); memcpy(q[3], i0, 12);
+            float u0, v0, u1, v1;
+            tileUV(T_GLOW, 0.5f, 0.15f, 0.5f, 0.5f, &u0, &v0, &u1, &v1);
+            uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u0; uv[1][1] = v0; uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u1; uv[3][1] = v1;
+            for (int j = 0; j < 4; j++) memcpy(cc[j], col, 12);
+            quadC(R3B_GLOW, q, uv, cc);
+        }
+        // the dust wall riding the front, lit orange by the fireball
+        for (int i = 0; i < 18; i++) {
+            float a = i * (6.2832f / 18) + hashf(i + ring * 50) * 0.3f;
+            float px = cx + cosf(a) * r, pz = cz + sinf(a) * r;
+            if (fabsf(px) > W - 0.3f || pz > -0.3f || pz < -LEN + 0.3f) continue;
+            float kk = k * 0.35f;
+            float dc[3] = { 0.9f * kk, 0.5f * kk, 0.25f * kk };
+            spriteFull(R3B_GLOW, T_GLOW, px, 0.7f + 0.3f * hashf(i * 3 + ring), pz, 2.2f + tt * 0.02f, dc);
+        }
+    }
+    // ---- glowing cracks splitting out from the rune circle ----
+    {
+        float len = 9.0f * boom01(t / 28.0f);
+        float k = boom01(1.2f - t / 110.0f) * fade;
+        for (int i = 0; i < 12; i++) {
+            float a = i * (6.2832f / 12) + (hashf(i * 5 + 9) - 0.5f) * 0.4f;
+            float l = len * (0.55f + 0.45f * hashf(i * 5 + 8));
+            float x0 = cx + cosf(a) * CIRCLE_R, z0 = cz + sinf(a) * CIRCLE_R;
+            float jag = (hashf(i * 5 + 7) - 0.5f) * 0.5f;
+            float x1 = x0 + cosf(a + jag) * l, z1 = z0 + sinf(a + jag) * l;
+            float nx = -sinf(a) * 0.07f, nz = cosf(a) * 0.07f;
+            float q[4][3] = { { x0 - nx, 0.06f, z0 - nz }, { x0 + nx, 0.06f, z0 + nz }, { x1, 0.06f, z1 }, { x1, 0.06f, z1 } };
+            float uv[4][2], cc[4][3];
+            float u0, v0, u1, v1;
+            tileUV(T_WHITE, 0, 0, 1, 1, &u0, &v0, &u1, &v1);
+            float fl = 0.8f + 0.2f * sinf(t * 0.5f + i);
+            for (int j = 0; j < 4; j++) { uv[j][0] = u0; uv[j][1] = v0; cc[j][0] = 1.0f * k * fl; cc[j][1] = 0.55f * k * fl; cc[j][2] = 0.15f * k * fl; }
+            quadC(R3B_GLOW, q, uv, cc);
+        }
+    }
+    // ---- rubble: blown out of the floor, and stones falling from the ceiling opening ----
+    for (int i = 0; i < 30; i++) {
+        bool roof = i >= 18;
+        float t0 = roof ? 6.0f + hashf(i * 13 + 1) * 40.0f : 0.0f;
+        float u = (t - t0) / 60.0f;                                   // seconds since it set off
+        if (u <= 0) continue;
+        float a = hashf(i * 13 + 2) * 6.2832f;
+        float x, y, z;
+        if (roof) {
+            float r = HOLE_HW + 0.2f + hashf(i * 13 + 3) * 2.5f;
+            x = cx + cosf(a) * r; z = cz + sinf(a) * r;
+            y = HGT - 0.2f - 4.9f * u * u * 1.6f;
+        } else {
+            float sp = 4.0f + hashf(i * 13 + 4) * 7.0f, up = 3.0f + hashf(i * 13 + 5) * 6.0f;
+            x = cx + cosf(a) * (CIRCLE_R * 0.6f + sp * u); z = cz + sinf(a) * (CIRCLE_R * 0.6f + sp * u);
+            y = 0.3f + up * u - 9.8f * u * u * 0.8f;
+        }
+        if (y < 0.12f) y = 0.12f;                                     // landed
+        if (fabsf(x) > W - 0.2f) x = x > 0 ? W - 0.2f : -W + 0.2f;
+        if (z > -0.2f) z = -0.2f;
+        if (z < -LEN + 0.2f) z = -LEN + 0.2f;
+        float hot = roof ? 0.0f : boom01(1.0f - u * 0.8f);
+        float rc[3] = { 0.42f + 0.6f * hot, 0.36f + 0.25f * hot, 0.44f - 0.2f * hot };
+        float h = 0.08f + 0.1f * hashf(i * 13 + 6);
+        blastCube(x, y, z, h, t * 0.08f * (1 + (i & 3)), rc);
+        if (hot > 0.2f) { float gc[3] = { 0.5f * hot, 0.22f * hot, 0.05f * hot }; spriteFull(R3B_GLOW, T_GLOW, x, y, z, h * 6, gc); }
+    }
+    // ---- embers flying out and up ----
+    for (int i = 0; i < 48; i++) {
+        float u = (t - hashf(i * 17 + 1) * 20.0f) / 60.0f;
+        if (u <= 0 || u > 1.6f) continue;
+        float a = hashf(i * 17 + 2) * 6.2832f, sp = 3.0f + hashf(i * 17 + 3) * 9.0f;
+        float x = cx + cosf(a) * sp * u, z = cz + sinf(a) * sp * u;
+        float y = 1.0f + (2.5f + hashf(i * 17 + 4) * 5.0f) * u - 3.0f * u * u;
+        if (y < 0.1f) continue;
+        float k = boom01(1.0f - u / 1.6f) * fade;
+        float ec[3] = { 1.0f * k, (0.55f + 0.4f * hashf(i)) * k, 0.2f * k };
+        spriteFull(R3B_GLOW, T_STAR, x, y, z, 0.18f + 0.1f * (i & 1), ec);
+    }
+    // ---- the whole hall washed in light: a glow right in front of the camera ----
+    {
+        float flash = t < 10 ? 1.0f - t / 10.0f : 0.0f;
+        float warm = boom01(t / 8.0f) * boom01(1.0f - (t - 20) / 90.0f) * 0.55f;
+        float fwdX = camRZ, fwdZ = -camRX;                              // camera forward on the ground plane
+        float px = camEye[0] + fwdX * 1.2f, pz = camEye[2] + fwdZ * 1.2f;
+        float wc[3] = { (flash + warm) * fade, (flash * 0.95f + warm * 0.55f) * fade, (flash * 0.9f + warm * 0.25f) * fade };
+        spriteFull(R3B_GLOW, T_GLOW, px, camEye[1], pz, 7.0f, wc);
+    }
+}
+
 void r3Build(const C3State* s, const C3Camera* cam) {
     if (!staticBuilt) buildStatic();
     frame = s ? s->frame : frame + 1;
@@ -1038,6 +1223,7 @@ void r3Build(const C3State* s, const C3Camera* cam) {
     buildWallFx();
     buildGuide();
     buildDust();
+    buildBlast();
 }
 
 static const C3Room ROOM_DEF = { NULL, NULL, NULL, NULL, { 0.035f, 0.02f, 0.065f }, 13.0f, 48.0f };
