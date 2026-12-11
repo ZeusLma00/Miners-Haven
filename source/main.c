@@ -415,6 +415,9 @@ static bool  goldenFloor;              // every block on this floor is one valua
 static int   goldenOre;                // ...this one
 static bool  forceGolden;              // debug cheat: the next generateFloor() is golden
 static int   statGolden;               // golden floors found
+static int   statQuests;               // Quest Board rewards claimed (V1.4.0)
+static int   statCoopFloors;           // floors cleared in co-op with a teammate there (V1.4.0)
+static int   statTrades;               // co-op trades completed (V1.4.0)
 static float comboMeter;               // combo meter (each hit adds 1, fades over COMBO_TAU frames)
 static int   comboIdle = 999;          // frames since your last hit
 static bool  cartOn = true;            // Mine Cart auto-sell switch (Select)
@@ -552,7 +555,12 @@ static const ChestRarity CHEST_RARITY[NUM_CHEST_RARITIES] = {
 //  never change an id once it's been released).
 // ===================================================================
 enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
-       ACH_PICK, ACH_PETS, ACH_REBIRTHS, ACH_FASTREB, ACH_BOSSES, ACH_PETMAX };   // ACH_PETMAX: pets at max level
+       ACH_PICK, ACH_PETS, ACH_REBIRTHS, ACH_FASTREB, ACH_BOSSES, ACH_PETMAX,    // ACH_PETMAX: pets at max level
+       // V1.4.0 (chase #51): fishing, world keys, co-op, Wardrobe and the Quest Board
+       ACH_FISH, ACH_DRIP, ACH_KEYS, ACH_COOP, ACH_TRADES, ACH_LOOKS, ACH_QUESTS };
+// The ore-value bonus stops growing at this many achievements (the 34 there were before V1.4.0):
+// the new ones get you there sooner without pushing the V1.3.0 economy past where it was balanced
+#define ACH_BONUS_MAX         34
 
 typedef struct {
     const char* id;
@@ -598,6 +606,22 @@ static const AchInfo ACHS[] = {
     { "petmax_1",     "Best in Show",         "Raise a pet to max level",         ACH_PETMAX,   1,         0 },
     { "petmax_all",   "Legendary Tamer",      "Raise every pet to max level",     ACH_PETMAX,   NUM_PETS,  0 },
     { "reb_15",       "Eternal Return",       "Rebirth 15 times",                 ACH_REBIRTHS, 15,        0 },
+    // V1.4.0 (chase #51). The co-op ones (ACH_COOP, ACH_TRADES) aren't needed for the Prism Pick.
+    { "fish_1",       "Gone Fishing",         "Catch your first fish",            ACH_FISH,     1,         0 },
+    { "fish_100",     "Seasoned Angler",      "Catch 100 fish",                   ACH_FISH,     100,       0 },
+    { "fish_500",     "Reel Legend",          "Catch 500 fish",                   ACH_FISH,     500,       0 },
+    { "drip_1",       "Dripped Out",          "Catch a Drip fish",                ACH_DRIP,     1,         0 },
+    { "drip_25",      "Drip Collector",       "Catch 25 Drip fish",               ACH_DRIP,     25,        0 },
+    { "key_1",        "Keymaster",            "Earn your first world key",        ACH_KEYS,     1,         0 },
+    { "key_all",      "Key Ring",             "Earn all 5 world keys",            ACH_KEYS,     NUM_CAVES, 0 },
+    { "coop_1",       "Better Together",      "Clear a floor in co-op",           ACH_COOP,     1,         0 },
+    { "coop_100",     "Dream Team",           "Clear 100 floors in co-op",        ACH_COOP,     100,       0 },
+    { "trade_1",      "Fair Trade",           "Trade with a teammate",            ACH_TRADES,   1,         0 },
+    { "trade_10",     "Trading Post",         "Complete 10 co-op trades",         ACH_TRADES,   10,        0 },
+    { "looks_15",     "Fashionista",          "Unlock 15 Wardrobe items",         ACH_LOOKS,    15,        0 },
+    { "looks_30",     "Style Icon",           "Unlock 30 Wardrobe items",         ACH_LOOKS,    30,        0 },
+    { "quest_1",      "Helping Hand",         "Claim a Quest Board reward",       ACH_QUESTS,   1,         0 },
+    { "quest_50",     "Quest Master",         "Claim 50 Quest Board rewards",     ACH_QUESTS,   50,        0 },
 };
 #define NUM_ACH ((int)(sizeof(ACHS) / sizeof(ACHS[0])))
 
@@ -684,6 +708,13 @@ static int achCount(void) {
     for (int i = 0; i < NUM_ACH; i++) if (achDone[i]) n++;
     return n;
 }
+static int achBonusPct(void) { int n = achCount(); return (n < ACH_BONUS_MAX ? n : ACH_BONUS_MAX) * ACH_VALUE_PCT; }
+static bool achIsCoop(int i);
+static int  looksUnlockedCount(void);
+static bool achAllSolo(void) {         // the Prism Pick: every achievement except the co-op ones
+    for (int i = 0; i < NUM_ACH; i++) if (!achDone[i] && !achIsCoop(i)) return false;
+    return true;
+}
 
 // ===================================================================
 //  Wardrobe: characters, hats, outfits and pickaxe skins. Cosmetic only.
@@ -743,7 +774,7 @@ static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
     { "Bone Pick",      UL_BOSSES, 0, 25, "Defeat 25 bosses" },
     { "Eternium Edge",  UL_ACH,    "pick_max", 0, "Craft the Eternium Pickaxe" },
     { "Starfall Pick",  UL_ACH,    "money_1t", 0, "Earn $1 trillion in total" },
-    { "Prism Pick",     UL_ALLACH, 0, 0, "Unlock every achievement" },
+    { "Prism Pick",     UL_ALLACH, 0, 0, "Unlock every solo achievement" },
 };
 static const LookInfo* const LOOKS[NUM_LOOK_SLOTS] = { LOOK_CHARS, LOOK_HATS, LOOK_OUTFITS, LOOK_PICKS };
 static const int LOOK_N[NUM_LOOK_SLOTS] = { NUM_CHARACTERS, NUM_HATS, NUM_OUTFITS, NUM_PICKSKINS };
@@ -825,7 +856,7 @@ static long long baseValuePermille(void) { // permanent multipliers on ore value
     v = v * cave()->valuePct / 100;
     if (fishRewards & 4) v = v * (100 + ANGLER_VALUE_PCT) / 100;   // Master Angler
     if (dripRewards & 4) v = v * (100 + DRIP_VALUE_PCT) / 100;     // Drip Lord
-    v = v * (100 + ACH_VALUE_PCT * achCount()) / 100;
+    v = v * (100 + achBonusPct()) / 100;
     return v;
 }
 // Co-op Team Share: only the player who breaks a block gets its ore, and block health is x players,
@@ -1316,7 +1347,10 @@ static bool bossRetryReady(void) {
 }
 static void bossClockStart(void);
 static void questRefresh(bool rebirth);
-enum { Q_ORE, Q_BLOCKS, Q_FLOORS, Q_EARN, NUM_QKINDS };
+static void questEvent(int kind, int ore, long long amount);
+// (chase #51, V1.4.0: fishing, crits, chests, potions, bosses and co-op floors joined the board;
+//  new kinds go at the end, the save file stores the number)
+enum { Q_ORE, Q_BLOCKS, Q_FLOORS, Q_EARN, Q_FISH, Q_CRITS, Q_CHESTS, Q_POTIONS, Q_BOSS, Q_COOP, NUM_QKINDS };
 #define NUM_QUESTS        3
 #define QUEST_ORE_FLOORS  3     // "mine N <ore>" asks for about this many floors' worth of it
 #define QUEST_CASH_FLOORS 2     // cash rewards are worth about this many floors of ore
@@ -1593,6 +1627,9 @@ static bool buildSave(void) {
     putInt("stat.runTimed", runTimed);
     putInt("stat.bosses", statBosses);
     putInt("stat.golden", statGolden);
+    putInt("stat.quests", statQuests);
+    putInt("stat.coopFloors", statCoopFloors);
+    putInt("stat.trades", statTrades);
     putInt("cartOn", cartOn);
     putInt("depthAuto", depthAuto);
     if (goldenFloor) putLine("goldenOre=%s\n", BLOCKS[goldenOre].name);
@@ -1981,6 +2018,9 @@ static void applySave(void) {
         lookSeen[i] = (u32)clampLL(getInt(k, 0), 0, 0xFFFFFFFFLL);
     }
     statGolden        = (int)clampLL(getInt("stat.golden", 0), 0, 2000000000);
+    statQuests        = (int)clampLL(getInt("stat.quests", 0), 0, 2000000000);
+    statCoopFloors    = (int)clampLL(getInt("stat.coopFloors", 0), 0, 2000000000);
+    statTrades        = (int)clampLL(getInt("stat.trades", 0), 0, 2000000000);
     cartOn            = getInt("cartOn", 1) != 0;
     depthAuto         = getInt("depthAuto", 1) != 0;
 
@@ -2398,6 +2438,7 @@ static void petGainXp(int id, int xp) {
 // Treasure chest loot: cash, a potion, or both (more cash the rarer it is)
 static void openChest(int rarity) {
     const ChestRarity* cr = &CHEST_RARITY[rarity];
+    questEvent(Q_CHESTS, -1, 1);
     int roll = rand() % 100;
     bool potion = roll < CHEST_POTION_PCT + CHEST_BOTH_PCT || rarity >= CR_ELITE;
     bool cash = roll >= CHEST_POTION_PCT || rarity >= CR_ELITE;
@@ -2472,6 +2513,7 @@ static void onFloorCleared(void) {
     coopOnFloorCleared();
     saveDirty = true;
     questEvent(Q_FLOORS, -1, 1);
+    if (coopActive() && coopPartnerNearby()) { statCoopFloors++; questEvent(Q_COOP, -1, 1); }
     if (floorNum >= REBIRTH_UNLOCK_FLOOR && !rebirthUnlocked) {
         rebirthUnlocked = true;
         noticeTimer = 600;
@@ -2489,6 +2531,7 @@ static void defeatBoss(void) {
     addMoney(bossPayout);
     statEarned += bossPayout;
     statBosses++;
+    questEvent(Q_BOSS, -1, 1);
     petGainXp(petActive, BOSS_PET_XP);
     petGainXp(petActive2, BOSS_PET_XP);
     for (int y = BOSS_Y0; y < BOSS_Y0 + BOSS_CELLS; y++)
@@ -2514,7 +2557,7 @@ static void defeatBoss(void) {
 static bool hitBoss(int dmg, bool canCrit, bool quiet) {
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
     long long d = dmg;
-    if (crit) { d *= critMult(); statCrits++; critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
+    if (crit) { d *= critMult(); statCrits++; questEvent(Q_CRITS, -1, 1); critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
     if (coopActive()) coopLocalBossHit(&d, quiet); else bossHp -= d;   // co-op: shared boss health
     if (bossFlash < 6) bossFlash = quiet ? 3 : 6;
     if (bossHp <= 0) { defeatBoss(); return true; }
@@ -2643,6 +2686,18 @@ static void rollQuestTask(Quest* q, int kind) {
         q->goal = 300 + (rand() % 5) * 50;
     } else if (kind == Q_FLOORS) {
         q->goal = 3 + rand() % 3;
+    } else if (kind == Q_FISH) {
+        q->goal = 3 + rand() % 3;                   // a few minutes at the dock
+    } else if (kind == Q_CRITS) {
+        q->goal = 20 + (rand() % 4) * 5;            // only offered once you can crit (questKindOk)
+    } else if (kind == Q_CHESTS) {
+        q->goal = 2 + rand() % 2;                   // a chest shows up on about 1 floor in 3
+    } else if (kind == Q_POTIONS) {
+        q->goal = 1 + rand() % 2;
+    } else if (kind == Q_BOSS) {
+        q->goal = 1;                                // only offered with a boss a few floors ahead
+    } else if (kind == Q_COOP) {
+        q->goal = 3 + rand() % 3;                   // only offered in co-op
     } else {
         long long g = floorWorth() * 3;
         if (g < 100) g = 100;
@@ -2664,10 +2719,31 @@ static void rollQuestReward(Quest* q, bool ingredients) {
     }
 }
 
+// Can this kind be done right now? (no crit quests before you can crit, bosses only when one is near)
+static bool questKindOk(int kind) {
+    switch (kind) {
+        case Q_CRITS: return critPermille() >= 20;
+        case Q_BOSS: {
+            int next = (floorNum / BOSS_EVERY + 1) * BOSS_EVERY;
+            return next <= maxFloor() && next - floorNum <= 8;
+        }
+        case Q_COOP: return coopActive();
+    }
+    return true;
+}
+static int pickQuestKind(const int* kinds, int n) {
+    int ok[8], m = 0;
+    for (int i = 0; i < n && m < 8; i++) if (questKindOk(kinds[i])) ok[m++] = kinds[i];
+    return m ? ok[rand() % m] : kinds[0];
+}
+
 static void newQuests(void) {
+    // slot 0: mine an ore (ingredients). slot 1: a digging task (cash). slot 2: anything else.
+    static const int SLOT1[] = { Q_BLOCKS, Q_FLOORS, Q_CRITS, Q_CHESTS };
+    static const int SLOT2[] = { Q_EARN, Q_ORE, Q_FISH, Q_POTIONS, Q_BOSS, Q_COOP };
     rollQuestTask(&quests[0], Q_ORE);
-    rollQuestTask(&quests[1], (rand() % 2) ? Q_BLOCKS : Q_FLOORS);
-    rollQuestTask(&quests[2], (rand() % 2) ? Q_EARN : Q_ORE);
+    rollQuestTask(&quests[1], pickQuestKind(SLOT1, 4));
+    rollQuestTask(&quests[2], pickQuestKind(SLOT2, 6));
     if (quests[2].kind == Q_ORE && quests[2].ore == quests[0].ore) rollQuestTask(&quests[2], Q_EARN);
     rollQuestReward(&quests[0], true);
     rollQuestReward(&quests[1], false);
@@ -2689,12 +2765,13 @@ static void questRefresh(bool rebirth) {
     for (int i = 0; i < NUM_QUESTS; i++) {
         Quest* q = &quests[i];
         if (q->claimed || q->prog >= q->goal) continue;
-        bool stuck = rebirth && q->kind == Q_EARN;
+        bool stuck = (rebirth && q->kind == Q_EARN) || (q->kind == Q_BOSS && !questKindOk(Q_BOSS))
+                  || (q->kind == Q_COOP && !coopActive());
         if (q->kind == Q_ORE) {
             stuck = true;
             for (int f = floorNum; f <= maxFloor() && stuck; f++) if (orePct(q->ore, f) > 0) stuck = false;
         }
-        if (stuck) rollQuestTask(q, q->kind);
+        if (stuck) rollQuestTask(q, q->kind == Q_BOSS || q->kind == Q_COOP ? Q_EARN : q->kind);
     }
 }
 
@@ -2725,6 +2802,12 @@ static void describeQuest(const Quest* q, char* out, size_t n) {
         case Q_ORE:    snprintf(out, n, "Mine %s %s", g, BLOCKS[q->ore].name); break;
         case Q_BLOCKS: snprintf(out, n, "Break %s blocks", g); break;
         case Q_FLOORS: snprintf(out, n, "Clear %s floors", g); break;
+        case Q_FISH:   snprintf(out, n, "Catch %s fish at the river", g); break;
+        case Q_CRITS:  snprintf(out, n, "Land %s critical hits", g); break;
+        case Q_CHESTS: snprintf(out, n, "Open %s treasure chests", g); break;
+        case Q_POTIONS: snprintf(out, n, q->goal == 1 ? "Brew a potion" : "Brew %s potions", g); break;
+        case Q_BOSS:   snprintf(out, n, "Defeat a boss"); break;
+        case Q_COOP:   snprintf(out, n, "Clear %s floors with your team", g); break;
         default:       snprintf(out, n, "Earn $%s at the Marketplace", g); break;
     }
 }
@@ -2734,6 +2817,7 @@ static void claimQuest(int i) {
     if (q->claimed) { setToast("Already claimed. New quests tomorrow!"); playSfx(SFX_DENY); return; }
     if (q->prog < q->goal) { setToast("Not finished yet"); playSfx(SFX_DENY); return; }
     q->claimed = true;
+    statQuests++;
     if (q->cash > 0) {
         addMoney(q->cash);
         setToast("Quest reward: +$%s", moneyStr(q->cash));
@@ -2844,7 +2928,7 @@ static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
     if (backpackCount() >= backpackCap() && !coopAssistMode()) return false;   // backpack full: sell first (co-op: you can still help)
 
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
-    if (crit) { dmg = (int)((long long)dmg * critMult() > 2000000000LL ? 2000000000LL : (long long)dmg * critMult()); statCrits++; }
+    if (crit) { dmg = (int)((long long)dmg * critMult() > 2000000000LL ? 2000000000LL : (long long)dmg * critMult()); statCrits++; questEvent(Q_CRITS, -1, 1); }
 
     bool broke = false;
     if (coopActive()) coopLocalHit(cx, cy, &dmg, quiet); else hp[cy][cx] -= dmg;   // co-op: shared health
@@ -3129,6 +3213,7 @@ void mhcSfx(int which) {
     if (which >= 0 && which < 6) playSfx(MAP[which]);
 }
 void mhcSaveSoon(void) { saveDirty = true; }
+void mhcTradeDone(void) { statTrades++; saveDirty = true; }      // achievements: Fair Trade / Trading Post
 u8 mhcCartState(void) {                          // the one shared 3D Mine Cart (cart3d.c): your side of it
     if (upgradeLevel[UP_CART] <= 0) return 0;
     int cap = backpackCap(), fill = cap > 0 ? backpackCount() * 7 / cap : 0;
@@ -3378,6 +3463,7 @@ static void craftPotion(int id) {
         if (RECIPES[id].ing[j][1] > 0) inventory[RECIPES[id].ing[j][0]] -= RECIPES[id].ing[j][1];
     potions[id]++;
     statPotions++;
+    questEvent(Q_POTIONS, -1, 1);
     playSfx(SFX_POTION);
     setToast("Crafted: %s", RECIPES[id].name);
     saveDirty = true;
@@ -3597,9 +3683,17 @@ static long long achValue(int i) {
         case ACH_FASTREB:  return bestRebirthFrames > 0 && bestRebirthFrames <= ACHS[i].target * 3600 ? 1 : 0;
         case ACH_BOSSES:   return statBosses;
         case ACH_PETMAX:   { int n = 0; for (int p = 0; p < NUM_PETS; p++) if (petOwned[p] && petLevel(p) >= PET_MAX_LEVEL) n++; return n; }
+        case ACH_FISH:     return statFish;
+        case ACH_DRIP:     return statDrip;
+        case ACH_KEYS:     { int n = 0; for (int c = 0; c < NUM_CAVES; c++) if (worldKey[c] != KEY_NONE) n++; return n; }
+        case ACH_COOP:     return statCoopFloors;
+        case ACH_TRADES:   return statTrades;
+        case ACH_LOOKS:    return looksCheat ? 0 : looksUnlockedCount();   // the debug "unlock all looks" cheat doesn't count
+        case ACH_QUESTS:   return statQuests;
     }
     return 0;
 }
+static bool achIsCoop(int i) { return ACHS[i].kind == ACH_COOP || ACHS[i].kind == ACH_TRADES; }
 static long long achGoal(int i) { return ACHS[i].kind == ACH_FASTREB ? 1 : ACHS[i].target; }
 
 static bool lookUnlocked(int slot, int i) {
@@ -3615,7 +3709,7 @@ static bool lookUnlocked(int slot, int i) {
         case UL_BOSSES: return statBosses >= L->n;
         case UL_GOLDEN: return statGolden >= L->n;
         case UL_FISH:   return statFish >= L->n;
-        case UL_ALLACH: return achCount() >= NUM_ACH;
+        case UL_ALLACH: return achAllSolo();
         case UL_DRIP:   return dripSpecies() >= L->n;
     }
     return false;
@@ -3659,7 +3753,8 @@ static void checkAchievements(void) {
     for (int i = 0; i < NUM_ACH; i++)
         if (achDone[i] && !achShown[i]) {
             achShown[i] = true;
-            setToast("Achievement: %s! (+%d%% ore value)", ACHS[i].name, ACH_VALUE_PCT);
+            if (achCount() <= ACH_BONUS_MAX) setToast("Achievement: %s! (+%d%% ore value)", ACHS[i].name, ACH_VALUE_PCT);
+            else                             setToast("Achievement: %s!", ACHS[i].name);
             playSfx(SFX_POTION);
             return;
         }
@@ -4014,6 +4109,7 @@ static void landFish(void) {
     const char* nm = hookedName();
     int mult = fishDrip ? DRIP_ORE_MULT : 1;
     statFish++;
+    questEvent(Q_FISH, -1, 1);
     fishNew = fishCaught[fishType] == 0;
     if (fishCaught[fishType] < 2000000000) fishCaught[fishType]++;   // a Drip fish still counts for its species
     dripNew = false;
@@ -5023,7 +5119,7 @@ static void boards3dFeed(void) {
     fmtNum(m, sizeof m, statPotions);             BST("Potions crafted", "%s", m);
     fmtNum(m, sizeof m, statPicks);               BST("Pickaxes crafted", "%s", m);
     fmtNum(m, sizeof m, statPetBlocks);           BST("Mined by pets", "%s", m);
-                                                  BST("Achievement bonus", "+%d%%", achCount() * ACH_VALUE_PCT);
+                                                  BST("Achievement bonus", "+%d%%", achBonusPct());
     in.stats[in.nStats - 1].gold = true;
 #undef BST
     snprintf(in.statsFoot, sizeof in.statsFoot, "A: ore collection + more");
@@ -5803,7 +5899,7 @@ static void drawStats(void) {
         fmtNum(v, sizeof(v), statPotions);            statLine(208, y + 3 * d, "Potions crafted", v);
         fmtNum(v, sizeof(v), statPicks);              statLine(208, y + 4 * d, "Pickaxes crafted", v);
         fmtNum(v, sizeof(v), statPetBlocks);          statLine(208, y + 5 * d, "Mined by pets", v);
-        snprintf(v, sizeof(v), "+%d%%", achCount() * ACH_VALUE_PCT);
+        snprintf(v, sizeof(v), "+%d%%", achBonusPct());
                                                       statLine(208, y + 6 * d, "Achievement bonus", v);
 
         const PickInfo* pk = &PICKS[pickTier];

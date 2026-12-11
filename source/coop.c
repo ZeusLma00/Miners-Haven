@@ -565,6 +565,7 @@ static void tradeTryFinish(void) {
         if ((trTheirsPets & (1 << i)) && !mhcPetOwned(i)) mhcPetTake(i, (int)trTheirsPetXp[i]);
     }
     toastf("Traded with %s!", trName());
+    mhcTradeDone();
     mhcSfx(2);
     mhcSaveSoon();
     tradeReset();
