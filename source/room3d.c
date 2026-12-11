@@ -622,7 +622,7 @@ static void buildDais(void) {
 static void buildAltar(void) {
     const int B = R3B_STATIC;
     const float x = ALTAR_X, z = ALTAR_Z;
-    float lighter[3] = { 1.12f, 1.1f, 1.15f }, gold[3] = { 0.95f, 0.76f, 0.36f }, goldD[3] = { 0.62f, 0.46f, 0.2f };
+    float lighter[3] = { 1.12f, 1.1f, 1.15f }, gold[3] = { 1.2f, 0.9f, 0.34f }, goldD[3] = { 0.7f, 0.5f, 0.18f };
     boxT(B, x - 0.8f, 0, z - 0.95f, x + 0.85f, 0.2f, z + 0.95f, T_DAIS, 1.0f, NULL, NULL);              // steps
     boxT(B, x - 0.7f, 0.2f, z - 0.78f, x + 0.68f, 0.38f, z + 0.78f, T_STONE, 1.0f, NULL, lighter);
     prism(B, 8, x, z, 0.38f, 0.5f, 0.62f, 0.56f, T_STONE, 0, 0.5f, 0, NULL, lighter, false);            // foot moulding
@@ -638,7 +638,7 @@ static void buildAltar(void) {
         float a = k * M_PI * 0.5f + M_PI * 0.25f;
         float A[3] = { x + sinf(a) * 0.7f, ALTAR_TOP, z + cosf(a) * 0.7f };
         float M[3] = { x + sinf(a) * 0.62f, ALTAR_TOP + 0.32f, z + cosf(a) * 0.62f };
-        float T[3] = { x + sinf(a) * 0.36f, ALTAR_TOP + 0.5f, z + cosf(a) * 0.36f };
+        float T[3] = { x + sinf(a) * 0.24f, ALTAR_TOP + 0.56f, z + cosf(a) * 0.24f };
         beam(B, A, M, 0.08f, 0.07f, T_WHITE, gold, NULL);
         beam(B, M, T, 0.07f, 0.04f, T_WHITE, gold, NULL);
     }

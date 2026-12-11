@@ -56,7 +56,7 @@ void  r3Fog(float col[3], float* fogNear, float* fogFar);
 void  r3TexBake(uint32_t* pix);      // R3_ATLAS x R3_ATLAS, 0xRRGGBBAA, row 0 = top
 void  r3TileUV(int x, int y, int w, int h, float* u0, float* v0, float* u1, float* v1);
 enum { R3B_STATIC, R3B_DYNAMIC, R3B_GLOW, R3B_NUM };   // STATIC + DYNAMIC: alpha-tested; GLOW: additive, no depth write
-#define R3_CAP_STATIC  3200
+#define R3_CAP_STATIC  3800
 #define R3_CAP_DYNAMIC 1700
 #define R3_CAP_GLOW    1500
 Batch3* r3Batch(int which);

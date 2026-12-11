@@ -230,12 +230,15 @@ static void cracks(const CrackFace* f, float hpFrac, unsigned seed, const float 
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 static void mechPalette(const C3State* s, float pal[NUM_BC][3], float glw[NUM_BC]) {
     if (s->bossMech == 1 && s->bossHeat > 0.02f) {                       // Crimson: red-hot rock
-        static const float HOT[3] = { 1.0f, 0.36f, 0.08f };
+        static const float HOT[3] = { 1.0f, 0.42f, 0.1f }, CHAR[3] = { 0.22f, 0.07f, 0.04f };
         float h = s->bossHeat, flick = 0.9f + 0.1f * sinf(s->frame * 0.5f);
         for (int c = C_ROCKT; c <= C_ROCKHI; c++) {
-            for (int i = 0; i < 3; i++) pal[c][i] = lerpf(pal[c][i], HOT[i] * (c == C_ROCKD ? 0.55f : 0.9f), h * 0.75f);
-            if (h > 0.45f && c != C_ROCKD) glw[c] = (0.55f + 0.6f * (h - 0.45f)) * flick;   // glows from inside
+            const float* to = c == C_ROCKD ? CHAR : HOT;                  // dark strata char, the rest glows
+            for (int i = 0; i < 3; i++) pal[c][i] = lerpf(pal[c][i], to[i], h * 0.85f);
+            if (h > 0.3f && c != C_ROCKD) glw[c] = (0.6f + 0.55f * (h - 0.3f)) * flick;   // glows from inside
         }
+        for (int c = C_CRY; c <= C_GLINT; c++)                            // crystals go yellow-white
+            for (int i = 0; i < 3; i++) pal[c][i] = lerpf(pal[c][i], i == 2 ? 0.55f : 1.0f, h * 0.7f);
     }
     if (s->bossMech == 2 && s->bossIce > 0.02f) {                         // Frost: frozen over
         static const float ICE[3] = { 0.72f, 0.9f, 1.0f };
@@ -306,13 +309,13 @@ static void mechOverlay(const C3State* s, const float o[3]) {
         break;
     }
     case 1: {                                                             // Crimson: embers rise as it heats
-        int n = (int)(s->bossHeat * 18);
+        int n = (int)(s->bossHeat * 26);
         for (int i = 0; i < n; i++) {
             unsigned h = hsh((unsigned)i * 2654435761u + 5u);
             float t = fmodf(s->frame * (0.012f + (h % 5) * 0.003f) + (h % 1000) / 1000.0f, 1.0f);
             float ec[3] = { 1.6f, 0.55f + 0.3f * (1.0f - t), 0.15f };
             c3pSprite(MT_SPARK, o[0] + 0.3f + ((h >> 10) % 740) / 100.0f, H * 0.3f + t * 2.8f,
-                      o[2] + 0.5f + ((h >> 20) % 300) / 100.0f, 0.07f * (1.0f - t * 0.7f), ec);
+                      o[2] + 1.2f + ((h >> 20) % 250) / 100.0f, 0.12f * (1.0f - t * 0.7f), ec);
         }
         break;
     }
@@ -349,14 +352,24 @@ static void mechOverlay(const C3State* s, const float o[3]) {
         float stem[3] = { 0.86f, 0.82f, 0.7f };
         for (int i = 0; i < n; i++) {
             unsigned h = hsh((unsigned)i * 53u + 11u);
-            float x = o[0] + 0.6f + (h % 680) / 100.0f, z = o[2] + 0.6f + ((h >> 10) % 200) / 100.0f;
-            bool front = i % 3 == 2;                                      // some grow out of the front face
-            float y = front ? 0.6f + ((h >> 4) % 200) / 100.0f : H;
-            if (front) z = zf + 2 * BS - 0.1f;
-            float sz = 0.18f + ((h >> 20) % 10) * 0.012f;
-            float cc[3] = { (h & 1) ? 0.62f : 0.35f, (h & 1) ? 0.3f : 0.85f, (h & 1) ? 0.85f : 0.45f };   // violet / toxic green
-            boxLit(x - sz * 0.3f, y, z - sz * 0.3f, x + sz * 0.3f, y + sz * 1.1f, z + sz * 0.3f, stem, 0);
-            boxLit(x - sz, y + sz * 1.1f, z - sz, x + sz, y + sz * 1.6f, z + sz, cc, 0.85f + 0.2f * pulse);
+            float cc[3] = { (h & 1) ? 0.66f : 0.4f, (h & 1) ? 0.32f : 0.9f, (h & 1) ? 0.9f : 0.45f };   // violet / toxic green
+            float sp[3] = { 1.0f, 0.95f, 0.75f };                         // pale spots
+            float gk = 0.8f + 0.25f * pulse;
+            if (i % 4 != 3) {                                             // bracket fungi: shelves out of the front face
+                float x = o[0] + 0.5f + (i * 2.37f + (h % 100) / 100.0f) - (float)((int)((i * 2.37f + (h % 100) / 100.0f) / 7.0f)) * 7.0f;
+                float y = 0.45f + ((h >> 8) % 280) / 100.0f, z = zf + 2 * BS - 0.05f;
+                float w = 0.26f + ((h >> 20) % 10) * 0.02f, d = 0.34f + ((h >> 16) % 8) * 0.02f;
+                boxLit(x - w, y - 0.07f, z, x + w, y + 0.05f, z + d, cc, gk);                     // the shelf
+                boxLit(x - w * 0.7f, y + 0.05f, z, x + w * 0.7f, y + 0.11f, z + d * 0.7f, cc, gk * 0.85f);   // a smaller shelf on it
+                boxLit(x - w * 0.25f, y + 0.051f, z + d * 0.75f, x - w * 0.05f, y + 0.07f, z + d * 0.9f, sp, 1.0f);
+                boxLit(x + w * 0.2f, y + 0.051f, z + d * 0.5f, x + w * 0.38f, y + 0.07f, z + d * 0.62f, sp, 1.0f);
+            } else {                                                      // toadstools on top
+                float x = o[0] + 0.6f + (h % 680) / 100.0f, z = o[2] + 0.6f + ((h >> 10) % 200) / 100.0f;
+                float sz = 0.24f + ((h >> 20) % 10) * 0.015f;
+                boxLit(x - sz * 0.3f, H, z - sz * 0.3f, x + sz * 0.3f, H + sz * 1.3f, z + sz * 0.3f, stem, 0);
+                boxLit(x - sz, H + sz * 1.3f, z - sz, x + sz, H + sz * 1.8f, z + sz, cc, gk);
+                boxLit(x - sz * 0.6f, H + sz * 1.8f, z - sz * 0.6f, x + sz * 0.6f, H + sz * 2.1f, z + sz * 0.6f, cc, gk);
+            }
         }
         for (int i = 0; i < n + 3; i++) {                                 // spores drifting off it
             unsigned h = hsh((unsigned)i * 977u + 1u);
@@ -386,12 +399,12 @@ static void mechOverlay(const C3State* s, const float o[3]) {
             for (int i = 0; i < 14; i++) {                                // stars rain down onto it
                 unsigned h = hsh((unsigned)i * 389u + 17u);
                 float t = fmodf(s->frame * (0.025f + (h % 5) * 0.004f) + (h % 1000) / 1000.0f, 1.0f);
-                float x = o[0] + (h >> 10) % 800 / 100.0f, zz = o[2] + 0.5f + (h >> 20) % 300 / 100.0f + 0.9f;
-                float y = H + 3.2f - t * 3.2f;
+                float x = o[0] + (h >> 10) % 800 / 100.0f, zz = zf + 2 * BS + 0.3f + (h >> 20) % 100 / 100.0f;
+                float y = H + 1.2f - t * (H + 1.0f);
                 float sc[3] = { 1.7f * s->bossStar, 1.45f * s->bossStar, 0.6f * s->bossStar };
-                c3pSprite(MT_SPARK, x, y, zz, 0.16f, sc);
-                c3pSprite(MT_SPARK, x - 0.1f, y + 0.25f, zz, 0.08f, sc);  // its tail
-                c3pSprite(MT_SPARK, x - 0.2f, y + 0.5f, zz, 0.05f, sc);
+                c3pSprite(MT_SPARK, x, y, zz, 0.26f, sc);
+                for (int k = 1; k <= 3; k++)                               // its tail
+                    c3pSprite(MT_SPARK, x - 0.09f * k, y + 0.22f * k, zz, 0.2f - 0.05f * k, sc);
             }
         break;
     }

@@ -380,6 +380,7 @@ static int  bossKeyWorld = -1;          // the boss on this floor dropped this w
 // whole run. The Star Altar in the Rebirth Room levels them up for Star Shards.
 static int  modLevel[NUM_MODS];         // 1..MOD_MAX_LVL (all start at 1)
 static int  runMod = -1;                // this run's modifier (-1 = none yet)
+static int  debugBossWorld;             // debug cheat: which world's boss mechanic to try next
 static int  pendingMod = -1;            // picked at the guide, takes effect at the rebirth
 static int  starShards;
 static int  modOffers[MOD_OFFER];       // the guide's offer for this rebirth...
@@ -2280,13 +2281,13 @@ static void nextFloor(void) {
 
 #if DEBUG_CHEATS
 // ---- Debug cheat menu (ZL) ----
-enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, NUM_CHEATS };
+enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, CH_SHARDS, CH_BOSSWORLD, NUM_CHEATS };
 static const char* const CHEAT_NAMES[NUM_CHEATS] = {
     "+$100,000", "Next floor", "+10 floors", "Skip to floor 100",
     "Spawn Rebirth Portals", "Unlock all worlds", "+20 potion ingredients", "Clock +1 minute",
     "Spawn treasure chest", "+1,000 pet XP", "Start a weather event", "Bring the merchant now", "Golden floor",
     "Unlock all looks", "Go to the next boss floor", "Boss clock: 5 seconds left",
-    "Get the rebirth key",
+    "Get the rebirth key", "+20 Star Shards", "Boss fight: next world's mechanic",
 };
 
 static void cheatJumpFloor(int f) {
@@ -2346,6 +2347,17 @@ static void runCheat(int id) {
             bossClock = 5 * 60;
             coopBossClockSync();
             setToast("Debug: 5 seconds left on the boss clock");
+            break;
+        case CH_SHARDS:
+            starShards += 20;
+            setToast("Debug: +20 Star Shards (%d)", starShards);
+            saveDirty = true;
+            break;
+        case CH_BOSSWORLD:                     // try every world's boss mechanic without travelling
+            if (!bossActive) { setToast("Go to a boss floor first"); break; }
+            debugBossWorld = (debugBossWorld + 1) % BM_NUM;
+            bmStart(debugBossWorld, floorNum);
+            setToast("Debug: this boss now fights like %s (%s)", CAVES[debugBossWorld].name, bmName(debugBossWorld));
             break;
         case CH_KEY:
             worldKey[rebirthKeyWorld()] = KEY_HELD;

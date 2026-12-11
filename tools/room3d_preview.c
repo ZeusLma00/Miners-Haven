@@ -241,5 +241,11 @@ int main(int argc, char** argv) {
     c3p.z = R3_ORIGIN_Z - 13.5f; c3p.x = -2.6f; c3p.yaw = -0.7f; c3p.pitch = 0.35f; render(&s, dir, "room_6_circle_shafts");
     s.partner = true; s.partnerX = R3_ORIGIN_X + 1.2f; s.partnerZ = R3_ORIGIN_Z - 17.0f; s.partnerYaw = 0;
     c3p.x = -1.0f; c3p.z = R3_ORIGIN_Z - 15.0f; c3p.yaw = 0.15f; c3p.pitch = 0.05f; r3SetState(R3_TALK_WAIT, 0); render(&s, dir, "room_7_coop");
+    // the Star Altar (chase #50) against the left wall
+    r3SetState(R3_TALK_NONE, 0);
+    c3p.x = 0.6f; c3p.z = R3_ORIGIN_Z - 13.0f; c3p.yaw = 1.75f; c3p.pitch = 0.1f; s.frame = 300; render(&s, dir, "room_8_star_altar");
+    c3p.thirdPerson = false; c3p.x = -2.7f; c3p.z = R3_ORIGIN_Z - 9.2f; c3p.yaw = 1.2f; c3p.pitch = 0.08f; s.frame = 330;
+    render(&s, dir, "room_9_star_altar_close");
+    c3p.thirdPerson = true;
     return 0;
 }
