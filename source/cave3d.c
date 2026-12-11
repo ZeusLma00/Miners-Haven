@@ -144,6 +144,7 @@ static bool townSolid(const C3State* s, float x, float z) {
     if (x > RIVER_X0 - 0.4f && !onDock) return true;              // the river (no swimming)
     for (int i = 0; i < NUM_PLACED; i++) {
         if (!placedShown(s, i)) continue;
+        if (i == PL_WAGON) { if (places3dWagonSolid(s->merchantHere, x, z)) return true; continue; }   // 3D wagon (places3d.c)
         float x0, z0, x1, z1;
         placedBox(i, &x0, &z0, &x1, &z1);
         if (x >= x0 && x <= x1 && z >= z0 && z <= z1) return true;
@@ -1287,6 +1288,7 @@ static void buildPlaced(void) {
         if (r->w <= 0) continue;
         float w = r->w * PX_TO_UNIT, h = r->h * PX_TO_UNIT, below = (r->h - r->foot) * PX_TO_UNIT;
         facW[p->fac] = w; facH[p->fac] = h - below;
+        if (i == PL_WAGON) { facH[p->fac] = 2.75f; continue; }   // a real 3D wagon now (places3d.c buildWagon), label over its roof
         if ((i == PL_PORTAL || i == PL_TEMPLE) && portals3dBuild(i == PL_PORTAL ? 0 : 1, p->x, p->z, p->dir, S)) continue;   // animated 3D portals (portals3d.c)
         float nx, nz;
         dirVec(p->dir, &nx, &nz);

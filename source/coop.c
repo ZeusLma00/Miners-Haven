@@ -30,7 +30,8 @@ enum {
     M_BOSS_CLOCK, M_BOSS_FAIL, M_BOSS_VOTE,
     M_LEFT,                                  // host -> everyone: this player's link is gone
     M_COLORS,                                // host -> everyone: each player's tag color (fixed per player, same on every 3DS)
-    M_FISH                                   // anyone: my fishing game at the dock (rod, bobber, bites, catches)
+    M_FISH,                                  // anyone: my fishing game at the dock (rod, bobber, bites, catches)
+    M_WORLD                                  // guest -> host: "take us to this world" (req); host -> all: everyone moved there
 };
 
 typedef struct {
@@ -79,6 +80,8 @@ typedef struct {
     u8    lost, pad[3];
     float castDist, castSide, fishPos, fishVel, zonePos, zoneW, progress;
 } MsgFish;
+
+typedef struct { u8 cave, by, req, pad; } MsgWorld;   // by = the player who picked the world (net id)
 
 typedef struct { s8 cx, cy; u8 kind; } MsgPing;
 typedef struct { u8 id; } MsgEmote;
@@ -1005,6 +1008,20 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         mhcBossFailed(f->floor);                          // the host's new floor (the one before the boss) follows
         break;
     }
+    case M_WORLD: {
+        if (len < sizeof(MsgWorld) || phase != CP_PLAYING) return;
+        const MsgWorld* w = data;
+        if (w->req) {                                     // a guest picked a world (the others see the relay: skip)
+            if (!host || !m) return;
+            mhcSwitchCaveFor(w->cave, m->name);           // new floor -> everyone (generateFloor hook)
+            coopOnCaveSwitched(w->cave, from);
+        } else if (fromHost && !host) {                   // the host moved everyone (its floor came first)
+            const Mate* who = findMate(w->by);
+            bool me = w->by == netLocalId();
+            mhcWorldMoved(w->cave, me ? "You" : who ? who->name : "A teammate", me);
+        }
+        break;
+    }
     case M_BOSS_VOTE: {
         if (len < sizeof(MsgBossVote) || phase != CP_PLAYING || !m) return;
         const MsgBossVote* v = data;
@@ -1627,11 +1644,20 @@ void coopBossClockRequest(void) {
     netSend(M_BOSS_CLOCK, &c, sizeof(c), true);
 }
 
-bool coopBlockCaveSwitch(void) {
+// World switches (chase, Dec 10): anyone can pick a world, and EVERYONE goes there and lands in
+// the plaza. A guest asks the host (M_WORLD req); the host switches (its floor goes to everyone),
+// then tells everyone who picked it (M_WORLD), and each 3DS moves its player to the plaza.
+bool coopBlockCaveSwitch(int cave) {
     if (!coopActive() || host) return false;
-    toastf("In co-op, the host (%s) picks the world", coopNames(COOP_NAMES_HOST));
-    mhcSfx(3);
+    MsgWorld w = { (u8)cave, netLocalId(), 1, 0 };
+    netSend(M_WORLD, &w, sizeof(w), true);
+    toastf("Taking everyone to %s...", mhcCaveName(cave));
     return true;
+}
+void coopOnCaveSwitched(int cave, u8 by) {
+    if (!coopActive() || !host) return;
+    MsgWorld w = { (u8)cave, by ? by : netLocalId(), 0, 0 };
+    netSend(M_WORLD, &w, sizeof(w), true);
 }
 
 // ---------------------------------------------------------------------------

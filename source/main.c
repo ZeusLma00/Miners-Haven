@@ -382,6 +382,13 @@ static float roomX = 160.0f, roomY = 220.0f;
 static int   roomPrompt = PROMPT_NONE;
 static bool  promptCooldown;
 static int   fxTimer;                  // rebirth explosion timeline (0 = not running)
+// The rebirth blast timeline (chase #41): flash, ~1.3 s of the blast tearing through the
+// Rebirth Room (room3d.c buildBlast), fade to white, white to black, reborn, fade back in
+#define FX_WHITE    78                   // start fading to white
+#define FX_BLACK   104                   // fully white: start fading to black
+#define FX_REBIRTH 128                   // fully black: the rebirth happens here
+#define FX_FADEIN  152
+#define FX_END     212
 
 static int  holdTimer;
 static int  frameCount;
@@ -949,7 +956,7 @@ static void buildPool(void) {
 //  Needs dspfirm.cdc on the console; if it's missing the game is just silent.
 // ===================================================================
 #define SFX_RATE        22050
-#define SFX_SAMPLES     (SFX_RATE * 2)
+#define SFX_SAMPLES     (SFX_RATE * 5)     // the rebirth blast: 5 s, rolling thunder and all
 #define SFX_CH_FIRST    1
 #define SFX_CH_COUNT    4
 #define MUSIC_CH        8
@@ -983,6 +990,66 @@ static void setupChannel(int ch, float vol) {
     ndspChnSetMix(ch, mix);
 }
 
+// The rebirth blast (chase #41: "nuclear magnitude"): a split-second white crack, a sub-bass
+// boom that falls through the floor, a roaring fireball that swells for half a second and rolls
+// on for seconds, the shock front slamming back off the walls twice, rubble raining down, and
+// thunder rumbling away into the distance. Soft-clipped so it's as loud as the 3DS speakers go.
+static void renderRebirthBlast(s16* out, int n) {
+    uint32_t seed = 0x5eed1234u;
+    float lp1 = 0, lp2 = 0, lp3 = 0, hp = 0, ph = 0, ph2 = 0;
+    // rubble: fixed hit times so it sounds the same every time
+    float rt[48], rf[48], ra[48];
+    for (int k = 0; k < 48; k++) {
+        seed = seed * 1664525u + 1013904223u; float u = (seed >> 8) / 16777216.0f;
+        seed = seed * 1664525u + 1013904223u; float v = (seed >> 8) / 16777216.0f;
+        rt[k] = 0.35f + u * u * 2.6f; rf[k] = 90.0f + v * 260.0f; ra[k] = 0.35f + 0.65f * (1.0f - u);
+    }
+    for (int i = 0; i < n; i++) {
+        float t = (float)i / SFX_RATE;
+        seed = seed * 1664525u + 1013904223u;
+        float nz = (float)(int)(seed >> 9) / 4194304.0f - 1.0f;      // white noise -1..1
+        // 1. the crack: bright noise for the first ~40 ms
+        hp += (nz - hp) * 0.6f;
+        float crack = (nz - hp) * expf(-t * 70.0f) * 1.6f;
+        // 2. the boom: a sine dropping from 70 Hz to ~24 Hz, ringing for 2 s, plus its octave
+        float f = 24.0f + 46.0f * expf(-t * 3.5f);
+        ph += f / SFX_RATE; if (ph >= 1) ph -= 1;
+        ph2 += f * 2.02f / SFX_RATE; if (ph2 >= 1) ph2 -= 1;
+        float boomEnv = (1.0f - expf(-t * 120.0f)) * expf(-t * 1.25f);
+        float boom = (sinf(6.2832f * ph) * 1.25f + sinf(6.2832f * ph2) * 0.35f) * boomEnv;
+        // 3. the roar: dark noise swelling for 0.4 s, then rolling (slow wobble) for seconds
+        lp1 += (nz - lp1) * 0.035f;
+        lp2 += (lp1 - lp2) * 0.08f;
+        float roarEnv = (1.0f - expf(-t * 7.0f)) * expf(-t * 0.75f);
+        float roll = 0.75f + 0.25f * sinf(t * 6.2832f * 3.1f) * sinf(t * 6.2832f * 0.7f + 1.0f);
+        float roar = lp2 * 5.5f * roarEnv * roll;
+        // 4. the shock front coming back off the walls / hills: two big thumps
+        float echo = 0;
+        static const float ET[2] = { 0.42f, 1.05f }, EA[2] = { 0.8f, 0.45f };
+        for (int k = 0; k < 2; k++) {
+            float u = t - ET[k];
+            if (u > 0 && u < 1.2f) echo += sinf(6.2832f * (38.0f - 10.0f * u) * u) * expf(-u * 4.5f) * EA[k]
+                                           + lp1 * 2.0f * expf(-u * 9.0f) * EA[k];
+        }
+        // 5. rubble raining down: short dull knocks
+        lp3 += (nz - lp3) * 0.3f;
+        float rub = 0;
+        for (int k = 0; k < 48; k++) {
+            float u = t - rt[k];
+            if (u < 0 || u > 0.07f) continue;
+            rub += (sinf(6.2832f * rf[k] * u) * 0.6f + lp3 * 1.2f) * expf(-u * 70.0f) * ra[k] * 0.5f;
+        }
+        // 6. distant thunder rumbling away at the end
+        float thEnv = t > 1.6f ? (1.0f - expf(-(t - 1.6f) * 2.0f)) * expf(-(t - 1.6f) * 0.9f) : 0;
+        float thunder = lp2 * 3.0f * thEnv * (0.6f + 0.4f * sinf(t * 6.2832f * 1.3f));
+        float sOut = crack + boom + roar + echo + rub + thunder;
+        float fade = t > 4.6f ? (5.0f - t) / 0.4f : 1.0f;            // no click at the end
+        if (fade < 0) fade = 0;
+        sOut = tanhf(sOut * 1.15f) * fade;                           // soft clip: loud, never harsh
+        out[i] = (s16)(sOut * 31000.0f);
+    }
+}
+
 static void audioInit(void) {
     if (R_FAILED(ndspInit())) return;
     sfxBuf = (s16*)linearAlloc(SFX_SAMPLES * sizeof(s16));
@@ -994,18 +1061,7 @@ static void audioInit(void) {
         return;
     }
 
-    float lp = 0.0f;
-    for (int i = 0; i < SFX_SAMPLES; i++) {
-        float t = (float)i / SFX_RATE;
-        float noise = (float)(rand() % 20001 - 10000) / 10000.0f;
-        float a = 0.5f * expf(-t * 2.5f) + 0.04f;
-        lp += (noise - lp) * a;                                           // rumbling noise
-        float boom = sinf(6.2832f * (60.0f - 25.0f * t) * t) * expf(-t * 3.0f);
-        float s = lp * 1.6f * expf(-t * 2.2f) + boom * 0.9f;
-        if (s > 1.0f) s = 1.0f;
-        if (s < -1.0f) s = -1.0f;
-        sfxBuf[i] = (s16)(s * 28000.0f);
-    }
+    renderRebirthBlast(sfxBuf, SFX_SAMPLES);
     DSP_FlushDataCache(sfxBuf, SFX_SAMPLES * sizeof(s16));
 
     // The other effects (mining, selling, potions, portals)
@@ -2232,8 +2288,9 @@ static void runCheat(int id) {
 
 #endif
 
-static void switchCave(int c) {
-    if (coopBlockCaveSwitch()) return;          // co-op guest: the host picks the world
+static void worldMoveToPlaza(void);   // co-op world switch: everyone to the plaza (below the fishing code)
+
+static void switchCaveNow(int c) {
     caveFloor[curCave] = floorNum;
     curCave = c;
     floorNum = caveFloor[c];
@@ -2242,6 +2299,11 @@ static void switchCave(int c) {
     playSfx(SFX_PORTAL);
     setToast("Entered %s", CAVES[c].name);
     saveDirty = true;
+}
+static void switchCave(int c) {
+    if (coopBlockCaveSwitch(c)) return;         // co-op guest: asks the host, who moves everyone
+    switchCaveNow(c);
+    if (coopActive()) { coopOnCaveSwitched(c, 0); worldMoveToPlaza(); setToast("You took everyone to %s", CAVES[c].name); }
 }
 
 // ===================================================================
@@ -2962,6 +3024,20 @@ void mhcSoloRestore(void) {
     generateFloor();
     saveDirty = true;
 }
+// Co-op world switch (coop.c M_WORLD): host = a guest asked for this world; guest = the host moved everyone
+void mhcSwitchCaveFor(int c, const char* who) {
+    if (c < 0 || c >= NUM_CAVES || fxTimer > 0) return;
+    if (c != curCave) switchCaveNow(c);
+    worldMoveToPlaza();
+    setToast("%s went to %s", who, CAVES[c].name);
+}
+void mhcWorldMoved(int c, const char* who, bool me) {
+    if (c < 0 || c >= NUM_CAVES) return;
+    worldMoveToPlaza();
+    playSfx(SFX_PORTAL);
+    if (me) setToast("You took everyone to %s", CAVES[c].name);
+    else    setToast("%s went to %s", who, CAVES[c].name);
+}
 int mhcCave(void) { return curCave; }
 const char* mhcCaveName(int c) { return CAVES[c >= 0 && c < NUM_CAVES ? c : 0].name; }
 int mhcFloor(void) { return floorNum; }
@@ -3284,6 +3360,10 @@ static void startRebirth(void) {
     roomPrompt = PROMPT_NONE;
     fxTimer = 1;
     playExplosion();
+    if (scene == SCENE_ROOM && gfx3dReady() && c3Room() == ROOM_REBIRTH) {   // 3D: turn round to watch the blast go up
+        c3p.yaw = (float)M_PI;                  // from the guide's dais toward the rune circle
+        c3p.pitch = 0.22f;
+    }
 }
 
 static void declineRebirth(void) {
@@ -3408,6 +3488,8 @@ static void petAction(int id) {
     money -= PETS[id].cost;
     petOwned[id] = true;
     petCallOut(id, true);
+    places3dAdoptPet(id);                // 3D: it trots out of Willow's pen to you (gate and all)
+    places3dSay(NPC_WILLOW, "Off you go! Say hi to your new friend!");
     playSfx(SFX_BUY);
     setToast("You adopted a %s!", PETS[id].name);
     saveDirty = true;
@@ -4023,6 +4105,22 @@ static void startFishing(void) {
     fishMsg[0] = 0;
     playSfx(SFX_TAB);
     fishSync3D();
+}
+
+// Co-op (chase, Dec 10): when anyone switches worlds, EVERY player goes to that world and lands
+// in the middle of the plaza (side by side, by player color), out of any menu, room or fishing.
+static void worldMoveToPlaza(void) {
+    if (fxTimer > 0) return;                    // mid-rebirth: the rebirth puts you somewhere anyway
+    places3dSetTalking(NPC_BARNABY, false); places3dSetTalking(NPC_WILLOW, false);
+    menu = MENU_NONE; invOpen = false;
+    fishState = FS_READY; fishLogFromFishing = false;
+    if (scene == SCENE_ROOM) { roomPrompt = PROMPT_NONE; scene = SCENE_TOWN; }
+    c3ForgetRoom();
+    c3ResetPlayer();
+    int spot = coopMyDockSpot();                // player color 0..3: stand side by side, not inside each other
+    if (spot >= 0) c3p.x = (spot - 1.5f) * 1.3f;
+    townArea = 0;
+    saveDirty = true;
 }
 
 // ---- Traveling merchant: visits on some nights ----
@@ -5058,8 +5156,9 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     // Rebirth explosion: nothing else happens until it finishes
     if (fxTimer > 0) {
         fxTimer++;
-        if (fxTimer == 70) doRebirth();          // the screen is fully black here
-        if (fxTimer >= 160) fxTimer = 0;
+        if (fxTimer < FX_WHITE) c3Shake(fxTimer < 12 ? 0.45f : 0.45f * (FX_WHITE - fxTimer) / (FX_WHITE - 12.0f) + 0.05f);   // the ground heaves
+        if (fxTimer == FX_REBIRTH) doRebirth();  // the screen is fully black here
+        if (fxTimer >= FX_END) fxTimer = 0;
         return;
     }
 
@@ -7378,27 +7477,17 @@ static void drawBottom(C3D_RenderTarget* bot) {
 //  Rebirth explosion + fade (drawn on both screens)
 // ===================================================================
 static void drawFx(float cx, float cy) {
+    (void)cx; (void)cy;
     if (fxTimer <= 0) return;
     int t = fxTimer;
-
-    if (t < 45) {
-        float s = t * 9.0f;
-        rect(cx - s, cy - s, s * 2, s * 2, 255, 120, 30, 255);
-        rect(cx - s * 0.7f, cy - s * 0.7f, s * 1.4f, s * 1.4f, 255, 200, 60, 255);
-        rect(cx - s * 0.35f, cy - s * 0.35f, s * 0.7f, s * 0.7f, 255, 255, 220, 255);
-        for (int i = 0; i < 28; i++) {
-            float a = i * 0.2244f;
-            float d = t * (2.0f + (i % 5)) * 2.4f;
-            rect(cx + cosf(a) * d - 3, cy + sinf(a) * d - 3, 6, 6, 255, (i % 2) ? 200 : 90, 40, 255);
-        }
-    }
-
-    // Screen overlay: flash to white, fade to black, hold, fade back in
-    int r = 0, g = 0, b = 0, a = 0;
-    if (t < 40)       { r = g = b = 255; a = 255 * t / 40; }
-    else if (t < 70)  { r = g = b = 255 * (70 - t) / 30; a = 255; }
-    else if (t < 110) { a = 255; }
-    else if (t < 160) { a = 255 * (160 - t) / 50; }
+    // Screen overlay: a blinding flash, the blast itself (3D, room3d.c), then white, black, back in
+    int r = 255, g = 255, b = 255, a = 0;
+    if (t < 12)              { a = 235 - t * 18; g = 250; b = 230; }                 // the flash
+    else if (t < FX_WHITE)   { a = 0; }
+    else if (t < FX_BLACK)   { a = 255 * (t - FX_WHITE) / (FX_BLACK - FX_WHITE); g = 240; b = 215; }
+    else if (t < FX_REBIRTH) { r = g = b = 255 * (FX_REBIRTH - t) / (FX_REBIRTH - FX_BLACK); a = 255; }
+    else if (t < FX_FADEIN)  { r = g = b = 0; a = 255; }
+    else if (t < FX_END)     { r = g = b = 0; a = 255 * (FX_END - t) / (FX_END - FX_FADEIN); }
     if (a > 0) rect(0, 0, 400, 240, r, g, b, a);
 }
 

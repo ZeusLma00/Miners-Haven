@@ -6,6 +6,7 @@
 // places everyone in the world each frame.
 // Model space: x = the model's right, y = up, -z = the way it faces.
 #include "actors3d.h"
+#include "places3d.h"       // a just-adopted pet walks out of the pen first
 #include "vox3d.h"
 #include "mesh3d.h"
 #include "c3parts.h"
@@ -384,6 +385,16 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
         }
         float follow[3];
         petFollowSpot(s, k, id, follow);
+        {   // just adopted at the Pet Corner: it's still walking out of the pen (places3d.c draws it)
+            float ax, ay, az, ayaw;
+            int ad = places3dAdoptState(id, &ax, &ay, &az, &ayaw);
+            if (ad == 1) { p->pet = -1; p->placed = false; continue; }
+            if (ad == 2) {                                         // it reached you: from here on it follows you
+                p->pet = id; p->placed = true; p->x = ax; p->y = ay; p->z = az; p->yaw = ayaw;
+                p->tx = -1; p->arrived = false; p->strike = 0; p->stuck = 0; p->call = 0; p->hop = 0;
+                places3dAdoptDone();
+            }
+        }
         if (id != p->pet || !p->placed) {                          // just called out: pops in beside you
             p->pet = id; p->placed = true; p->x = follow[0]; p->y = follow[1]; p->z = follow[2]; p->yaw = you.yaw;
             p->tx = -1; p->arrived = false; p->strike = 0; p->stuck = 0;

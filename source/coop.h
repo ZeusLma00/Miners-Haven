@@ -158,7 +158,8 @@ void coopOnFloorGenerated(void);                           // generateFloor end
 bool coopBlockNextFloor(void);                             // nextFloor start: true = return (guest asks host)
 void coopOnFloorCleared(void);                             // onFloorCleared
 bool coopBlockRebirth(void);                               // startRebirth start: true = return (wait for both)
-bool coopBlockCaveSwitch(void);                            // switchCave start: true = return (host picks the world)
+bool coopBlockCaveSwitch(int cave);                        // switchCave start: true = return (guest: asked the host to move everyone)
+void coopOnCaveSwitched(int cave, u8 by);                  // host, after switching: everyone to that world + the plaza (by 0 = you)
 int  coopTradeReserve(void);                               // backpack room an accepted trade still needs
 bool coopAssistMode(void);                                 // hits land even with a full backpack
 
@@ -247,6 +248,8 @@ void      mhcSoloSave(void);                     // guest joining: remember own 
 void      mhcSoloRestore(void);                  // session over: back to own world + floor
 int       mhcCave(void);
 const char* mhcCaveName(int c);
+void mhcSwitchCaveFor(int cave, const char* who);         // host: a guest picked this world: switch + to the plaza
+void mhcWorldMoved(int cave, const char* who, bool me);    // guest: the host moved everyone: to the plaza + notice
 int       mhcFloor(void);
 int       mhcRebirths(void);
 void      mhcToast(const char* text);
