@@ -180,7 +180,7 @@ static void render(const char* path, int world, const float L[3], const float sk
     buildScene(world, L);
     float r[3] = { camR.x, camR.y, camR.z }, u[3] = { camU.x, camU.y, camU.z };
     F3Lists ls;
-    f3Build(fb, 20000, v, s, r, u, &ls);
+    f3Build(fb, 20000, v, s, NULL, r, u, &ls);
     drawList(sc, 0, scWaterStart, 0);
     drawList(fb, ls.underOpaque.start, ls.underOpaque.count, 0);
     drawList(fb, ls.underAlpha.start, ls.underAlpha.count, 1);
@@ -204,7 +204,7 @@ static void tick(float eye[3], float tgt[3]) {
     VW.frame = ++frame;
     F3Lists ls;
     float r[3] = { 1, 0, 0 }, u[3] = { 0, 1, 0 };
-    f3Build(fb, 20000, &VW, &S, r, u, &ls);      // steps the animation
+    f3Build(fb, 20000, &VW, &S, NULL, r, u, &ls);      // steps the animation
     f3Camera(&VW, &S, eye, tgt);
 }
 static void run(int n, float eye[3], float tgt[3]) { for (int i = 0; i < n; i++) tick(eye, tgt); }

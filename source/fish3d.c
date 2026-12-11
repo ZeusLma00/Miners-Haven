@@ -5,9 +5,10 @@
 #include "fish3d_shbin.h"
 #include <string.h>
 
-#define F3_MAX_VERTS 14000          // ~390 KB of linear memory
+#define F3_MAX_VERTS 20000          // ~560 KB of linear memory (you + up to 3 teammates fishing)
 
 Fish3DState fish3dState = { .species = -1, .castDist = 5 };
+F3Angler    fish3dOthers[F3_MAX_OTHERS];
 
 static DVLB_s*         dvlb;
 static shaderProgram_s prog;
@@ -42,7 +43,7 @@ static void build(const C3D_Mtx* view, const Fish3DView* v) {
     // the camera's right / up axes are the first two rows of the view matrix
     float r[3] = { view->r[0].x, view->r[0].y, view->r[0].z };
     float u[3] = { view->r[1].x, view->r[1].y, view->r[1].z };
-    f3Build(vbo, F3_MAX_VERTS, v, &fish3dState, r, u, &lists);
+    f3Build(vbo, F3_MAX_VERTS, v, &fish3dState, fish3dOthers, r, u, &lists);
     GSPGPU_FlushDataCache(vbo, sizeof(F3Vtx) * lists.total);
 }
 

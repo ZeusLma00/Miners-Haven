@@ -13,6 +13,7 @@ typedef struct {
     int   world;                // 0 Haven .. 4 Celestial (= curCave)
     float light[3];             // outdoor light 0..1 (day/night tint)
     int   frame;                // frame counter (animations step once per new frame)
+    bool  crowded;              // co-op dock: teammates fish beside you (the camera stays higher, closer behind you)
 } Fish3DView;
 
 // What the fishing game is doing (main.c fills it: fishSync3D()).
@@ -32,6 +33,22 @@ typedef struct {
     bool    goldRod, dripRod;   // Master Angler gold rod / Drip Lord rainbow rod
 } Fish3DState;
 
+// Co-op: a teammate fishing from their own spot on the dock. Kept by teammate
+// slot (0..F3_MAX_OTHERS-1, the same player for the whole game) so each one's
+// bobber, splashes and catch leap animate on their own. s.active = false: not fishing.
+#define F3_MAX_OTHERS 3
+typedef struct {
+    float x, y, z, yaw;         // where they stand (feet) and which way they face, like Fish3DView's dock
+    Fish3DState s;              // their fishing game (synced over local wireless)
+} F3Angler;
+
+// Where the miner's hands hold the rod, in blocks from the feet: up, to the
+// right and forward of the way they face. actors3d.c points both arms here
+// (the fishing pose), fish3d_geom.c starts the rod here.
+#define F3_HAND_UP     0.60f
+#define F3_HAND_RIGHT  0.10f
+#define F3_HAND_FWD    0.26f
+
 typedef struct { float x, y, z, r, g, b, a; } F3Vtx;
 typedef struct { int start, count; } F3Range;
 typedef struct {
@@ -44,8 +61,9 @@ typedef struct {
 
 // Steps the animations (once per new v->frame) and writes all the fishing
 // geometry into buf, in world space. camRight / camUp: the camera's axes
-// (for the sparkles that face the camera).
-void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s,
+// (for the sparkles that face the camera). s = you (at v's dock spot);
+// others = co-op teammates [F3_MAX_OTHERS] by slot, or NULL.
+void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s, const F3Angler* others,
              const float camRight[3], const float camUp[3], F3Lists* out);
 
 // Suggested camera while fishing: over the shoulder, follows the bobber,

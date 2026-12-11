@@ -101,6 +101,12 @@ static float facH[NUM_FACADES];
 #define DOCK_Z0  13.0f
 #define DOCK_Z1  15.0f
 #define DOCK_Y   0.15f
+// co-op: a wide end on the dock, so up to 4 players can fish side by side
+#define BIGDOCK_X0 23.5f
+#define BIGDOCK_X1 26.6f
+#define BIGDOCK_Z0 11.0f
+#define BIGDOCK_Z1 17.0f
+#define DOCK_SPOTS 4
 #define TOWN_X0 (-24.0f)
 #define TOWN_Z1  41.0f
 #define CLIFF_H  10.0f
@@ -134,6 +140,7 @@ static void placedBox(int i, float* x0, float* z0, float* x1, float* z1) {
 static bool townSolid(const C3State* s, float x, float z) {
     if (x < TOWN_X0 || z > TOWN_Z1) return true;
     bool onDock = x >= DOCK_X0 - 0.5f && x <= DOCK_X1 && z >= DOCK_Z0 && z <= DOCK_Z1;
+    if (s->bigDock && x >= BIGDOCK_X0 && x <= BIGDOCK_X1 - 0.3f && z >= BIGDOCK_Z0 + 0.3f && z <= BIGDOCK_Z1 - 0.3f) onDock = true;
     if (x > RIVER_X0 - 0.4f && !onDock) return true;              // the river (no swimming)
     for (int i = 0; i < NUM_PLACED; i++) {
         if (!placedShown(s, i)) continue;
@@ -293,9 +300,25 @@ void c3PlaceAtCave(void) {
     c3p.yaw = 0.0f; c3p.pitch = -0.05f; c3p.riding = false;
 }
 bool c3InCave(void) { return c3p.z < 0.0f; }
-void c3PlaceAtDock(void) {                              // fishing: the end of the dock, facing the river
-    c3p.x = DOCK_X1 - 0.5f; c3p.z = (DOCK_Z0 + DOCK_Z1) * 0.5f; c3p.y = 0.0f; c3p.vy = 0.0f;
-    c3p.yaw = -(float)M_PI * 0.5f; c3p.pitch = -0.12f; c3p.riding = false; c3p.ground = true;
+void c3DockSpot(int spot, float* x, float* y, float* z, float* yaw) {
+    // co-op: 4 spots along the wide end, the first two in the middle (the host fishes where solo players do)
+    static const float SPOT_Z[DOCK_SPOTS] = { -0.7f, 0.7f, -2.1f, 2.1f };
+    float mid = (DOCK_Z0 + DOCK_Z1) * 0.5f;
+    if (spot < 0 || spot >= DOCK_SPOTS) { *x = DOCK_X1 - 0.5f; *z = mid; }
+    else { *x = BIGDOCK_X1 - 0.55f; *z = mid + SPOT_Z[spot]; }
+    *y = DOCK_Y;
+    *yaw = -(float)M_PI * 0.5f;
+}
+float c3DeckLift(const C3State* s, float x, float z) {
+    if (x >= DOCK_X0 && x <= DOCK_X1 && z >= DOCK_Z0 - 0.2f && z <= DOCK_Z1 + 0.2f) return DOCK_Y;
+    if (s && s->bigDock && x >= BIGDOCK_X0 && x <= BIGDOCK_X1 && z >= BIGDOCK_Z0 && z <= BIGDOCK_Z1) return DOCK_Y;
+    return 0.0f;
+}
+void c3PlaceAtDock(int spot) {                          // fishing: the end of the dock, facing the river
+    float y;
+    c3DockSpot(spot, &c3p.x, &y, &c3p.z, &c3p.yaw);
+    c3p.y = 0.0f; c3p.vy = 0.0f;
+    c3p.pitch = -0.12f; c3p.riding = false; c3p.ground = true;
 }
 // Rooms: remember where you stood outside (saves store that, not the room's coordinates)
 static bool  inRoom;
@@ -541,6 +564,13 @@ int c3Spot(const C3State* s) {
         float x, z;
         spotPos(sp, &x, &z);
         float d = (x - c3p.x) * (x - c3p.x) + (z - c3p.z) * (z - c3p.z);
+        if (sp == SPOT_FISH && s->bigDock)                 // co-op: anywhere along the wide end
+            for (int k = 0; k < DOCK_SPOTS; k++) {
+                float dx, dy, dz, dyaw;
+                c3DockSpot(k, &dx, &dy, &dz, &dyaw);
+                float dk = (dx - c3p.x) * (dx - c3p.x) + (dz - c3p.z) * (dz - c3p.z);
+                if (dk < d) d = dk;
+            }
         if (sp == SPOT_FISH && d > 2.2f) continue;        // the very end of the dock
         if (d < bestD) { bestD = d; best = sp; }
     }
@@ -1336,8 +1366,21 @@ static void buildTown(void) {
         box(TEX_PLANK, DOCK_X0, DOCK_Y - 0.2f, DOCK_Z0, DOCK_X1, DOCK_Y, DOCK_Z1, 0.5f, 0);
         for (int i = 0; i < 4; i++) {
             float px = DOCK_X0 + 2.0f + i * 1.6f;
+            if (s->bigDock && px + 0.25f > BIGDOCK_X0) break;      // the wide end has its own posts
             box(TEX_DARKWOOD, px, BED_Y, DOCK_Z0 - 0.15f, px + 0.25f, DOCK_Y + 0.35f, DOCK_Z0 + 0.1f, 0.5f, 0);
             box(TEX_DARKWOOD, px, BED_Y, DOCK_Z1 - 0.1f, px + 0.25f, DOCK_Y + 0.35f, DOCK_Z1 + 0.15f, 0.5f, 0);
+        }
+        if (s->bigDock) {                                          // co-op: a wide end, 4 fishing spots side by side
+            box(TEX_PLANK, BIGDOCK_X0, DOCK_Y - 0.2f, BIGDOCK_Z0, BIGDOCK_X1, DOCK_Y - 0.005f, BIGDOCK_Z1, 0.5f, 0);
+            box(TEX_DARKWOOD, BIGDOCK_X0, DOCK_Y - 0.32f, BIGDOCK_Z0 - 0.08f, BIGDOCK_X1, DOCK_Y - 0.12f, BIGDOCK_Z0 + 0.1f, 0.5f, 0);   // edge beams
+            box(TEX_DARKWOOD, BIGDOCK_X0, DOCK_Y - 0.32f, BIGDOCK_Z1 - 0.1f, BIGDOCK_X1, DOCK_Y - 0.12f, BIGDOCK_Z1 + 0.08f, 0.5f, 0);
+            box(TEX_DARKWOOD, BIGDOCK_X1 - 0.1f, DOCK_Y - 0.32f, BIGDOCK_Z0, BIGDOCK_X1 + 0.08f, DOCK_Y - 0.12f, BIGDOCK_Z1, 0.5f, 0);
+            static const float POST_Z[5] = { BIGDOCK_Z0 + 0.15f, 12.6f, 14.0f, 15.4f, BIGDOCK_Z1 - 0.15f };   // corners + between the spots
+            for (int i = 0; i < 5; i++) {
+                float pz = POST_Z[i];
+                box(TEX_DARKWOOD, BIGDOCK_X1 - 0.3f, BED_Y, pz - 0.125f, BIGDOCK_X1 - 0.05f, DOCK_Y + 0.35f, pz + 0.125f, 0.5f, 0);
+                if (i == 0 || i == 4) box(TEX_DARKWOOD, BIGDOCK_X0 + 0.05f, BED_Y, pz - 0.125f, BIGDOCK_X0 + 0.3f, DOCK_Y + 0.35f, pz + 0.125f, 0.5f, 0);
+            }
         }
         float wo[3] = { RIVER_X0, WATER_Y, 0 }, wU[3] = { RIVER_X1 - RIVER_X0, 0, 0 }, wV[3] = { 0, 0, 60 };
         float flow = (S->frame % 600) / 600.0f * 3.0f;
