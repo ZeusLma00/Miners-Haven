@@ -550,7 +550,7 @@ static const ChestRarity CHEST_RARITY[NUM_CHEST_RARITIES] = {
 };
 
 // ===================================================================
-//  Achievements. Each one unlocked adds ACH_VALUE_PCT% ore value.
+//  Achievements. Together they add up to ACH_BONUS_MAX_PCT% ore value (achBonusPct).
 //  To add one: add a row (the id is what the save file remembers, so
 //  never change an id once it's been released).
 // ===================================================================
@@ -558,9 +558,9 @@ enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
        ACH_PICK, ACH_PETS, ACH_REBIRTHS, ACH_FASTREB, ACH_BOSSES, ACH_PETMAX,    // ACH_PETMAX: pets at max level
        // V1.4.0 (chase #51): fishing, world keys, co-op, Wardrobe and the Quest Board
        ACH_FISH, ACH_DRIP, ACH_KEYS, ACH_COOP, ACH_TRADES, ACH_LOOKS, ACH_QUESTS };
-// The ore-value bonus stops growing at this many achievements (the 34 there were before V1.4.0):
-// the new ones get you there sooner without pushing the V1.3.0 economy past where it was balanced
-#define ACH_BONUS_MAX         34
+// chase (Dec 11): achievements add at most +50% ore value. The 50% is shared out over the solo
+// achievements (about +1.1% each); co-op ones count too, so a co-op player reaches 50% sooner.
+#define ACH_BONUS_MAX_PCT     50
 
 typedef struct {
     const char* id;
@@ -708,8 +708,17 @@ static int achCount(void) {
     for (int i = 0; i < NUM_ACH; i++) if (achDone[i]) n++;
     return n;
 }
-static int achBonusPct(void) { int n = achCount(); return (n < ACH_BONUS_MAX ? n : ACH_BONUS_MAX) * ACH_VALUE_PCT; }
 static bool achIsCoop(int i);
+static int achBonusPct(void) {
+#if BALANCE_V120
+    return achCount() * ACH_VALUE_PCT;                     // the V1.2.0 backup: 2% each, no cap
+#else
+    int solo = 0;
+    for (int i = 0; i < NUM_ACH; i++) if (!achIsCoop(i)) solo++;
+    int p = achCount() * ACH_BONUS_MAX_PCT / (solo > 0 ? solo : 1);
+    return p < ACH_BONUS_MAX_PCT ? p : ACH_BONUS_MAX_PCT;
+#endif
+}
 static int  looksUnlockedCount(void);
 static bool achAllSolo(void) {         // the Prism Pick: every achievement except the co-op ones
     for (int i = 0; i < NUM_ACH; i++) if (!achDone[i] && !achIsCoop(i)) return false;
@@ -752,6 +761,9 @@ static const LookInfo LOOK_HATS[NUM_HATS] = {
     { "Royal Crown",   UL_ACH,    "boss_50", 0, "Defeat 50 bosses" },
     { "Halo",          UL_ACH,    "floor_300", 0, "Reach Celestial World floor 300" },
     { "Drip Cap",      UL_DRIP,   0, 6, "Catch 6 different Drip fish" },
+    { "Bucket Hat",    UL_ACH,    "fish_100", 0, "Catch 100 fish" },
+    { "Pith Helmet",   UL_ACH,    "quest_50", 0, "Claim 50 Quest Board rewards" },
+    { "Team Bandana",  UL_ACH,    "coop_1", 0, "Clear a floor in co-op" },
 };
 static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Classic Overalls",  UL_FREE,   0, 0, "" },
@@ -764,6 +776,9 @@ static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Golden Suit",       UL_GOLDEN, 0, 10, "Find 10 golden floors" },
     { "Royal Robes",       UL_ACH,    "reb_5", 0, "Rebirth 5 times" },
     { "Starweave",         UL_ACH,    "ore_celestium", 0, "Mine 25 Celestium" },
+    { "Drip Tracksuit",    UL_ACH,    "drip_25", 0, "Catch 25 Drip fish" },
+    { "Keybearer Armor",   UL_ACH,    "key_all", 0, "Earn all 5 world keys" },
+    { "Trader's Vest",     UL_ACH,    "trade_10", 0, "Complete 10 co-op trades" },
 };
 static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
     { "Crafted Pickaxe", UL_FREE,  0, 0, "" },        // you hold the pickaxe you crafted; the skins below need a rebirth too
@@ -775,6 +790,9 @@ static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
     { "Eternium Edge",  UL_ACH,    "pick_max", 0, "Craft the Eternium Pickaxe" },
     { "Starfall Pick",  UL_ACH,    "money_1t", 0, "Earn $1 trillion in total" },
     { "Prism Pick",     UL_ALLACH, 0, 0, "Unlock every solo achievement" },
+    { "Fishbone Pick",  UL_ACH,    "fish_500", 0, "Catch 500 fish" },
+    { "Skeleton Key",   UL_ACH,    "key_1", 0, "Earn your first world key" },
+    { "Couture Pick",   UL_ACH,    "looks_30", 0, "Unlock 30 Wardrobe items" },
 };
 static const LookInfo* const LOOKS[NUM_LOOK_SLOTS] = { LOOK_CHARS, LOOK_HATS, LOOK_OUTFITS, LOOK_PICKS };
 static const int LOOK_N[NUM_LOOK_SLOTS] = { NUM_CHARACTERS, NUM_HATS, NUM_OUTFITS, NUM_PICKSKINS };
@@ -3753,8 +3771,7 @@ static void checkAchievements(void) {
     for (int i = 0; i < NUM_ACH; i++)
         if (achDone[i] && !achShown[i]) {
             achShown[i] = true;
-            if (achCount() <= ACH_BONUS_MAX) setToast("Achievement: %s! (+%d%% ore value)", ACHS[i].name, ACH_VALUE_PCT);
-            else                             setToast("Achievement: %s!", ACHS[i].name);
+            setToast("Achievement: %s! (ore value +%d%% in all)", ACHS[i].name, achBonusPct());
             playSfx(SFX_POTION);
             return;
         }

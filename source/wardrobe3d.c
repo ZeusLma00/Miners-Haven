@@ -469,7 +469,7 @@ static void buildHat(void) {
         Disc(T + 4, 5.2f, 7.6f, 0, KH(0));
         Disc(T + 4, 6.0f, 6.9f, 0, KH(1));
         break;
-    default:  // Drip Cap: dark cap with a flat brim, gold drips, icy gem
+    case 10:  // Drip Cap: dark cap with a flat brim, gold drips, icy gem
         Ell(0, (float)(T - 4), 0, 9.6f, 9.2f, 9.6f, T - 4, KH(0));
         B(-7, T - 4, -16, 7, T - 3, -8, KH(0));
         for (int x = -7; x < 7; x++) { V(x, T - 4, -16, KH(1)); }
@@ -485,6 +485,60 @@ static void buildHat(void) {
         B(-1, T + 5, -1, 1, T + 6, 1, KH(1));
         B(-2, T, -10, 2, T + 3, -9, KH(2)); V(-1, T + 3, -10, KH(1)); V(0, T - 1, -10, KH(1));
         break;
+    case 11: {  // Bucket Hat: soft olive crown tapering a little to a flat top, a brim that slopes
+                // down all round with stitched rings, a leather band, a red-and-white lure hooked on
+        for (int y = T - 4; y < T + 4; y++) {
+            float r = 9.2f - (y - (T - 4)) * 0.16f;
+            for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) {
+                float dx = x + 0.5f, dz = z + 0.5f;
+                if (dx * dx + dz * dz <= r * r) V(x, y, z, y >= T + 3 ? KH(1) : KH(0));
+            }
+        }
+        Disc(T + 3, 0, 7.2f, 0, KH(0));                                  // the top, with a seam ring round it
+        Disc(T - 4, 9.0f, 10.8f, 0, KH(0));                              // the brim, stepping down and out
+        Disc(T - 5, 10.2f, 12.4f, 0, KH(0));
+        Disc(T - 6, 11.8f, 13.6f, 0, KH(1));
+        Disc(T - 4, 10.0f, 10.5f, 0, KH(1)); Disc(T - 5, 11.6f, 12.0f, 0, KH(1));   // stitching
+        for (int y = T - 3; y < T; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) {
+            float d = (x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f);
+            if (Gt(x, y, z) == KH(0) && d >= 8.2f * 8.2f) V(x, y, z, KH(2));
+        }
+        // the lure, hooked into the band at the front right: red head, white body, silver hook
+        B(6, T - 3, -9, 8, T - 1, -7, KH(3)); B(6, T - 1, -9, 8, T + 1, -7, KH(4)); V(6, T + 1, -8, KH(3));
+        V(8, T - 3, -9, KH(5)); V(8, T - 4, -9, KH(5)); V(8, T - 5, -10, KH(5)); V(7, T - 5, -10, KH(5));
+        V(7, T + 1, -7, KH(5)); V(7, T + 2, -6, KH(5));
+        break; }
+    case 12: {  // Pith Helmet: khaki dome with seams, green band, a long front-and-back brim,
+                // brass vent on top and a chin strap
+        Ell(0, (float)(T - 4), 0, 9.6f, 10.2f, 10.2f, T - 5, KH(0));
+        for (int z = -16; z < 16; z++) for (int x = -13; x < 13; x++) {          // oval brim, longer at the front and back
+            float dx = x + 0.5f, dz = (z + 0.5f) / 1.35f, d = dx * dx + dz * dz;
+            if (d <= 12.4f * 12.4f && !Gt(x, T - 5, z)) V(x, T - 5, z, KH(1));
+            if (d > 11.2f * 11.2f && d <= 12.4f * 12.4f) V(x, T - 6, z, KH(1));  // turned-down edge
+        }
+        for (int y = T - 1; y < T + 7; y++) for (int z = -11; z < 11; z++) for (int x = -10; x < 10; x++)
+            if (Gt(x, y, z) == KH(0) && (x == -1 || x == 0 || z == -1 || z == 0)) V(x, y, z, KH(1));   // seams
+        for (int y = T - 4; y < T - 1; y++) for (int z = -11; z < 11; z++) for (int x = -10; x < 10; x++) {
+            float d = (x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f) / 1.08f;
+            if (Gt(x, y, z) == KH(0) || Gt(x, y, z) == KH(1)) if (d >= 7.8f * 7.8f) V(x, y, z, KH(2));
+        }
+        B(-1, T + 6, -1, 1, T + 8, 1, KH(3)); B(-2, T + 6, -2, 2, T + 7, 2, KH(3));     // the vent
+        B(-2, T - 3, -11, 2, T - 1, -10, KH(3));                                         // badge on the band
+        for (int s = 0; s < 2; s++) { int x = s ? 9 : -10; B(x, T - 9, -1, x + 1, T - 4, 1, KH(4)); }   // chin strap
+        break; }
+    case 13: {  // Team Bandana: tied snug over the head, white polka dots, a knot at the back
+                // with two tails that hang down
+        Ell(0, (float)(T - 4), 0, 9.0f, 8.6f, 9.2f, T - 5, KH(0));
+        for (int y = T - 5; y < T - 3; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) if (Gt(x, y, z)) V(x, y, z, KH(1));
+        for (int y = T - 3; y < T + 5; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++)
+            if (Gt(x, y, z) == KH(0) && hsh((unsigned)((x + 20) * 131 + (y + 40) * 17 + (z + 20) * 7)) % 9 == 0) V(x, y, z, KH(2));
+        B(-2, T - 4, 8, 2, T - 1, 11, KH(1)); B(-1, T - 3, 11, 1, T - 2, 12, KH(0));     // the knot
+        for (int i = 0; i < 7; i++) {                                                     // two tails, fluttering apart
+            B(-3 - i / 3, T - 5 - i, 10 + i / 4, -1 - i / 3, T - 4 - i, 12 + i / 4, i == 6 ? KH(1) : KH(0));
+            if (i < 6) B(1 + i / 3, T - 5 - i, 10 + i / 3, 3 + i / 3, T - 4 - i, 12 + i / 3, i == 5 ? KH(1) : KH(0));
+        }
+        V(-3, T - 7, 11, KH(2)); V(2, T - 6, 11, KH(2));
+        break; }
     }
 }
 
@@ -513,6 +567,13 @@ static const OutDef OUTDEF[W3_NUM_OUTFITS] = {
         {232, 192, 64}, {182, 142, 42}, {246, 246, 240}, {30, 30, 36}, {0}, {225, 40, 70}, {0}, {0}, {0} }, 1 << O_GLOW },   // Royal Robes
     { { {42, 42, 115}, {30, 30, 84}, {70, 70, 160}, {48, 36, 112}, {34, 26, 84}, {46, 32, 104}, {30, 22, 70},
         {245, 225, 125}, {198, 168, 80}, {64, 44, 136}, {44, 30, 100}, {0}, {255, 242, 170}, {150, 205, 255}, {0}, {0} }, (1 << O_GLOW) | (1 << O_GLOW2) },   // Starweave
+    { { {34, 32, 40}, {22, 20, 28}, {62, 58, 74}, {30, 28, 36}, {20, 18, 26}, {245, 245, 245}, {196, 196, 204},
+        {245, 200, 60}, {190, 146, 36}, {170, 240, 255}, {255, 236, 150}, {0}, {170, 240, 255}, {0}, {0}, {0} }, 1 << O_GLOW },   // Drip Tracksuit
+    { { {176, 182, 196}, {130, 136, 152}, {220, 226, 236}, {90, 94, 108}, {66, 70, 82}, {150, 156, 170}, {100, 104, 118},
+        {232, 190, 70}, {40, 56, 120}, {230, 60, 60}, {110, 220, 255}, {90, 220, 110}, {220, 90, 230}, {255, 220, 90}, {0}, {0} },
+      (1 << O_A3) | (1 << O_A4) | (1 << O_A5) | (1 << O_GLOW) | (1 << O_GLOW2) },                                                  // Keybearer Armor
+    { { {236, 230, 214}, {200, 192, 172}, {250, 246, 236}, {96, 72, 52}, {72, 52, 38}, {70, 46, 30}, {48, 32, 22},
+        {140, 84, 44}, {104, 60, 30}, {240, 200, 70}, {150, 120, 80}, {40, 140, 130}, {0}, {0}, {0}, {0} }, 0 },                   // Trader's Vest
 };
 
 // torso box with rounded vertical edges: x -TW..TW, z -TD..TD
@@ -668,7 +729,7 @@ static void buildTorso(void) {
         B(-1, NECK - 10, -TD - 2, 1, NECK - 8, -TD - 1, KO(O_GLOW)); B(-2, NECK - 10, -TD - 1, 2, NECK - 7, -TD, KO(O_A1));
         AROUND(HIP, HIP + 2, KO(O_A1));
         break;
-    default:  // Starweave: tunic sewn with stars, gold belt, star brooch, cloak over the shoulders
+    case 9:   // Starweave: tunic sewn with stars, gold belt, star brooch, cloak over the shoulders
         for (int y = HIP; y < NECK; y++) for (int z = -TD; z < TD; z++) for (int x = -TW; x < TW; x++) {
             if (Gt(x, y, z) != KO(O_TOP)) continue;
             unsigned h = hsh((unsigned)(x * 97 + y * 13 + z * 41));
@@ -679,6 +740,58 @@ static void buildTorso(void) {
         FR(-3, NECK - 1, 3, NECK, KO(O_A1));
         B(-5, NECK - 3, -TD - 1, -3, NECK - 1, -TD, KO(O_GLOW));
         break;
+    case 10:  // Drip Tracksuit: black track jacket, gold side stripes and zipper, a heavy gold
+              // chain with an icy diamond pendant, a gold "D" on the back
+        Rc(-TW, HIP, -2, -TW + 1, NECK, 2, KO(O_A1)); Rc(TW - 1, HIP, -2, TW, NECK, 2, KO(O_A1));
+        FR(-1, HIP, 0, NECK - 1, KO(O_A2)); V(-1, NECK - 4, -TD - 1, KO(O_A1));     // zipper + its pull
+        AROUND(HIP, HIP + 2, KO(O_TOP2));                                           // ribbed waistband
+        B(-4, NECK - 1, -TD + 1, 4, NECK + 1, -TD + 2, KO(O_TOP2));                 // stand-up collar
+        B(-TW + 1, NECK - 1, -TD + 1, -4, NECK, TD - 1, KO(O_TOP2)); B(4, NECK - 1, -TD + 1, TW - 1, NECK, TD - 1, KO(O_TOP2));
+        for (int i = 0; i < 6; i++) {                                               // the chain, links alternating shades
+            int c = (i & 1) ? KO(O_A2) : KO(O_A1);
+            B(-4 + i / 2, NECK - 2 - i, -TD - 2, -3 + i / 2, NECK - 1 - i, -TD - 1, c);
+            B(3 - i / 2, NECK - 2 - i, -TD - 2, 4 - i / 2, NECK - 1 - i, -TD - 1, c);
+        }
+        B(-2, NECK - 11, -TD - 2, 2, NECK - 7, -TD - 1, KO(O_A1));                  // pendant: gold setting...
+        B(-1, NECK - 10, -TD - 3, 1, NECK - 8, -TD - 2, KO(O_GLOW));                // ...and the diamond
+        V(-1, NECK - 8, -TD - 3, KO(O_A4));
+        BK(-2, HIP + 4, -1, NECK - 4, KO(O_A1)); BK(-1, HIP + 4, 1, HIP + 5, KO(O_A1));
+        BK(-1, NECK - 5, 1, NECK - 4, KO(O_A1)); BK(1, HIP + 5, 2, NECK - 5, KO(O_A1));
+        break;
+    case 11: {  // Keybearer Armor: steel plates, a breastplate with a gold key, gold-trimmed
+                // belt set with the five world-key gems, blue cape (the back part)
+        for (int y = HIP + 2; y < NECK - 7; y += 3) Rc(-TW, y, -TD, TW, y + 1, TD, KO(O_TOP2));   // plate seams
+        B(-5, NECK - 8, -TD - 1, 5, NECK - 1, -TD, KO(O_TOP3));                    // breastplate
+        Rc(-5, NECK - 8, -TD - 1, 5, NECK - 7, -TD, KO(O_TOP2)); Rc(-5, NECK - 2, -TD - 1, 5, NECK - 1, -TD, KO(O_A1));
+        // the gold key on the breastplate: round bow, shaft, two teeth
+        B(-1, NECK - 4, -TD - 2, 1, NECK - 2, -TD - 1, KO(O_A1)); B(-2, NECK - 3, -TD - 2, 2, NECK - 2, -TD - 1, KO(O_A1));
+        V(-1, NECK - 3, -TD - 2, KO(O_GLOW2));
+        B(-1, NECK - 8, -TD - 2, 0, NECK - 4, -TD - 1, KO(O_A1));
+        V(0, NECK - 8, -TD - 2, KO(O_A1)); V(0, NECK - 6, -TD - 2, KO(O_A1));
+        AROUND(HIP, HIP + 2, KO(O_BOT2)); Rc(-TW - 1, HIP + 1, -TD - 1, TW + 1, HIP + 2, TD + 1, KO(O_A1));
+        static const int GEM[5] = { O_A5, O_A3, O_A4, O_GLOW, O_GLOW2 };            // Haven, Crimson, Frost, Fungal, Celestial
+        for (int i = 0; i < 5; i++) B(-5 + i * 2, HIP, -TD - 2, -4 + i * 2, HIP + 1, -TD - 1, KO(GEM[i]));
+        Rc(-TW, NECK - 1, -TD, TW, NECK, TD, KO(O_TOP2));                           // gorget
+        break; }
+    case 12: {  // Trader's Vest: leather vest open over a white shirt, brass buttons, pockets,
+                // a teal neck scarf, belt with a coin pouch
+        int vb = HIP + 6;
+        Rc(-TW, HIP, -TD, TW, NECK, TD, KO(O_A1));                                  // the vest all round...
+        for (int y = vb; y < NECK; y++) {                                           // ...open down the front in a V
+            int hw = 1 + (y - vb) * 3 / (NECK - vb);
+            FR(-hw, y, hw, y + 1, KO(O_TOP));
+        }
+        FR(-1, HIP, 1, vb, KO(O_A2));                                               // the vest's front edges meet
+        V(-2, HIP + 2, -TD - 1, KO(O_A3)); V(-2, HIP + 4, -TD - 1, KO(O_A3)); V(1, HIP + 2, -TD - 1, KO(O_A3)); V(1, HIP + 4, -TD - 1, KO(O_A3));
+        FP(-5, HIP + 4, -3, HIP + 5, KO(O_A2)); FP(3, HIP + 4, 5, HIP + 5, KO(O_A2));   // pocket flaps
+        FP(3, NECK - 5, 5, NECK - 4, KO(O_A2)); V(4, NECK - 4, -TD - 1, KO(O_A3));     // pencil in the breast pocket
+        BK(-TW + 1, HIP + 2, TW - 1, NECK - 2, KO(O_A2)); BK(-TW + 2, HIP + 3, TW - 2, NECK - 3, KO(O_A1));   // stitched back panel
+        AROUND(HIP, HIP + 1, KO(O_BOT2)); FP(-1, HIP, 1, HIP + 1, KO(O_A3));         // belt + buckle
+        B(3, HIP - 4, -TD - 2, 6, HIP + 1, -TD, KO(O_A4)); Rc(3, HIP, -TD - 2, 6, HIP + 1, -TD, KO(O_A2));   // coin pouch
+        V(4, HIP - 2, -TD - 3, KO(O_A3)); V(5, HIP - 3, -TD - 3, KO(O_A3));
+        Rc(-TW, NECK - 1, -TD, TW, NECK, TD, KO(O_A5));                             // neck scarf, knot at the front
+        FP(-2, NECK - 2, 2, NECK, KO(O_A5)); FP(-1, NECK - 4, 0, NECK - 2, KO(O_A5)); V(0, NECK - 5, -TD - 1, KO(O_A5));
+        break; }
     }
 }
 
@@ -735,10 +848,28 @@ static void buildArm(int s) {
         B(x0 - 1, hand1, -3, x1 + 1, hand1 + 4, 3, KO(O_TOP)); Rc(x0 - 1, hand1, -3, x1 + 1, hand1 + 1, 3, KO(O_A1));
         Rc(x0, top - 3, -2, x1, top, 2, KO(O_A3));
         break;
-    default:  // gold cuffs, cloak over the shoulder
+    case 9:   // gold cuffs, cloak over the shoulder
         Rc(x0, hand1, -2, x1, hand1 + 1, 2, KO(O_A1));
         B(x0 - (s ? 0 : 1), top - 4, -2, x1 + s, top + 1, 3, KO(O_A3)); Rc(x0 - 1, top - 4, -2, x1 + 1, top - 3, 3, KO(O_A1));
         V(xo, hand1 + 4, 0, KO(O_GLOW));
+        break;
+    case 10:  // gold stripe down the outside, ribbed cuff, a gold watch on the left wrist
+        Rc(s ? x1 - 1 : x0, hand1, -1, s ? x1 : x0 + 1, top, 1, KO(O_A1));
+        B(x0 - (s ? 0 : 1), hand1, -3, x1 + s, hand1 + 2, 3, KO(O_TOP2));
+        if (!s) { B(x0 - 1, hand1 - 1, -3, x1, hand1, 3, KO(O_A1)); V(x0 - 1, hand1 - 1, 0, KO(O_GLOW)); }
+        break;
+    case 11:  // steel pauldron with a gold rim and a spike, gauntlets
+        B(x0 - 1, top - 4, -3, x1 + 1, top + 1, 3, KO(O_TOP3));
+        Rc(x0 - 1, top - 4, -3, x1 + 1, top - 3, 3, KO(O_A1));
+        for (int y = top - 3; y < top; y += 2) Rc(x0 - 1, y, -3, x1 + 1, y + 1, 3, KO(O_TOP2));
+        B(xo, top + 1, -1, xo + 1, top + 3, 1, KO(O_TOP3)); V(xo, top + 3, 0, KO(O_TOP2));
+        B(x0 - (s ? 0 : 1), hand1, -3, x1 + s, hand1 + 3, 3, KO(O_TOP2)); Rc(x0 - 1, hand1 + 2, -3, x1 + 1, hand1 + 3, 3, KO(O_A1));
+        Rc(x0, hand0, -2, x1, hand1, 2, KO(O_TOP2));
+        break;
+    case 12:  // shirt sleeves rolled to the elbow, bare forearms
+        Rc(x0, hand1, -2, x1, HIP + 5, 2, CH == CH_YUKI ? K_HAIR : K_SKIN);
+        B(x0 - (s ? 0 : 1), HIP + 5, -3, x1 + s, HIP + 7, 3, KO(O_TOP2));
+        Rc(x0, top - 3, -2, x1, top, 2, KO(O_A1));                                  // the vest's shoulder
         break;
     }
 }
@@ -749,8 +880,8 @@ static void buildLeg(int s) {
     Rc(xin, 4, -3, xin + 1, HIP, 3, KO(O_BOT2));
     // boots with a toe and a sole
     int bh = 5;
-    if (OUT == 1 || OUT == 2 || OUT == 3) bh = 7;
-    if (OUT == 6 || OUT == 4) bh = 4;
+    if (OUT == 1 || OUT == 2 || OUT == 3 || OUT == 12) bh = 7;
+    if (OUT == 6 || OUT == 4 || OUT == 10) bh = 4;
     B(x0, 0, -4, x1, bh, 3, KO(O_BOOT)); Rc(x0, 0, -4, x1, 1, 3, KO(O_BOOT2));
     if (CH == CH_YUKI) { B(x0 - (s ? 0 : 1), bh, -4, x1 + s, bh + 2, 4, K_HAIR); for (int z = -4; z < 4; z += 3) V(s ? x1 : x0 - 1, bh - 1, z, K_HAIR2); }   // fur cuffs
     switch (OUT) {
@@ -793,8 +924,23 @@ static void buildLeg(int s) {
     case 8:   // gold-trimmed slippers
         Rc(x0, bh - 1, -4, x1, bh, 3, KO(O_A1));
         break;
-    default:  // glowing star toe caps
+    case 9:   // glowing star toe caps
         Rc(x0, 0, -4, x1, 2, -3, KO(O_A1)); V(x0 + 2, 2, -4, KO(O_GLOW));
+        break;
+    case 10:  // gold side stripe, white sneakers with a thick sole and gold laces
+        Rc(xo, bh, -1, xo + 1, HIP, 1, KO(O_A1));
+        Rc(x0, 0, -4, x1, 2, 3, KO(O_BOOT2));
+        V(x0 + 1, 3, -4, KO(O_A1)); V(x0 + 3, 3, -4, KO(O_A1)); V(x0 + 2, 2, -4, KO(O_A1));
+        Rc(xo, 2, -2, xo + 1, 3, 2, KO(O_A1));
+        break;
+    case 11:  // knee cops, steel greaves with a gold band, armored toes
+        B(x0, 6, -4, x1, 9, -3, KO(O_TOP3)); V(x0 + 2, 7, -5, KO(O_A1));
+        Rc(x0, bh, -3, x1, bh + 1, 3, KO(O_A1));
+        Rc(x0, 0, -4, x1, 2, -3, KO(O_TOP3));
+        break;
+    case 12:  // tall boots turned down at the top, brass buckle
+        Rc(x0, bh - 1, -4, x1, bh, 3, KO(O_BOOT2));
+        B(x0, bh - 1, -4, x1, bh, -3, KO(O_BOOT2)); V(xo, bh - 3, -2, KO(O_A3)); V(xo, bh - 3, -1, KO(O_A3));
         break;
     }
 }
@@ -836,6 +982,15 @@ static int buildBack(void) {
         }
         Rc(-TW - 1, 2, TD + 1, TW + 1, 3, TD + 2, KO(O_A1));
         B(-4, NECK - 5, TD + 2, 4, NECK, TD + 4, KO(O_A3)); B(-3, NECK - 4, TD + 3, 3, NECK - 1, TD + 4, KO(O_A4));
+        return W3_BACK_CAPE;
+    case 11:  // Keybearer cape: deep blue, gold edges, a gold key embroidered on it
+        B(-TW - 1, 2, TD + 1, TW + 1, NECK, TD + 2, KO(O_A2));
+        Rc(-TW - 1, 2, TD + 1, TW + 1, 3, TD + 2, KO(O_A1)); Rc(-TW - 1, 2, TD + 1, -TW, NECK, TD + 2, KO(O_A1)); Rc(TW, 2, TD + 1, TW + 1, NECK, TD + 2, KO(O_A1));
+        B(-TW - 1, NECK - 2, TD + 1, TW + 1, NECK, TD + 3, KO(O_TOP3));            // steel clasps across the shoulders
+        V(-1, NECK - 6, TD + 2, KO(O_A1)); V(0, NECK - 6, TD + 2, KO(O_A1)); V(-2, NECK - 7, TD + 2, KO(O_A1)); V(1, NECK - 7, TD + 2, KO(O_A1));
+        V(-1, NECK - 8, TD + 2, KO(O_A1)); V(0, NECK - 8, TD + 2, KO(O_A1));
+        for (int y = NECK - 14; y < NECK - 8; y++) V(-1, y, TD + 2, KO(O_A1));
+        V(0, NECK - 13, TD + 2, KO(O_A1)); V(0, NECK - 11, TD + 2, KO(O_A1));
         return W3_BACK_CAPE;
     default: return W3_BACK_NONE;
     }
@@ -1172,6 +1327,72 @@ static const PickDef PICKDEF[W3_NUM_PICKS] = {
         ".....mML",
         "......mL" },
       "6644662", { {240,240,250}, {190,190,205}, {255,80,80}, {80,255,80}, {80,120,255}, {200,200,215}, {255,255,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x05c },
+    { // 15 Fishbone (skin, Reel Legend): a fish skeleton for a head (skull with an eye socket up top,
+      // ribs off the spine, a forked tail fin below), bound to a driftwood handle with kelp
+      { ".....mLm",
+        "....mLMa",
+        "....LMMm",
+        "...MbMbM",
+        "...MMMMm",
+        "...M.M.M",
+        "...MMMMm",
+        "..M.M.M.M",
+        "..cccccc",
+        "..cMMMMcHHHhHHcHHHHhHHcHHH",
+        "..cMMmmcHhHHHHcHHHhHHHcHHh",
+        "..cccccc",
+        "..M.M.M.M",
+        "...MMMMm",
+        "...M.M.M",
+        "...MMMm",
+        "..LMm.mML",
+        ".LMm...mML",
+        "Lm.......mL" },
+      "4266662", { {150,130,100}, {110,94,70}, {236,230,210}, {196,188,166}, {255,252,240}, {50,44,44}, {170,160,140}, {60,130,80}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
+    { // 16 Skeleton Key (skin, Keymaster): the head is a golden key: the bow (a ring with a glowing
+      // gem in the hole) points up, the bit with its teeth points down
+      { "...LLLL",
+        "..LMbbML",
+        "..MbaabM",
+        "..MbaabM",
+        "..LMbbMm",
+        "...mMMm",
+        "....Mm",
+        "....Mm",
+        "..cccccc",
+        "..cMMMMcHHHhHHHHhHHHHhHHHH",
+        "..cMMmmcHhHHHHhHHHHhHHHHHh",
+        "..cccccc",
+        "....Mm",
+        "....Mm",
+        "..MMMm",
+        "....Mm",
+        "..MMMm",
+        "...MMm",
+        "....mm" },
+      "2464662", { {90,60,40}, {64,42,28}, {236,192,70}, {190,146,40}, {255,240,170}, {120,220,255}, {150,110,30}, {170,176,190}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x020 },
+    { // 17 Couture (skin, Style Icon): a glossy pink head studded with diamonds, a gold collar
+      // and a ribbon bow tied at the handle
+      { ".....Lm",
+        "....LMb",
+        "....LMm",
+        "...LMbm",
+        "...LMMm",
+        "..bLMMm",
+        "...LMMm",
+        "..LMbMMm",
+        "..aaaaaa.c",
+        "..aLbbLacHHHhHHHHhHHHHhHHH",
+        "..aMbbMacHhHHHHhHHHHhHHHHh",
+        "..aaaaaa.c",
+        "..MMbMmm",
+        "...MMMm",
+        "...MbMm",
+        "...MMm",
+        "....Mbm",
+        "....mMm",
+        ".....mm" },
+      "6664662", { {245,240,245}, {210,200,215}, {240,120,180}, {200,80,140}, {255,200,230}, {240,200,90}, {200,250,255}, {230,60,120}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x040 },
 };
 
 static int HX, HYc;                         // the hand's middle (model voxels)
@@ -1277,6 +1498,9 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
         { { {245, 200, 60}, {196, 150, 36}, {80, 230, 120}, {255, 70, 80}, {150, 30, 40}, {250, 246, 236} }, 4 | 8 | 32 },   // Crown (+ blue below)
         { { {255, 240, 150}, {255, 255, 225} }, 3 },                                                    // Halo
         { { {34, 30, 44}, {245, 200, 60}, {170, 240, 255} }, 4 },                                       // Drip Cap
+        { { {120, 130, 80}, {90, 98, 58}, {70, 60, 44}, {220, 50, 50}, {245, 245, 240}, {200, 205, 215} }, 0 },   // Bucket Hat
+        { { {214, 196, 150}, {176, 158, 112}, {96, 110, 70}, {200, 160, 70}, {120, 100, 70} }, 0 },     // Pith Helmet
+        { { {200, 40, 48}, {150, 28, 36}, {245, 240, 235} }, 0 },                                       // Team Bandana
     };
     for (int i = 0; i < 6; i++) pc(KH(i), HATDEF[HAT].c[i][0], HATDEF[HAT].c[i][1], HATDEF[HAT].c[i][2], (HATDEF[HAT].glow >> i) & 1);
     if (HAT == 8) { pc(KH(5), 250, 246, 236, 0); pc(KH(6), 90, 170, 255, 1); }   // Crown: pearls, and a blue gem
@@ -1287,7 +1511,7 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     partBegin(-15, HY0 - 18, -13, 15, HY0 + 25, 17);
     buildHead();
     if (hatCoversTop()) {               // the hat hides the top of the head: clear it so hair can't poke through
-        static const signed char CUT[W3_NUM_HATS] = { -4, 0, -3, -4, -4, -3, 0, -3, -3, 0, -3 };
+        static const signed char CUT[W3_NUM_HATS] = { -4, 0, -3, -4, -4, -3, 0, -3, -3, 0, -3, -4, -4, -4 };
         for (int y = HTOP + CUT[HAT]; y < HY0 + 25; y++) for (int z = -13; z < 17; z++) for (int x = -15; x < 15; x++)
             if ((x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f) <= 11.6f * 11.6f) V(x, y, z, 0);
     }

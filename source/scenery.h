@@ -52,9 +52,12 @@ void drawPlayerSprite(float x, float feetY, int frame);
 // ---- Miner looks (Wardrobe) ----
 // Art lives in scenery.c; names and unlocks are in main.c (same order).
 #define NUM_CHARACTERS  7       // Max, Ruby, Brokk, Yuki, Spore, Bolt, Nova
-#define NUM_HATS       11       // Miner Helmet, No Hat, Cowboy, Beanie, Viking, Wizard, Fox Ears, Top Hat, Crown, Halo, Drip Cap
-#define NUM_OUTFITS    10       // Classic, Ranger, Fisher, Diamond, Ninja, Dragon, Speedrunner, Golden, Royal, Starweave
-#define NUM_PICKSKINS   9       // Iron, Golden, Candy Cane, Crystal, Flame, Bone, Eternium, Starfall, Prism
+#define NUM_HATS       14       // Miner Helmet, No Hat, Cowboy, Beanie, Viking, Wizard, Fox Ears, Top Hat, Crown, Halo, Drip Cap,
+                                // Bucket Hat, Pith Helmet, Team Bandana (V1.4.0)
+#define NUM_OUTFITS    13       // Classic, Ranger, Fisher, Diamond, Ninja, Dragon, Speedrunner, Golden, Royal, Starweave,
+                                // Drip Tracksuit, Keybearer Armor, Trader's Vest (V1.4.0)
+#define NUM_PICKSKINS  12       // Iron, Golden, Candy Cane, Crystal, Flame, Bone, Eternium, Starfall, Prism,
+                                // Fishbone, Skeleton Key, Couture (V1.4.0)
 void scenerySetLook(int character, int hat, int outfit, int pickSkin);   // what the miner wears everywhere
 void drawMinerPreview(float x, float feetY, int scale, int frame, int character, int hat, int outfit, int pickSkin);
 void drawPickSkinIcon(float x, float y, int scale, int pickSkin, int frame);   // 10x10 * scale, unlit

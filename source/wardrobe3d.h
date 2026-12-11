@@ -15,15 +15,15 @@
 // LOOK_CHARS, LOOK_HATS, LOOK_OUTFITS). look[3] is the pickaxe CODE that
 // main.c and co-op send: -1 = empty hands (NPCs), -(2 + tier) = the crafted
 // pickaxe of that tier (main.c PICKS: 0 Wooden .. 6 Eternium), 1..8 = a
-// Wardrobe pickaxe skin (LOOK_PICKS: Golden .. Prism), 0 = Wooden.
+// Wardrobe pickaxe skin (LOOK_PICKS: Golden .. Prism, Fishbone, Skeleton Key, Couture), 0 = Wooden.
 // Inside, every pickaxe is a MODEL: 0..6 the crafted tiers, W3_SKIN0 + n skin n.
 #define W3_NUM_CHARS   7
-#define W3_NUM_HATS   11
-#define W3_NUM_OUTFITS 10
+#define W3_NUM_HATS   14
+#define W3_NUM_OUTFITS 13
 #define W3_PICK_TIERS  7
-#define W3_SKIN0       (W3_PICK_TIERS - 1)    // skin n (1..8) = model W3_SKIN0 + n
-#define W3_NUM_PICKS   (W3_PICK_TIERS + 8)
-#define W3_PICK_PRISM  (W3_NUM_PICKS - 1)
+#define W3_SKIN0       (W3_PICK_TIERS - 1)    // skin n (1..11) = model W3_SKIN0 + n
+#define W3_NUM_PICKS   (W3_PICK_TIERS + 11)
+#define W3_PICK_PRISM  (W3_SKIN0 + 8)          // skins 9..11 (V1.4.0) come after it
 
 enum { MP_TORSO, MP_HEAD, MP_HAT, MP_ARM_L, MP_ARM_R, MP_PICK, MP_LEG_L, MP_LEG_R, MP_BACK, NUM_MP };
 typedef struct { int q0, q1; float pv[3]; } W3Part;     // quads [q0, q1) of the mesh, pivot in model voxels

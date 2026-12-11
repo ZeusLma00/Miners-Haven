@@ -1220,6 +1220,9 @@ static const u8 OUTFITS[NUM_OUTFITS][5][3] = {
     { { 250, 212, 70 }, { 210, 165, 40 }, { 240, 196, 60 }, { 190, 150, 40 }, { 140, 100, 30 } },  // Golden Suit
     { { 125, 55, 175 }, { 92, 38, 135 },  { 232, 192, 64 }, { 182, 142, 42 }, { 92, 38, 135 } },   // Royal Robes
     { { 42, 42, 115 },  { 30, 30, 84 },   { 64, 44, 136 },  { 46, 32, 104 },  { 245, 225, 125 } }, // Starweave
+    { { 34, 32, 40 },   { 22, 20, 28 },   { 30, 28, 36 },   { 245, 200, 60 },  { 245, 245, 245 } }, // Drip Tracksuit
+    { { 176, 182, 196 }, { 130, 136, 152 }, { 90, 94, 108 }, { 232, 190, 70 },  { 150, 156, 170 } }, // Keybearer Armor
+    { { 140, 84, 44 },  { 104, 60, 30 },  { 96, 72, 52 },   { 240, 200, 70 },  { 70, 46, 30 } },    // Trader's Vest
 };
 
 // Hats: 14 wide x 6 tall, drawn 1 px left of and 2 px above the body,
@@ -1264,6 +1267,15 @@ static const HatArt HATS[NUM_HATS] = {
     {   // Drip Cap (Drip Log reward): black snapback, gold brim and a diamond badge
         { "..............", "..............", "....KKKKKK....", "...KKKKKKKK...", "...KKKKKdKK...", "...KKKKggggggg" },
         { { 'K', 34, 30, 44, false }, { 'g', 245, 200, 60, false }, { 'd', 170, 240, 255, true } }, 3 },
+    {   // Bucket Hat (Seasoned Angler): olive bucket hat, sloped brim, a red-and-white lure pinned on
+        { "..............", "..............", "....OOOOOO....", "...OOOOOOOOrw.", "...bbbbbbbbw..", "..oooooooooo.." },
+        { { 'O', 120, 130, 80, false }, { 'o', 90, 98, 58, false }, { 'b', 70, 60, 44, false }, { 'r', 220, 50, 50, false }, { 'w', 245, 245, 240, false } }, 5 },
+    {   // Pith Helmet (Quest Master): khaki explorer's helmet, green band, brass vent on top
+        { "......kk......", ".....HHHH.....", "....HHhHHH....", "...HHHhHHHH...", "...gggggggg...", ".hhhhhhhhhhhh." },
+        { { 'H', 214, 196, 150, false }, { 'h', 176, 158, 112, false }, { 'g', 96, 110, 70, false }, { 'k', 200, 160, 70, false } }, 4 },
+    {   // Team Bandana (Better Together): red with white dots, knotted at the back, tails hanging
+        { "..............", "..............", "....RRwRRR....", "...RwRRRwRR...", ".RRrrrrrrrr...", ".R............" },
+        { { 'R', 200, 40, 48, false }, { 'r', 150, 28, 36, false }, { 'w', 245, 240, 235, false } }, 3 },
 };
 
 // Pickaxes: 10 x 10, held with the grip at the bottom-left (row 9, col 0).
@@ -1294,8 +1306,11 @@ static const PickSkin PICKSKINS[NUM_PICKSKINS] = {
     { { 70, 60, 90 },   { 50, 42, 66 },   { 215, 160, 255 }, { 160, 100, 230 }, { 255, 255, 255 }, true },   // Eternium
     { { 56, 56, 120 },  { 38, 38, 90 },   { 255, 225, 120 }, { 230, 180, 70 },  { 255, 255, 230 }, true },   // Starfall
     { { 240, 240, 250 }, { 190, 190, 205 }, { 255, 0, 0 },   { 0, 0, 255 },     { 255, 255, 255 }, true },   // Prism (head cycles colors)
+    { { 150, 130, 100 }, { 110, 94, 70 }, { 236, 230, 210 }, { 196, 188, 166 }, { 255, 255, 255 }, false },  // Fishbone
+    { { 90, 60, 40 },   { 64, 42, 28 },   { 236, 192, 70 },  { 190, 146, 40 },  { 120, 220, 255 }, false },  // Skeleton Key
+    { { 245, 240, 245 }, { 210, 200, 215 }, { 240, 120, 180 }, { 200, 80, 140 }, { 200, 250, 255 }, false }, // Couture
 };
-#define PICKSKIN_PRISM (NUM_PICKSKINS - 1)
+#define PICKSKIN_PRISM 8                    // new skins go after it
 
 static int lookChar, lookHat, lookOutfit, lookPick;
 
