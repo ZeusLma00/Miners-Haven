@@ -24,7 +24,7 @@
 #define R3_LEN       26.0f
 #define R3_HEIGHT    7.0f
 
-enum { R3_SPOT_NONE, R3_SPOT_GUIDE, R3_SPOT_DOOR };
+enum { R3_SPOT_NONE, R3_SPOT_GUIDE, R3_SPOT_DOOR, R3_SPOT_ALTAR };   // ALTAR = the Star Altar (rebirth modifier shop, chase #50)
 enum { R3_TALK_NONE, R3_TALK_ASK, R3_TALK_BROKE, R3_TALK_WAIT };
 
 // main.c: what the guide is doing (R3_TALK_*) and the rebirth explosion timer (0 = none)

@@ -32,6 +32,9 @@
 #define PLINTH_HW  0.62f
 #define PORTAL_Y   1.75f
 #define PORTAL_R   1.3f
+#define ALTAR_X    (-5.2f)           // the Star Altar (chase #50): against the left wall under the banner
+#define ALTAR_Z    (-10.25f)
+#define ALTAR_TOP  1.33f
 static const float PILLAR_Z[4] = { -3.5f, -8.0f, -12.5f, -17.5f };
 
 typedef struct { float x, y, z, nx, nz; } WallThing;
@@ -74,6 +77,7 @@ void r3StartPos(float* x, float* z, float* yaw) {
 static bool solidLocal(float x, float z) {
     if (fabsf(x) > W - 0.05f || z > -0.05f || z < -LEN + 0.05f) return true;
     if (fabsf(x) < DAIS1_HW && z < DAIS1_Z) return true;               // the dais
+    if (x < ALTAR_X + 0.9f && fabsf(z - ALTAR_Z) < 0.95f) return true;  // the Star Altar
     for (int i = 0; i < 4; i++)
         if (fabsf(fabsf(x) - PILLAR_X) < PLINTH_HW && fabsf(z - PILLAR_Z[i]) < PLINTH_HW) return true;
     return false;
@@ -83,6 +87,7 @@ bool r3CamSolid(float x, float y, float z) {
     x = lx(x); z = lz(z);
     if (y < 0.15f || y > HGT - 0.2f || fabsf(x) > W - 0.2f || z > -0.2f || z < -LEN + 0.2f) return true;
     if (fabsf(x) < DAIS1_HW + 0.1f && z < DAIS1_Z + 0.1f && y < GUIDE_Y + 0.2f) return true;
+    if (x < ALTAR_X + 0.95f && fabsf(z - ALTAR_Z) < 1.0f && y < 2.3f) return true;
     for (int i = 0; i < 4; i++)
         if (fabsf(fabsf(x) - PILLAR_X) < 0.55f && fabsf(z - PILLAR_Z[i]) < 0.55f && y < 5.7f) return true;
     return false;
@@ -92,11 +97,13 @@ int r3Spot(float x, float z) {
     x = lx(x); z = lz(z);
     if (z < -17.6f && fabsf(x) < 3.6f) return R3_SPOT_GUIDE;
     if (z > -2.8f && fabsf(x) < 2.2f) return R3_SPOT_DOOR;
+    if (x < -2.9f && fabsf(z - ALTAR_Z) < 1.9f) return R3_SPOT_ALTAR;
     return R3_SPOT_NONE;
 }
 void r3SpotLabel(int spot, float out[3]) {
     out[0] = R3_ORIGIN_X;
     if (spot == R3_SPOT_GUIDE) { out[1] = GUIDE_Y + 3.7f; out[2] = R3_ORIGIN_Z + GUIDE_Z; }
+    else if (spot == R3_SPOT_ALTAR) { out[0] = R3_ORIGIN_X + ALTAR_X + 0.3f; out[1] = 2.75f; out[2] = R3_ORIGIN_Z + ALTAR_Z; }
     else                       { out[1] = PORTAL_Y + PORTAL_R + 0.75f; out[2] = R3_ORIGIN_Z - 0.3f; }
 }
 void r3Fog(float col[3], float* fogNear, float* fogFar) {
@@ -124,6 +131,9 @@ static void initLamps(void) {
             l->x = s ? PILLAR_X : -PILLAR_X; l->y = 5.7f; l->z = PILLAR_Z[i];
             l->r2 = 13.0f; l->c[0] = 0.55f; l->c[1] = 0.30f; l->c[2] = 0.95f;
         }
+    Lamp* al = &lamps[nLamps++];                                       // the Star Altar's crystal
+    al->x = ALTAR_X + 0.3f; al->y = 1.9f; al->z = ALTAR_Z; al->r2 = 9.0f;
+    al->c[0] = 0.55f; al->c[1] = 0.4f; al->c[2] = 1.0f;
     Lamp L[4] = {
         { 0, 0.5f, CIRCLE_Z, 20.0f, { 0.50f, 0.24f, 0.90f } },          // rune circle
         { 0, 4.0f, CIRCLE_Z, 30.0f, { 0.26f, 0.24f, 0.42f } },          // starlight through the ceiling
@@ -606,6 +616,34 @@ static void buildDais(void) {
     boxT(B, -1.9f, 0, -0.85f, 1.9f, 0.12f, 0, T_STONE, 1.0f, NULL, NULL);
 }
 
+// The Star Altar (chase #50): a carved stone pedestal on two steps, fluted like the
+// pillars, a glowing rune band, a wide bowl with a gold rim and four gold claws
+// holding up a floating star crystal (drawn every frame in buildAltarFx)
+static void buildAltar(void) {
+    const int B = R3B_STATIC;
+    const float x = ALTAR_X, z = ALTAR_Z;
+    float lighter[3] = { 1.12f, 1.1f, 1.15f }, gold[3] = { 0.95f, 0.76f, 0.36f }, goldD[3] = { 0.62f, 0.46f, 0.2f };
+    boxT(B, x - 0.8f, 0, z - 0.95f, x + 0.85f, 0.2f, z + 0.95f, T_DAIS, 1.0f, NULL, NULL);              // steps
+    boxT(B, x - 0.7f, 0.2f, z - 0.78f, x + 0.68f, 0.38f, z + 0.78f, T_STONE, 1.0f, NULL, lighter);
+    prism(B, 8, x, z, 0.38f, 0.5f, 0.62f, 0.56f, T_STONE, 0, 0.5f, 0, NULL, lighter, false);            // foot moulding
+    for (int seg = 0; seg < 2; seg++)                                                                 // fluted body
+        prism(B, 8, x, z, 0.5f + seg * 0.31f, 0.81f + seg * 0.31f, 0.44f, 0.44f, T_FLUTE, 0.0f, 0.25f, 2.0f, NULL, NULL, false);
+    float band[3] = { 0.5f, 0.42f, 0.62f };
+    prism(B, 8, x, z, 0.66f, 0.84f, 0.46f, 0.46f, T_STONE, 0.0f, 0.5f, 0.0f, NULL, band, false);       // the rune band
+    prism(B, 8, x, z, 1.12f, 1.2f, 0.46f, 0.5f, T_STONE, 0, 0.5f, 0, NULL, lighter, false);           // neck
+    prism(B, 8, x, z, 1.2f, 1.3f, 0.52f, 0.76f, T_STONE, 0, 0.5f, 0, NULL, NULL, true);              // the bowl
+    prism(B, 8, x, z, 1.29f, ALTAR_TOP, 0.79f, 0.79f, T_WHITE, 0, 1, 0, NULL, gold, false);           // gold rim
+    prism(B, 8, x, z, 1.3f, 1.31f, 0.0f, 0.7f, T_WHITE, 0, 1, 0, NULL, goldD, false);                 // the bowl's inside (dark gold)
+    for (int k = 0; k < 4; k++) {                                                                    // four gold claws
+        float a = k * M_PI * 0.5f + M_PI * 0.25f;
+        float A[3] = { x + sinf(a) * 0.7f, ALTAR_TOP, z + cosf(a) * 0.7f };
+        float M[3] = { x + sinf(a) * 0.62f, ALTAR_TOP + 0.32f, z + cosf(a) * 0.62f };
+        float T[3] = { x + sinf(a) * 0.36f, ALTAR_TOP + 0.5f, z + cosf(a) * 0.36f };
+        beam(B, A, M, 0.08f, 0.07f, T_WHITE, gold, NULL);
+        beam(B, M, T, 0.07f, 0.04f, T_WHITE, gold, NULL);
+    }
+}
+
 static void buildStatic(void) {
     if (!buf[0])
         for (int b = 0; b < R3B_NUM; b++) buf[b] = (Vtx3*)malloc(sizeof(Vtx3) * 4 * CAP[b]);
@@ -616,6 +654,7 @@ static void buildStatic(void) {
     for (int i = 0; i < 8; i++) buildTorchStatic(&TORCH[i]);
     for (int i = 0; i < 4; i++) buildBanner(&BANNER[i], i < 2 ? 1.0f : 1.2f, i < 2 ? 3.0f : 3.6f);
     buildDais();
+    buildAltar();
     staticBuilt = true;
     staticVer++;
 }
@@ -1206,6 +1245,49 @@ static void buildBlast(void) {
     }
 }
 
+// The Star Altar's crystal: a spinning eight-sided star gem floating over the bowl, shards
+// circling it, motes rising, the rune band glowing, a violet halo
+static void buildAltarFx(void) {
+    const float x = ALTAR_X, z = ALTAR_Z;
+    float cy = ALTAR_TOP + 0.62f + 0.06f * sinf(frame * 0.05f), r = 0.26f, h = 0.38f;
+    float spin = frame * 0.025f;
+    float top[3] = { x, cy + h, z }, bot[3] = { x, cy - h, z }, ring[4][3];
+    for (int k = 0; k < 4; k++) { float a = spin + k * M_PI * 0.5f; ring[k][0] = x + sinf(a) * r; ring[k][1] = cy; ring[k][2] = z + cosf(a) * r; }
+    float pl = 0.85f + 0.15f * sinf(frame * 0.09f);
+    for (int k = 0; k < 4; k++) {                                       // facets: bright tops, deeper violet bottoms
+        float facing = 0.7f + 0.3f * cosf(spin + k * M_PI * 0.5f + M_PI * 0.25f - 1.2f);
+        float cT[3] = { 0.88f * facing * pl + 0.1f, 0.8f * facing * pl + 0.08f, 1.0f * pl };
+        float cB[3] = { 0.5f * facing * pl, 0.3f * facing * pl, 0.85f * pl };
+        tri(R3B_DYNAMIC, top, ring[k], ring[(k + 1) % 4], cT);
+        tri(R3B_DYNAMIC, bot, ring[(k + 1) % 4], ring[k], cB);
+    }
+    float hc[3] = { 0.32f * pl, 0.2f * pl, 0.55f * pl };               // halo + the light on the bowl
+    spriteFull(R3B_GLOW, T_GLOW, x, cy, z, 1.6f, hc);
+    float bc[3] = { 0.18f, 0.1f, 0.3f };
+    floorQuad(R3B_GLOW, T_GLOW, x, ALTAR_TOP + 0.03f, z, 0.7f, 0.7f, 0, false, false, bc, 1);
+    float wc[3] = { 0.9f, 0.85f, 1.0f };
+    if ((frame / 6) % 9 < 2) spriteFull(R3B_GLOW, T_STAR, x + 0.08f, cy + 0.18f, z + 0.1f, 0.35f, wc);   // glint
+    for (int i = 0; i < 5; i++) {                                       // Star Shards circling it
+        float a = frame * 0.03f + i * 1.2566f, rr = 0.55f;
+        float sc[3] = { 0.75f, 0.6f, 1.0f };
+        spriteFull(R3B_GLOW, T_STAR, x + sinf(a) * rr, cy + 0.12f * sinf(frame * 0.07f + i), z + cosf(a) * rr, 0.16f, sc);
+    }
+    for (int i = 0; i < 6; i++) {                                       // motes rising out of the bowl
+        float t = fmodf(frame * 0.007f + i / 6.0f, 1.0f);
+        float a = i * 2.1f + t * 2.0f;
+        float mc[3] = { 0.5f * (1 - t), 0.35f * (1 - t), 0.85f * (1 - t) };
+        spriteFull(R3B_GLOW, T_GLOW, x + sinf(a) * 0.35f, ALTAR_TOP + t * 1.6f, z + cosf(a) * 0.35f, 0.14f, mc);
+    }
+    for (int k = 0; k < 8; k++) {                                       // the rune band glows in turn
+        float a = (k + 0.5f) * M_PI * 0.25f + M_PI / 8;
+        float g = 0.25f + 0.25f * sinf(frame * 0.06f + k * 0.8f);
+        float rc[3] = { g * 0.9f, g * 0.55f, g * 1.0f };
+        float px = x + sinf(a) * 0.47f, pz = z + cosf(a) * 0.47f;
+        float o[3] = { px - cosf(a) * 0.07f, 0.82f, pz + sinf(a) * 0.07f }, U[3] = { cosf(a) * 0.14f, 0, -sinf(a) * 0.14f }, V[3] = { 0, -0.15f, 0 };
+        faceT(R3B_GLOW, o, U, V, T_RUNE[k % 4], 1.0f, rc, NULL);
+    }
+}
+
 void r3Build(const C3State* s, const C3Camera* cam) {
     if (!staticBuilt) buildStatic();
     frame = s ? s->frame : frame + 1;
@@ -1222,6 +1304,7 @@ void r3Build(const C3State* s, const C3Camera* cam) {
     buildCircleFx();
     buildWallFx();
     buildGuide();
+    buildAltarFx();
     buildDust();
     buildBlast();
 }

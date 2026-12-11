@@ -36,6 +36,8 @@
 #include "actors3d.h"       // 3D miner, partner and pets (voxel models)
 #include "cart3d.h"         // the Mine Cart as one 3D cart on rails (shared in co-op)
 #include "boss3d.h"         // boss floors in 3D: the giant boss ore + the Boss Gong
+#include "bossmech.h"       // each world's boss fights its own way (chase #49)
+#include "rebmods.h"        // Rebirth Room modifiers + the Star Altar (chase #50)
 #include "gfx3d.h"
 #include "room3d.h"         // the 3D Rebirth Room (room3d.c) and its GPU side
 #include "room3d_gpu.h"
@@ -374,6 +376,17 @@ static u8   worldKey[5];                // = NUM_CAVES
 static int  keyBanner;                  // frames left of the "you got the key" banner (top screen)
 static int  keyBannerWorld;
 static int  bossKeyWorld = -1;          // the boss on this floor dropped this world's key (cleared overlay)
+// Rebirth modifiers (chase #50, rebmods.c): pick one of three when you're reborn, it lasts the
+// whole run. The Star Altar in the Rebirth Room levels them up for Star Shards.
+static int  modLevel[NUM_MODS];         // 1..MOD_MAX_LVL (all start at 1)
+static int  runMod = -1;                // this run's modifier (-1 = none yet)
+static int  pendingMod = -1;            // picked at the guide, takes effect at the rebirth
+static int  starShards;
+static int  modOffers[MOD_OFFER];       // the guide's offer for this rebirth...
+static int  modOfferRb = -1;            // ...rolled for this many rebirths (so leaving the room doesn't reroll it)
+static int  modSel, altarSel;           // cursor on the pick cards / the altar list
+static int  runModPct(int m) { return runMod == m ? modValue(m, modLevel[m]) : 100; }
+static int  runModCrit(void) { return runMod == MOD_LUCK ? modValue(MOD_LUCK, modLevel[MOD_LUCK]) : 0; }
 static bool cavesAllCheat = false;      // debug cheat: every cave is open in the Caves portal
 static int  potions[NUM_POTIONS];
 static int  potMult[NUM_PKINDS];       // active multiplier (0 = none)
@@ -387,7 +400,7 @@ static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current flo
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
        MENU_WARDROBE, MENU_PETS, MENU_TALK };   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
 enum { SCENE_TOWN, SCENE_ROOM };
-enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE };   // BROKE = short of the money or the world key
+enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
 static int   menu = MENU_NONE;
 static int   menuSel;
@@ -764,7 +777,7 @@ static int maxFloor(void)      { return cave()->maxFloor; }
 static int backpackCap(void)   { return packCapAt(upgradeLevel[UP_PACK]); }
 static int critPermille(void)  {
     return critAt(upgradeLevel[UP_CRIT]) + (hasPerk(PERK_CRIT) ? CRIT_PERK_PERMILLE : 0)
-         + (hasPerk(PERK_MASTER) ? MASTER_CRIT_PERMILLE : 0);
+         + (hasPerk(PERK_MASTER) ? MASTER_CRIT_PERMILLE : 0) + runModCrit();   // + Lucky Strike
 }
 
 static int critMult(void) { return CRIT_MULT + CRIT_POWER_PER * upgradeLevel[UP_CRITPOW]; }
@@ -780,7 +793,10 @@ static int scaleDmg(int base) {     // rebirth bonus and pickaxe applied to an u
     if (d < DMG_SCALE) d = DMG_SCALE;  // never below 1.0, so a fresh game still breaks Stone in one tap
     return d > DMG_CAP ? DMG_CAP : (int)d;
 }
-static int tapDamage(void)  { return scaleDmg(tapDmgAt(upgradeLevel[UP_DAMAGE])); }
+static int tapDamage(void)  {                   // + Iron Arms (pets build on this too)
+    long long d = (long long)scaleDmg(tapDmgAt(upgradeLevel[UP_DAMAGE])) * runModPct(MOD_ARMS) / 100;
+    return d > DMG_CAP ? DMG_CAP : (int)d;
+}
 static int holdDamage(void) { return tapDamage(); }   // Click Damage covers held taps too
 
 static int potionMultOf(int kind) { return potFrames[kind] > 0 ? potMult[kind] : 1; }
@@ -826,6 +842,7 @@ static long long baseValuePermille(void) { // permanent multipliers on ore value
     if (fishRewards & 4) v = v * (100 + ANGLER_VALUE_PCT) / 100;   // Master Angler
     if (dripRewards & 4) v = v * (100 + DRIP_VALUE_PCT) / 100;     // Drip Lord
     v = v * (100 + ACH_VALUE_PCT * achCount()) / 100;
+    v = v * runModPct(MOD_GOLD) / 100;                              // Gold Rush (rebirth modifier)
     return v;
 }
 // Co-op Team Share: only the player who breaks a block gets its ore, and block health is x players,
@@ -1309,6 +1326,8 @@ static long long bossPayout;           // cash from the last boss (shown on the 
 static int       statBosses;           // bosses defeated
 static bool isBossFloor(int f) { return f % BOSS_EVERY == 0; }
 static int  bossHpMult(void)    { return floorNum >= maxFloor() ? BOSS_FINAL_MULT : 1; }
+// Boss health in "blocks of its ore": the world's mechanic tunes it so a steady player needs about as long as in V1.3.0
+static long long bossHpBlocks(void) { return (long long)BOSS_HP_BLOCKS * bossHpMult() * bmHpPct(curCave) / 100; }
 static void setupBossFloor(void);
 // Knocked back by a boss and still on the floor before it: the gong is out, A after a clear digs it again
 static bool bossRetryReady(void) {
@@ -1592,6 +1611,11 @@ static bool buildSave(void) {
     }
     putInt("stat.runTimed", runTimed);
     putInt("stat.bosses", statBosses);
+    putInt("mod.run", runMod);
+    putInt("mod.shards", starShards);
+    putInt("mod.offerRb", modOfferRb);
+    for (int i = 0; i < NUM_MODS; i++) { char k[24]; snprintf(k, sizeof k, "mod.lvl.%d", i); putInt(k, modLevel[i]); }
+    for (int i = 0; i < MOD_OFFER; i++) { char k[24]; snprintf(k, sizeof k, "mod.offer.%d", i); putInt(k, modOffers[i]); }
     putInt("stat.golden", statGolden);
     putInt("cartOn", cartOn);
     putInt("depthAuto", depthAuto);
@@ -1972,6 +1996,12 @@ static void applySave(void) {
     bestRebirthFrames = clampLL(getInt("stat.bestRebirth", 0), 0, 1LL << 60);
     runTimed          = getInt("stat.runTimed", 1) != 0;
     statBosses        = (int)clampLL(getInt("stat.bosses", 0), 0, 2000000000);
+    runMod            = (int)clampLL(getInt("mod.run", -1), -1, NUM_MODS - 1);
+    starShards        = (int)clampLL(getInt("mod.shards", 0), 0, 1000000);
+    modOfferRb        = (int)clampLL(getInt("mod.offerRb", -1), -1, 2000000000);
+    for (int i = 0; i < NUM_MODS; i++) { char k[24]; snprintf(k, sizeof k, "mod.lvl.%d", i); modLevel[i] = (int)clampLL(getInt(k, 1), 1, MOD_MAX_LVL); }
+    for (int i = 0; i < MOD_OFFER; i++) { char k[24]; snprintf(k, sizeof k, "mod.offer.%d", i); modOffers[i] = (int)clampLL(getInt(k, i), 0, NUM_MODS - 1); }
+    pendingMod = -1;
     for (int i = 0; i < NUM_LOOK_SLOTS; i++) {         // looks you no longer have fall back in looksTick()
         char k[24];
         snprintf(k, sizeof(k), "look.%d", i);
@@ -2037,7 +2067,7 @@ static void applySave(void) {
             bossMaxHp = getInt("boss.max", 0);
             bossHp = clampLL(getInt("boss.hp", 0), 0, bossMaxHp);
             bossClock = (int)clampLL(getInt("boss.clock", BOSS_TIME_SECS * 60), 5 * 60, BOSS_TIME_SECS * 60);
-            if (bossType >= 0 && bossHp > 0 && grid[BOSS_Y0][BOSS_X0] == bossType) bossActive = true;
+            if (bossType >= 0 && bossHp > 0 && grid[BOSS_Y0][BOSS_X0] == bossType) { bossActive = true; bmStart(curCave, floorNum); }
             else generateFloor();
         } else if (!isBossFloor(floorNum) && getInt("boss.max", 0) > 0) {
             generateFloor();
@@ -2242,7 +2272,7 @@ static void nextFloor(void) {
     if (floorNum < maxFloor()) floorNum++;
     caveFloor[curCave] = floorNum;
     generateFloor();
-    if (bossActive) setToast("BOSS FLOOR %d! A giant %s appears", floorNum, BLOCKS[bossType].name);
+    if (bossActive) setToast("BOSS FLOOR %d! Giant %s - %s", floorNum, BLOCKS[bossType].name, bmName(bmMechOf(curCave)));
     else if (goldenFloor) { setToast("GOLDEN FLOOR! Every block is %s", BLOCKS[goldenOre].name); playSfx(SFX_BUY); }
     // (plain floors: no toast here, the "Floor N" banner shows once when you walk into it)
     saveDirty = true;
@@ -2381,6 +2411,7 @@ static int luckyPermille(void) {
 // Pet XP: every following pet learns a little from each block mined
 static void petGainXp(int id, int xp) {
     if (id < 0 || id >= NUM_PETS || xp <= 0) return;
+    xp = (int)((long long)xp * runModPct(MOD_PETS) / 100);          // Pet Pals (rebirth modifier)
     int before = petLevel(id);
     long long v = (long long)petXp[id] + xp, cap = petXpFor(PET_MAX_LEVEL);
     petXp[id] = (int)(v > cap ? cap : v);
@@ -2456,11 +2487,12 @@ static void setupBossFloor(void) {
         for (int x = BOSS_X0; x < BOSS_X0 + BOSS_CELLS; x++) { grid[y][x] = bossType; hp[y][x] = maxHp[y][x] = 1; }
     targetsLeft = BOSS_CELLS * BOSS_CELLS;
     chestX = chestY = -1;                       // no treasure chest on a boss floor
-    bossMaxHp = bossHp = blockHpOf(bossType) * BOSS_HP_BLOCKS * bossHpMult();
+    bossMaxHp = bossHp = blockHpOf(bossType) * bossHpBlocks();
     if (bossMaxHp > 1000000000000000LL) bossMaxHp = bossHp = 1000000000000000LL;
     bossActive = true;
     bossClock = BOSS_TIME_SECS * 60;            // a full clock that waits for you to walk up to it
     bossClockOn = false;
+    bmStart(curCave, floorNum);                 // its signature mechanic (bossmech.c)
 }
 
 // Shared by normal floors and bosses
@@ -2502,6 +2534,7 @@ static void defeatBoss(void) {
         bossKeyWorld = curCave;
         if (worldKey[curCave] != KEY_HELD) {
             worldKey[curCave] = KEY_HELD;
+            starShards += SHARDS_PER_KEY;           // Star Shards for the Star Altar (rebirth modifiers)
             keyBanner = 360;
             keyBannerWorld = curCave;
             playSfx(SFX_POTION);
@@ -2511,9 +2544,23 @@ static void defeatBoss(void) {
 }
 
 // Returns true if this hit defeated the boss
+static int  bossHitCol = -1;          // the boss column (0..7) the hit landed on, -1 = not a cell hit
+static bool bossRawHit;               // spore bites: no mechanic, no modifier
+static int  bossShrug;                // frames of the "no damage" shimmer (eclipse)
 static bool hitBoss(int dmg, bool canCrit, bool quiet) {
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
     long long d = dmg;
+    int col = bossHitCol;
+    bossHitCol = -1;
+    if (!bossRawHit) {                        // the world's mechanic + the Boss Hunter modifier
+        int pct = bmHitPct(col, quiet, crit, d);
+        if (pct <= 0) {                       // eclipse: it shrugs the hit off (co-op: nothing is sent)
+            if (!quiet && bossShrug <= 0) { playSfx(SFX_DENY); bossShrug = 20; }
+            return false;
+        }
+        d = d * pct / 100 * runModPct(MOD_BOSS) / 100;
+        if (d < 1) d = 1;
+    }
     if (crit) { d *= critMult(); statCrits++; critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
     if (coopActive()) coopLocalBossHit(&d, quiet); else bossHp -= d;   // co-op: shared boss health
     if (bossFlash < 6) bossFlash = quiet ? 3 : 6;
@@ -2536,7 +2583,7 @@ static void bossClockStart(void) {
     if (coopIsGuest()) { coopBossClockRequest(); return; }     // co-op: the host starts it for both of you
     bossClockOn = true;
     playSfx(SFX_BOSS_START);
-    setToast("FIGHT! Break the Giant %s in %d seconds!", BLOCKS[bossType].name, (bossClock + 59) / 60);
+    setToast("FIGHT! %s: %s", bmName(bmMechOf(curCave)), bmHint(bmMechOf(curCave)));
     coopBossClockSync();
 }
 
@@ -2840,7 +2887,7 @@ static void critSplash(int cx, int cy) {
 static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return false;
     if (grid[cy][cx] == EMPTY) return false;
-    if (inBoss(cx, cy)) return hitBoss(dmg, canCrit, quiet);   // boss: no backpack room needed
+    if (inBoss(cx, cy)) { bossHitCol = cx - BOSS_X0; return hitBoss(dmg, canCrit, quiet); }   // boss: no backpack room needed
     if (backpackCount() >= backpackCap() && !coopAssistMode()) return false;   // backpack full: sell first (co-op: you can still help)
 
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
@@ -3002,7 +3049,8 @@ void mhcLoadFloor(const CoopFloor* f) {
             mhcSetCellHp(x, y, f->frac[y][x] ? f->frac[y][x] : 1);
         }
     if (bossActive) {
-        bossMaxHp = blockHpAt(bossType, floorNum, curCave) * BOSS_HP_BLOCKS * bossHpMult() * mult;
+        bossMaxHp = blockHpAt(bossType, floorNum, curCave) * bossHpBlocks() * mult;
+        bmStart(curCave, floorNum);
         if (bossMaxHp > 1000000000000000LL) bossMaxHp = 1000000000000000LL;
         bossHp = bossMaxHp;
         mhcSetBossHp(f->bossFrac ? f->bossFrac : 1);
@@ -3151,7 +3199,7 @@ void mhcBossSync(bool on, int left, int backFloor) {
     bossClock = left;
     if (on && !bossClockOn) {
         playSfx(SFX_BOSS_START);
-        setToast("FIGHT! Break the Giant %s in %d seconds!", BLOCKS[bossType].name, (bossClock + 59) / 60);
+        setToast("FIGHT! %s: %s", bmName(bmMechOf(curCave)), bmHint(bmMechOf(curCave)));
     }
     bossClockOn = on;
 }
@@ -3395,6 +3443,7 @@ static void drinkPotion(int id) {
 }
 
 static void doRebirth(void) {
+    long long paid = rebirthCost();                // (Head Start gives back a share of it)
     worldKey[rebirthKeyWorld()] = KEY_USED;    // the key opens the way (after the 5th rebirth, a used Celestial Key still counts)
     rebirths++;
     bossBackFloor = 0;                 // a fresh run: no boss is waiting for a rematch
@@ -3432,6 +3481,10 @@ static void doRebirth(void) {
     depthScroll = 1.0f;
     generateFloor();
     questRefresh(true);
+    starShards += SHARDS_PER_REBIRTH;
+    runMod = pendingMod;                           // the modifier picked at the guide lasts this whole run
+    pendingMod = -1;
+    if (runMod == MOD_START) money = paid * modValue(MOD_START, modLevel[MOD_START]) / 100;
     if (rebirths < NUM_CAVES) setToast("REBORN! Welcome to %s", CAVES[rebirths].name);
     else setToast("REBORN! Rebirth #%d", rebirths);
     saveDirty = true;
@@ -3698,7 +3751,8 @@ static bool petHit(int id, int cx, int cy, int dmg, bool canCrit) {
 static void petStrike(int id, int cx, int cy) {
     const PetInfo* p = &PETS[id];
     long long dmg = (long long)tapDamage() * p->dmgPct / 100 * (100 + PET_DMG_PER_LEVEL * (petLevel(id) - 1)) / 100
-                    * (100 + PET_TRAIN_PCT * upgradeLevel[UP_PETDMG]) / 100;
+                    * (100 + PET_TRAIN_PCT * upgradeLevel[UP_PETDMG]) / 100
+                    * runModPct(MOD_PETS) / 100;                        // Pet Pals (rebirth modifier)
     bool ab = petAbilityOn(id);
     if (ab && id == PAB_SMASH && ++petHits[id] >= PET_SMASH_EVERY) { petHits[id] = 0; dmg *= PET_SMASH_MULT; }
     if (dmg < 1) dmg = 1;
@@ -4462,6 +4516,13 @@ static void fill3d(void) {
     s->chestX = chestX; s->chestY = chestY; s->chestRarity = chestRarity;
     s->bossActive = bossActive; s->bossType = bossType;
     s->bossX0 = BOSS_X0; s->bossY0 = BOSS_Y0; s->bossCells = BOSS_CELLS; s->bossFlash = bossFlash;
+    {   // the world's boss mechanic, for boss3d.c (weak vein, heat, ice, spores, eclipse)
+        BossMechVis v;
+        bmVisual(&v);
+        s->bossMech = v.mech; s->bossWeakCol = v.weakCol; s->bossWeakFresh = v.weakFresh;
+        s->bossHeat = v.heat; s->bossIce = v.ice; s->bossSpores = v.spores; s->bossDark = v.dark; s->bossStar = v.star;
+        s->bossShrug = bossShrug;
+    }
     s->golden = goldenFloor && !floorCleared;
     s->cleared = floorCleared;
     s->portalOpen = cavesPortalOpen();
@@ -4633,7 +4694,19 @@ static bool nearGong3(void) {
 static void bossClockTick(void) {
     if (bossTimeUpFx > 0) bossTimeUpFx--;
     if (gongRingAge < 999) gongRingAge++;
+    if (bossShrug > 0) bossShrug--;
     if (!bossActive) { bossClockOn = false; return; }
+    bmTick(bossClockOn, BOSS_TIME_SECS * 60 - bossClock);       // the world's mechanic (bossmech.c)
+    {
+        long long sd = bmSporeDamage();                         // Fungal: the spores keep eating it
+        if (sd > 0) {
+            sd = sd * runModPct(MOD_BOSS) / 100;
+            bossRawHit = true;
+            hitBoss(sd > 2000000000LL ? 2000000000 : (int)sd, false, true);
+            bossRawHit = false;
+            if (!bossActive) return;
+        }
+    }
     if (!bossClockOn) {                                // it starts when you walk up to the boss (or hit it)
         if (scene == SCENE_TOWN && gfx3dReady() && c3InCave() && c3Room() == ROOM_NONE && c3PlayerFloor(&g3) == floorNum)
             bossClockStart();
@@ -5131,8 +5204,73 @@ static void roomTalk(void) {
     playSfx(SFX_TAB);
 }
 
+// ---- Rebirth modifiers (chase #50): the guide's pick, the Star Altar's shop ----
+#define MODCARD_X(i) (8 + (i) * 104)
+#define MODCARD_Y    34
+#define MODCARD_W    96
+#define MODCARD_H    142
+#define ALTAR_ROW_Y(i) (34 + (i) * 27)
+#define ALTAR_ROW_H  25
+static void openModPick(void) {
+    if (modOfferRb != rebirths) {                         // one offer per rebirth: walking out doesn't reroll it
+        modOffer((unsigned)rand() ^ (unsigned)(rebirths * 2654435761u), modOffers);
+        modOfferRb = rebirths;
+        saveDirty = true;
+    }
+    modSel = 0;
+    for (int i = 0; i < MOD_OFFER; i++) if (modOffers[i] == runMod) modSel = i;   // start on last run's pick if offered
+    roomPrompt = PROMPT_MOD;
+    playSfx(SFX_ALCH_OPEN);
+}
+static void buyModLevel(int m) {
+    int c = modCost(modLevel[m]);
+    if (c < 0) { setToast("%s is already at its best", modName(m)); playSfx(SFX_DENY); return; }
+    if (starShards < c) { setToast("Not enough Star Shards (%d needed)", c); playSfx(SFX_DENY); return; }
+    starShards -= c;
+    modLevel[m]++;
+    char e[48];
+    modEffect(m, modLevel[m], e, sizeof e);
+    setToast("%s is now level %d: %s", modName(m), modLevel[m], e);
+    playSfx(SFX_BUY);
+    saveDirty = true;
+}
+static void updateModPick(u32 kDown, touchPosition touch) {
+    if (kDown & (KEY_DLEFT | KEY_CPAD_LEFT))  { modSel = (modSel + MOD_OFFER - 1) % MOD_OFFER; playSfx(SFX_CURSOR); }
+    if (kDown & (KEY_DRIGHT | KEY_CPAD_RIGHT)) { modSel = (modSel + 1) % MOD_OFFER; playSfx(SFX_CURSOR); }
+    bool pick = (kDown & KEY_A) != 0;
+    if (kDown & KEY_TOUCH)
+        for (int i = 0; i < MOD_OFFER; i++)
+            if (inRect(touch, MODCARD_X(i), MODCARD_Y, MODCARD_W, MODCARD_H)) {
+                if (modSel == i) pick = true; else { modSel = i; playSfx(SFX_CURSOR); }   // tap to choose, tap again to take it
+            }
+    if ((kDown & KEY_TOUCH) && inRect(touch, 100, 196, 120, 34)) pick = true;
+    if (kDown & KEY_B) { roomPrompt = PROMPT_NONE; playSfx(SFX_TAB); return; }
+    if (!pick) return;
+    if (coopActive() && !coopAllInScene(2)) {
+        roomPrompt = PROMPT_NONE;
+        setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+        playSfx(SFX_DENY);
+        return;
+    }
+    pendingMod = modOffers[modSel];
+    startRebirth();                                       // co-op: records your vote; everyone's vote = all reborn
+}
+static void updateAltar(u32 kDown, touchPosition touch) {
+    if (kDown & (KEY_DUP | KEY_CPAD_UP))     { altarSel = (altarSel + NUM_MODS - 1) % NUM_MODS; playSfx(SFX_CURSOR); }
+    if (kDown & (KEY_DDOWN | KEY_CPAD_DOWN)) { altarSel = (altarSel + 1) % NUM_MODS; playSfx(SFX_CURSOR); }
+    if (kDown & KEY_A) buyModLevel(altarSel);
+    if (kDown & KEY_TOUCH) {
+        for (int i = 0; i < NUM_MODS; i++)
+            if (inRect(touch, 8, ALTAR_ROW_Y(i), 304, ALTAR_ROW_H)) {
+                if (altarSel == i) buyModLevel(i); else { altarSel = i; playSfx(SFX_CURSOR); }
+            }
+        if (inRect(touch, 250, 204, 62, 30)) { roomPrompt = PROMPT_NONE; playSfx(SFX_TAB); return; }
+    }
+    if (kDown & KEY_B) { roomPrompt = PROMPT_NONE; playSfx(SFX_TAB); }
+}
+
 static int roomTalkState(void) {
-    if (roomPrompt == PROMPT_ASK) return R3_TALK_ASK;
+    if (roomPrompt == PROMPT_ASK || roomPrompt == PROMPT_MOD) return R3_TALK_ASK;
     if (roomPrompt == PROMPT_BROKE) return R3_TALK_BROKE;
     if (coopActive() && (coopLocalReady() || coopPartnerReady())) return R3_TALK_WAIT;
     return R3_TALK_NONE;
@@ -5147,11 +5285,13 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
                 roomPrompt = PROMPT_NONE;
                 setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
                 playSfx(SFX_DENY);
-            } else startRebirth();                             // co-op: records your vote; everyone's vote = all reborn
+            } else openModPick();                              // pick this run's modifier, then the rebirth (chase #50)
         }
         else if (no) declineRebirth();
         return;
     }
+    if (roomPrompt == PROMPT_MOD)   { updateModPick(kDown, touch); return; }
+    if (roomPrompt == PROMPT_ALTAR) { updateAltar(kDown, touch); return; }
     if (roomPrompt == PROMPT_BROKE) {
         if ((kDown & (KEY_A | KEY_B)) || ((kDown & KEY_TOUCH) && inRect(touch, OK_X, PBTN_Y, PBTN_W, PBTN_H)))
             roomPrompt = PROMPT_NONE;
@@ -5182,6 +5322,7 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
 
     int sp = r3Spot(c3p.x, c3p.z);
     if ((kDown & KEY_A) && sp == R3_SPOT_GUIDE) roomTalk();
+    if ((kDown & KEY_A) && sp == R3_SPOT_ALTAR) { roomPrompt = PROMPT_ALTAR; playSfx(SFX_ALCH_OPEN); }
     if (((kDown & KEY_X) && sp == R3_SPOT_DOOR) || r3InPortal(c3p.x, c3p.z)) leaveRoom();
 }
 
@@ -6537,6 +6678,13 @@ static void drawBossHud3(void) {
     } else {
         drawTextf(AL_CENTER, 200, 53, 0.36f, grey(), "%d:%02d on the clock - it starts when you reach the boss", secs / 60, secs % 60);
     }
+    // the world's signature mechanic: what to do right now (bossmech.c)
+    char ml[80];
+    int mk = bmStatus(ml, sizeof ml);
+    if (!bossClockOn) snprintf(ml, sizeof ml, "%s: %s", bmName(bmMechOf(curCave)), bmHint(bmMechOf(curCave)));
+    u32 mc = mk == 1 && bossClockOn ? ((frameCount / 8) % 2 ? gold() : white())
+           : mk == 2 && bossClockOn ? C2D_Color32(170, 200, 255, 255) : C2D_Color32(255, 205, 170, 255);
+    drawTextf(AL_CENTER, 200, 70, 0.4f, mc, "%s", ml);
 }
 
 static void drawTownHud(void) {
@@ -6890,14 +7038,14 @@ static void drawWorldOverlay3(float iod) {
 static void drawRoomHud3(float iod) {
     int sp = r3Spot(c3p.x, c3p.z);
     if (gSettings.showNames)
-        for (int k = R3_SPOT_GUIDE; k <= R3_SPOT_DOOR; k++) {
+        for (int k = R3_SPOT_GUIDE; k <= R3_SPOT_ALTAR; k++) {
             float p[3], sx, sy;
             r3SpotLabel(k, p);
             if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
             bool here = sp == k && roomPrompt == PROMPT_NONE;
-            const char* name = k == R3_SPOT_GUIDE ? "THE GUIDE" : "EXIT";
+            const char* name = k == R3_SPOT_GUIDE ? "THE GUIDE" : k == R3_SPOT_ALTAR ? "STAR ALTAR" : "EXIT";
             drawTextf(AL_CENTER, sx, sy - 8, here ? 0.5f : 0.42f, here ? gold() : purple(), "%s", name);
-            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : "X: Leave");
+            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : k == R3_SPOT_ALTAR ? "A: Upgrade modifiers" : "X: Leave");
         }
     drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
     // the guide speaks (the choice itself is on the touch screen too)
@@ -6905,8 +7053,19 @@ static void drawRoomHud3(float iod) {
         rect(24, 150, 352, 64, 10, 4, 20, 225);
         rect(24, 150, 352, 2, 200, 160, 80, 255);
         rect(24, 212, 352, 2, 200, 160, 80, 255);
-        drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE GUIDE");
-        if (roomPrompt == PROMPT_ASK) {
+        if (roomPrompt != PROMPT_ALTAR) drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE GUIDE");
+        if (roomPrompt == PROMPT_MOD) {
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Choose a gift to carry into your next life.");
+            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "%s: pick it on the touch screen   A: Take   B: Not yet", modName(modOffers[modSel]));
+        } else if (roomPrompt == PROMPT_ALTAR) {
+            char e[48];
+            modEffect(altarSel, modLevel[altarSel], e, sizeof e);
+            drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE STAR ALTAR");
+            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "%s, level %d: %s", modName(altarSel), modLevel[altarSel], e);
+            int c = modCost(modLevel[altarSel]);
+            if (c < 0) drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "At its best. Star Shards: %d       B: Close", starShards);
+            else drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Next level: %d shards (you have %d)    A: Buy   B: Close", c, starShards);
+        } else if (roomPrompt == PROMPT_ASK) {
             drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "You have dug deep, miner. Will you be reborn?");
             drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Cost $%s + the %s     A: Yes   B: No", moneyStr(rebirthCost()), KEY_NAMES[rebirthKeyWorld()]);
         } else if (roomPrompt == PROMPT_BROKE && !hasRebirthKey()) {
@@ -6925,6 +7084,7 @@ static void drawRoomHud3(float iod) {
         }
     } else if (gSettings.showControls) {
         const char* h = sp == R3_SPOT_GUIDE ? "A: Speak to the guide" : sp == R3_SPOT_DOOR ? "X: Leave the Rebirth Room"
+                      : sp == R3_SPOT_ALTAR ? "A: The Star Altar (modifier upgrades)"
                                             : "Walk up the carpet to the guide";
         drawTextf(AL_CENTER, 200, 220, 0.42f, grey(), "%s", h);
     }
@@ -7042,6 +7202,7 @@ static void drawTop(C3D_RenderTarget* top, C3D_RenderTarget* topR, bool stereo) 
 // ===================================================================
 //  Bottom screen
 // ===================================================================
+static void drawShard(float x, float y, float sc, u8 a);
 static void drawRoomBottom(void) {
     if (!gfx3dReady()) {                    // no 3D: the original 2D room
         drawRebirthRoomBottom(frameCount);  // floor, walls, torches, dais, carpet, the guide (scenery.c)
@@ -7072,6 +7233,11 @@ static void drawRoomBottom(void) {
         drawTextf(AL_CENTER, 270, 100, 0.36f, purple(), "NEXT");
         drawTextf(AL_CENTER, 270, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
         drawTextf(AL_CENTER, 270, 136, 0.32f, white(), "Ore x%d.%02d", next / 100, next % 100);
+        drawTextf(AL_CENTER, 270, 152, 0.3f, purple(), "+ a gift");
+        rect(224, 170, 92, 40, 8, 4, 16, 220);                   // this run's modifier + your Star Shards
+        drawTextf(AL_CENTER, 270, 173, 0.28f, grey(), "This run: %s", runMod >= 0 ? modName(runMod) : "none");
+        drawShard(256, 196, 1.0f, 255);
+        drawTextf(AL_LEFT, 264, 190, 0.32f, white(), "%d", starShards);
     }
     if (coopActive() && (coopLocalReady() || coopPartnerReady())) {   // co-op rebirth votes (the old co-op strip had them)
         rect(0, 222, 320, 18, 8, 4, 16, 220);
@@ -7080,7 +7246,112 @@ static void drawRoomBottom(void) {
     }
 }
 
+// A small four-point star (Star Shards)
+static void drawShard(float x, float y, float sc, u8 a) {
+    rect(x - 1 * sc, y - 4 * sc, 2 * sc, 8 * sc, 190, 150, 255, a);
+    rect(x - 4 * sc, y - 1 * sc, 8 * sc, 2 * sc, 190, 150, 255, a);
+    rect(x - 1 * sc, y - 1 * sc, 2 * sc, 2 * sc, 255, 245, 255, a);
+}
+// Level pips: filled up to lvl
+static void drawModPips(float x, float y, int lvl, const unsigned char c[3]) {
+    for (int i = 0; i < MOD_MAX_LVL; i++) {
+        rect(x + i * 9, y, 7, 5, 20, 12, 34, 255);
+        if (i < lvl) rect(x + i * 9 + 1, y + 1, 5, 3, c[0], c[1], c[2], 255);
+    }
+}
+// Each modifier's emblem, drawn from little rects (12 x 12 around x, y)
+static void drawModIcon(int m, float x, float y) {
+    switch (m) {
+        case MOD_GOLD:  rect(x - 5, y - 1, 10, 6, 200, 150, 40, 255); rect(x - 3, y - 4, 6, 3, 255, 210, 80, 255);
+                        rect(x - 4, y, 8, 1, 255, 235, 140, 255); break;                                  // a gold nugget pile
+        case MOD_ARMS:  rect(x - 5, y - 5, 10, 3, 170, 175, 190, 255); rect(x - 1, y - 3, 2, 9, 140, 90, 50, 255);
+                        rect(x - 5, y - 5, 2, 5, 170, 175, 190, 255); rect(x + 3, y - 5, 2, 5, 170, 175, 190, 255); break;   // a pickaxe
+        case MOD_BOSS:  rect(x - 5, y - 5, 10, 10, 110, 60, 60, 255); rect(x - 3, y - 2, 2, 2, 255, 90, 70, 255);
+                        rect(x + 1, y - 2, 2, 2, 255, 90, 70, 255); rect(x - 3, y + 2, 6, 1, 40, 10, 10, 255); break;      // an angry boss rock
+        case MOD_PETS:  rect(x - 2, y - 1, 5, 5, 120, 220, 140, 255); rect(x - 5, y - 5, 3, 3, 120, 220, 140, 255);
+                        rect(x - 1, y - 6, 3, 3, 120, 220, 140, 255); rect(x + 3, y - 5, 3, 3, 120, 220, 140, 255); break; // a paw
+        case MOD_LUCK:  rect(x - 1, y - 6, 2, 12, 140, 210, 255, 255); rect(x - 6, y - 1, 12, 2, 140, 210, 255, 255);
+                        rect(x - 3, y - 3, 6, 6, 220, 245, 255, 255); break;                              // a crit spark
+        default:        rect(x - 5, y - 3, 10, 7, 90, 150, 80, 255); rect(x - 1, y - 2, 2, 5, 230, 230, 150, 255);
+                        rect(x - 3, y - 1, 6, 1, 230, 230, 150, 255); break;                              // a cash bundle
+    }
+}
+// Word-wrapped text in a box (very small helper for the modifier cards)
+static void drawWrapped(float x, float y, float w, float sc, u32 col, const char* text) {
+    char line[64]; int n = 0; const char* p = text;
+    while (*p) {
+        const char* e = p; while (*e && *e != ' ') e++;
+        char test[64];
+        snprintf(test, sizeof test, "%.*s%s%.*s", n, line, n ? " " : "", (int)(e - p), p);
+        if (n && fontWidth(test, sc) > w) { line[n] = 0; drawTextf(AL_CENTER, x + w / 2, y, sc, col, "%s", line); y += 11; n = 0; continue; }
+        snprintf(line, sizeof line, "%s", test); n = (int)strlen(line);
+        p = *e ? e + 1 : e;
+    }
+    if (n) { line[n] = 0; drawTextf(AL_CENTER, x + w / 2, y, sc, col, "%s", line); }
+}
+static void drawModPick(void) {
+    rect(0, 0, 320, 240, 8, 4, 16, 235);
+    drawTextf(AL_CENTER, 160, 6, 0.5f, purple(), "Choose your gift for the next life");
+    drawTextf(AL_CENTER, 160, 21, 0.32f, grey(), "It lasts the whole run. Upgrade them at the Star Altar.");
+    for (int i = 0; i < MOD_OFFER; i++) {
+        int m = modOffers[i];
+        unsigned char c[3]; modColor(m, c);
+        float x = MODCARD_X(i), y = MODCARD_Y;
+        bool sel = i == modSel;
+        float lift = sel ? -3 + sinf(frameCount * 0.1f) : 0;
+        if (sel) rect(x - 2, y - 2 + lift, MODCARD_W + 4, MODCARD_H + 4, c[0], c[1], c[2], 255);
+        rect(x, y + lift, MODCARD_W, MODCARD_H, 26, 16, 44, 255);
+        rect(x, y + lift, MODCARD_W, 4, c[0], c[1], c[2], 255);
+        rect(x + MODCARD_W / 2 - 14, y + 10 + lift, 28, 28, 14, 8, 26, 255);
+        drawModIcon(m, x + MODCARD_W / 2, y + 24 + lift);
+        drawTextf(AL_CENTER, x + MODCARD_W / 2, y + 44 + lift, 0.42f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
+        char e[48]; modEffect(m, modLevel[m], e, sizeof e);
+        drawWrapped(x + 4, y + 64 + lift, MODCARD_W - 8, 0.34f, white(), e);
+        drawWrapped(x + 4, y + 92 + lift, MODCARD_W - 8, 0.3f, grey(), modBlurb(m));
+        drawModPips(x + MODCARD_W / 2 - 22, y + 126 + lift, modLevel[m], c);
+        if (m == runMod) drawTextf(AL_CENTER, x + MODCARD_W / 2, y + 134 + lift, 0.26f, grey(), "last run");
+    }
+    rect(100, 196, 120, 34, 40, 140, 70, 255);
+    drawTextf(AL_CENTER, 160, 203, 0.5f, white(), "Take it (A)");
+    drawTextf(AL_LEFT, 8, 214, 0.3f, grey(), "B: not yet");
+    drawShard(268, 219, 1.2f, 255);
+    drawTextf(AL_LEFT, 276, 213, 0.34f, white(), "%d", starShards);
+}
+static void drawAltar(void) {
+    rect(0, 0, 320, 240, 8, 4, 16, 240);
+    drawTextf(AL_CENTER, 160, 6, 0.52f, purple(), "The Star Altar");
+    drawShard(112, 26, 1.0f, 255);
+    drawTextf(AL_LEFT, 120, 20, 0.34f, white(), "Star Shards: %d", starShards);
+    for (int i = 0; i < NUM_MODS; i++) {
+        unsigned char c[3]; modColor(i, c);
+        float y = ALTAR_ROW_Y(i);
+        bool sel = i == altarSel;
+        rect(8, y, 304, ALTAR_ROW_H, sel ? 52 : 26, sel ? 34 : 16, sel ? 84 : 44, 255);
+        rect(8, y, 3, ALTAR_ROW_H, c[0], c[1], c[2], 255);
+        drawModIcon(i, 24, y + ALTAR_ROW_H / 2);
+        drawTextf(AL_LEFT, 38, y + 2, 0.38f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(i));
+        char e[48]; modEffect(i, modLevel[i], e, sizeof e);
+        drawTextf(AL_LEFT, 38, y + 14, 0.3f, white(), "%s", e);
+        drawModPips(150, y + 10, modLevel[i], c);
+        int cost = modCost(modLevel[i]);
+        if (cost < 0) drawTextf(AL_RIGHT, 306, y + 7, 0.36f, gold(), "MAX");
+        else {
+            char ne[48]; modEffect(i, modLevel[i] + 1, ne, sizeof ne);
+            drawTextf(AL_RIGHT, 306, y + 2, 0.34f, starShards >= cost ? white() : red(), "%d", cost);
+            drawShard(250, y + 8, 0.9f, 255);
+            drawTextf(AL_RIGHT, 306, y + 14, 0.26f, grey(), "next: %s", ne);
+        }
+        if (i == runMod) drawTextf(AL_LEFT, 200, y + 2, 0.26f, green(), "THIS RUN");
+    }
+    drawTextf(AL_LEFT, 8, 212, 0.3f, grey(), "A / tap twice: buy a level   B: close");
+    drawTextf(AL_LEFT, 8, 224, 0.28f, grey(), "Shards: %d per rebirth, %d per world key", SHARDS_PER_REBIRTH, SHARDS_PER_KEY);
+    rect(250, 204, 62, 30, 70, 80, 130, 255);
+    drawTextf(AL_CENTER, 281, 211, 0.45f, white(), "Close");
+}
+
 static void drawRoomPrompt(void) {
+    if (roomPrompt == PROMPT_MOD)   { drawModPick(); return; }
+    if (roomPrompt == PROMPT_ALTAR) { drawAltar(); return; }
     rect(20, 92, 280, 136, 8, 4, 16, 240);
     if (roomPrompt == PROMPT_ASK) {
         drawTextf(AL_CENTER, 160, 98, 0.6f, purple(), "Ready to be reborn?");
@@ -7619,6 +7890,27 @@ static void drawBottom(C3D_RenderTarget* bot) {
         float frac = bossMaxHp > 0 ? (float)bossHp / (float)bossMaxHp : 0;
         drawBossOre(FIELD_X + (BOSS_X0 + BOSS_CELLS / 2.0f) * BLOCK, (BOSS_Y0 + BOSS_CELLS / 2.0f) * BLOCK,
                     BOSS_CELLS * BLOCK, r, g, b, frac, frameCount, bossFlash);
+        {   // the world's signature mechanic on the 2D boss too (bossmech.c)
+            BossMechVis v;
+            bmVisual(&v);
+            float bx = FIELD_X + BOSS_X0 * BLOCK, by = BOSS_Y0 * BLOCK, bs = BOSS_CELLS * BLOCK;
+            if (v.weakCol >= 0) {
+                int a = 150 + (int)(90 * sinf(frameCount * 0.16f));
+                rect(bx + v.weakCol * BLOCK + 3, by + 2, BLOCK - 6, bs - 4, 255, 225, 110, (u8)a);
+                rect(bx + v.weakCol * BLOCK + 6, by + 2, BLOCK - 12, bs - 4, 255, 255, 220, (u8)a);
+            }
+            if (v.heat > 0.05f) rect(bx, by, bs, bs, 255, 90, 20, (u8)(v.heat * 110));
+            if (v.ice > 0.02f)  rect(bx, by, bs, bs, 180, 225, 255, (u8)(v.ice * 150));
+            if (v.dark > 0.02f) rect(bx, by, bs, bs, 12, 4, 30, (u8)(v.dark * 190));
+            if (v.star > 0.02f) rect(bx, by, bs, bs, 255, 220, 110, (u8)(v.star * 70));
+            for (int i = 0; i < (int)(v.spores * 12 + 0.5f); i++) {
+                u32 h = (u32)(i * 2654435761u) ^ 0x9e37u;
+                h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+                float sx = bx + 6 + h % (u32)(bs - 12), sy = by + 6 + (h >> 12) % (u32)(bs - 12);
+                rect(sx - 3, sy - 2, 7, 3, (h & 1) ? 160 : 90, (h & 1) ? 80 : 220, (h & 1) ? 220 : 110, 255);   // cap
+                rect(sx - 1, sy + 1, 2, 3, 230, 220, 190, 255);                                                 // stem
+            }
+        }
         C2D_ViewReset();
         drawTextf(AL_CENTER, 160, 8, 0.5f, C2D_Color32(255, 150, 120, 255), "BOSS: Giant %s", BLOCKS[bossType].name);
         rect(FIELD_X + 16, 30, COLS * BLOCK - 32, 12, 10, 6, 8, 255);

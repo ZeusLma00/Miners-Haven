@@ -2584,6 +2584,20 @@ void drawRebirthRoomMap3d(int frame) {
     for (int k = 0; k < 4; k++)                               // the shafts' streaks
         E(RM_X(-HOLE + 0.5f + k), RM_Y(CZ - HOLE), 2, HOLE * 2 * RMAP_S, 200, 170, 255, sh / 2);
 
+    // the Star Altar against the left wall (room3d.c ALTAR_X/ALTAR_Z: keep in step): steps, bowl, star crystal
+    {
+        const float AX = -5.2f, AZ = -10.25f;
+        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f), 1.65f * RMAP_S, 1.9f * RMAP_S, 58, 44, 80, 255);
+        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f), 1.65f * RMAP_S, 1, 84, 66, 112, 255);
+        discE(RM_X(AX), RM_Y(AZ), (int)(0.78f * RMAP_S), 220, 180, 90, 255);   // gold rim
+        discE(RM_X(AX), RM_Y(AZ), (int)(0.62f * RMAP_S), 70, 52, 96, 255);
+        int ap = 150 + (int)(90 * sinf(frame * 0.09f));
+        glow(RM_X(AX), RM_Y(AZ), 9, 200, 150, 255, ap / 3);
+        E(RM_X(AX) - 1, RM_Y(AZ) - 4, 2, 8, 210, 180, 255, ap);
+        E(RM_X(AX) - 4, RM_Y(AZ) - 1, 8, 2, 210, 180, 255, ap);
+        E(RM_X(AX) - 1, RM_Y(AZ) - 1, 2, 2, 255, 250, 255, 255);
+    }
+
     // red carpet with gold edges and diamonds, door -> dais
     const float CHW = 1.4f, D1 = -20.6f, D2 = -21.4f;
     float cy0 = RM_Y(D1), cy1 = yDoor;

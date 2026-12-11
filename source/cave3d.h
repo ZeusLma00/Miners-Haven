@@ -105,6 +105,9 @@ typedef struct {
     bool  bossGong;            // a boss knocked you back: the Boss Gong stands in front of this floor
     int   bossGongRing;        // frames since the gong was rung (big = still)
     bool  bossGongVoted;       // co-op: you rang it and wait for your partner (it glows steady)
+    // the world's boss mechanic (bossmech.c, chase #49): 0 weak spot, 1 molten, 2 freeze, 3 spores, 4 eclipse
+    int   bossMech, bossWeakCol, bossShrug;   // weak column 0..7 (-1 none); frames of the eclipse "no damage" shimmer
+    float bossWeakFresh, bossHeat, bossIce, bossSpores, bossDark, bossStar;   // 0..1 each
 } C3State;
 
 typedef struct {
