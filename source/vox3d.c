@@ -145,6 +145,8 @@ void voxXfApply(const VoxXf* x, const float p[3], float out[3]) {
 static float eyeX, eyeY, eyeZ;
 static float wuv[4][2];
 static bool  uvReady;
+static int   voxTex = TEX_MISC;      // TEX_MISC, or TEX_VOXW for deco3d's town models (same texture)
+void voxSetBatch(int tex) { voxTex = tex; }
 
 void voxFrame(const float camEye[3]) {
     eyeX = camEye[0]; eyeY = camEye[1]; eyeZ = camEye[2];
@@ -195,7 +197,7 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
             float s = shadeFor(n);
             c[0] = r * light[0] * s; c[1] = g * light[1] * s; c[2] = b * light[2] * s;
         }
-        meshQuad(TEX_MISC, p, wuv, c);
+        meshQuad(voxTex, p, wuv, c);
     }
 }
 
@@ -217,12 +219,12 @@ static void cube(const float c[3], float h, const float rgb[3], const float* lig
         float col[3];
         if (light) for (int i = 0; i < 3; i++) col[i] = rgb[i] * light[i] * S[d];
         else       for (int i = 0; i < 3; i++) col[i] = rgb[i] * (0.82f + 0.18f * S[d]);
-        meshQuad(TEX_MISC, p, wuv, col);
+        meshQuad(voxTex, p, wuv, col);
     }
 }
 void voxGlowCube(const float c[3], float half, const float rgb[3]) { cube(c, half, rgb, NULL); }
 void voxLitCube(const float c[3], float half, const float rgb[3], const float light[3]) { cube(c, half, rgb, light); }
 void voxGlowQuad(const float p[4][3], const float rgb[3]) {
     if (!uvReady) return;
-    meshQuad(TEX_MISC, p, wuv, rgb);
+    meshQuad(voxTex, p, wuv, rgb);
 }

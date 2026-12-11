@@ -10,7 +10,8 @@ const int MESH_CAP[NUM_TEX3] = {
     6144,   // TEX_MISC: chests, lanterns, rails, particles, voxel people/pets/portals (actors3d.c, portals3d.c)
     64,     // TEX_BOARD: board writing, shop signs
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
-    384,    // TEX_DECO
+    8,      // TEX_DECO: the medallion
+    4096,   // TEX_VOXW: voxel town models (deco3d.c)
 };
 static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];

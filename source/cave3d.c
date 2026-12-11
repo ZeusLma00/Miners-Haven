@@ -1400,30 +1400,24 @@ static void buildTown(void) {
     }
     buildPlaced();
     places3dBuildTown(s);                                         // board writing, Wardrobe, Pet Corner (places3d.c)
-    deco3dBuild(s, camRX, camRZ);                                 // each world's extra decorations + plaza medallion (deco3d.c)
-    // lamps (the lit version at night, glowing)
-    static const float LAMP[8][2] = { { -9.5f, 4 }, { 9.5f, 4 }, { -9.5f, 32 }, { 9.5f, 32 }, { -3, 1.5f }, { 3, 1.5f }, { -9.5f, 18 }, { 9.5f, 12.2f } };
-    for (int i = 0; i < 8; i++) {
-        float fl[3] = { 1, 1, 1 };
-        const float* tint = NULL;
-        if (!s->night) { lightAt(LAMP[i][0], 1, LAMP[i][1], 1.0f, fl); tint = NULL; }
-        billboard(TEX_FACADE, &FR[s->night ? FAC_LAMP_LIT : FAC_LAMP], LAMP[i][0], 0, LAMP[i][1], 1.4f, false, s->night ? 1.05f : 0, tint);
+    {
+        float eye[3] = { camX, camY, camZ };
+        deco3dBuild(s, eye);                                      // voxel props, lamp posts + plaza medallion (deco3d.c)
     }
-    // trees and bushes from the 2D art, around the edges and on the hill
+    // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
     for (int i = 0; i < 44; i++) {
         unsigned h = hash32((unsigned)i * 2654435761u + 17);
         float x, z, y = 0;
-        int kind = FAC_TREE;
+        int kind = DECO_TREE;
         float scale = 1.6f + hashf(h + 3) * 0.6f;
-        if (i < 12)      { x = TOWN_X0 - 3 - hashf(h) * 14; z = hashf(h + 1) * 44; kind = i % 3 == 0 ? FAC_TREE_BIG : FAC_TREE; }
-        else if (i < 22) { x = -20 + hashf(h) * 38; z = TOWN_Z1 + 3 + hashf(h + 1) * 10; kind = i % 4 == 0 ? FAC_TREE_BIG : FAC_TREE_SMALL; }
-        else if (i < 34) { x = -40 + hashf(h) * 80; z = -2.5f - hashf(h + 1) * 24; y = CLIFF_H; kind = i % 3 == 0 ? FAC_TREE_BIG : FAC_TREE; if (z < -30) y = CLIFF_H + 6; }
-        else if (i < 40) { x = RIVER_X1 + 2 + hashf(h) * 14; z = hashf(h + 1) * 44; kind = i % 2 ? FAC_TREE : FAC_TREE_BIG; }
-        else             { x = -20 + hashf(h) * 8; z = 2 + hashf(h + 1) * 30; kind = FAC_BUSH; scale = 1.2f; }
-        if (kind == FAC_TREE_BIG) scale *= 0.85f;
+        if (i < 12)      { x = TOWN_X0 - 3 - hashf(h) * 14; z = hashf(h + 1) * 44; kind = i % 3 == 0 ? DECO_TREE_BIG : DECO_TREE; }
+        else if (i < 22) { x = -20 + hashf(h) * 38; z = TOWN_Z1 + 3 + hashf(h + 1) * 10; kind = i % 4 == 0 ? DECO_TREE_BIG : DECO_TREE_SMALL; }
+        else if (i < 34) { x = -40 + hashf(h) * 80; z = -2.5f - hashf(h + 1) * 24; y = CLIFF_H; kind = i % 3 == 0 ? DECO_TREE_BIG : DECO_TREE; if (z < -30) y = CLIFF_H + 6; }
+        else if (i < 40) { x = RIVER_X1 + 2 + hashf(h) * 14; z = hashf(h + 1) * 44; kind = i % 2 ? DECO_TREE : DECO_TREE_BIG; }
+        else             { x = -20 + hashf(h) * 8; z = 2 + hashf(h + 1) * 30; kind = DECO_BUSH; scale = 1.9f; }
         if (y == CLIFF_H && fabsf(x) < 4 && z > -4) continue;       // keep the cave mouth clear
         if (y == 0 && places3dKeepClear(x, z)) continue;            // and the Pet Corner / Wardrobe
-        billboard(TEX_FACADE, &FR[kind], x, y, z, scale, (h & 1) != 0, 0, NULL);
+        deco3dPlace(kind, x, y, z, scale / (kind == DECO_TREE_BIG ? 1.75f : 1.9f), hashf(h + 5) * 6.2832f);
     }
     // the mountain skyline (the 2D background art), all the way around
     {

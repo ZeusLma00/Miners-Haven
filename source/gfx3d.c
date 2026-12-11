@@ -89,7 +89,7 @@ void gfx3dInit(void) {
     texFor[TEX_GRASS] = &txTex[TX_GRASS];   texFor[TEX_PATH] = &txTex[TX_PATH];
     texFor[TEX_ROCK] = &txTex[TX_ROCK];     texFor[TEX_PLANK] = &txTex[TX_PLANK];
     texFor[TEX_WATER] = &txTex[TX_WATER];   texFor[TEX_DARKWOOD] = &txTex[TX_DARKWOOD];
-    texFor[TEX_MISC] = &txTex[TX_MISC];
+    texFor[TEX_MISC] = texFor[TEX_VOXW] = &txTex[TX_MISC];
     texFor[TEX_WALL] = &txTex[TX_WALL];     texFor[TEX_STONE] = &txTex[TX_STONE];
     texFor[TEX_ROOF] = &txTex[TX_ROOF];
     C3D_TexInit(&decoTex, DECO_ATLAS, DECO_ATLAS, GPU_RGBA8);
@@ -158,7 +158,7 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
         tex3dBuild(t, txPix, &pal);
         uploadPix(&txTex[t], tex3dSize(t), tex3dSize(t), txPix);
     }
-    deco3dBake(lk->world, txPix);                 // this world's extra decorations (txPix is 128x128)
+    deco3dBake(lk->world, txPix);                 // plaza medallion (txPix is 128x128) + this world's voxel decorations
     uploadPix(&decoTex, DECO_ATLAS, DECO_ATLAS, txPix);
 }
 
