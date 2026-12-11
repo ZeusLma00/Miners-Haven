@@ -1276,10 +1276,13 @@ static void gableRoof(float x0, float z0, float x1, float z1, float bh, float ma
 #undef RP
 }
 
-static void buildPlaced(void) {
+// part 1: the buildings, boards and signs (static town layer); part 2: only the animated portals
+static void buildPlaced(int part) {
     const C3State* s = S;
     for (int i = 0; i < NUM_PLACED; i++) {
         if (!placedShown(s, i)) continue;
+        bool portal = i == PL_PORTAL || i == PL_TEMPLE;
+        if (part == 2 && !portal) continue;
         const Placed* p = &PLACED[i];
         int fac = p->fac;
         if (i == PL_QUEST && s->questReady) fac = FAC_QUEST_READY;
@@ -1289,7 +1292,10 @@ static void buildPlaced(void) {
         float w = r->w * PX_TO_UNIT, h = r->h * PX_TO_UNIT, below = (r->h - r->foot) * PX_TO_UNIT;
         facW[p->fac] = w; facH[p->fac] = h - below;
         if (i == PL_WAGON) { facH[p->fac] = 2.75f; continue; }   // a real 3D wagon now (places3d.c buildWagon), label over its roof
-        if ((i == PL_PORTAL || i == PL_TEMPLE) && portals3dBuild(i == PL_PORTAL ? 0 : 1, p->x, p->z, p->dir, S)) continue;   // animated 3D portals (portals3d.c)
+        if (portal) {                                              // animated 3D portals (portals3d.c)
+            if (part == 1) continue;
+            if (portals3dBuild(i == PL_PORTAL ? 0 : 1, p->x, p->z, p->dir, S)) continue;
+        } else if (part == 2) continue;
         float nx, nz;
         dirVec(p->dir, &nx, &nz);
         float rx = nz, rz = -nx;                                   // "right" as seen by someone facing the art
@@ -1317,7 +1323,11 @@ static void buildPlaced(void) {
     // (the co-op camp tent is gone: co-op is started from the title menu)
 }
 
-static void buildTown(void) {
+// The town is split in two (perf, V1.3.1): everything that never moves is baked once into
+// mesh3d's static layer (buildTownStatic) and only drawn per frame; buildTownDynamic is what
+// still gets built every frame (water, portals, Pet Corner pets, board writing, the skyline).
+static void buildTrees(void);
+static void buildTownStatic(void) {
     const C3State* s = S;
     // ground
     for (int gx = 0; gx < 4; gx++)                                 // split so the lighting has enough vertices
@@ -1384,9 +1394,6 @@ static void buildTown(void) {
                 if (i == 0 || i == 4) box(TEX_DARKWOOD, BIGDOCK_X0 + 0.05f, BED_Y, pz - 0.125f, BIGDOCK_X0 + 0.3f, DOCK_Y + 0.35f, pz + 0.125f, 0.5f, 0);
             }
         }
-        float wo[3] = { RIVER_X0, WATER_Y, 0 }, wU[3] = { RIVER_X1 - RIVER_X0, 0, 0 }, wV[3] = { 0, 0, 60 };
-        float flow = (S->frame % 600) / 600.0f * 3.0f;
-        face(TEX_WATER, wo, wU, wV, 0, flow, (RIVER_X1 - RIVER_X0) / 4, 15 + flow, 1.0f, 0);
     }
     // fence around the west and south edge
     for (int i = 0; i < 15; i++) {
@@ -1400,12 +1407,10 @@ static void buildTown(void) {
         box(TEX_PLANK, x - 0.15f, 0, TOWN_Z1 - 0.15f, x + 0.15f, 1.1f, TOWN_Z1 + 0.15f, 0.5f, 0);
         if (x + 3 < RIVER_X0) box(TEX_PLANK, x, 0.65f, TOWN_Z1 - 0.07f, x + 3, 0.85f, TOWN_Z1 + 0.07f, 0.5f, 0);
     }
-    buildPlaced();
-    places3dBuildTown(s);                                         // board writing, Wardrobe, Pet Corner (places3d.c)
-    {
-        float eye[3] = { camX, camY, camZ };
-        deco3dBuild(s, eye);                                      // voxel props, lamp posts + plaza medallion (deco3d.c)
-    }
+    buildPlaced(1);
+    places3dBuildTownPart(s, 1);                                  // the Wardrobe
+}
+static void buildTrees(void) {
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
     for (int i = 0; i < 44; i++) {
         unsigned h = hash32((unsigned)i * 2654435761u + 17);
@@ -1421,6 +1426,21 @@ static void buildTown(void) {
         if (y == 0 && places3dKeepClear(x, z)) continue;            // and the Pet Corner / Wardrobe
         deco3dPlace(kind, x, y, z, scale / (kind == DECO_TREE_BIG ? 1.75f : 1.9f), hashf(h + 5) * 6.2832f);
     }
+}
+static void buildTownDynamic(void) {
+    const C3State* s = S;
+    {   // the river's water (flows, see-through: drawn last)
+        float wo[3] = { RIVER_X0, WATER_Y, 0 }, wU[3] = { RIVER_X1 - RIVER_X0, 0, 0 }, wV[3] = { 0, 0, 60 };
+        float flow = (S->frame % 600) / 600.0f * 3.0f;
+        face(TEX_WATER, wo, wU, wV, 0, flow, (RIVER_X1 - RIVER_X0) / 4, 15 + flow, 1.0f, 0);
+    }
+    buildPlaced(2);                                               // the portals
+    places3dBuildTownPart(s, 2);                                  // board writing, Pet Corner, Merchant wagon (places3d.c)
+    {   // voxel props, lamp posts + plaza medallion (deco3d.c: placed models are cached in world space)
+        float eye[3] = { camX, camY, camZ };
+        deco3dBuild(s, eye);
+    }
+    buildTrees();
     // the mountain skyline (the 2D background art), all the way around
     {
         const FacRect* r = &FR[FAC_PANORAMA];
@@ -1518,6 +1538,38 @@ static void buildEntities(void) {
     }
 }
 
+// Bake the static town layer again when what it shows changed (world, night palette, the
+// co-op dock, Quest Board / Merchant state, the facade atlas): two passes, see mesh3d.h
+#define TOWN_NEAR_DIST 14.0f            // town cells closer than this show the voxel models at full detail
+static unsigned townKey(const C3State* s) {
+    unsigned h = 2166136261u;
+#define MIX(v) (h = (h ^ (unsigned)(v)) * 16777619u)
+    MIX(s->cave); MIX(s->night); MIX(s->bigDock); MIX(s->questReady); MIX(s->merchantHere);
+    MIX(s->portalOpen); MIX(s->templeOpen);
+    for (int i = 0; i < NUM_FACADES; i++) { MIX(FR[i].x); MIX(FR[i].y); MIX(FR[i].w); MIX(FR[i].h); }
+#undef MIX
+    return h;
+}
+static void townStaticBake(const C3State* s) {
+    static unsigned key;
+    static bool have;
+    unsigned k = townKey(s);
+    if (have && k == key && meshStaticQuads() > 0) return;
+    C3State* ws = (C3State*)s;                  // the caller's state: outside light swapped for the bake only
+    float keep[3] = { s->outside[0], s->outside[1], s->outside[2] };
+    meshNoView();
+    for (int pass = 1; pass <= 2; pass++) {
+        float l = pass == 1 ? 1.0f : 0.5f;
+        ws->outside[0] = ws->outside[1] = ws->outside[2] = l;
+        if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }
+        meshStaticBegin(pass);
+        buildTownStatic();
+    }
+    ws->outside[0] = keep[0]; ws->outside[1] = keep[1]; ws->outside[2] = keep[2];
+    have = meshStaticFinish();
+    key = k;
+}
+
 void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     S = s;
     CAMB = cam;
@@ -1525,10 +1577,13 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     camX = cam->eye[0]; camY = cam->eye[1]; camZ = cam->eye[2];
     camRX = cosf(cam->yaw); camRZ = -sinf(cam->yaw);
     meshReset();
+    const C3Room* rm = roomOf(s);
+    bool town = !rm && cam->eye[2] > -26.0f;
+    if (town) townStaticBake(s);                           // (only when something it shows changed)
     meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
     if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }          // forget last frame's lighting
+    meshStaticFrame(town, cam->eye, TOWN_NEAR_DIST, s->outside);
 
-    const C3Room* rm = roomOf(s);
     if (rm) {                                              // inside a room: just the room, then the people
         if (rm->build) rm->build(s, cam);
         buildEntities();
@@ -1565,7 +1620,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
         }
     }
     // Town (skip it when you're deep in the tunnel: it's lost in the dark anyway)
-    if (cam->eye[2] > -26.0f) buildTown();
+    if (town) buildTownDynamic();                           // (the static part is drawn from mesh3d's layer)
     if (cam->eye[2] > -ENTRY_LEN - 10) buildEntrance();
     // From town (or the entrance tunnel) the floors are only seen through the 4 x 3 hole at the
     // tunnel's inner end: everything that hole hides is dropped before it's lit.

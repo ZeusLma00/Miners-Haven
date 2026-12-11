@@ -45,3 +45,9 @@ void voxGlowCube(const float c[3], float half, const float rgb[3]);
 void voxGlowQuad(const float p[4][3], const float rgb[3]);
 // A cube lit like the models (shade per face)
 void voxLitCube(const float c[3], float half, const float rgb[3], const float light[3]);
+
+// Models placed once and kept in world space (a static prop): bake its quads [q0, q1) with xf into
+// out (returns how many), then draw them every frame without transforming anything again.
+typedef struct { float p[4][3]; float n[3], d, shade; unsigned char col; } VoxWQ;
+int  voxBakeWorld(const VoxMesh* m, int q0, int q1, const VoxXf* xf, VoxWQ* out);
+void voxDrawWorld(const VoxWQ* q, int n, const VoxCol* pal, const float light[3]);

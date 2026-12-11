@@ -609,11 +609,13 @@ static void medallion(int world) {
 }
 
 
+static void decoCacheClear(void);
 void deco3dBake(int world, uint32_t* pix) {
     A = pix;
     memset(pix, 0, sizeof(uint32_t) * DECO_ATLAS * DECO_ATLAS);
     medallion(world);
     buildModels(world);
+    decoCacheClear();
 }
 
 // ---------------- placement ----------------
@@ -643,6 +645,8 @@ static void quad(const float o[3], const float U[3], const float V[3], int px, i
 static float EYE[3], LIT[3];
 static const VoxCol* PAL;
 static bool frameOn;
+static int  forceLod = -1;          // static bake: every model at this detail level (-1 = by distance)
+void deco3dForceLod(int lv) { forceLod = lv; }
 
 void deco3dBegin(const C3State* s, const float eye[3]) {
     EYE[0] = eye[0]; EYE[1] = eye[1]; EYE[2] = eye[2];
@@ -652,7 +656,44 @@ void deco3dBegin(const C3State* s, const float eye[3]) {
     voxFrame(eye);
 }
 
-void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
+// Placed models that never move are kept in world space (perf, V1.3.1): the first time a model is
+// placed at a spot its 3 detail levels are transformed once, after that it's only drawn
+#define DC_MAX 128
+typedef struct { int model; float x, y, z, scale, yaw; int q[3], n[3]; } DInst;
+static DInst  dinst[DC_MAX];
+static int    nDinst;
+static VoxWQ* dq;
+static int    dqN, dqCap;
+static void decoCacheClear(void) { nDinst = 0; dqN = 0; }
+static const DInst* decoCached(int model, float x, float y, float z, float scale, float yaw) {
+    for (int i = 0; i < nDinst; i++) {
+        const DInst* d = &dinst[i];
+        if (d->model == model && d->x == x && d->z == z && d->y == y && d->scale == scale && d->yaw == yaw) return d;
+    }
+    if (nDinst >= DC_MAX) return NULL;
+    const Model* m = &MOD[model];
+    int need = m->n[0] + m->n[1] + m->n[2];
+    if (dqN + need > dqCap) {
+        int cap = dqCap ? dqCap : 8192;
+        while (cap < dqN + need) cap *= 2;
+        VoxWQ* nq = (VoxWQ*)realloc(dq, sizeof(VoxWQ) * cap);
+        if (!nq) return NULL;
+        dq = nq; dqCap = cap;
+    }
+    DInst* d = &dinst[nDinst++];
+    d->model = model; d->x = x; d->y = y; d->z = z; d->scale = scale; d->yaw = yaw;
+    VoxXf xf; voxXfIdent(&xf);
+    voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, scale);
+    for (int lv = 0; lv < 3; lv++) {
+        d->q[lv] = dqN;
+        d->n[lv] = voxBakeWorld(&MESH, m->q[lv], m->q[lv] + m->n[lv], &xf, dq + dqN);
+        dqN += d->n[lv];
+    }
+    return d;
+}
+static void decoPlace(int model, float x, float y, float z, float scale, float yaw, bool still);
+void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) { decoPlace(model, x, y, z, scale, yaw, true); }
+static void decoPlace(int model, float x, float y, float z, float scale, float yaw, bool still) {
     if (!frameOn || model < 0 || model >= NUM_MODELS) return;
     const Model* m = &MOD[model];
     float r = m->half * scale, h = m->height * scale;
@@ -661,19 +702,26 @@ void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
     float dx = x - EYE[0], dz = z - EYE[2], d2 = dx * dx + dz * dz;
     float lod = DECO_LOD_DIST * (0.6f + 0.4f * scale * m->height / 2.4f);   // big trees keep detail a little further
     int lv = d2 > 4.0f * lod * lod ? 2 : d2 > lod * lod ? 1 : 0;
-    VoxXf xf; voxXfIdent(&xf);
-    voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, scale);
+    if (forceLod >= 0) lv = forceLod;
     voxSetBatch(TEX_VOXW);
     if (vis == 1) meshViewSkip(true);
     while (lv > 0 && m->n[lv] < 8) lv--;                   // thin models lose everything at quarter size: keep the half one
-    voxDraw(&MESH, m->q[lv], m->q[lv] + m->n[lv], &xf, PAL, LIT);
+    const DInst* ci = still ? decoCached(model, x, y, z, scale, yaw) : NULL;
+    if (ci) voxDrawWorld(dq + ci->q[lv], ci->n[lv], PAL, LIT);
+    else {
+        VoxXf xf; voxXfIdent(&xf);
+        voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, scale);
+        voxDraw(&MESH, m->q[lv], m->q[lv] + m->n[lv], &xf, PAL, LIT);
+    }
     if (vis == 1) meshViewSkip(false);
     voxSetBatch(TEX_MISC);
 }
 
-void deco3dBuild(const C3State* s, const float eye[3]) {
+void deco3dBuild(const C3State* s, const float eye[3]) { deco3dBuildPart(s, eye, 0); }
+void deco3dBuildPart(const C3State* s, const float eye[3], int part) {
+    bool stat = part != 2, dyn = part != 1;
     // the medallion in the middle of the plaza (a painted ground decal)
-    {
+    if (stat) {
         float lit[3] = { s->outside[0], s->outside[1], s->outside[2] };
         float o[3] = { -3.0f, 0.035f, 15.0f }, U[3] = { 6.0f, 0, 0 }, V[3] = { 0, 0, 6.0f };
         quad(o, U, V, 0, 64, 64, 64, lit);
@@ -683,12 +731,15 @@ void deco3dBuild(const C3State* s, const float eye[3]) {
         const Deco* d = &SPOTS[i];
         if (!spotUsable(i)) continue;
         float yaw = (float)(hh(i * 31 + 5) % 628) / 100.0f, y = 0.0f;
-        if (s->cave == 4 && d->slot == 0) {                 // the shard hovers and slowly turns
+        bool moves = s->cave == 4 && d->slot == 0;
+        if (moves ? !dyn : !stat) { if (!(dyn && s->cave == 1 && d->slot == 1)) continue; goto embers; }
+        if (moves) {                 // the shard hovers and slowly turns
             y = 0.45f + 0.15f * sinf(s->frame * 0.05f + i);
             yaw += s->frame * 0.012f;
         }
-        deco3dPlace(M_PROP0 + d->slot, d->x, y, d->z, d->scale, yaw);
-        if (s->cave == 1 && d->slot == 1 && frameOn) {      // embers rising off the brazier
+        decoPlace(M_PROP0 + d->slot, d->x, y, d->z, d->scale, yaw, !moves);
+    embers:
+        if (dyn && s->cave == 1 && d->slot == 1 && frameOn) {      // embers rising off the brazier
             for (int k = 0; k < 3; k++) {
                 int t = (s->frame + k * 23 + i * 7) % 70;
                 float c[3] = { d->x + 0.25f * sinf(t * 0.11f + k * 2.1f), 1.6f * d->scale + t * 0.022f, d->z + 0.25f * cosf(t * 0.09f + k) };
@@ -698,7 +749,7 @@ void deco3dBuild(const C3State* s, const float eye[3]) {
         }
     }
     // voxel lamp posts (the glass lights up at night)
-    for (int i = 0; i < 8; i++) deco3dPlace(M_LAMP, LAMP[i][0], 0, LAMP[i][1], 1.0f, i * 1.5708f);
+    if (stat) for (int i = 0; i < 8; i++) deco3dPlace(M_LAMP, LAMP[i][0], 0, LAMP[i][1], 1.0f, i * 1.5708f);
 }
 
 bool deco3dSolid(int world, float x, float z) {

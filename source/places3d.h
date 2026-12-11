@@ -41,3 +41,5 @@ void  places3dAdoptDone(void);
 const char* const* places3dFace(int npc);
 bool  places3dFaceColor(int npc, char c, unsigned char rgb[3]);
 const char* places3dNpcName(int npc);
+
+void places3dBuildTownPart(const C3State* s, int part);   // 1 = static (Wardrobe), 2 = moving/dynamic part, 0 = all

@@ -1168,16 +1168,19 @@ static void buildWagon(const C3State* s) {
     }
 }
 
-void places3dBuildTown(const C3State* s) {
+void places3dBuildTown(const C3State* s) { places3dBuildTownPart(s, 0); }
+// part 1: what never moves (the Wardrobe: baked into the static town layer), 2: the rest, 0: all
+void places3dBuildTownPart(const C3State* s, int part) {
     float eye[3];
     c3pCamera(eye, NULL, NULL);
     voxFrame(eye);
     if (!modelsBuilt) buildModels();
+    if (part == 1) { buildWardrobe(s); return; }
     // Stats Board: the chalkboard (art x 4..96, y 118..162); Quest Board: the cork (x 10..100, y 120..164)
     boardOnFacade(FAC_STATS, FAC_STATS, BOARD_STATS, 4, 118, 96, 162);
     boardOnFacade(s->questReady ? FAC_QUEST_READY : FAC_QUEST, FAC_QUEST, BOARD_QUEST, 10, 120, 100, 164);
     float dw = (eye[0] - WARD_X) * (eye[0] - WARD_X) + (eye[2] - WARD_Z) * (eye[2] - WARD_Z);
-    if (dw < 60.0f * 60.0f) buildWardrobe(s);
+    if (part == 0 && dw < 60.0f * 60.0f) buildWardrobe(s);
     float dp = (eye[0] - WILLOW_X) * (eye[0] - WILLOW_X) + (eye[2] - ALLEY_Z) * (eye[2] - ALLEY_Z);
     if (dp < 60.0f * 60.0f) buildPetCorner(s);
     float dm = (eye[0] - 18.4f) * (eye[0] - 18.4f) + (eye[2] - 30.0f) * (eye[2] - 30.0f);

@@ -180,13 +180,14 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
         for (int i = 0; i < 3; i++) wn[d][i] = n[i] / l;
     }
     float p[4][3], c[3];
+    bool capt = meshStaticCapturing();               // static town bake: seen from every side
     for (int k = q0; k < q1; k++) {
         const VoxQuad* q = &m->q[k];
         voxXfApply(xf, q->p[0], p[0]);
         const float* n = wn[q->dir];
         // back-face cull: the GPU draws both sides, so skip faces turned away from the camera
         // (one corner decides it, so the other three are only placed for faces that stay)
-        if ((eyeX - p[0][0]) * n[0] + (eyeY - p[0][1]) * n[1] + (eyeZ - p[0][2]) * n[2] < 0.0f) continue;
+        if (!capt && (eyeX - p[0][0]) * n[0] + (eyeY - p[0][1]) * n[1] + (eyeZ - p[0][2]) * n[2] < 0.0f) continue;
         for (int i = 1; i < 4; i++) voxXfApply(xf, q->p[i], p[i]);
         const VoxCol* col = &pal[q->col];
         float r = col->r / 255.0f, g = col->g / 255.0f, b = col->b / 255.0f;
@@ -197,7 +198,8 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
             float s = shadeFor(n);
             c[0] = r * light[0] * s; c[1] = g * light[1] * s; c[2] = b * light[2] * s;
         }
-        meshQuad(voxTex, p, wuv, c);
+        float cc[4][3] = { { c[0], c[1], c[2] }, { c[0], c[1], c[2] }, { c[0], c[1], c[2] }, { c[0], c[1], c[2] } };
+        meshQuadSeen(voxTex, p, wuv, cc);      // (callers box-test whole models; the GPU clips the rest)
     }
 }
 
@@ -207,7 +209,7 @@ static void cube(const float c[3], float h, const float rgb[3], const float* lig
     for (int d = 0; d < 6; d++) {
         const float* n = NRM[d];
         float fc[3] = { c[0] + n[0] * h, c[1] + n[1] * h, c[2] + n[2] * h };
-        if ((eyeX - fc[0]) * n[0] + (eyeY - fc[1]) * n[1] + (eyeZ - fc[2]) * n[2] < 0.0f) continue;
+        if (!meshStaticCapturing() && (eyeX - fc[0]) * n[0] + (eyeY - fc[1]) * n[1] + (eyeZ - fc[2]) * n[2] < 0.0f) continue;
         int a = d / 2, u = (a + 1) % 3, v = (a + 2) % 3;
         float p[4][3];
         static const float CU[4] = { -1, 1, 1, -1 }, CV[4] = { -1, -1, 1, 1 };
@@ -227,4 +229,42 @@ void voxLitCube(const float c[3], float half, const float rgb[3], const float li
 void voxGlowQuad(const float p[4][3], const float rgb[3]) {
     if (!uvReady) return;
     meshQuad(voxTex, p, wuv, rgb);
+}
+
+// ---- models placed once, kept in world space (static town props: deco3d.c) ----
+int voxBakeWorld(const VoxMesh* m, int q0, int q1, const VoxXf* xf, VoxWQ* out) {
+    if (q1 > m->n) q1 = m->n;
+    float wn[6][3];
+    for (int d = 0; d < 6; d++) {
+        float n[3], l;
+        for (int i = 0; i < 3; i++) n[i] = xf->m[i * 3] * NRM[d][0] + xf->m[i * 3 + 1] * NRM[d][1] + xf->m[i * 3 + 2] * NRM[d][2];
+        l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (l < 1e-6f) l = 1;
+        for (int i = 0; i < 3; i++) wn[d][i] = n[i] / l;
+    }
+    int k = 0;
+    for (int i = q0; i < q1; i++, k++) {
+        const VoxQuad* q = &m->q[i];
+        VoxWQ* o = &out[k];
+        for (int c = 0; c < 4; c++) voxXfApply(xf, q->p[c], o->p[c]);
+        const float* n = wn[q->dir];
+        o->n[0] = n[0]; o->n[1] = n[1]; o->n[2] = n[2];
+        o->d = n[0] * o->p[0][0] + n[1] * o->p[0][1] + n[2] * o->p[0][2];
+        o->shade = shadeFor(n);
+        o->col = q->col;
+    }
+    return k;
+}
+void voxDrawWorld(const VoxWQ* q, int n, const VoxCol* pal, const float light[3]) {
+    if (!uvReady) return;
+    float c[3];
+    for (int k = 0; k < n; k++, q++) {
+        if (eyeX * q->n[0] + eyeY * q->n[1] + eyeZ * q->n[2] < q->d) continue;   // turned away from the camera
+        const VoxCol* col = &pal[q->col];
+        float r = col->r * (1.0f / 255.0f), g = col->g * (1.0f / 255.0f), b = col->b * (1.0f / 255.0f);
+        if (col->glow) { c[0] = r * 1.12f; c[1] = g * 1.12f; c[2] = b * 1.12f; }
+        else { float s = q->shade; c[0] = r * light[0] * s; c[1] = g * light[1] * s; c[2] = b * light[2] * s; }
+        float cc[4][3] = { { c[0], c[1], c[2] }, { c[0], c[1], c[2] }, { c[0], c[1], c[2] }, { c[0], c[1], c[2] } };
+        meshQuadSeen(voxTex, q->p, wuv, cc);   // (deco3d box-tests each model)
+    }
 }

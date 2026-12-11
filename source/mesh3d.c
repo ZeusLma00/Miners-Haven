@@ -1,6 +1,7 @@
 #include "mesh3d.h"
 #include <stdlib.h>
 #include <math.h>
+#include <string.h>
 
 const int MESH_CAP[NUM_TEX3] = {
     4096,   // TEX_ORES: ore faces, cracks, cave walls/floor/ceiling, debris
@@ -111,7 +112,10 @@ void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c
     if (meshHidden(p)) return;
     meshQuadSeen(tex, p, uv, c);
 }
+static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);
+static int stPass;
 void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
+    if (stPass) { stCapture(tex, p, uv, c); return; }
     if (tex < 0 || tex >= NUM_TEX3 || !arr[tex] || cnt[tex] + 4 > 4 * MESH_CAP[tex]) return;
     Vtx3* v = &arr[tex][cnt[tex]];
     for (int i = 0; i < 4; i++) {
@@ -125,4 +129,186 @@ void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[
     float cc[4][3];
     for (int i = 0; i < 4; i++) { cc[i][0] = c[0]; cc[i][1] = c[1]; cc[i][2] = c[2]; }
     meshQuadC(tex, p, uv, cc);
+}
+
+// ===================================================================
+//  Static layer (town geometry that never moves), see mesh3d.h
+// ===================================================================
+typedef struct { Vtx3 v[4]; unsigned char tex, lod; unsigned short cell; } StQ;
+static StQ*  stA;   static int stAN, stACap;      // pass A: built with full outdoor light
+static float* stB;  static int stBN, stBCap;      // pass B: colors only, built with half light
+static int   stLod;                               // MESH_ST_ALL / NEAR / FAR for what's built now
+static Vtx3* stBuf;  static int stQuads;          // the baked layer (sorted by bucket, then cell)
+static Vtx3* stOld;  static int stOldAge;         // the one before (the GPU may still read it for a frame)
+static void* (*stAlloc)(unsigned) ;
+static void  (*stFree)(void*);
+static unsigned stVersion;
+// bucket = (tex, class, lod); per bucket the quads of each cell are one run
+#define ST_BUCKETS (NUM_TEX3 * 2 * 3)
+static int   stStart[ST_BUCKETS][MESH_ST_CELLS + 1];
+static float stBox[MESH_ST_CELLS][6];
+static unsigned char stVis[MESH_ST_CELLS];        // bit 0 seen, bit 1 near (full-detail models)
+static bool  stOn;
+
+static void* defAlloc(unsigned n) { return malloc(n); }
+static void  defFree(void* p) { free(p); }
+void meshStaticSetAlloc(void* (*alloc)(unsigned bytes), void (*fr)(void* p)) { stAlloc = alloc; stFree = fr; }
+
+int meshStaticCellOf(float x, float z) {
+    int cx = (int)floorf((x - MESH_ST_X0) / MESH_ST_CELL), cz = (int)floorf((z - MESH_ST_Z0) / MESH_ST_CELL);
+    if (cx < 0) cx = 0;
+    if (cx >= MESH_ST_NX) cx = MESH_ST_NX - 1;
+    if (cz < 0) cz = 0;
+    if (cz >= MESH_ST_NZ) cz = MESH_ST_NZ - 1;
+    return cz * MESH_ST_NX + cx;
+}
+void meshStaticBegin(int pass) {
+    stPass = pass;
+    stLod = MESH_ST_ALL;
+    if (pass == 1) stAN = 0;
+    if (pass == 2) stBN = 0;
+}
+void meshStaticLod(int lod) { stLod = lod; }
+bool meshStaticCapturing(void) { return stPass != 0; }
+static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
+    if (stPass == 2) {
+        if (stBN >= stBCap) {
+            stBCap = stBCap ? stBCap * 2 : 4096;
+            float* nb = (float*)realloc(stB, sizeof(float) * 12 * stBCap);
+            if (!nb) return true;
+            stB = nb;
+        }
+        float* d = &stB[stBN++ * 12];
+        for (int i = 0; i < 4; i++) { d[i * 3] = c[i][0]; d[i * 3 + 1] = c[i][1]; d[i * 3 + 2] = c[i][2]; }
+        return true;
+    }
+    if (stAN >= stACap) {
+        stACap = stACap ? stACap * 2 : 4096;
+        StQ* na = (StQ*)realloc(stA, sizeof(StQ) * stACap);
+        if (!na) return true;
+        stA = na;
+    }
+    StQ* q = &stA[stAN++];
+    for (int i = 0; i < 4; i++) {
+        q->v[i].x = p[i][0]; q->v[i].y = p[i][1]; q->v[i].z = p[i][2];
+        q->v[i].u = uv[i][0]; q->v[i].v = uv[i][1];
+        q->v[i].r = c[i][0]; q->v[i].g = c[i][1]; q->v[i].b = c[i][2];
+    }
+    q->tex = (unsigned char)tex; q->lod = (unsigned char)stLod;
+    q->cell = (unsigned short)meshStaticCellOf((p[0][0] + p[2][0]) * 0.5f, (p[0][2] + p[2][2]) * 0.5f);
+    return true;
+}
+static int bucketOf(int tex, int cls, int lod) { return (tex * 2 + cls) * 3 + lod; }
+bool meshStaticFinish(void) {
+    stPass = 0;
+    if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
+    if (stAN != stBN || stAN == 0) return false;      // the two passes must build the same quads
+    // class per quad: 1 = glows (same color at half light), 0 = lit (scales with the outdoor light)
+    static int count[ST_BUCKETS][MESH_ST_CELLS];
+    memset(count, 0, sizeof count);
+    unsigned char* cls = (unsigned char*)malloc(stAN);
+    if (!cls) return false;
+    for (int k = 0; k < stAN; k++) {
+        const StQ* q = &stA[k];
+        const float* b = &stB[k * 12];
+        float d = 0, m = 0;
+        for (int i = 0; i < 4; i++) {
+            d += fabsf(q->v[i].r - b[i * 3]) + fabsf(q->v[i].g - b[i * 3 + 1]) + fabsf(q->v[i].b - b[i * 3 + 2]);
+            m += q->v[i].r + q->v[i].g + q->v[i].b;
+        }
+        cls[k] = d < m * 0.05f ? 1 : 0;
+        count[bucketOf(q->tex, cls[k], q->lod)][q->cell]++;
+    }
+    Vtx3* buf = (Vtx3*)stAlloc(sizeof(Vtx3) * 4 * (unsigned)stAN);
+    if (!buf) { free(cls); return false; }
+    int at = 0;
+    for (int bk = 0; bk < ST_BUCKETS; bk++) {
+        for (int c = 0; c < MESH_ST_CELLS; c++) { stStart[bk][c] = at; at += count[bk][c]; }
+        stStart[bk][MESH_ST_CELLS] = at;
+    }
+    static int fill[ST_BUCKETS][MESH_ST_CELLS];
+    memset(fill, 0, sizeof fill);
+    for (int c = 0; c < MESH_ST_CELLS; c++) { stBox[c][0] = stBox[c][1] = stBox[c][2] = 1e9f; stBox[c][3] = stBox[c][4] = stBox[c][5] = -1e9f; }
+    for (int k = 0; k < stAN; k++) {
+        const StQ* q = &stA[k];
+        int bk = bucketOf(q->tex, cls[k], q->lod);
+        int dst = stStart[bk][q->cell] + fill[bk][q->cell]++;
+        memcpy(&buf[dst * 4], q->v, sizeof q->v);
+        float* bx = stBox[q->cell];
+        for (int i = 0; i < 4; i++) {
+            const float* p = &q->v[i].x;
+            for (int a = 0; a < 3; a++) {
+                if (p[a] < bx[a]) bx[a] = p[a];
+                if (p[a] > bx[3 + a]) bx[3 + a] = p[a];
+            }
+        }
+    }
+    free(cls);
+    if (stOld) stFree(stOld);                         // two bakes ago: long done on the GPU
+    stOld = stBuf; stOldAge = 0;
+    stBuf = buf; stQuads = stAN;
+    stVersion++;
+    // the scratch arrays are kept (reused by the next bake)
+    return true;
+}
+void meshStaticDrop(void) {
+    if (stOld) stFree(stOld);
+    stOld = NULL;
+    if (stBuf) stFree(stBuf);
+    stBuf = NULL; stQuads = 0; stVersion++;
+    stOn = false;
+}
+int meshStaticQuads(void) { return stQuads; }
+
+static float stLight[3] = { 1, 1, 1 };
+void meshStaticLight(float out[3]) { out[0] = stLight[0]; out[1] = stLight[1]; out[2] = stLight[2]; }
+void meshStaticFrame(bool on, const float eye[3], float nearDist, const float outside[3]) {
+    stOn = on && stBuf;
+    if (outside) { stLight[0] = outside[0]; stLight[1] = outside[1]; stLight[2] = outside[2]; }
+    if (stOld && ++stOldAge > 3) { stFree(stOld); stOld = NULL; }
+    if (!stOn) return;
+    for (int c = 0; c < MESH_ST_CELLS; c++) {
+        const float* b = stBox[c];
+        stVis[c] = 0;
+        if (b[0] > b[3]) continue;                    // empty cell
+        if (!meshBoxView(b[0], b[1], b[2], b[3], b[4], b[5])) continue;
+        float cx = (b[0] + b[3]) * 0.5f - eye[0], cz = (b[2] + b[5]) * 0.5f - eye[2];
+        // distance to the cell's box, not its middle (big cells)
+        float hx = (b[3] - b[0]) * 0.5f, hz = (b[5] - b[2]) * 0.5f;
+        float dx = fabsf(cx) - hx, dz = fabsf(cz) - hz;
+        if (dx < 0) dx = 0;
+        if (dz < 0) dz = 0;
+        stVis[c] = 1 | ((dx * dx + dz * dz < nearDist * nearDist) ? 2 : 0);
+    }
+}
+bool meshStaticOn(void) { return stOn; }
+void meshStaticBuffer(Vtx3** v, int* quads, unsigned* version) { *v = stBuf; *quads = stQuads; *version = stVersion; }
+int meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns) {
+    if (!stOn) return 0;
+    int n = 0;
+    for (int lod = 0; lod < 3; lod++) {
+        const int* st = stStart[bucketOf(tex, cls, lod)];
+        if (st[MESH_ST_CELLS] == st[0]) continue;
+        int runA = -1, runB = -1;
+        for (int c = 0; c <= MESH_ST_CELLS; c++) {
+            bool use = false;
+            if (c < MESH_ST_CELLS && st[c + 1] > st[c]) {
+                int v = stVis[c];
+                use = (v & 1) && (lod == MESH_ST_ALL || (lod == MESH_ST_NEAR) == ((v & 2) != 0));
+            }
+            if (use) {
+                if (runA >= 0 && runB == st[c]) runB = st[c + 1];
+                else {
+                    if (runA >= 0 && runB > runA && n < maxRuns) { first[n] = runA; count[n] = runB - runA; n++; }
+                    runA = st[c]; runB = st[c + 1];
+                }
+            } else if (c < MESH_ST_CELLS && st[c + 1] == st[c]) {
+                // empty cell: a run can go straight on through it
+            } else {
+                if (runA >= 0 && runB > runA && n < maxRuns) { first[n] = runA; count[n] = runB - runA; n++; }
+                runA = runB = -1;
+            }
+        }
+    }
+    return n;
 }
