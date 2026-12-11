@@ -2584,20 +2584,6 @@ void drawRebirthRoomMap3d(int frame) {
     for (int k = 0; k < 4; k++)                               // the shafts' streaks
         E(RM_X(-HOLE + 0.5f + k), RM_Y(CZ - HOLE), 2, HOLE * 2 * RMAP_S, 200, 170, 255, sh / 2);
 
-    // the Star Altar against the left wall (room3d.c ALTAR_X/ALTAR_Z: keep in step): steps, bowl, star crystal
-    {
-        const float AX = -5.2f, AZ = -10.25f;
-        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f), 1.65f * RMAP_S, 1.9f * RMAP_S, 58, 44, 80, 255);
-        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f), 1.65f * RMAP_S, 1, 84, 66, 112, 255);
-        discE(RM_X(AX), RM_Y(AZ), (int)(0.78f * RMAP_S), 220, 180, 90, 255);   // gold rim
-        discE(RM_X(AX), RM_Y(AZ), (int)(0.62f * RMAP_S), 70, 52, 96, 255);
-        int ap = 150 + (int)(90 * sinf(frame * 0.09f));
-        glow(RM_X(AX), RM_Y(AZ), 9, 200, 150, 255, ap / 3);
-        E(RM_X(AX) - 1, RM_Y(AZ) - 4, 2, 8, 210, 180, 255, ap);
-        E(RM_X(AX) - 4, RM_Y(AZ) - 1, 8, 2, 210, 180, 255, ap);
-        E(RM_X(AX) - 1, RM_Y(AZ) - 1, 2, 2, 255, 250, 255, 255);
-    }
-
     // red carpet with gold edges and diamonds, door -> dais
     const float CHW = 1.4f, D1 = -20.6f, D2 = -21.4f;
     float cy0 = RM_Y(D1), cy1 = yDoor;
@@ -2616,19 +2602,23 @@ void drawRebirthRoomMap3d(int frame) {
     int pr = 150 + (int)(80 * sinf(frame * 0.06f));
     rmRing(ccx, ccy, CR * RMAP_S - 2, pr, 80, 240, 255, 64);
     rmRing(ccx, ccy, CR * RMAP_S * 0.62f, pr, 90, 245, 200, 40);
-    for (int k = 0; k < 8; k++) {                             // runes between the rings
-        float t = k * 0.785398f + frame * 0.004f;
-        float rr = CR * RMAP_S * 0.81f;
-        E((float)(int)(ccx + cosf(t) * rr) - 1, (float)(int)(ccy + sinf(t) * rr) - 2, 3, 4, 220, 150, 255, 140 + pr / 3);
+    for (int k = 0; k < 10; k++) {                            // runes between the rings: the same 10 runes, angle,
+        float t = k * 0.6283f + frame * 0.004f;               // radius, turning direction and pulse as room3d.c buildCircleFx
+        float rr = CR * RMAP_S * 0.745f;
+        int ra = 140 + (int)(115 * sinf(frame * 0.08f + k));
+        E((float)(int)(ccx + sinf(t) * rr) - 1, (float)(int)(ccy + cosf(t) * rr) - 2, 3, 4, 220, 150, 255, ra);
     }
     glow(ccx, ccy, 12, 200, 140, 255, 70 + pr / 4);
-    for (int k = 0; k < 3; k++) {
-        float t = frame * 0.02f + k * 2.0944f;
-        float qx = ccx + cosf(t) * CR * RMAP_S * 0.35f, qy = ccy + sinf(t) * CR * RMAP_S * 0.35f;
-        glow(qx, qy, 6, 220, 140, 255, 90);
-        E((float)(int)qx - 1, (float)(int)qy - 3, 3, 6, 236, 190, 255, 255);
+    for (int k = 0; k < 3; k++) {                             // the three floating crystals: in a row across the circle,
+        float qx = ccx + (-1.4f + k * 1.4f) * RMAP_S, qy = ccy;   // each spinning in place (room3d.c buildCircleFx)
+        float spin = frame * 0.02f + k * 1.3f;
+        int wid = fabsf(cosf(spin)) > 0.5f ? 4 : 2;           // seen from above, the turning gem narrows and widens
+        int bob = 70 + (int)(40 * sinf(frame * 0.05f + k * 2.0f));
+        glow(qx, qy, 6, 220, 140, 255, bob);
+        E((float)(int)qx - wid / 2, (float)(int)qy - 3, wid, 6, 236, 190, 255, 255);
         E((float)(int)qx, (float)(int)qy - 2, 1, 2, 255, 255, 255, 255);
     }
+
 
     // the dais: two stone steps, rune line on the upper step's front
     const float D1HW = 4.6f, D2HW = 3.8f;
@@ -2694,6 +2684,24 @@ void drawRebirthRoomMap3d(int frame) {
         float t = frame * 0.08f + k * 1.5708f;
         E((float)(int)(pxc + cosf(t) * 9), (float)(int)(pyc + sinf(t) * 2), 1, 1, 255, 230, 255, 255);
     }
+    // the Star Altar against the left wall, drawn last so the banner never hides it
+    // (room3d.c ALTAR_X/ALTAR_Z: keep in step): stone steps, gold-rimmed bowl, star crystal, a soft glow
+    {
+        const float AX = -5.2f, AZ = -10.25f;
+        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f) + 2, 1.65f * RMAP_S + 1, 1.9f * RMAP_S, 0, 0, 0, 90);      // shadow
+        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f), 1.65f * RMAP_S, 1.9f * RMAP_S, 70, 54, 96, 255);          // lower step
+        E(RM_X(AX - 0.8f), RM_Y(AZ - 0.95f), 1.65f * RMAP_S, 1, 104, 84, 136, 255);
+        E(RM_X(AX - 0.7f), RM_Y(AZ - 0.78f), 1.38f * RMAP_S, 1.56f * RMAP_S, 88, 70, 118, 255);        // upper step
+        E(RM_X(AX - 0.7f), RM_Y(AZ - 0.78f), 1.38f * RMAP_S, 1, 120, 100, 150, 255);
+        discE(RM_X(AX), RM_Y(AZ), (int)(0.78f * RMAP_S), 220, 180, 90, 255);   // gold rim
+        discE(RM_X(AX), RM_Y(AZ), (int)(0.62f * RMAP_S), 70, 52, 96, 255);
+        int ap = 150 + (int)(90 * sinf(frame * 0.09f));
+        glow(RM_X(AX), RM_Y(AZ), 9, 200, 150, 255, ap / 3);
+        E(RM_X(AX) - 1, RM_Y(AZ) - 4, 2, 8, 210, 180, 255, ap);
+        E(RM_X(AX) - 4, RM_Y(AZ) - 1, 8, 2, 210, 180, 255, ap);
+        E(RM_X(AX) - 1, RM_Y(AZ) - 1, 2, 2, 255, 250, 255, 255);
+    }
+
 }
 
 // A co-op teammate on the room map: their own Wardrobe look (character, hat,
