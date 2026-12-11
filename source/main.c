@@ -89,7 +89,6 @@
 #define REBIRTH_HP_PCT        160    // block health grows this % per rebirth, compounding (Click Damage doubles, so each rebirth nets ~1.25x)
 #define REBIRTH_MONEY_PCT     150    // permanent sell value multiplier per rebirth (150 = 1.5x)
 #define REBIRTH_UNLOCK_FLOOR  100    // clearing this floor unlocks rebirthing
-#define REBIRTH_DECLINE_FLOOR 76     // saying "no" sends you back to this floor (if you were deeper)
 #define REBIRTH_KEEPS_POTIONS 1      // 1 = potions survive a rebirth, 0 = they reset too
 
 #define UPGRADE_SOFT_LEVEL      15   // past this level, upgrade prices grow slower...
@@ -3448,20 +3447,11 @@ static void startRebirth(void) {
     }
 }
 
+// Saying "No" just closes the prompt: you stay in the Rebirth Room and keep
+// your floor (chase, item 45; it used to drop you back to floor 76).
 static void declineRebirth(void) {
     roomPrompt = PROMPT_NONE;
-    scene = SCENE_TOWN;
-    int back = REBIRTH_DECLINE_FLOOR;
-    if (back < cave()->minFloor) back = cave()->minFloor;
-    if (floorNum > back) {
-        floorNum = back;
-        caveFloor[curCave] = floorNum;
-        generateFloor();
-        setToast("Sent back to floor %d", floorNum);
-    } else {
-        setToast("Maybe next time");
-    }
-    saveDirty = true;
+    playSfx(SFX_TAB);
 }
 
 // ===================================================================
