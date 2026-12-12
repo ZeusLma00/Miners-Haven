@@ -17,7 +17,19 @@ static int PX0, PY0, PZ0;
 static VoxMesh* MM;
 static bool full;
 static void partBegin(int x0, int y0, int z0, int x1, int y1, int z1) { PX0 = x0; PY0 = y0; PZ0 = z0; voxBegin(x1 - x0, y1 - y0, z1 - z0); }
-static void V(int x, int y, int z, int c) { voxSet(x - PX0, y - PY0, z - PZ0, c); }
+// Icon capture (wardrobe3dToolIcon): V() records a side view (seen from +x) instead of building a mesh
+static signed char (*CAPX)[W3_ICON_W];       // the nearest voxel's x per (y, z); -128 = empty
+static unsigned char (*CAPK)[W3_ICON_W];     // its palette key
+static void V(int x, int y, int z, int c) {
+    if (CAPX) {
+        int cx = z - W3_ICON_Z0, cy = W3_ICON_Y1 - y;
+        if (cx < 0 || cx >= W3_ICON_W || cy < 0 || cy >= W3_ICON_H) return;
+        if (!c) { if (CAPX[cy][cx] == x) CAPX[cy][cx] = -128; return; }
+        if (x >= CAPX[cy][cx]) { CAPX[cy][cx] = (signed char)x; CAPK[cy][cx] = (unsigned char)c; }
+        return;
+    }
+    voxSet(x - PX0, y - PY0, z - PZ0, c);
+}
 static int  Gt(int x, int y, int z) { return voxGet(x - PX0, y - PY0, z - PZ0); }
 static void B(int x0, int y0, int z0, int x1, int y1, int z1, int c) {
     for (int y = y0; y < y1; y++) for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) V(x, y, z, c);
@@ -1900,4 +1912,35 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
         partEnd(&o->part[s ? MP_LEG_R : MP_LEG_L], s ? LW / 2.0f : -LW / 2.0f, (float)HIP, 0);
     }
     return !full;
+}
+
+// ===================================================================
+//  Shop icons: a crafted tool seen from its side, from the same voxels as
+//  its 3D model (so every tool's icon matches the one in your hand)
+// ===================================================================
+bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]) {
+    static signed char cx[W3_ICON_H][W3_ICON_W];
+    static unsigned char ck[W3_ICON_H][W3_ICON_W];
+    static VoxCol pal[W3_PAL];
+    memset(out, 0, sizeof(unsigned char) * W3_ICON_H * W3_ICON_W * 4);
+    if (tool < 0 || tool >= W3_PICK_TIERS) return false;
+    memset(cx, -128, sizeof cx); memset(ck, 0, sizeof ck);
+    PAL = pal; memset(pal, 0, sizeof pal);
+    const PickDef* pd = pickDefOf(tool);
+    const unsigned char (*cc)[3] = pd ? pd->c : DRILLDEF[tool - W3_FIRST_DRILL].c;
+    for (int i = 0; i < 12; i++) pc(KP(i), cc[i][0], cc[i][1], cc[i][2], 0);
+    HX = 0; HYc = 0; PX0 = PY0 = PZ0 = 0;
+    CAPX = cx; CAPK = ck;
+    if (pd) buildPick(tool);
+    else { int st = tool - W3_FIRST_DRILL; buildDrillBody(st); buildDrillRotor(st); buildDrillBit(st); }
+    CAPX = NULL; CAPK = NULL;
+    for (int y = 0; y < W3_ICON_H; y++) for (int x = 0; x < W3_ICON_W; x++) {
+        if (cx[y][x] == -128) continue;
+        const VoxCol* c = &pal[ck[y][x]];
+        int sh = 100 - (cx[y][x] < 0 ? -cx[y][x] : 0) * 3;          // deeper voxels a touch darker
+        if (sh < 70) sh = 70;
+        out[y][x][0] = (unsigned char)(c->r * sh / 100); out[y][x][1] = (unsigned char)(c->g * sh / 100);
+        out[y][x][2] = (unsigned char)(c->b * sh / 100); out[y][x][3] = 255;
+    }
+    return true;
 }

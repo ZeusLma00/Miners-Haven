@@ -43,7 +43,35 @@ static unsigned hash32(unsigned n) {
 static float hashf(unsigned n) { return (float)(hash32(n) % 10000) / 10000.0f; }
 
 static int  floorIdx(const C3State* s) { return s->floor - s->minFloor; }
-static float zTop(int k) { return -ENTRY_LEN - CHUNK_D * (float)k; }   // front plane of floor chunk k
+// Floor lengths (chase #63): chunk k is lenAt(k) = 6-8 blocks long (boss floors 4), so the
+// chunk fronts come from a running sum, kept as a table for the current world
+#define ZT_MAX 330
+static int   ztCave = -1, ztMin = -1;
+static float ztTab[ZT_MAX + 1];                    // ztTab[k] = front plane of chunk k
+static void ztSync(int cave, int minFloor) {
+    if (cave == ztCave && minFloor == ztMin) return;
+    ztCave = cave; ztMin = minFloor;
+    float z = -ENTRY_LEN;
+    for (int k = 0; k <= ZT_MAX; k++) { ztTab[k] = z; z -= (float)c3FloorD(cave, minFloor + k); }
+}
+float c3FloorZ(int cave, int minFloor, int floor) {
+    int k = floor - minFloor;
+    if (k < 0) k = 0;
+    if (k > ZT_MAX) k = ZT_MAX;
+    ztSync(cave, minFloor);
+    return ztTab[k];
+}
+static float zTopS(const C3State* s, int k) { return c3FloorZ(s->cave, s->minFloor, s->minFloor + k); }   // front plane of floor chunk k
+static int   lenAt(const C3State* s, int k) { return c3FloorD(s->cave, s->minFloor + k); }
+static int   curD(const C3State* s)         { return c3FloorD(s->cave, s->floor); }
+// The chunk that holds z (behind the entrance), and how far into it z is
+static int chunkAt(const C3State* s, float z, float* dIn) {
+    ztSync(s->cave, s->minFloor);
+    int lo = 0, hi = ZT_MAX;                       // the last k whose front is at or in front of z
+    while (lo < hi) { int m = (lo + hi + 1) / 2; if (ztTab[m] >= z) lo = m; else hi = m - 1; }
+    if (dIn) *dIn = ztTab[lo] - z;
+    return lo;
+}
 
 static bool inBossCell(const C3State* s, int cx, int cy) {
     return s->bossActive && cx >= s->bossX0 && cx < s->bossX0 + s->bossCells && cy >= s->bossY0 && cy < s->bossY0 + s->bossCells;
@@ -56,7 +84,7 @@ static bool inBossVox(const C3State* s, int x, int z) {
 }
 // Is voxel (x, y, z) of the current floor's chunk solid?
 static bool vox(const C3State* s, int x, int y, int z) {
-    if (x < 0 || x >= CHUNK_W || y < 0 || y >= CHUNK_H || z < 0 || z >= CHUNK_D) return false;
+    if (x < 0 || x >= CHUNK_W || y < 0 || y >= CHUNK_H || z < 0 || z >= curD(s)) return false;
     if (inBossVox(s, x, z)) return true;
     int row = c3Row(y, z);
     return s->grid[row * C3_COLS + x] != 0;
@@ -169,23 +197,23 @@ static bool pointSolid(const C3State* s, float x, float z, float y) {
     if (s->room) { const C3Room* rm = roomOf(s); return rm && rm->solid ? rm->solid(s, x, z) : false; }
     if (z >= 0.0f) return townSolid(s, x, z);
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.02f;    // the entrance tunnel
-    float d = -ENTRY_LEN - z;
-    int k = (int)(d / CHUNK_D);
+    float d;
+    int k = chunkAt(s, z, &d);
     if (fabsf(x) > CHUNK_W * 0.5f - 0.02f) return true;
     int fi = floorIdx(s);
     if (k > fi) return true;                                        // rock beyond the current floor
     if (s->bossGong && boss3dGongSolid(s, x, z)) return true;       // the Boss Gong's frame (boss3d.c)
     if (k < fi) return false;
-    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
+    int z3 = (int)d, x3 = (int)floorf(x + CHUNK_W * 0.5f);
     return colSolid(s, x3, z3, y + STEP_EPS, y + PLAYER_H);         // blocks your body overlaps (feet to head)
 }
 // The top of the highest block under (x, z) at or below the feet height y (0 = the cave floor)
 static float groundAt(const C3State* s, float x, float z, float y) {
     if (s->room || z >= -ENTRY_LEN) return 0.0f;
-    float d = -ENTRY_LEN - z;
-    int k = (int)(d / CHUNK_D);
+    float d;
+    int k = chunkAt(s, z, &d);
     if (k != floorIdx(s) || fabsf(x) > CHUNK_W * 0.5f) return 0.0f;
-    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
+    int z3 = (int)d, x3 = (int)floorf(x + CHUNK_W * 0.5f);
     for (int y3 = (int)floorf(y + STEP_EPS) - 1; y3 >= 0; y3--)
         if (y3 < CHUNK_H && vox(s, x3, y3, z3)) return (float)(y3 + 1);
     return 0.0f;
@@ -279,13 +307,13 @@ static bool camSolid(const C3State* s, float x, float y, float z) {
     }
     if (y < 0.15f || y > roofAt(z) - 0.15f) return true;
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.25f;
-    float d = -ENTRY_LEN - z;
-    int k = (int)(d / CHUNK_D);
+    float d;
+    int k = chunkAt(s, z, &d);
     if (fabsf(x) > CHUNK_W * 0.5f - 0.25f) return true;
     int fi = floorIdx(s);
     if (k > fi) return true;
     if (k < fi) return false;
-    return vox(s, (int)floorf(x + CHUNK_W * 0.5f), (int)y, (int)(d - CHUNK_D * k));
+    return vox(s, (int)floorf(x + CHUNK_W * 0.5f), (int)y, (int)d);
 }
 
 // ===================================================================
@@ -353,18 +381,18 @@ void c3KeepOut(const C3State* s) {
         if (c3p.z < 0.0f && fabsf(c3p.x) > ENTRY_HALF_W - 0.4f && c3p.z > -ENTRY_LEN) c3p.x *= 0.8f;
     }
 }
-float c3FloorFrontZ(const C3State* s) { return zTop(floorIdx(s)); }
+float c3FloorFrontZ(const C3State* s) { return zTopS(s, floorIdx(s)); }
 // Knocked back by a boss: out of the (now solid) boss chunk, in front of the floor before it
 // Pause menu teleport: just in front of the floor you're digging, facing it
 void c3PlaceAtFace(const C3State* s) {
     if (inRoom) return;
-    c3p.x = -1.2f; c3p.z = zTop(floorIdx(s)) + 1.6f; c3p.y = 0.0f; c3p.vy = 0.0f;
+    c3p.x = -1.2f; c3p.z = zTopS(s, floorIdx(s)) + 1.6f; c3p.y = 0.0f; c3p.vy = 0.0f;
     c3p.yaw = 0.0f; c3p.pitch = -0.08f;
     c3p.riding = false; c3p.ground = true;
     c3KeepOut(s);
 }
 void c3PlaceBeforeFloor(const C3State* s) {
-    float front = zTop(floorIdx(s));
+    float front = zTopS(s, floorIdx(s));
     if (s->room || inRoom || c3p.z > front + 0.6f) return;          // in town, a room, or already in front of it
     c3p.x = -1.2f; c3p.z = front + 1.6f; c3p.y = 0.0f; c3p.vy = 0.0f;
     c3p.yaw = 0.0f; c3p.pitch = -0.08f;                              // facing the floor (-z)
@@ -378,7 +406,7 @@ bool c3CellExposed(const C3State* s, int cx, int cy) {
     static const int D[6][3] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
     for (int i = 0; i < 6; i++) {
         int nx = x + D[i][0], ny = y + D[i][1], nz = z + D[i][2];
-        if (nx < 0 || nx >= CHUNK_W || ny < 0 || ny >= CHUNK_H || nz < 0 || nz >= CHUNK_D) continue;
+        if (nx < 0 || nx >= CHUNK_W || ny < 0 || ny >= CHUNK_H || nz < 0 || nz >= curD(s)) continue;
         if (!vox(s, nx, ny, nz)) return true;
     }
     return false;
@@ -392,7 +420,7 @@ float c3CellDist(const C3State* s, int cx, int cy) {   // from the miner's eyes 
 
 int c3PlayerFloor(const C3State* s) {
     if (c3p.z >= -ENTRY_LEN) return 0;
-    int k = (int)((-ENTRY_LEN - c3p.z) / CHUNK_D);
+    int k = chunkAt(s, c3p.z, NULL);
     if (k > floorIdx(s)) k = floorIdx(s);
     return s->minFloor + k;
 }
@@ -507,7 +535,7 @@ bool c3Raycast(const C3State* s, int* cx, int* cy, float* dist) {
     float o[3] = { lastEye[0], lastEye[1], lastEye[2] };
     float ex = c3p.x, ey = c3p.y + EYE_H, ez = c3p.z;
     int fi = floorIdx(s);
-    float zt = zTop(fi);
+    float zt = zTopS(s, fi);
     float tMax = c3p.camDist + 4.4f;
     for (float t = 0.0f; t < tMax; t += 0.04f) {
         float x = o[0] + f[0] * t, y = o[1] + f[1] * t, z = o[2] + f[2] * t;
@@ -518,7 +546,7 @@ bool c3Raycast(const C3State* s, int* cx, int* cy, float* dist) {
         if (fabsf(x) >= CHUNK_W * 0.5f) return false;               // side wall
         if (z > zt) continue;                                       // dug-out floors in front
         float d = zt - z;
-        if (d >= CHUNK_D) return false;                             // the rock behind
+        if (d >= curD(s)) return false;                             // the rock behind
         int x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)y, z3 = (int)d;
         if (vox(s, x3, y3, z3)) {
             *cx = x3; *cy = c3Row(y3, z3);
@@ -536,7 +564,7 @@ bool c3Raycast(const C3State* s, int* cx, int* cy, float* dist) {
 void c3CellCenter(const C3State* s, int cx, int cy, float out[3]) {
     out[0] = -CHUNK_W * 0.5f + cx + 0.5f;
     out[1] = (float)c3CellY(cy) + 0.5f;
-    out[2] = zTop(floorIdx(s)) - c3CellZ(cy) - 0.5f;
+    out[2] = zTopS(s, floorIdx(s)) - c3CellZ(cy) - 0.5f;
 }
 
 // ---- spots ----
@@ -673,11 +701,11 @@ static void lightRaw(float x, float y, float z, float c, float l[3]) {
     // lanterns: the cave mouth, and one pair on every floor's support beam
     float lz[8], lx[8]; int n = 0;
     lx[n] = -2.9f; lz[n++] = 0.4f; lx[n] = 2.9f; lz[n++] = 0.4f;
-    int k0 = (int)((-ENTRY_LEN - z) / CHUNK_D);
+    int k0 = z < -ENTRY_LEN ? chunkAt(S, z, NULL) : 0;
     int fi1 = floorIdx(S) + 1;
     for (int k = k0 - 1; k <= k0 + 1; k++) {
         if (k < 1 || k > fi1) continue;
-        lx[n] = -6.4f; lz[n++] = zTop(k); lx[n] = 6.4f; lz[n++] = zTop(k);
+        lx[n] = -6.4f; lz[n++] = zTopS(S, k); lx[n] = 6.4f; lz[n++] = zTopS(S, k);
     }
     float dy = y - 2.2f, dy2 = dy * dy;
     for (int i = 0; i < n; i++) {
@@ -1019,13 +1047,13 @@ static const FacRect* FR;          // facade rects of this frame
 static void buildNextFace(float z0, int secNext) {
     const C3State* s = S;
     float o[3], U[3], V[3], uv[4][2];
-    const float zf = z0 - CHUNK_D;                                 // the face's plane
+    const float zf = z0 - curD(s);                                 // the face's plane
     bool boss = s->nextBoss && s->nextGrid && s->nextBossType > 0;
     float pulse = 0.5f + 0.5f * sinf(s->frame * 0.07f);
     int bx0 = s->bossCells > 0 ? s->bossX0 : 3, bx1 = s->bossCells > 0 ? s->bossX0 + s->bossCells : 11;
     for (int y3 = 0; y3 < CHUNK_H; y3++)
         for (int x3 = 0; x3 < CHUNK_W; x3++) {
-            if (vox(s, x3, y3, CHUNK_D - 1)) continue;
+            if (vox(s, x3, y3, curD(s) - 1)) continue;
             voxFace(F_PZ, -CHUNK_W * 0.5f + x3, (float)y3, zf - 1, 1, o, U, V);
             if (boss && x3 >= bx0 && x3 < bx1) {                   // the boss ore, breathing a red glow
                 float tint[3] = { 1.0f + 0.5f * pulse, 0.78f + 0.14f * pulse, 0.74f + 0.1f * pulse };
@@ -1064,9 +1092,10 @@ static void buildChunkShell(int k, bool current) {
     const C3State* s = S;
     int f = s->minFloor + k;
     int sec = mineSection(s->cave, f), secNext = mineSection(s->cave, f + 1 > s->maxFloor ? f : f + 1);
-    float z0 = zTop(k);
+    float z0 = zTopS(s, k);
     float o[3], U[3], V[3];
-    for (int z3 = 0; z3 < CHUNK_D; z3++) {
+    const int D = lenAt(s, k);                                     // 6-8 long (boss floors 4)
+    for (int z3 = 0; z3 < D; z3++) {
         float wz = z0 - z3 - 1;                                    // min z of this slice
         for (int x3 = 0; x3 < CHUNK_W; x3++) {
             float wx = -CHUNK_W * 0.5f + x3;
@@ -1101,16 +1130,17 @@ static void buildChunkShell(int k, bool current) {
         spriteMisc(MT_LANTERN, -6.45f, H - 0.85f, z0, 0.42f, lc);
         spriteMisc(MT_LANTERN, 6.45f, H - 0.85f, z0, 0.42f, lc);
     }
-    if (cart3dShown(s) && !current) railRun(z0 - CHUNK_D, z0);     // the Mine Cart's rails (cart3d.c)
+    if (cart3dShown(s) && !current) railRun(z0 - D, z0);     // the Mine Cart's rails (cart3d.c)
 }
 
 static void buildCurrentOres(void) {
     const C3State* s = S;
     int k = floorIdx(s);
-    float z0 = zTop(k);
+    float z0 = zTopS(s, k);
     float pulse = 1.18f + 0.18f * sinf(s->frame * 0.25f);
     float o[3], U[3], V[3], uv[4][2];
-    for (int z3 = 0; z3 < CHUNK_D; z3++)
+    const int D = curD(s);
+    for (int z3 = 0; z3 < D; z3++)
         for (int y3 = 0; y3 < CHUNK_H; y3++)
             for (int x3 = 0; x3 < CHUNK_W; x3++) {
                 if (!vox(s, x3, y3, z3)) continue;
@@ -1121,7 +1151,7 @@ static void buildCurrentOres(void) {
                 bool chest = !boss && x3 == s->chestX && row == s->chestY;
                 bool open[6] = {
                     z3 == 0 || !vox(s, x3, y3, z3 - 1),
-                    z3 < CHUNK_D - 1 && !vox(s, x3, y3, z3 + 1),
+                    z3 < D - 1 && !vox(s, x3, y3, z3 + 1),
                     x3 < CHUNK_W - 1 && !vox(s, x3 + 1, y3, z3),
                     x3 > 0 && !vox(s, x3 - 1, y3, z3),
                     y3 < CHUNK_H - 1 && !vox(s, x3, y3 + 1, z3),
@@ -1171,7 +1201,7 @@ static void buildCurrentOres(void) {
     if (s->golden && !s->cleared) {
         for (int i = 0; i < 10; i++) {
             unsigned h = hash32((unsigned)(i * 7919 + (s->frame / 9) * 104729));
-            int x3 = h % CHUNK_W, y3 = (h >> 8) % CHUNK_H, z3 = (h >> 12) % CHUNK_D;
+            int x3 = h % CHUNK_W, y3 = (h >> 8) % CHUNK_H, z3 = (h >> 12) % D;
             if (!vox(s, x3, y3, z3) || (z3 > 0 && vox(s, x3, y3, z3 - 1))) continue;
             float col[3] = { 1.4f, 1.25f, 0.8f };
             float sz = 0.12f + 0.2f * fabsf(sinf(s->frame * 0.2f + i));
@@ -1185,7 +1215,7 @@ static int wallSecAt(float z, float* halfW) {             // the section of the 
     const C3State* s = S;
     if (z > -0.2f) return -1;
     if (z > -ENTRY_LEN) { *halfW = ENTRY_HALF_W; return mineSection(s->cave, s->minFloor); }
-    int k = (int)((-ENTRY_LEN - z) / CHUNK_D);
+    int k = chunkAt(s, z, NULL);
     if (k > floorIdx(s)) return -1;
     *halfW = CHUNK_W * 0.5f;
     return mineSection(s->cave, s->minFloor + k);
@@ -1193,11 +1223,11 @@ static int wallSecAt(float z, float* halfW) {             // the section of the 
 static bool wallAir(float x, float y, float z) {          // nothing solid at this point (ore blocks, the boss)
     const C3State* s = S;
     if (z > -ENTRY_LEN) return true;
-    int k = (int)((-ENTRY_LEN - z) / CHUNK_D), fi = floorIdx(s);
+    int k = chunkAt(s, z, NULL), fi = floorIdx(s);
     if (k < fi) return true;
     if (k > fi) return false;
-    int z3 = (int)(zTop(k) - z), x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)floorf(y);
-    if (z3 < 0 || z3 >= CHUNK_D || x3 < 0 || x3 >= CHUNK_W || y3 < 0 || y3 >= CHUNK_H) return true;
+    int z3 = (int)(zTopS(s, k) - z), x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)floorf(y);
+    if (z3 < 0 || z3 >= curD(s) || x3 < 0 || x3 >= CHUNK_W || y3 < 0 || y3 >= CHUNK_H) return true;
     return !vox(s, x3, y3, z3);
 }
 static void buildWallMotes(const C3Camera* cam) {
@@ -1618,7 +1648,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
 
     // Cave: from a couple of floors behind you to the floor you're digging
     int fi = floorIdx(s);
-    int here = cam->eye[2] < -ENTRY_LEN ? (int)((-ENTRY_LEN - cam->eye[2]) / CHUNK_D) : 0;
+    int here = cam->eye[2] < -ENTRY_LEN ? chunkAt(s, cam->eye[2], NULL) : 0;
     if (here > fi) here = fi;
     int k0 = here - 2, k1 = here + 4;
     if (k0 < 0) k0 = 0;
@@ -1630,7 +1660,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
         float p = 0.5f + 0.5f * sinf(s->frame * 0.07f), a = 0.5f + 0.18f * p;
         float* g = glowAt[nGlow];
         g[0] = -CHUNK_W * 0.5f + s->bossX0 + s->bossCells * 0.5f; g[1] = 1.3f;
-        g[2] = zTop(fi) - 1.0f - (c3CellZ(s->bossY0 + s->bossCells - 1) - c3CellZ(s->bossY0) + 1) * 0.5f;
+        g[2] = zTopS(s, fi) - 1.0f - (c3CellZ(s->bossY0 + s->bossCells - 1) - c3CellZ(s->bossY0) + 1) * 0.5f;
         g[3] = 0.45f; g[4] = 30.0f;
         for (int i = 0; i < 3; i++) glowRgb[nGlow][i] = s->bossRgb[i] / 255.0f * a;
         nGlow++;
@@ -1652,8 +1682,8 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     // tunnel's inner end: everything that hole hides is dropped before it's lit.
     meshSetPortal(-ENTRY_LEN, -ENTRY_HALF_W - 0.25f, ENTRY_HALF_W + 0.25f, -0.25f, 3.25f);
     for (int k = k0; k <= k1; k++) {                               // whole floors off screen are skipped,
-        float zt = zTop(k);                                        // whole floors on screen skip the per-quad test
-        int vis = meshBoxView(-CHUNK_W * 0.5f - 1, -1, zt - CHUNK_D - 1, CHUNK_W * 0.5f + 1, CHUNK_H + 0.2f, zt + 0.35f);
+        float zt = zTopS(s, k);                                        // whole floors on screen skip the per-quad test
+        int vis = meshBoxView(-CHUNK_W * 0.5f - 1, -1, zt - lenAt(s, k) - 1, CHUNK_W * 0.5f + 1, CHUNK_H + 0.2f, zt + 0.35f);
         if (vis == 0) continue;
         if (vis == 1) meshViewSkip(true);
         buildChunkShell(k, k == fi);

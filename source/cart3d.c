@@ -156,9 +156,7 @@ static struct {
 
 bool cart3dShown(const C3State* s) { return s->hasCart || s->partnerCart; }
 float cart3dHomeZ(const C3State* s) {
-    int k = s->floor - s->minFloor;
-    if (k < 0) k = 0;
-    return -ENTRY_LEN - CHUNK_D * (float)k + 1.0f;       // the last stretch of rails before the floor you dig
+    return c3FloorFrontZ(s) + 1.0f;                     // the last stretch of rails before the floor you dig
 }
 bool  cart3dAboard(void) { return C.state == CS_RIDE && C.rider == 0; }
 // The cart is solid: its box is 13 x 18 voxels (about 0.93 x 1.29 blocks) on the rails.

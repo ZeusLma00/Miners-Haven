@@ -386,7 +386,8 @@ static void sendFloor(void) {
     mhcFillFloor(&f);
     f.floorId = floorId;
     f.hpMult = (u8)hpMult;
-    memcpy(f.frac, frac, sizeof(frac));
+    for (int y = 0; y < COOP_ROWS; y++)
+        for (int x = 0; x < COOP_COLS; x++) f.frac[y][x] = coopFracPack(frac[y][x]);
     f.bossFrac = bossFrac;
     mhcBossClockGet(&f.bossClockOn, &f.bossClockLeft, &f.bossBackFloor);
     netSend(M_FLOOR, &f, sizeof(f), true);
@@ -896,7 +897,8 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         const CoopFloor* f = data;
         floorId = f->floorId;
         hpMult = f->hpMult ? f->hpMult : hpMult;
-        memcpy(frac, f->frac, sizeof(frac));
+        for (int y = 0; y < COOP_ROWS; y++)
+            for (int x = 0; x < COOP_COLS; x++) frac[y][x] = coopFracUnpack(f->frac[y][x]);
         bossFrac = f->bossFrac;
         loadingFloor = true;
         mhcLoadFloor(f);
