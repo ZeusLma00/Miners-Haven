@@ -1535,8 +1535,7 @@ static void buildDrillBody(int style) {
     for (int y = 4; y < 10; y++) for (int x = -3; x < 3; x++) DV(x, y, 4, 5);           // back cap
     for (int y = 5; y < 9; y++) for (int x = -2; x < 2; x++) DV(x, y, 5, 5);
     // the chuck: a stepped collar round the axis
-    for (int z = -12; z < -9; z++) dRing(z, 0, z == -11 ? 3.7f : 3.2f, 5);
-    dRing(-11, 3.0f, 3.7f, style == DS_STARFORGE || style == DS_NEBULA ? 7 : 6);
+    for (int z = -12; z < -9; z++) dRing(z, 0, z == -11 ? 2.9f : 3.2f, 5);      // (its lip is on the rotor)
     // trimmings (housing: x -4..3, y 3..10, z -9..3; its top is y 10, its sides x -5 / 4)
     switch (style) {
     case DS_MYCELITE:
@@ -1565,14 +1564,6 @@ static void buildDrillBody(int style) {
         DV(-1, 15, -3, 5); DV(0, 15, -3, 5); DV(-1, 16, -3, 6); DV(0, 16, -3, 6);   // the cap
         break;
     case DS_BLOOM:
-        for (int k = 0; k < 6; k++) {                                     // a ring of petals round the chuck
-            float a = k * 1.0472f + 0.3f, cx = cosf(a), cy = sinf(a);
-            for (int t = 4; t <= 6; t++) {
-                int x = (int)floorf(cx * t), y = (int)floorf(DAXIS + cy * t);
-                DV(x, y, -11, 8); if (t < 6) DV(x, y, -10, 8);
-                if (t == 5) DV((int)floorf(cx * t - cy), (int)floorf(DAXIS + cy * t + cx), -11, 8);
-            }
-        }
         for (int z = -8; z < 2; z += 4) {                                 // leaves climbing the housing
             DV(-5, 8, z, 6); DV(-6, 8, z + 1, 6); DV(-6, 9, z + 1, 6); DV(-5, 9, z + 2, 1);
             DV(4, 9, z + 2, 6); DV(5, 9, z + 3, 6); DV(5, 10, z + 3, 6); DV(4, 10, z + 4, 1);
@@ -1600,7 +1591,6 @@ static void buildDrillBody(int style) {
             if (y > 3 && y < 10 && z > -9 && z < 3) DV(s ? 4 : -5, y, z, i & 1 ? 8 : 6);
         }
         for (int z = -6; z < 0; z++) for (int x = -2; x < 2; x++) DV(x, 11, z, z == -6 || z == -1 || x == -2 || x == 1 ? 5 : 7);   // core window
-        dRing(-10, 4.8f, 5.7f, 8);                                        // the orbit ring
         break;
     case DS_CELESTIUM:
         for (int z = -8; z < 3; z++) { DV(-5, 4, z, 5); DV(4, 4, z, 5); DV(-5, 9, z, 5); DV(4, 9, z, 5); }   // gold filigree
@@ -1609,7 +1599,6 @@ static void buildDrillBody(int style) {
             for (int y = 5; y < 9; y++) for (int z = -5; z < -1; z++) { float dy = y - 6.5f, dz = z + 2.5f; if (dy * dy + dz * dz < 3.3f) DV(x, y, z, 7); }
             DV(x, 10, -3, 8); DV(x, 3, -4, 8); DV(x, 7, -7, 8); DV(x, 6, 0, 8);
         }
-        dRing(-13, 4.6f, 5.5f, 8);                                        // a halo round the bit
         for (int z = -8; z < 2; z += 4) DV(-1, 11, z, 5), DV(0, 11, z, 5);
         break;
     case DS_STARFORGE:
@@ -1621,6 +1610,84 @@ static void buildDrillBody(int style) {
             DV(x, 15, 0, 8); DV(x + 1, 15, 1, 8); DV(x, 15, 1, 7); DV(x + 1, 15, 0, 7);
         }
         for (int z = -8; z < 3; z += 4) { DV(-5, 4, z, 4); DV(4, 4, z, 4); DV(-5, 9, z, 4); DV(4, 9, z, 4); }   // rivets
+        break;
+    }
+}
+// The rotor: the chuck's lip and the style's ring round the axis, its own part (MP_ROTOR) so
+// actors3d.c can turn it: segmented so the turning shows, plus a pinwheel of petals (Bloomstone),
+// an orbit ring with two moons (Nebula), a halo with gems (Celestium), an orbiting star (Astral),
+// a toothed gear (Starforge), glowing spore bulbs (Mycelite) or venom drops (Venom)
+static void buildDrillRotor(int style) {
+    for (int y = DAXIS - 7; y < DAXIS + 7; y++) for (int x = -7; x < 7; x++) {       // the lip, in 6 segments
+        float d = dAx(x, y);
+        if (d < 3.0f || d > 3.7f) continue;
+        float a = atan2f(y + 0.5f - DAXIS, x + 0.5f);
+        int seg = (int)floorf((a + 3.1416f) / 1.0472f);
+        DV(x, y, -11, (seg & 1) ? 5 : (style == DS_STARFORGE || style == DS_NEBULA ? 7 : 6));
+    }
+    switch (style) {
+    case DS_MYCELITE:
+        for (int k = 0; k < 6; k++) {                                     // spore bulbs on short stalks
+            float a = k * 1.0472f, cx = cosf(a), cy = sinf(a);
+            DV((int)floorf(cx * 4.0f), (int)floorf(DAXIS + cy * 4.0f), -10, 4);
+            DV((int)floorf(cx * 4.9f), (int)floorf(DAXIS + cy * 4.9f), -10, 7);
+            DV((int)floorf(cx * 4.9f), (int)floorf(DAXIS + cy * 4.9f), -11, 8);
+        }
+        break;
+    case DS_VENOM:
+        for (int k = 0; k < 3; k++) {                                     // three curved fan blades with venom tips
+            float a0 = k * 2.0944f;
+            for (int t = 0; t < 5; t++) {
+                float a = a0 + t * 0.16f, r = 3.8f + t * 0.35f;
+                DV((int)floorf(cosf(a) * r), (int)floorf(DAXIS + sinf(a) * r), -10, t == 4 ? 7 : 6);
+            }
+        }
+        break;
+    case DS_BLOOM:
+        for (int k = 0; k < 6; k++) {                                     // a pinwheel of petals
+            float a = k * 1.0472f + 0.3f, cx = cosf(a), cy = sinf(a);
+            for (int t = 4; t <= 6; t++) {
+                int x = (int)floorf(cx * t), y = (int)floorf(DAXIS + cy * t);
+                DV(x, y, -11, t == 6 ? 11 : 8); if (t < 6) DV(x, y, -10, 8);
+                if (t == 5) DV((int)floorf(cx * t - cy), (int)floorf(DAXIS + cy * t + cx), -11, 8);
+            }
+        }
+        break;
+    case DS_ASTRAL:
+        dRing(-10, 4.9f, 5.4f, 1);                                        // a faint track with a star riding it
+        for (int k = 0; k < 2; k++) {
+            float a = k * 3.1416f + 0.6f;
+            int x = (int)floorf(cosf(a) * 5.3f), y = (int)floorf(DAXIS + sinf(a) * 5.3f);
+            DV(x, y, -10, 7); DV(x + 1, y, -10, 8); DV(x - 1, y, -10, 8); DV(x, y + 1, -10, 8); DV(x, y - 1, -10, 8);
+            DV(x, y, -9, 7); DV(x, y, -11, 7);
+        }
+        break;
+    case DS_NEBULA:
+        dRing(-10, 4.8f, 5.7f, 8);                                        // the orbit ring and its two moons
+        for (int k = 0; k < 2; k++) {
+            float a = k * 3.1416f + 1.2f;
+            float cx = cosf(a) * 5.2f, cy = DAXIS + sinf(a) * 5.2f;
+            for (int y = (int)cy - 1; y <= (int)cy + 1; y++) for (int x = (int)cx - 1; x <= (int)cx + 1; x++) for (int z = -11; z <= -9; z++) {
+                float dx = x + 0.5f - cx, dy = y + 0.5f - cy, dz = z + 10.0f;
+                if (dx * dx + dy * dy + dz * dz < 2.3f) DV(x, y, z, k ? 7 : 6);
+            }
+        }
+        break;
+    case DS_CELESTIUM:
+        dRing(-13, 4.6f, 5.5f, 8);                                        // a halo round the bit, with four gems
+        for (int k = 0; k < 4; k++) {
+            float a = k * 1.5708f + 0.785f;
+            int x = (int)floorf(cosf(a) * 5.1f), y = (int)floorf(DAXIS + sinf(a) * 5.1f);
+            DV(x, y, -13, 7); DV(x, y, -12, 7); DV(x, y, -14, 11);
+        }
+        break;
+    case DS_STARFORGE:
+        dRing(-10, 3.6f, 4.5f, 5);                                        // a toothed gear
+        for (int k = 0; k < 8; k++) {
+            float a = k * 0.7854f, cx = cosf(a), cy = sinf(a);
+            for (int t = 0; t < 2; t++) DV((int)floorf(cx * (4.8f + t)), (int)floorf(DAXIS + cy * (4.8f + t)), -10, t ? 8 : 4);
+        }
+        dRing(-10, 3.6f, 3.9f, 7);                                        // glowing where it meets the chuck
         break;
     }
 }
@@ -1796,6 +1863,8 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     }
     HX = TW + 2; HYc = HIP + 1;
     o->part[MP_BIT].q0 = o->part[MP_BIT].q1 = m->n;
+    o->part[MP_ROTOR].q0 = o->part[MP_ROTOR].q1 = m->n;
+    o->drillStyle = -1; o->glowKey = 0;
     o->drill = pk >= W3_FIRST_DRILL && pk < W3_PICK_TIERS;
     if (o->drill) {
         int st = pk - W3_FIRST_DRILL;
@@ -1805,8 +1874,20 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
         partBegin(HX - 5, HYc + DAXIS - 5, -27, HX + 5, HYc + DAXIS + 5, -11);
         buildDrillBit(st);
         partEnd(&o->part[MP_BIT], TW + 2.0f, NECK - 2.0f, 0);
+        partBegin(HX - 8, HYc + DAXIS - 8, -15, HX + 8, HYc + DAXIS + 8, -8);
+        buildDrillRotor(st);
+        partEnd(&o->part[MP_ROTOR], TW + 2.0f, NECK - 2.0f, 0);
         o->handY = (float)HYc - (NECK - 2.0f);
         o->bitAxisY = (float)(HYc + DAXIS) - (NECK - 2.0f);
+        o->drillStyle = st;
+        o->rotorZ = st == DS_CELESTIUM ? -13.0f : -10.5f;
+        o->tip[0] = 0; o->tip[1] = o->bitAxisY; o->tip[2] = -26.0f;
+        static const float EM[7][3] = {        // particle source, relative to the hand (x, y, z)
+            { -2.5f, 15.0f, -6.0f },  { 0.0f, 15.0f, -3.0f }, { 0.0f, 13.0f, -1.5f }, { 0.0f, 7.0f, -3.0f },
+            { 0.0f, 12.0f, -3.0f },   { 0.0f, 7.0f, -3.0f },  { -1.0f, 16.0f, 1.0f } };
+        o->emit[0] = EM[st][0]; o->emit[1] = EM[st][1] + o->handY; o->emit[2] = EM[st][2];
+        o->glowKey = KP(7);
+        for (int i = 0; i < 3; i++) o->glowRgb[i] = DRILLDEF[st].c[7][i];
     } else if (pk >= 0) {
         partBegin(HX - 5, HYc - 11, -PICK_HAND - 1, HX + 5, HYc + 11, PICK_COLS - PICK_HAND + 1);
         buildPick(pk);
