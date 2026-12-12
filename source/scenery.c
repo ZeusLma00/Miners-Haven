@@ -917,79 +917,165 @@ void drawSellerStall(float x0) {
 
 // The Shop: a two-storey timber-framed outfitter with a big display
 // window full of pickaxes, a blue awning and a hanging gold pick sign.
+// Each world's Shop wears its own colors (chase, Dec 12): Haven's timber shop, the Ember Forge's
+// soot and iron, Frostbite Outfitters under snow, Spore & Sprout's mushroom-cap roof, the
+// Starfall Emporium's midnight slate and gold.
+typedef struct {
+    u8 found[3], foundLine[3], foundTop[3];
+    u8 plank[3], plankLine[3], plaster[3], timber[3], brace[3];
+    u8 roofA[3], roofB[3], roofDot[3], eave[3], ridge[3];
+    u8 awnA[3], awnB[3], door[3], doorFrame[3], winLit[3];
+} ShopPal;
+static const ShopPal SHOP_PAL[5] = {
+    { {128,122,116},{100,96,92},{156,150,142}, {150,102,62},{126,84,50}, {226,214,190},{96,64,40},{110,74,46},
+      {52,60,98},{62,70,110},{38,44,72},{40,46,76},{180,150,80}, {60,96,180},{236,232,220}, {120,76,44},{96,64,40},{255,214,120} },
+    { {66,58,60},{46,40,42},{92,82,84}, {92,58,44},{70,44,34}, {150,120,112},{44,38,42},{56,48,52},
+      {124,40,34},{146,52,40},{80,24,22},{70,26,24},{255,150,60}, {40,34,38},{196,60,40}, {84,52,40},{44,38,42},{255,150,70} },
+    { {150,160,176},{120,130,148},{232,240,250}, {138,112,92},{112,90,74}, {232,236,244},{110,86,70},{124,98,80},
+      {236,242,252},{214,226,244},{170,190,220},{190,206,232},{200,230,255}, {80,140,200},{240,246,255}, {120,92,72},{110,86,70},{255,220,150} },
+    { {96,86,74},{72,64,56},{124,140,80}, {120,92,70},{96,72,54}, {214,206,170},{88,66,52},{100,76,58},
+      {184,56,62},{206,70,74},{140,38,46},{120,36,44},{240,230,200}, {96,150,70},{236,224,184}, {110,80,56},{88,66,52},{170,255,190} },
+    { {200,196,216},{160,156,184},{236,234,246}, {70,62,112},{54,48,92}, {222,218,240},{44,46,96},{58,60,112},
+      {40,38,92},{52,48,112},{28,26,64},{30,28,70},{240,200,96}, {40,44,110},{236,198,96}, {60,56,110},{44,46,96},{210,220,255} },
+};
 void drawShopHouse(float x0) {
     float n = night();
+    const ShopPal* P = &SHOP_PAL[worldIdx < 0 || worldIdx > 4 ? 0 : worldIdx];
     // stone foundation
-    R(x0, 182, 70, 8, 128, 122, 116);
-    for (int c = 0; c < 6; c++) R(x0 + c * 12 + 11, 182, 1, 8, 100, 96, 92);
-    R(x0, 182, 70, 1, 156, 150, 142);
-    // ground floor: warm planks
-    R(x0 + 1, 148, 68, 34, 150, 102, 62);
-    for (int i = 0; i < 6; i++) R(x0 + 1, 153 + i * 5, 68, 1, 126, 84, 50);
+    R(x0, 182, 70, 8, C3(P->found));
+    for (int c = 0; c < 6; c++) R(x0 + c * 12 + 11, 182, 1, 8, C3(P->foundLine));
+    R(x0, 182, 70, 1, C3(P->foundTop));
+    // ground floor: planks
+    R(x0 + 1, 148, 68, 34, C3(P->plank));
+    for (int i = 0; i < 6; i++) R(x0 + 1, 153 + i * 5, 68, 1, C3(P->plankLine));
     // upper floor: plaster with timber frame
-    R(x0 + 3, 126, 64, 22, 226, 214, 190);
-    R(x0 + 3, 126, 64, 2, 96, 64, 40);
-    R(x0 + 3, 146, 64, 3, 96, 64, 40);
+    R(x0 + 3, 126, 64, 22, C3(P->plaster));
+    R(x0 + 3, 126, 64, 2, C3(P->timber));
+    R(x0 + 3, 146, 64, 3, C3(P->timber));
     static const int posts[4] = { 3, 24, 44, 64 };
-    for (int i = 0; i < 4; i++) R(x0 + posts[i], 126, 3, 22, 96, 64, 40);
+    for (int i = 0; i < 4; i++) R(x0 + posts[i], 126, 3, 22, C3(P->timber));
     for (int k = 0; k < 9; k++) {            // cross braces in the two outer bays
-        R(x0 + 6 + k * 2, 128 + k * 2, 2, 2, 110, 74, 46);
-        R(x0 + 47 + k * 2, 144 - k * 2, 2, 2, 110, 74, 46);
+        R(x0 + 6 + k * 2, 128 + k * 2, 2, 2, C3(P->brace));
+        R(x0 + 47 + k * 2, 144 - k * 2, 2, 2, C3(P->brace));
     }
-    window(x0 + 30, 131, 10, 10, 255, 214, 120);
-    R(x0 + 28, 142, 14, 3, 120, 80, 48);                     // flower box
-    R(x0 + 29, 140, 2, 2, 240, 90, 110);  R(x0 + 33, 140, 2, 2, 250, 220, 90);  R(x0 + 37, 140, 2, 2, 240, 90, 110);
-    // roof: dark slate, stepped, with a ridge cap
+    window(x0 + 30, 131, 10, 10, C3(P->winLit));
+    R(x0 + 28, 142, 14, 3, C3(P->timber));                   // flower box
+    if (worldIdx == W_HAVEN) { R(x0 + 29, 140, 2, 2, 240, 90, 110);  R(x0 + 33, 140, 2, 2, 250, 220, 90);  R(x0 + 37, 140, 2, 2, 240, 90, 110); }
+    // roof: stepped, with a ridge cap
     for (int i = 0; i < 4; i++) {
         int w = 80 - i * 16;
-        R(x0 + 35 - w / 2, 122 - i * 3, w, 4, i % 2 ? 62 : 52, i % 2 ? 70 : 60, i % 2 ? 110 : 98);
-        for (int t = 0; t < w; t += 6) R(x0 + 35 - w / 2 + t, 125 - i * 3, 1, 1, 38, 44, 72);
+        R(x0 + 35 - w / 2, 122 - i * 3, w, 4, C3(i % 2 ? P->roofB : P->roofA));
+        for (int t = 0; t < w; t += 6) R(x0 + 35 - w / 2 + t, 125 - i * 3, 1, 1, C3(P->roofDot));
     }
-    R(x0 - 5, 124, 80, 3, 40, 46, 76);
-    R(x0 + 23, 113, 24, 2, 180, 150, 80);                    // brass ridge
-    // display window with pickaxes inside
-    R(x0 + 4, 155, 30, 22, 96, 64, 40);
-    if (n > 0.2f) E(x0 + 6, 157, 26, 18, lerpi(150, 255, n), lerpi(190, 214, n), lerpi(215, 130, n), 255);
+    R(x0 - 5, 124, 80, 3, C3(P->eave));
+    R(x0 + 23, 113, 24, 2, C3(P->ridge));
+    // display window with the goods inside
+    R(x0 + 4, 155, 30, 22, C3(P->timber));
+    if (n > 0.2f) E(x0 + 6, 157, 26, 18, lerpi(150, P->winLit[0], n), lerpi(190, P->winLit[1], n), lerpi(215, P->winLit[2], n), 255);
     else          R(x0 + 6, 157, 26, 18, 150, 190, 215);
-    R(x0 + 6, 172, 26, 3, 120, 84, 52);                      // shelf
-    static const u8 heads[3][3] = { { 190, 196, 210 }, { 240, 200, 70 }, { 110, 220, 235 } };
+    R(x0 + 6, 172, 26, 3, C3(P->doorFrame));                 // shelf
+    static const u8 heads[5][3][3] = {
+        { { 190, 196, 210 }, { 240, 200, 70 }, { 110, 220, 235 } },
+        { { 200, 80, 60 }, { 120, 110, 130 }, { 255, 160, 60 } },
+        { { 150, 220, 255 }, { 200, 230, 255 }, { 110, 170, 230 } },
+        { { 120, 200, 90 }, { 200, 120, 220 }, { 240, 210, 80 } },
+        { { 120, 230, 255 }, { 200, 160, 255 }, { 250, 220, 120 } },
+    };
     for (int i = 0; i < 3; i++) {
         float px = x0 + 9 + i * 8;
-        R(px, 160, 6, 2, C3(heads[i]));
-        R(px, 162, 1, 1, C3(heads[i]));
-        R(px + 5, 162, 1, 1, C3(heads[i]));
+        const u8* hc = heads[worldIdx < 0 || worldIdx > 4 ? 0 : worldIdx][i];
+        R(px, 160, 6, 2, C3(hc));
+        R(px, 162, 1, 1, C3(hc));
+        R(px + 5, 162, 1, 1, C3(hc));
         R(px + 2, 162, 2, 10, 140, 94, 54);
     }
-    R(x0 + 19, 157, 1, 18, 96, 64, 40);                      // window frame bar
-    if (n > 0.2f) E(x0 + 2, 177, 34, 4, 255, 214, 120, (int)(60 * n));
-    // striped blue awning over the window
+    R(x0 + 19, 157, 1, 18, C3(P->timber));                   // window frame bar
+    if (n > 0.2f) E(x0 + 2, 177, 34, 4, C3(P->winLit), (int)(60 * n));
+    // striped awning over the window
     for (int i = 0; i < 6; i++) {
-        bool blue = i % 2 == 0;
-        R(x0 + 2 + i * 6, 149, 6, 6, blue ? 60 : 236, blue ? 96 : 232, blue ? 180 : 220);
-        R(x0 + 3 + i * 6, 155, 4, 2, blue ? 60 : 236, blue ? 96 : 232, blue ? 180 : 220);
+        bool a = i % 2 == 0;
+        R(x0 + 2 + i * 6, 149, 6, 6, C3(a ? P->awnA : P->awnB));
+        R(x0 + 3 + i * 6, 155, 4, 2, C3(a ? P->awnA : P->awnB));
     }
     // door with a little lamp
-    R(x0 + 42, 155, 20, 27, 96, 64, 40);
-    R(x0 + 44, 157, 16, 25, 120, 76, 44);
-    R(x0 + 44, 166, 16, 1, 96, 60, 34);
-    R(x0 + 51, 157, 1, 25, 96, 60, 34);
+    R(x0 + 42, 155, 20, 27, C3(P->doorFrame));
+    R(x0 + 44, 157, 16, 25, C3(P->door));
+    R(x0 + 44, 166, 16, 1, C3(P->doorFrame));
+    R(x0 + 51, 157, 1, 25, C3(P->doorFrame));
     R(x0 + 56, 170, 2, 2, 240, 200, 80);
     R(x0 + 47, 159, 10, 5, 236, 226, 200);                   // OPEN sign
     R(x0 + 48, 161, 8, 1, 60, 140, 70);
-    if (n > 0.2f) { glow(x0 + 64, 153, 9, 255, 210, 120, (int)(90 * n)); E(x0 + 63, 152, 3, 3, 255, 236, 160, 255); }
+    if (n > 0.2f) { glow(x0 + 64, 153, 9, C3(P->winLit), (int)(90 * n)); E(x0 + 63, 152, 3, 3, 255, 236, 160, 255); }
     else R(x0 + 63, 152, 3, 3, 200, 210, 220);
-    // hanging sign with a gold pickaxe
+    // hanging sign: a gold pickaxe (an anvil at the forge, a snowflake, a mushroom, a star)
     R(x0 + 68, 134, 9, 1, 60, 44, 30);
     R(x0 + 70, 135, 1, 3, 60, 44, 30);  R(x0 + 76, 135, 1, 3, 60, 44, 30);
-    R(x0 + 68, 138, 11, 11, 120, 86, 52);
-    R(x0 + 69, 139, 9, 9, 92, 64, 38);
-    R(x0 + 70, 140, 7, 2, 250, 210, 80);
-    R(x0 + 73, 142, 1, 5, 200, 150, 70);
-    // barrel of picks out front
+    R(x0 + 68, 138, 11, 11, C3(P->doorFrame));
+    R(x0 + 69, 139, 9, 9, C3(P->door));
+    switch (worldIdx) {
+    case W_CRIMSON:   R(x0 + 70, 141, 7, 2, 200, 200, 210); R(x0 + 72, 143, 3, 2, 170, 170, 180); R(x0 + 71, 145, 5, 1, 170, 170, 180); break;
+    case W_FROST:     R(x0 + 73, 140, 1, 7, 230, 245, 255); R(x0 + 70, 143, 7, 1, 230, 245, 255); R(x0 + 71, 141, 1, 1, 230, 245, 255); R(x0 + 75, 141, 1, 1, 230, 245, 255); R(x0 + 71, 145, 1, 1, 230, 245, 255); R(x0 + 75, 145, 1, 1, 230, 245, 255); break;
+    case W_FUNGAL:    R(x0 + 70, 140, 7, 3, 200, 60, 70); R(x0 + 71, 140, 1, 1, 250, 240, 230); R(x0 + 74, 141, 1, 1, 250, 240, 230); R(x0 + 72, 143, 3, 4, 236, 226, 206); break;
+    case W_CELESTIAL: R(x0 + 73, 140, 1, 7, 250, 214, 100); R(x0 + 70, 143, 7, 1, 250, 214, 100); R(x0 + 72, 142, 3, 3, 250, 214, 100); break;
+    default:          R(x0 + 70, 140, 7, 2, 250, 210, 80); R(x0 + 73, 142, 1, 5, 200, 150, 70); break;
+    }
+    // a barrel of goods out front
     R(x0 - 10, 178, 9, 12, 130, 88, 50);
     R(x0 - 10, 181, 9, 1, 80, 80, 86);  R(x0 - 10, 186, 9, 1, 80, 80, 86);
     R(x0 - 8, 172, 1, 6, 140, 94, 54);  R(x0 - 9, 171, 4, 1, 190, 196, 210);
     R(x0 - 4, 170, 1, 8, 140, 94, 54);  R(x0 - 6, 169, 5, 1, 190, 196, 210);
+
+    // ---- what makes each world's front its own ----
+    if (worldIdx == W_CRIMSON) {
+        for (int i = 0; i < 7; i++) {                         // soot streaks up the plaster, glowing cracks in the foundation
+            int sx = 6 + (i * 37) % 58;
+            for (int k = 0; k < 6 + (i % 3) * 3; k++) R(x0 + sx + (k % 2), 146 - k * 2, 1, 2, 70, 56, 56);
+        }
+        R(x0 + 8, 185, 6, 1, 255, 120, 40); R(x0 + 13, 186, 1, 2, 255, 120, 40);
+        R(x0 + 40, 184, 7, 1, 255, 140, 50); R(x0 + 46, 185, 1, 2, 255, 120, 40);
+        R(x0 + 60, 186, 5, 1, 255, 120, 40);
+        for (int t = 0; t < 80; t += 9) R(x0 - 5 + t, 127, 2, 1, 255, 140, 60);   // embers glow along the eave
+    } else if (worldIdx == W_FROST) {
+        R(x0 - 5, 121, 80, 3, 244, 248, 255);                 // snow on the eave, the sill, the awning
+        R(x0 + 27, 141, 16, 1, 244, 248, 255);
+        R(x0 + 2, 148, 36, 1, 244, 248, 255);
+        R(x0 + 42, 154, 20, 1, 244, 248, 255);
+        for (int t = 0; t < 78; t += 4) {                     // icicles off the eave
+            int len = 2 + (t * 7) % 5;
+            R(x0 - 4 + t, 127, 1, len, 200, 228, 250);
+        }
+        for (int t = 0; t < 36; t += 5) R(x0 + 3 + t, 157, 1, 1 + t % 3, 200, 228, 250);
+        R(x0 + 4, 155, 3, 3, 230, 240, 255); R(x0 + 31, 155, 3, 3, 230, 240, 255);   // frost in the window corners
+        R(x0 - 2, 186, 74, 4, 236, 242, 252);                 // a drift along the foundation
+        R(x0 + 2, 184, 20, 2, 236, 242, 252);
+    } else if (worldIdx == W_FUNGAL) {
+        for (int i = 0; i < 4; i++) {                         // the roof is a mushroom cap: white spots
+            int w = 80 - i * 16;
+            for (int t = 3; t < w - 3; t += 11) R(x0 + 35 - w / 2 + t + (i * 4) % 7, 123 - i * 3, 2, 2, 250, 240, 226);
+        }
+        for (int t = 0; t < 78; t += 3) {                     // moss dripping off the eave and the sill
+            int len = 1 + (t * 5) % 4;
+            R(x0 - 4 + t, 127, 1, len, 86, 140, 60);
+        }
+        R(x0 + 28, 145, 14, 1, 96, 150, 66);
+        for (int k = 0; k < 7; k++) R(x0 + 4, 128 + k * 3, 1, 2, 80, 136, 56);    // a vine down the corner post
+        for (int k = 0; k < 5; k++) R(x0 + 65, 130 + k * 3, 1, 2, 80, 136, 56);
+        static const int SH[4] = { 2, 16, 36, 66 };            // little mushrooms on the foundation
+        for (int i = 0; i < 4; i++) {
+            R(x0 + SH[i] + 1, 179, 1, 3, 236, 226, 206);
+            R(x0 + SH[i], 178, 3, 1, i & 1 ? 120 : 200, i & 1 ? 220 : 70, i & 1 ? 200 : 80);
+        }
+        R(x0 - 2, 188, 74, 2, 92, 140, 62);                   // moss along the bottom
+    } else if (worldIdx == W_CELESTIAL) {
+        static const int ST[9][2] = { { 3, 121 }, { 14, 123 }, { 27, 118 }, { 40, 120 }, { 52, 117 }, { 62, 122 }, { 70, 124 }, { 33, 114 }, { 20, 120 } };
+        for (int i = 0; i < 9; i++) R(x0 + ST[i][0], ST[i][1], 1, 1, 255, 236, 160);   // stars in the slate
+        R(x0 - 5, 127, 80, 1, 240, 200, 96);                  // gold trim
+        R(x0 + 3, 148, 64, 1, 240, 200, 96);
+        R(x0 + 41, 154, 22, 1, 240, 200, 96);
+        R(x0 + 35, 109, 1, 4, 250, 220, 120); R(x0 + 34, 110, 3, 2, 250, 220, 120);   // a star on the ridge
+        for (int k = 0; k < 3; k++) R(x0 + 8 + k * 6, 135 + (k & 1) * 4, 1, 1, 255, 240, 190);   // constellation dots on the plaster
+        R(x0 + 52, 136, 1, 1, 255, 240, 190); R(x0 + 57, 140, 1, 1, 255, 240, 190);
+    }
 }
 
 void drawAlchemistHut(float x0, int frame) {

@@ -577,6 +577,12 @@ int c3Spot(const C3State* s) {
     }
     return places3dTownSpot(s, best, bestD);             // Wardrobe, Pet Corner when they're nearer
 }
+// The size of a town building's facade art (world units), found by its spot (shops3d.c dresses the Shop's roof)
+bool c3PlacedSize(int spot, float* w, float* h) {
+    for (int i = 0; i < NUM_PLACED; i++)
+        if (PLACED[i].spot == spot) { *w = facW[PLACED[i].fac]; *h = facH[PLACED[i].fac]; return *h > 0; }
+    return false;
+}
 void c3SpotLabel(int spot, float out[3]) {
     if (spot >= NUM_SPOTS) { places3dSpotLabel(spot, out); return; }
     for (int i = 0; i < NUM_PLACED; i++)

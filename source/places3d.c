@@ -7,6 +7,8 @@
 #include "vox3d.h"
 #include "actors3d.h"       // voxel pets in the pen
 #include "pets3d.h"         // pet speeds / hover heights (a newly adopted pet walks out of the pen)
+#include "shopkeep3d.h"      // the rebirth worlds' shopkeepers
+#include "shops3d.h"         // the rebirth worlds' Shop rooms and shop fronts
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -51,16 +53,7 @@ static float angWrap(float a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI
 #define MERCH_Z 32.95f
 static float merchHeadYaw;
 static int   merchWave;
-// The Shop room (its own coordinates, far from the town)
-#define SHOP_Z0    294.0f                  // back wall (counter side)
-#define SHOP_Z1    302.0f                  // front wall (door)
-#define SHOP_HX      5.0f                  // half width
-#define SHOP_H       3.6f
-#define COUNTER_Z0 295.6f
-#define COUNTER_Z1 296.5f
-#define COUNTER_HX   3.0f
-#define BARNABY_Z  295.0f
-#define BARNABY_STEP 0.42f                 // he stands on a step behind the counter
+// The Shop room: SHOP_Z0 .. SHOP_Z1, COUNTER_*, BARNABY_* are in shops3d.h (every world shares the layout)
 
 typedef struct { float x0, z0, x1, z1; } Rect2;
 static bool inR(const Rect2* r, float x, float z) { return x >= r->x0 && x <= r->x1 && z >= r->z0 && z <= r->z1; }
@@ -76,6 +69,7 @@ static const Rect2 TOWN_SOLID[] = {
     { -18.35f, ALLEY_Z + 1.65f, -18.05f, ALLEY_Z + 1.95f },             // lantern post
     { -9.75f, 10.45f, -9.45f, 10.75f },                                 // "PETS" signpost on the plaza
 };
+static int townWorld;                      // the world the town is in: picks the Shop's keeper (shopkeep3d.c)
 static const Rect2 KEEP_CLEAR[] = {
     { -24.0f, 8.4f, -16.3f, 16.6f }, { -16.6f, 10.8f, -9.0f, 14.1f }, { 10.8f, 23.0f, 15.2f, 28.2f },
 };
@@ -85,8 +79,8 @@ bool places3dKeepClear(float x, float z) {
     return false;
 }
 bool places3dTownSolid(const C3State* s, float x, float z) {
-    (void)s;
     if (z > 40.0f || x > 16.0f || x < -24.0f) return false;
+    if (s && shops3dOutsideSolid(s->cave, x, z)) return true;     // the props around a rebirth world's Shop
     for (unsigned i = 0; i < sizeof TOWN_SOLID / sizeof TOWN_SOLID[0]; i++) if (inR(&TOWN_SOLID[i], x, z)) return true;
     return false;
 }
@@ -135,7 +129,14 @@ const char* places3dSpotName(int spot) {
     switch (spot) {
     case SPOT_WARDROBE: return "WARDROBE";
     case SPOT_PETS:     return "PET CORNER";
-    case SPOT_SHOPKEEP: return "BARNABY";
+    case SPOT_SHOPKEEP: {
+        static char up[24];
+        const char* n = shopkeep3dName(townWorld);
+        int k = 0;
+        for (; n[k] && k < (int)sizeof up - 1; k++) up[k] = (char)(n[k] >= 'a' && n[k] <= 'z' ? n[k] - 32 : n[k]);
+        up[k] = 0;
+        return up;
+    }
     case SPOT_SHOPDOOR: return "EXIT";
     default:            return "";
     }
@@ -185,6 +186,15 @@ static void tbox(int tex, float x0, float y0, float z0, float x1, float y1, floa
     float W[5] = { sx, sx, sz, sz, sx }, Hh[5] = { sy, sy, sy, sy, sz };
     static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
     for (int i = 0; i < 5; i++) c3pFace(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], 0);
+}
+static void tboxTint(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvs, const float tint[3]) {
+    float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
+    float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
+    float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
+    float V[5][3] = { { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, 0, sz } };
+    float W[5] = { sx, sx, sz, sz, sx }, Hh[5] = { sy, sy, sy, sy, sz };
+    static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
+    for (int i = 0; i < 5; i++) c3pFaceTint(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], tint);
 }
 // A board-texture area on a quad (o top-left, U right, V down). minLight keeps it readable at night.
 static void boardFace(int area, const float o[3], const float U[3], const float V[3], float minLight, bool flipU) {
@@ -666,8 +676,13 @@ bool places3dBubble(int who, float pos[3], const char** text, int* age) {
     *age = npc[who].bubbleAge;
     return true;
 }
-const char* const* places3dFace(int who) { return who == NPC_WILLOW ? FACE_W : FACE_B; }
+void places3dSetWorld(int world) { townWorld = world < 0 || world > 4 ? 0 : world; }
+const char* const* places3dFace(int who) {
+    if (who == NPC_BARNABY && townWorld > 0) return shopkeep3dFace(townWorld);
+    return who == NPC_WILLOW ? FACE_W : FACE_B;
+}
 bool places3dFaceColor(int who, char c, unsigned char rgb[3]) {
+    if (who == NPC_BARNABY && townWorld > 0) return shopkeep3dFaceColor(townWorld, c, rgb);
     int p = palOf(c);
     if (c == '.') p = PC_SKIN;
     (void)who;
@@ -675,7 +690,10 @@ bool places3dFaceColor(int who, char c, unsigned char rgb[3]) {
     rgb[0] = PAL[p].r; rgb[1] = PAL[p].g; rgb[2] = PAL[p].b;
     return true;
 }
-const char* places3dNpcName(int who) { return who == NPC_WILLOW ? "Willow" : "Barnaby"; }
+const char* places3dNpcName(int who) {
+    if (who == NPC_BARNABY) return shopkeep3dName(townWorld);
+    return "Willow";
+}
 
 // ===================================================================
 //  Town: board writing
@@ -1188,12 +1206,14 @@ void places3dBuildTownPart(const C3State* s, int part) {
     c3pCamera(eye, NULL, NULL);
     voxFrame(eye);
     if (!modelsBuilt) buildModels();
-    if (part == 1) { buildWardrobe(s); return; }
+    if (part == 1) { buildWardrobe(s); shops3dBuildOutside(s, 1); return; }
     // Stats Board: the chalkboard (art x 4..96, y 118..162); Quest Board: the cork (x 10..100, y 120..164)
     boardOnFacade(FAC_STATS, FAC_STATS, BOARD_STATS, 4, 118, 96, 162);
     boardOnFacade(s->questReady ? FAC_QUEST_READY : FAC_QUEST, FAC_QUEST, BOARD_QUEST, 10, 120, 100, 164);
     float dw = (eye[0] - WARD_X) * (eye[0] - WARD_X) + (eye[2] - WARD_Z) * (eye[2] - WARD_Z);
     if (part == 0 && dw < 60.0f * 60.0f) buildWardrobe(s);
+    if (part == 0) shops3dBuildOutside(s, 1);
+    shops3dBuildOutside(s, 2);                                      // fire, snowfall, spores, orbiting crystals
     float dp = (eye[0] - WILLOW_X) * (eye[0] - WILLOW_X) + (eye[2] - ALLEY_Z) * (eye[2] - ALLEY_Z);
     if (dp < 60.0f * 60.0f) buildPetCorner(s);
     float dm = (eye[0] - 18.4f) * (eye[0] - 18.4f) + (eye[2] - 30.0f) * (eye[2] - 30.0f);
@@ -1206,6 +1226,7 @@ void places3dBuildTownPart(const C3State* s, int part) {
 static const C3State* RS;                  // state of the frame being built
 static int  shopPicks = 5, shopTier = 1;  // rack slots + 1, owned bit mask (bit i = shopPickRgb[i])
 static bool shopDrills;
+static int  shopWorld;                     // the world whose Shop this is (0 Haven = Barnaby's)
 static unsigned char shopPickRgb[8][3] = { { 150, 110, 60 }, { 215, 120, 50 }, { 210, 20, 20 }, { 90, 225, 235 }, { 200, 40, 160 }, { 110, 170, 255 }, { 240, 240, 255 } };
 
 void places3dSetShopInfo(int numPicks, const unsigned char (*rgb)[3], int ownedMask, bool drills) {
@@ -1218,6 +1239,7 @@ void places3dSetShopInfo(int numPicks, const unsigned char (*rgb)[3], int ownedM
 
 static const float LANT[3][3] = { { -2.6f, 2.75f, 298.6f }, { 2.6f, 2.75f, 298.6f }, { 0.0f, 2.75f, 299.7f } };   // the middle one hangs by the door, clear of the big sign
 static void shopLight(float x, float y, float z, float shade, float out[3]) {
+    if (shopWorld > 0) { shops3dLight(shopWorld, RS, x, y, z, shade, out); return; }
     float day = RS ? (RS->outside[0] + RS->outside[1] + RS->outside[2]) / 3.0f : 1.0f;
     float l[3] = { 0.26f + 0.14f * day, 0.22f + 0.12f * day, 0.19f + 0.1f * day };
     for (int i = 0; i < 3; i++) {
@@ -1310,10 +1332,8 @@ static void shopWindow(float wx, float side, float zc) {
         }
 }
 
-static void shopBuild(const C3State* s, const C3Camera* cam) {
-    RS = s;
-    voxFrame(cam->eye);
-    if (!modelsBuilt) buildModels();
+// Haven: Barnaby's timber shop (the original)
+static void havenRoom(const C3State* s) {
     const float X0 = -SHOP_HX, X1 = SHOP_HX, Z0 = SHOP_Z0, Z1 = SHOP_Z1, H = SHOP_H;
     // floor + rug
     {
@@ -1469,28 +1489,9 @@ static void shopBuild(const C3State* s, const C3Camera* cam) {
             float lo[3] = { -2.45f, 1.113f, COUNTER_Z0 + 0.27f + l * 0.08f }, lU[3] = { 0.85f, 0, 0 }, lV[3] = { 0, 0, 0.015f };
             crect(lo, lU, lV, 120, 104, 90, 1.0f);
         }
-        cbox(-0.1f, 1.1f, COUNTER_Z0 + 0.5f, 0.9f, 1.15f, COUNTER_Z0 + 0.56f, 140, 96, 56);   // the tool you hold, on the counter
-        cbox(0.75f, 1.1f, COUNTER_Z0 + 0.3f, 0.85f, 1.17f, COUNTER_Z0 + 0.78f, shopPickRgb[0][0], shopPickRgb[0][1], shopPickRgb[0][2]);
     }
-    // Barnaby behind the counter
-    tbox(TEX_DARKWOOD, -1.2f, 0, BARNABY_Z - 0.55f, 1.2f, BARNABY_STEP, COUNTER_Z0, 0.7f);   // the step he stands on
-    drawBarnaby(0.0f, BARNABY_Z, (float)M_PI);
-    // east wall: the rack holds this world's set (forged tools in color, the rest dark)
-    {
-        tbox(TEX_DARKWOOD, X1 - 0.12f, 1.2f, 295.9f, X1, 2.95f, 300.1f, 0.6f);
-        float o[3] = { X1 - 0.125f, 2.85f, 296.0f }, U[3] = { 0, 0, 4.0f }, V[3] = { 0, -1.55f, 0 };
-        c3pFace(TEX_PLANK, o, U, V, 0, 1.2f, 2.8f, 0, 0.8f, 0);
-        int n = shopPicks - 1;
-        for (int i = 0; i < n; i++) {
-            float z = 296.4f + i * (3.2f / (n > 1 ? n - 1 : 1));
-            if (shopDrills) wallDrill(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], (shopTier >> (i + 1)) & 1);
-            else            wallPick(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], (shopTier >> (i + 1)) & 1);
-        }
-        float lo[3] = { X1 - 0.14f, 3.25f, 297.35f }, lU[3] = { 0, 0, 1.3f }, lV[3] = { 0, -0.32f, 0 };
-        boardFace(SIGN_PICKAXES, lo, lU, lV, 0.5f, false);
-        // tall shelf in the back corner
-        tbox(TEX_DARKWOOD, X1 - 0.9f, 0, Z0, X1, 2.6f, Z0 + 1.2f, 0.6f);
-    }
+    tbox(TEX_DARKWOOD, -1.2f, 0, BARNABY_Z - 0.55f, 1.2f, BARNABY_STEP, COUNTER_Z0, 0.7f);   // the step Barnaby stands on
+    tbox(TEX_DARKWOOD, X1 - 0.9f, 0, Z0, X1, 2.6f, Z0 + 1.2f, 0.6f);                      // tall shelf in the back corner
     // west wall: barrels of picks, a display mine cart, crates
     {
         for (int i = 0; i < 2; i++) {
@@ -1515,8 +1516,51 @@ static void shopBuild(const C3State* s, const C3Camera* cam) {
         tbox(TEX_PLANK, X0 + 0.05f, 0.7f, 300.7f, X0 + 0.7f, 1.25f, 301.4f, 1.4f);
     }
 }
+static void drawKeeper(void) {
+    if (shopWorld == 0) { drawBarnaby(0.0f, BARNABY_Z, (float)M_PI); return; }
+    const Npc* n = &npc[NPC_BARNABY];
+    float light[3];
+    c3pLight(0.0f, 1.2f, BARNABY_Z + 0.6f, 1.0f, light);
+    shopkeep3dDraw(shopWorld, 0.0f, BARNABY_STEP, BARNABY_Z, (float)M_PI, n->headYaw, n->wave > 0, n->talking, frameNow, light);
+}
+// the east wall: the rack holds this world's set (forged tools in color, the rest dark), in the world's own frame
+static void shopRack(void) {
+    const float X1 = SHOP_HX;
+    float frame[3], board[3];
+    shops3dRackTint(shopWorld, frame, board);
+    {
+        tboxTint(TEX_DARKWOOD, X1 - 0.12f, 1.2f, 295.9f, X1, 2.95f, 300.1f, 0.6f, frame);
+        float o[3] = { X1 - 0.125f, 2.85f, 296.0f }, U[3] = { 0, 0, 4.0f }, V[3] = { 0, -1.55f, 0 };
+        c3pFaceTint(TEX_PLANK, o, U, V, 0, 1.2f, 2.8f, 0, 0.8f, board);
+        int n = shopPicks - 1;
+        for (int i = 0; i < n; i++) {
+            float z = 296.4f + i * (3.2f / (n > 1 ? n - 1 : 1));
+            if (shopDrills) wallDrill(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], (shopTier >> (i + 1)) & 1);
+            else            wallPick(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], (shopTier >> (i + 1)) & 1);
+        }
+        float lo[3] = { X1 - 0.14f, 3.25f, 297.35f }, lU[3] = { 0, 0, 1.3f }, lV[3] = { 0, -0.32f, 0 };
+        boardFace(SIGN_PICKAXES, lo, lU, lV, 0.5f, false);
+    }
+    // the tool you hold, on the counter
+    cbox(-0.1f, 1.1f, COUNTER_Z0 + 0.5f, 0.9f, 1.15f, COUNTER_Z0 + 0.56f, 140, 96, 56);   // the tool you hold, on the counter
+    cbox(0.75f, 1.1f, COUNTER_Z0 + 0.3f, 0.85f, 1.17f, COUNTER_Z0 + 0.78f, shopPickRgb[0][0], shopPickRgb[0][1], shopPickRgb[0][2]);
+}
 
-static const C3Room SHOP_ROOM = { shopSolid, shopCamSolid, shopLight, shopBuild, { 0.08f, 0.06f, 0.05f }, 14.0f, 40.0f };
+static C3Room SHOP_ROOM;
+static void shopBuild(const C3State* s, const C3Camera* cam) {
+    RS = s;
+    shopWorld = s->cave >= 0 && s->cave < 5 ? s->cave : 0;
+    if (shopWorld > 0) shops3dFog(shopWorld, SHOP_ROOM.fogColor);      // (the camera reads it next frame)
+    else { SHOP_ROOM.fogColor[0] = 0.08f; SHOP_ROOM.fogColor[1] = 0.06f; SHOP_ROOM.fogColor[2] = 0.05f; }
+    voxFrame(cam->eye);
+    if (!modelsBuilt) buildModels();
+    if (shopWorld == 0) havenRoom(s);
+    else                shops3dBuildRoom(shopWorld, s, cam);
+    drawKeeper();
+    shopRack();
+}
+
+static C3Room SHOP_ROOM = { shopSolid, shopCamSolid, shopLight, shopBuild, { 0.08f, 0.06f, 0.05f }, 14.0f, 40.0f };
 
 void places3dInit(void) {
     c3RegisterRoom(ROOM_SHOP, &SHOP_ROOM);
