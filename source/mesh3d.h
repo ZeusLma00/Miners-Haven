@@ -52,6 +52,18 @@ void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[
 void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);
 void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);   // already passed meshHidden
 
+// ---- Recorded geometry: build something once, then copy it into the batches every frame ----
+// meshRecBegin turns view culling off (everything is kept) and marks where each batch is;
+// meshRecEnd moves what was built since into r (cut into small chunks, each with its box;
+// the batches are put back as they were) and turns culling back on. meshRecPlay appends r's chunks that are in view.
+typedef struct { int tex, first, quads; float box[6]; } MeshRecChunk;
+typedef struct { Vtx3* v; int quads, capQuads; MeshRecChunk* ch; int nCh, capCh; } MeshRec;
+void meshRecBegin(void);
+void meshRecEnd(MeshRec* r);
+void meshRecPlay(const MeshRec* r);
+void meshRecFree(MeshRec* r);
+bool meshAllSides(void);   // recording or baking: keep faces turned away from the eye too
+
 // ---- Static layer: town geometry that never moves, baked once and drawn every frame ----
 // The town is cut into MESH_ST_CELL x MESH_ST_CELL cells; each frame only the cells in view are
 // drawn (no per-quad work on the CPU). The bake builds everything twice (meshStaticBegin(1) with

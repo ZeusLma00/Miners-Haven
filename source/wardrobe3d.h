@@ -68,3 +68,9 @@ int  wardrobe3dPickModel(int pickCode);      // look[3] -> pickaxe model (-1 = n
 #define W3_ICON_Z0 (-30)
 #define W3_ICON_Y1 19
 bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]);
+
+// Crafted tool t (0..17) on its own, exactly as it's held: appended to m in model voxels
+// (1 unit = 1 voxel, the hand at 0,0,0, the head / bit toward -z), its palette in pal.
+// Drills come whole (body + rotor + bit, not spinning). For the Shop's wall racks.
+#define W3_TOOL_MAX_QUADS 1400
+bool wardrobe3dToolMesh(int tool, VoxMesh* m, VoxCol pal[W3_PAL]);

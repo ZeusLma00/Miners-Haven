@@ -1944,3 +1944,35 @@ bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]) {
     }
     return true;
 }
+
+// ===================================================================
+//  A crafted tool alone (the Shop's wall racks): same voxels as in your hand
+// ===================================================================
+bool wardrobe3dToolMesh(int tool, VoxMesh* m, VoxCol pal[W3_PAL]) {
+    if (tool < 0 || tool >= W3_PICK_TIERS) return false;
+    PAL = pal; memset(pal, 0, sizeof(VoxCol) * W3_PAL);
+    const PickDef* pd = pickDefOf(tool);
+    const unsigned char (*cc)[3] = pd ? pd->c : DRILLDEF[tool - W3_FIRST_DRILL].c;
+    unsigned short gl = pd ? pd->glow : DRILLDEF[tool - W3_FIRST_DRILL].glow;
+    for (int i = 0; i < 12; i++) pc(KP(i), cc[i][0], cc[i][1], cc[i][2], (gl >> i) & 1);
+    MM = m; full = false;
+    HX = 0; HYc = 0;
+    W3Part part;
+    if (pd) {
+        partBegin(-5, -11, -PICK_HAND - 1, 5, 11, PICK_COLS - PICK_HAND + 1);
+        buildPick(tool);
+        partEnd(&part, 0, 0, 0);
+    } else {
+        int st = tool - W3_FIRST_DRILL;
+        partBegin(-7, -6, -15, 7, 17, 7);
+        buildDrillBody(st);
+        partEnd(&part, 0, 0, 0);
+        partBegin(-5, DAXIS - 5, -27, 5, DAXIS + 5, -11);
+        buildDrillBit(st);
+        partEnd(&part, 0, 0, 0);
+        partBegin(-8, DAXIS - 8, -15, 8, DAXIS + 8, -8);
+        buildDrillRotor(st);
+        partEnd(&part, 0, 0, 0);
+    }
+    return !full;
+}

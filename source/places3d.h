@@ -29,6 +29,9 @@ void  places3dSetTalking(int npc, bool talking);
 // Shop: pickRgb[0] = the tool you hold (on the counter), pickRgb[1..numPicks-1] = this world's set on
 // the wall rack; bit i of ownedMask = pickRgb[i] is forged (in color). drills: the set is drills.
 void  places3dSetShopInfo(int numPicks, const unsigned char (*pickRgb)[3], int ownedMask, bool drills);
+// ...and which tools those are (main.c PICKS ids): the rack shows firstTool.. as their real 3D models,
+// heldTool lies on the counter (-1 = none)
+void  places3dSetShopTools(int firstTool, int heldTool);
 // A speech bubble over an NPC's head: false if they're quiet. pos = world point above the head.
 bool  places3dBubble(int npc, float pos[3], const char** text, int* age);
 void  places3dSay(int npc, const char* text);  // pop a bubble now
