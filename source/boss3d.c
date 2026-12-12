@@ -132,7 +132,7 @@ static void buildModel(void) {
 
 // Where the boss's box starts (back-left-bottom corner, world units)
 static void boxCorner(const C3State* s, float o[3]) {
-    o[0] = -CHUNK_W * 0.5f + s->bossX0;
+    o[0] = -c3HalfW(s->cave, s->floor) + s->bossX0;
     o[1] = 0.0f;
     o[2] = c3FloorFrontZ(s) - (float)(c3CellZ(s->bossY0 + s->bossCells - 1) + 1);
 }
@@ -495,7 +495,15 @@ void boss3dBuild(const C3State* s) {
 //  middle of the tunnel (+x). It glows while it waits to be rung and
 //  swings + rings out in waves when it is.
 // ===================================================================
-#define GONG_X    (-6.05f)
+// The gong stands against the left wall of the floor it's on (floors are 6-8 wide, chase #63)
+static float gongX(const C3State* s) {
+    float z = c3FloorFrontZ(s) + 2.5f;
+    if (z > -ENTRY_LEN) return -ENTRY_HALF_W + 0.95f;
+    int f = s->minFloor + (int)((-ENTRY_LEN - z) / CHUNK_D);
+    if (f > s->floor) f = s->floor;
+    return -c3HalfW(s->cave, f) + 0.95f;
+}
+#define GONG_X    gongX(s)
 #define GONG_BACK 2.5f
 #define GONG_HALF 0.8f            // half the frame's length (along z)
 
