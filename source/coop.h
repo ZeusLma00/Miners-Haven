@@ -33,8 +33,8 @@
 
 #define COOP 1
 
-#define COOP_COLS        8           // = COLS in main.c (floors are 6-8 wide, chase #63)
-#define COOP_ROWS        16          // = ROWS in main.c
+#define COOP_COLS        14          // = COLS in main.c
+#define COOP_ROWS        32          // = ROWS in main.c (floors are up to 8 long, chase #63)
 #define COOP_FRAC_ONE    (1u << 24)  // full health as a fraction (Q24)
 #define COOP_MAX_PLAYERS 4           // local wireless: host + up to 3 others (net.c NET_MAX_PLAYERS)
 #define COOP_MATES       (COOP_MAX_PLAYERS - 1)   // teammate slots (everyone but you)
@@ -194,13 +194,15 @@ typedef struct {
     u8  pad;
     u32 bossFrac;
     u8  type[COOP_ROWS][COOP_COLS];
-    u32 frac[COOP_ROWS][COOP_COLS];      // health left as a fraction (COOP_FRAC_ONE = full)
+    u8  frac[COOP_ROWS][COOP_COLS];      // health left, 0..255 of full (coopFracPack: 0 = gone; fits one net message)
     u16 bossClockLeft;                   // the boss clock: frames left...
     u16 bossBackFloor;                   // a boss on this floor knocked you back (0 = none): the gong is out
     u8  bossClockOn;                     // ...and whether it runs
     u8  bossPad[3];
     u32 nextSeed;                        // the next floor's seed (its first layer shows on the cave face; 0 = none)
 } CoopFloor;
+static inline u8  coopFracPack(u32 f)  { if (!f) return 0; u32 b = (u32)(((unsigned long long)f * 255 + COOP_FRAC_ONE - 1) / COOP_FRAC_ONE); return (u8)(b > 255 ? 255 : b < 1 ? 1 : b); }
+static inline u32 coopFracUnpack(u8 b) { return b >= 255 ? COOP_FRAC_ONE : (u32)((unsigned long long)b * COOP_FRAC_ONE / 255); }
 _Static_assert(sizeof(CoopFloor) <= 1200, "a floor must fit one net message (NET_MSG_MAX)");
 
 int       mhcCellType(int cx, int cy);           // -1 out of range, 0 = empty

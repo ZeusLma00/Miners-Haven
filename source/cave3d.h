@@ -8,7 +8,7 @@
 //   Town ground is y = 0. The cliff face (with the cave mouth) is at z = 0.
 //
 // The cave: a 4-wide entrance tunnel (ENTRY_LEN long), then one chunk per
-// floor, 6-8 wide x 4 tall x 4 deep. Each floor's 2D grid (16 rows x 8 cols)
+// floor, 14 wide x 4 tall x 6-8 deep. Each floor's 2D grid (up to 32 rows x 14 cols)
 // fills its chunk: col = x, row r -> height 3 - r % 4, depth r / 4. So the
 // whole 2D game (pets, crits, bosses, chests, saves) works unchanged, and
 // every floor you clear makes the tunnel 4 blocks longer: the deeper you go,
@@ -17,11 +17,11 @@
 #include <stdbool.h>
 #include "mesh3d.h"
 
-#define C3_COLS      8
-#define C3_ROWS      16                 // = CHUNK_H * CHUNK_D (= ROWS in main.c)
-#define CHUNK_W      8                  // the widest floor: each floor is c3FloorW() wide (chase #63)
+#define C3_COLS      14
+#define C3_ROWS      32                 // = CHUNK_H * CHUNK_D (= ROWS in main.c)
+#define CHUNK_W      14
 #define CHUNK_H      4                  // the dig face is 4 blocks tall
-#define CHUNK_D      4
+#define CHUNK_D      8                  // the longest floor: each floor is c3FloorD() long (chase #63)
 #define ENTRY_H      3.0f               // the entrance tunnel (cave mouth) stays 3 tall
 #define PLAYER_H     1.6f               // feet to the top of the head (block collision)
 #define ENTRY_LEN    6.0f
@@ -29,18 +29,21 @@
 #define PX_TO_UNIT   (1.0f / 14.0f)       // 2D art pixels -> world units
 #define C3_FOVY_DEG  62.0f                // vertical field of view (gfx3d.c and the PC preview)
 
-// Floor widths (chase #63): every floor is 6, 7 or 8 blocks wide, picked from the world + floor
-// number (so every console in co-op agrees, and floors you've cleared keep their width). Boss
-// floors (every 25th) are always 8 wide for the boss chamber. A floor's blocks use grid columns
-// 0..w-1 and sit centered on x = 0: cell x -> world x = x - w / 2.
+// Floor lengths (chase #63): every floor is 14 wide x 4 tall x 6, 7 or 8 blocks long, picked
+// from the world + floor number (so every console in co-op agrees, and floors you've cleared
+// keep their length). Boss floors (every 25th) stay 4 long round the boss. A floor's blocks use
+// grid rows 0 .. 4 * len - 1; the rows past it are rock.
 #define C3_BOSS_EVERY 25                // = BOSS_EVERY in main.c
-static inline int c3FloorW(int cave, int floor) {
-    if (floor % C3_BOSS_EVERY == 0) return CHUNK_W;
+#define C3_BOSS_LEN   4
+static inline int c3FloorD(int cave, int floor) {
+    if (floor % C3_BOSS_EVERY == 0) return C3_BOSS_LEN;
     unsigned n = (unsigned)cave * 0x9E3779B1u ^ (unsigned)floor * 0x85EBCA77u;
     n ^= n >> 15; n *= 0x2C1B3C6Du; n ^= n >> 12; n *= 0x297A2D39u; n ^= n >> 15;
-    return CHUNK_W - 2 + (int)(n % 3u);
+    return 6 + (int)(n % 3u);
 }
-static inline float c3HalfW(int cave, int floor) { return c3FloorW(cave, floor) * 0.5f; }
+static inline int c3FloorRows(int cave, int floor) { return c3FloorD(cave, floor) * 4; }
+// Front plane (z) of floor f's chunk in a world whose first floor is minFloor (the floors before it add up)
+float c3FloorZ(int cave, int minFloor, int floor);
 
 // Grid cell <-> chunk voxel
 static inline int c3CellX(int cx)  { return cx; }

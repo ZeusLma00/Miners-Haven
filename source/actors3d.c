@@ -402,7 +402,7 @@ typedef struct {
 static Pet3 pets3[2];
 
 static bool cellSolid(const C3State* s, int x, int y3, int z3) {
-    if (x < 0 || x >= c3FloorW(s->cave, s->floor) || y3 < 0 || y3 >= CHUNK_H || z3 < 0 || z3 >= CHUNK_D) return false;
+    if (x < 0 || x >= CHUNK_W || y3 < 0 || y3 >= CHUNK_H || z3 < 0 || z3 >= c3FloorD(s->cave, s->floor)) return false;
     int row = c3Row(y3, z3);
     if (s->bossActive && x >= s->bossX0 && x < s->bossX0 + s->bossCells && row >= s->bossY0 && row < s->bossY0 + s->bossCells) return true;
     return s->grid[row * C3_COLS + x] != 0;
@@ -413,8 +413,8 @@ static bool petPointSolid(const C3State* s, float x, float y, float z) {
     if (s->room != 0) return false;                                // (rooms: no blocks)
     float zt = c3FloorFrontZ(s);
     if (z > zt) return false;                                      // the dug-out tunnel in front of the floor
-    int x3 = (int)floorf(x + c3HalfW(s->cave, s->floor)), y3 = (int)floorf(y), z3 = (int)floorf(zt - z);
-    if (z3 >= CHUNK_D) return true;                                // rock beyond the floor
+    int x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)floorf(y), z3 = (int)floorf(zt - z);
+    if (z3 >= c3FloorD(s->cave, s->floor)) return true;            // rock beyond the floor
     if (y3 < 0) y3 = 0;
     return cellSolid(s, x3, y3, z3);
 }
@@ -425,11 +425,7 @@ static bool petBodySolid(const C3State* s, float x, float y, float z, float r) {
     for (int c = 0; c < 4; c++) {
         float px = x + ((c & 1) ? r : -r), pz = z + ((c & 2) ? r : -r);
         if (outside) { if (c3pFeetSolid(s, px, pz)) return true; continue; }
-        {                                                          // the side walls of the floor it's on (6-8 wide)
-            int f = s->minFloor + (int)((-ENTRY_LEN - pz) / CHUNK_D);
-            if (f > s->floor) f = s->floor;
-            if (fabsf(px) > c3HalfW(s->cave, f) - 0.02f) return true;
-        }
+        if (fabsf(px) > CHUNK_W * 0.5f - 0.02f) return true;       // the floor's side walls
         if (petPointSolid(s, px, y + 0.05f, pz) || petPointSolid(s, px, y + 0.5f, pz)) return true;
     }
     return false;
@@ -446,7 +442,7 @@ static void petGoal(const C3State* s, int pet, int cx, int cy, float g[3], float
     for (int i = 0; i < 5; i++) {
         int nx = x + D[i][0], ny = y3 + D[i][1], nz = z3 + D[i][2];
         bool open;
-        if (nx < 0 || nx >= c3FloorW(s->cave, s->floor) || ny < 0 || ny >= CHUNK_H || nz >= CHUNK_D) open = false;
+        if (nx < 0 || nx >= CHUNK_W || ny < 0 || ny >= CHUNK_H || nz >= c3FloorD(s->cave, s->floor)) open = false;
         else if (nz < 0) open = true;                              // the dug-out space in front of the floor
         else open = !cellSolid(s, nx, ny, nz);
         if (!open) continue;
