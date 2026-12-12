@@ -11,7 +11,7 @@
 #define BOARDS_TEX_H 512
 
 enum { BOARD_STATS, BOARD_QUEST, SIGN_SHOP, SIGN_PETS, SIGN_WARD, SIGN_PETARROW,
-       SIGN_UPGRADES, SIGN_PICKAXES, SIGN_EXIT, SIGN_CAVE, SIGN_SHOPFRONT, NUM_BOARD_AREAS };
+       SIGN_UPGRADES, SIGN_PICKAXES, SIGN_EXIT, SIGN_CAVE, NUM_BOARD_AREAS };
 
 #define BOARD_MAX_STATS 14
 typedef struct { char label[24]; char value[40]; bool gold; } BoardStat;
@@ -39,8 +39,3 @@ bool boardsSetCaveSign(const char* world, int* y0, int* y1);
 const uint32_t* boardsPixels(void);                       // 0xRRGGBBAA, row 0 = top
 void boardsArea(int area, int* x, int* y, int* w, int* h);
 void boardsUV(int area, float* u0, float* v0, float* u1, float* v1);   // u0,v0 = top-left (v = 1 is row 0)
-
-// Each world's Shop has its own signs (name, motto, labels, the board over the door in
-// town), painted in that world's style: 0 Haven wood, 1 ember iron, 2 frosted wood,
-// 3 mossy fungus, 4 starry marble. Returns true (and the rows to upload) when it changed.
-bool boardsSetShopWorld(int world, const char* name, const char* motto, int* y0, int* y1);

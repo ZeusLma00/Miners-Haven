@@ -36,7 +36,6 @@ void  places3dSay(int npc, const char* text);  // pop a bubble now
 // actors3d.c: state 1 = still walking (don't show it as a follower yet), 2 = it reached you:
 // take it over from (x, y, z, yaw) and call places3dAdoptDone(). 0 = nothing going on for that pet.
 void  places3dAdoptPet(int pet);
-void  places3dSetWorld(int world);               // 0..4: whose Shop (keeper, name) the town shows
 void  places3dSetPenPets(int firstPet, int n);   // the pen holds this world's pets (main.c PETS[] ids first..first+n-1)
 int   places3dAdoptState(int pet, float* x, float* y, float* z, float* yaw);
 void  places3dAdoptDone(void);

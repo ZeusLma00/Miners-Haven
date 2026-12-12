@@ -3,7 +3,6 @@
 #include "font_data.h"
 #include <string.h>
 #include <stdio.h>
-#include <math.h>
 
 static uint32_t pix[BOARDS_TEX_W * BOARDS_TEX_H];
 
@@ -19,7 +18,6 @@ static const Area AREA[NUM_BOARD_AREAS] = {
     { 384, 112, 128,  32 },     // SIGN_PICKAXES: pickaxe rack label in the Shop
     { 384, 144, 128,  32 },     // SIGN_EXIT: over the Shop door (inside)
     { 384, 176, 128,  64 },     // SIGN_CAVE: over the cave mouth ("HAVEN CAVE"), see boardsSetCaveSign
-    { 384, 240, 128,  64 },     // SIGN_SHOPFRONT: the rebirth worlds' board over the Shop door, see boardsSetShopWorld
 };
 
 void boardsArea(int a, int* x, int* y, int* w, int* h) {
@@ -351,214 +349,6 @@ static void paintSigns(void) {
     textC(A->x + A->w / 2, A->y + 6, SZ15, 140, 236, 140, 0, "EXIT");
 }
 
-// ===================================================================
-//  The Shop's signs, per world (boardsSetShopWorld)
-// ===================================================================
-static bool painted;                               // (defined again below, with the updates)
-static int shopSignWorld = 0;
-static char shopSignName[32] = "THE SHOP", shopSignMotto[64] = "Upgrades  -  Pickaxes  -  Est. Floor 1";
-
-static void ironPlate(const Area* A) {             // Crimson: hammered iron, a hot glowing lower edge, rivets
-    for (int y = A->y; y < A->y + A->h; y++)
-        for (int x = A->x; x < A->x + A->w; x++) {
-            unsigned h = hsh((unsigned)(x * 5 + y * 7349));
-            int n = (int)(h % 11) - 5;
-            int dent = (hsh((unsigned)((x / 5) * 131 + (y / 5) * 977)) % 7 == 0) ? 8 : 0;   // hammer marks
-            float t = (float)(y - A->y) / (float)A->h;
-            int heat = t > 0.6f ? (int)((t - 0.6f) * 2.5f * 70) : 0;                       // the forge heats the bottom
-            put(x, y, 58 + n + dent + heat, 52 + n + dent + heat / 3, 56 + n + dent - heat / 3, 255);
-        }
-    for (int x = A->x; x < A->x + A->w; x++) {
-        unsigned q = hsh((unsigned)x * 17u);
-        put(x, A->y + A->h - 4, 255, 120 + (int)(q % 60), 30, 200);                      // glowing seam
-        put(x, A->y + A->h - 5, 255, 90, 20, 90);
-    }
-    for (int t = 0; t < 3; t++) {
-        fill(A->x + t, A->y + t, A->w - 2 * t, 1, 96 - t * 14, 90 - t * 14, 94 - t * 14);
-        fill(A->x + t, A->y + A->h - 1 - t, A->w - 2 * t, 1, 26, 22, 24);
-        fill(A->x + t, A->y + t, 1, A->h - 2 * t, 80, 74, 78);
-        fill(A->x + A->w - 1 - t, A->y + t, 1, A->h - 2 * t, 30, 26, 28);
-    }
-    for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2; j++) {
-            int cx = i ? A->x + A->w - 8 : A->x + 7, cy = j ? A->y + A->h - 8 : A->y + 7;
-            disc(cx, cy, 3, 34, 30, 32, 255); disc(cx, cy, 2, 120, 112, 116, 255); put(cx - 1, cy - 1, 220, 214, 220, 255);
-        }
-}
-static void frostWood(const Area* A) {             // Frost: grey frosted planks, a snow cap, icicles
-    for (int y = A->y; y < A->y + A->h; y++)
-        for (int x = A->x; x < A->x + A->w; x++) {
-            unsigned h = hsh((unsigned)(x * 3 + y * 9029));
-            int n = (int)(h % 9) - 4;
-            int grain = ((x / 6 + (int)(hsh((unsigned)(y / 2 + A->x)) % 4)) % 9 == 0) ? -10 : 0;
-            int edge = x - A->x < y - A->y ? x - A->x : y - A->y;
-            int e2 = A->x + A->w - 1 - x; if (e2 < edge) edge = e2;
-            int e3 = A->y + A->h - 1 - y; if (e3 < edge) edge = e3;
-            int frost = edge < 10 ? (10 - edge) * 9 : 0;                                  // frost creeps in from the edges
-            if (h % 23 == 0) frost += 60;
-            put(x, y, 102 + n + grain + frost, 92 + n + grain + frost, 88 + n + grain + frost * 6 / 5, 255);
-        }
-    for (int k = 1; k < 3; k++) fill(A->x, A->y + k * A->h / 3, A->w, 1, 72, 66, 70);
-    for (int t = 0; t < 2; t++) {
-        fill(A->x + t, A->y + A->h - 1 - t, A->w - 2 * t, 1, 56, 52, 60);
-        fill(A->x + t, A->y + t, 1, A->h - 2 * t, 70, 66, 74);
-        fill(A->x + A->w - 1 - t, A->y + t, 1, A->h - 2 * t, 56, 52, 60);
-    }
-    for (int x = A->x; x < A->x + A->w; x++) {                                           // the snow cap
-        int d = 3 + (int)(hsh((unsigned)(x / 4) * 7u) % 3) + ((x / 9) % 2);
-        for (int y = 0; y < d; y++) put(x, A->y + y, 244 - y * 4, 248 - y * 3, 255, 255);
-        put(x, A->y + d, 196, 210, 228, 255);
-    }
-    for (int i = 0; i < A->w / 14; i++) {                                                // icicles off the bottom edge
-        unsigned h = hsh((unsigned)(i * 313 + A->x));
-        int ix = A->x + 6 + i * 14 + (int)(h % 6), len = 3 + (int)((h >> 5) % 6);
-        for (int k = 0; k < len; k++) {
-            int w = (len - k) * 3 / len + 1;
-            fill(ix - w / 2, A->y + A->h - 3 + k, w, 1, 200 + k * 4, 228, 255);
-        }
-    }
-}
-static void mossyPlank(const Area* A) {             // Fungal: dark damp wood, moss along the edges, tiny caps, spores
-    for (int y = A->y; y < A->y + A->h; y++)
-        for (int x = A->x; x < A->x + A->w; x++) {
-            unsigned h = hsh((unsigned)(x * 3 + y * 6151));
-            int n = (int)(h % 9) - 4;
-            int grain = ((x / 5 + (int)(hsh((unsigned)(y / 2 + A->x)) % 4)) % 8 == 0) ? -10 : 0;
-            put(x, y, 80 + n + grain, 60 + n + grain, 46 + n + grain, 255);
-        }
-    for (int k = 1; k < 3; k++) fill(A->x, A->y + k * A->h / 3, A->w, 1, 52, 38, 30);
-    for (int t = 0; t < 2; t++) {
-        fill(A->x + t, A->y + t, 1, A->h - 2 * t, 48, 36, 28);
-        fill(A->x + A->w - 1 - t, A->y + t, 1, A->h - 2 * t, 44, 32, 26);
-    }
-    for (int x = A->x; x < A->x + A->w; x++) {                                           // moss top and bottom
-        int d = 2 + (int)(hsh((unsigned)(x / 3) * 11u) % 4) + ((x / 11) % 3 == 0 ? 2 : 0);
-        for (int y = 0; y < d; y++) {
-            unsigned q = hsh((unsigned)(x * 41 + y));
-            put(x, A->y + y, 60 + (int)(q % 30), 110 + (int)(q % 40), 44, 255);
-        }
-        int d2 = 1 + (int)(hsh((unsigned)(x / 4) * 29u) % 3);
-        for (int y = 0; y < d2; y++) put(x, A->y + A->h - 1 - y, 64, 112, 46, 255);
-    }
-    for (int i = 0; i < 2; i++) {                                                        // two little mushroom clusters
-        int bx = i ? A->x + A->w - 12 : A->x + 10, by = A->y + A->h - 4;
-        for (int m = 0; m < 2; m++) {
-            int mx = bx + (m ? 5 : 0) * (i ? -1 : 1), mh = m ? 4 : 6;
-            fill(mx, by - mh, 2, mh, 230, 220, 196);
-            disc(mx + 1, by - mh, m ? 2 : 3, 196, 70, 60, 255);
-            put(mx, by - mh - 1, 250, 230, 220, 255);
-        }
-    }
-    for (int i = 0; i < A->w / 9; i++) {                                                 // glowing spores
-        unsigned h = hsh((unsigned)(i * 733 + A->y));
-        int sx = A->x + 4 + (int)(h % (unsigned)(A->w - 8)), sy = A->y + 4 + (int)((h >> 8) % (unsigned)(A->h - 8));
-        put(sx, sy, 170, 255, 200, 150); put(sx + 1, sy, 120, 220, 170, 70); put(sx, sy + 1, 120, 220, 170, 70);
-    }
-}
-static void star4(int x, int y, int r, int R, int G, int B) {
-    put(x, y, R, G, B, 255);
-    for (int k = 1; k <= r; k++) {
-        int a = 255 - k * 200 / (r + 1);
-        put(x + k, y, R, G, B, a); put(x - k, y, R, G, B, a); put(x, y + k, R, G, B, a); put(x, y - k, R, G, B, a);
-    }
-}
-static void starMarble(const Area* A) {            // Celestial: midnight marble, gold frame, a scatter of stars
-    for (int y = A->y; y < A->y + A->h; y++)
-        for (int x = A->x; x < A->x + A->w; x++) {
-            unsigned h = hsh((unsigned)(x * 7 + y * 4099));
-            int n = (int)(h % 7) - 3;
-            float v = sinf((x - A->x) * 0.06f + (y - A->y) * 0.15f + sinf((x - A->x) * 0.021f) * 3.0f);   // marble veins
-            int vein = v > 0.93f ? (int)((v - 0.93f) * 500) : 0;
-            put(x, y, 26 + n + vein / 2, 30 + n + vein / 2, 70 + n + vein, 255);
-        }
-    for (int i = 0; i < A->w / 6; i++) {
-        unsigned h = hsh((unsigned)(i * 571 + A->x * 3));
-        int sx = A->x + 5 + (int)(h % (unsigned)(A->w - 10)), sy = A->y + 5 + (int)((h >> 9) % (unsigned)(A->h - 10));
-        if (h % 9 == 0) star4(sx, sy, 2, 255, 250, 220);
-        else put(sx, sy, 220, 226, 255, 120 + (int)(h % 120));
-    }
-    for (int t = 0; t < 3; t++) {
-        int r = t == 1 ? 236 : 168, g = t == 1 ? 196 : 124, b = t == 1 ? 96 : 44;
-        fill(A->x + t, A->y + t, A->w - 2 * t, 1, r, g, b);
-        fill(A->x + t, A->y + A->h - 1 - t, A->w - 2 * t, 1, r, g, b);
-        fill(A->x + t, A->y + t, 1, A->h - 2 * t, r, g, b);
-        fill(A->x + A->w - 1 - t, A->y + t, 1, A->h - 2 * t, r, g, b);
-    }
-    for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2; j++)
-            star4(i ? A->x + A->w - 7 : A->x + 6, j ? A->y + A->h - 7 : A->y + 6, 3, 255, 226, 130);
-}
-static void shopBg(const Area* A, int world, int tone) {
-    switch (world) {
-    case 1: ironPlate(A); break;
-    case 2: frostWood(A); break;
-    case 3: mossyPlank(A); break;
-    case 4: starMarble(A); break;
-    default: woodSign(A, tone); break;
-    }
-}
-// title / small-text / exit colors per world
-static const unsigned char SHOP_INK[5][3][3] = {
-    { { 252, 214,  96 }, { 236, 220, 190 }, { 140, 236, 140 } },
-    { { 255, 172,  64 }, { 236, 206, 180 }, { 255, 210, 120 } },
-    { { 226, 244, 255 }, { 190, 222, 246 }, { 170, 236, 255 } },
-    { { 184, 255, 150 }, { 232, 220, 176 }, { 160, 255, 210 } },
-    { { 255, 222, 120 }, { 210, 220, 255 }, { 200, 230, 255 } },
-};
-static int fitSz(int sz, int minSz, int maxW, const char* s) {
-    while (sz > minSz && textW(sz, s) > maxW) sz--;
-    return sz;
-}
-static void paintShopSigns(void) {
-    int w = shopSignWorld;
-    const unsigned char (*ink)[3] = SHOP_INK[w];
-    const Area* A;
-    A = &AREA[SIGN_SHOP]; clip = *A;
-    shopBg(A, w, 0);
-    int sz = fitSz(SZ22, SZ14, A->w - 28, shopSignName);
-    textC(A->x + A->w / 2, A->y + 7 + (SZ22 - sz), sz, ink[0][0], ink[0][1], ink[0][2], 0, shopSignName);
-    sz = fitSz(SZ12, SZ9, A->w - 24, shopSignMotto);
-    textC(A->x + A->w / 2, A->y + 38, sz, ink[1][0], ink[1][1], ink[1][2], 0, shopSignMotto);
-
-    A = &AREA[SIGN_UPGRADES]; clip = *A;
-    shopBg(A, w, -4);
-    textC(A->x + A->w / 2, A->y + 7, SZ14, ink[0][0], ink[0][1], ink[0][2], 0, "UPGRADES");
-    A = &AREA[SIGN_PICKAXES]; clip = *A;
-    shopBg(A, w, -4);
-    textC(A->x + A->w / 2, A->y + 7, SZ14, ink[0][0], ink[0][1], ink[0][2], 0, w >= 3 ? "DRILLS" : "PICKAXES");
-    A = &AREA[SIGN_EXIT]; clip = *A;
-    shopBg(A, w, -20);
-    textC(A->x + A->w / 2, A->y + 6, SZ15, ink[2][0], ink[2][1], ink[2][2], 0, "EXIT");
-
-    // the board over the door in town: the name on two lines
-    A = &AREA[SIGN_SHOPFRONT]; clip = *A;
-    shopBg(A, w, 0);
-    char lines[2][64];
-    sz = SZ16;
-    int nl;
-    for (;;) {
-        nl = wrap(shopSignName, sz, A->w - 16, lines, 2);
-        bool ok = nl <= 2 && textW(sz, lines[0]) <= A->w - 16 && (nl < 2 || textW(sz, lines[1]) <= A->w - 16);
-        if (ok || sz == SZ11) break;
-        sz--;
-    }
-    int lh = sz == SZ16 ? 21 : 18, y = A->y + (A->h - nl * lh) / 2 - 1;
-    for (int i = 0; i < nl; i++) textC(A->x + A->w / 2, y + i * lh, sz, ink[0][0], ink[0][1], ink[0][2], 0, lines[i]);
-}
-
-bool boardsSetShopWorld(int world, const char* name, const char* motto, int* y0, int* y1) {
-    if (!painted) boardsInit();
-    if (world < 0 || world > 4) world = 0;
-    if (world == shopSignWorld && !strcmp(name, shopSignName) && !strcmp(motto, shopSignMotto)) return false;
-    shopSignWorld = world;
-    copyStr(shopSignName, sizeof shopSignName, name);
-    copyStr(shopSignMotto, sizeof shopSignMotto, motto);
-    paintShopSigns();
-    if (y0) *y0 = AREA[SIGN_UPGRADES].y;                              // rows 80..440 hold all of them
-    if (y1) *y1 = AREA[SIGN_SHOP].y + AREA[SIGN_SHOP].h;
-    return true;
-}
-
 // The plank over the cave mouth: "<WORLD>" over "CAVE", repainted when the world changes
 static char caveSignName[24] = "HAVEN";
 static void paintCaveSign(void) {
@@ -599,7 +389,6 @@ void boardsInit(void) {
     paintStats(&empty);
     paintQuests(&empty);
     paintSigns();
-    paintShopSigns();
     paintCaveSign();
     last = empty;
     painted = true;

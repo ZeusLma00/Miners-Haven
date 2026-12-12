@@ -164,7 +164,6 @@ void  c3Look(float dYaw, float dPitch);
 bool  c3Raycast(const C3State* s, int* cx, int* cy, float* dist);   // block under the crosshair (current floor)
 int   c3Spot(const C3State* s);                 // SPOT_* the player can use right now
 void  c3SpotLabel(int spot, float out[3]);      // where to float the spot's name
-bool  c3PlacedSize(int spot, float* w, float* h);   // a town building's facade art size (world units)
 const char* c3SpotName(int spot);
 int   c3PlayerFloor(const C3State* s);          // floor the player is standing in (0 = town / entrance)
 float c3DistToTown(void);                       // blocks of tunnel between you and the cave mouth
