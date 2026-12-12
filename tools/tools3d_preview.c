@@ -20,7 +20,7 @@ static void floorQuads(float cx, float cz, float r) {
     }
 }
 static FILE* qlog;
-static bool fpv;
+static bool fpv, withSparks;
 static void studio(const char* dir, const char* name, const Fig* f, int n, float ex, float ey, float ez, float yaw, float pitch, bool floor) {
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
         unsigned char* o = &fb[(y * W + x) * 3]; float t = y / (float)H;
@@ -38,6 +38,7 @@ static void studio(const char* dir, const char* name, const Fig* f, int n, float
         p.light[0] = p.light[1] = p.light[2] = 1.0f; p.frame = f[i].frame;
         if (fpv) actors3dDrawArm(&p, eye, yaw, pitch, 0); else actors3dDrawMiner(&p, eye);
     }
+    if (withSparks) actors3dTickSparks();
     int q = meshQuadCount(TEX_MISC) - before;
     C3Camera cam; memset(&cam, 0, sizeof cam);
     cam.eye[0] = ex; cam.eye[1] = ey; cam.eye[2] = ez; cam.yaw = yaw; cam.pitch = pitch;
@@ -97,6 +98,24 @@ int main(int argc, char** argv) {
         }
         look(dir, "drills_group", g, 7, 0, 0.85f, 0.4f, 5.0f, 3.14159f + 0.25f, 0.6f);
     }
+    // drill animation: each drill digging (sparks, rotor, glow, style particles), third person
+    // (dN_fKK) and first person (dfN_fKK); the first 16 frames warm up the particles
+    withSparks = true;
+    for (int i = 0; i < 100; i++) actors3dTickSparks();     // clear out sparks left by the shots above
+    for (int d = 0; d < 7; d++)
+        for (int pass = 0; pass < 2; pass++) {
+            fpv = pass == 1;
+            for (int i = 0; i < 100; i++) actors3dTickSparks();
+            for (int k = 0; k < 64; k++) {
+                float sw = (k % 16) / 16.0f + 0.001f;             // a push every 16 frames
+                Fig f = { { 0, 1, 0, -(2 + 11 + d) }, 0, 0, 3.14159f, sw, 1.0f, 0.1f, 200 + k };
+                if (k < 16) { if (fpv) studio(dir, "warm", &f, 1, 0, 1.35f, 0, 0, 0, false); else look(dir, "warm", &f, 1, -0.3f, 0.95f, 0.45f, 1.3f, 1.5708f + 0.35f, 0.15f); continue; }
+                snprintf(nm, sizeof nm, "%s%d_f%02d", fpv ? "df" : "d", d, k - 16);
+                if (fpv) studio(dir, nm, &f, 1, 0, 1.35f, 0, 0, 0, false);
+                else look(dir, nm, &f, 1, -0.3f, 0.95f, 0.45f, 1.3f, 1.5708f + 0.35f, 0.15f);
+            }
+        }
+    fpv = false; withSparks = false;
     if (qlog) fclose(qlog);
     return 0;
 }

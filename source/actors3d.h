@@ -11,6 +11,7 @@
 // ---- from cave3d.c / main.c ----
 void actors3dSetLook(const int look[4], const int partnerLook[4]);   // Wardrobe looks (cheap: rebuilds on change)
 void actors3dBuild(const C3State* s, const C3Camera* cam);           // per frame, from c3Build: you, the partner, the pets
+void actors3dTickSparks(void);                                       // moves + draws the sparks (done by actors3dBuild; previews)
 
 // Pets (main.c petTickOne). slot 0 = first pet, 1 = second.
 // Pick: a block the pet can reach in 3D (false when the 3D world isn't running: use randomBlock).

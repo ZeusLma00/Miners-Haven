@@ -97,17 +97,97 @@ static void minerAt(VoxXf* out, const VoxXf* parent, const MinerModel* M, int pa
     *out = *parent; voxXfTrans(out, M->w.part[part].pv[0], M->w.part[part].pv[1], M->w.part[part].pv[2]);
 }
 
+static void addSpark(const float p[3], const float v[3], int life, float size, float grav, float r, float g, float b);
+static unsigned drillRng = 12345u;
+static float drnd(void) { drillRng = drillRng * 1664525u + 1013904223u; return (float)(drillRng >> 8) / 16777216.0f; }   // 0..1
+
 // A drill in the right hand (arm = the arm's transform): pitched at the grip, pushed along its
-// own axis, shaken, and the bit turned round its axis
-static void drawDrill(MinerModel* M, const VoxXf* arm, float pitch, float thrust, float jx, float jy, float spin, const float L[3]) {
-    VoxXf t = *arm, b;
+// own axis, shaken, the bit turned round its axis and the rotor ring with it (each style turns its
+// own way). The glow breathes at rest and revs bright while it digs; the bit throws sparks /
+// chips on every push, and each style gives off its own particles (exhaust, spores, petals...).
+// busy 0..1 = how raised / revved it is, push = 0..1 of the thrust, fx = add particles
+static void drawDrill(MinerModel* M, const VoxXf* arm, float pitch, float thrust, float jx, float jy, float spin,
+                      float busy, float push, int frame, bool fx, float fxScale, const float L[3]) {
+    VoxXf t = *arm, b, r;
     voxXfTrans(&t, jx, M->w.handY + jy, 0);
     voxXfRotX(&t, pitch);
     voxXfTrans(&t, 0, -M->w.handY, -thrust);
+    int st = M->w.drillStyle;
+    if (M->w.glowKey) {                                          // the glow: slow breathing, revs up while digging
+        float k = lerpf(0.72f + 0.22f * sinf(frame * 0.07f), 1.0f + 0.12f * sinf(frame * 0.9f), busy);
+        if (st == W3_DS_ASTRAL || st == W3_DS_CELESTIUM) k += 0.12f * sinf(frame * 0.23f) * sinf(frame * 0.037f);   // twinkle
+        VoxCol* c = &M->w.pal[M->w.glowKey];
+        int add = (int)(60 * busy * push);                       // white-hot on each push
+        for (int i = 0; i < 3; i++) { int v = (int)(M->w.glowRgb[i] * k) + add; (&c->r)[i] = (unsigned char)(v > 255 ? 255 : v < 0 ? 0 : v); }
+    }
     minerPart(M, MP_PICK, &t, L);
+    float ay = M->w.bitAxisY;
     b = t;
-    voxXfTrans(&b, 0, M->w.bitAxisY, 0); voxXfRotZ(&b, spin); voxXfTrans(&b, 0, -M->w.bitAxisY, 0);
+    voxXfTrans(&b, 0, ay, 0); voxXfRotZ(&b, spin); voxXfTrans(&b, 0, -ay, 0);
     minerPart(M, MP_BIT, &b, L);
+    // the rotor: the gear counter-turns, the halo and orbit ring drift slowly, petals pinwheel
+    float ra = st == W3_DS_STARFORGE ? -spin * 0.5f : st == W3_DS_CELESTIUM ? frame * 0.02f + spin * 0.15f
+             : st == W3_DS_NEBULA || st == W3_DS_ASTRAL ? frame * 0.035f + spin * 0.3f : st == W3_DS_BLOOM ? spin * 0.45f + frame * 0.01f
+             : spin * 0.6f;
+    r = t;
+    voxXfTrans(&r, 0, ay, M->w.rotorZ); voxXfRotZ(&r, ra);
+    if (st == W3_DS_NEBULA) { voxXfRotX(&r, 0.22f * sinf(frame * 0.05f)); voxXfRotY(&r, 0.22f * cosf(frame * 0.05f)); }   // the ring wobbles
+    if (st == W3_DS_CELESTIUM) voxXfScale(&r, 1.0f + 0.04f * sinf(frame * 0.08f));                                    // the halo breathes
+    voxXfTrans(&r, 0, -ay, -M->w.rotorZ);
+    minerPart(M, MP_ROTOR, &r, L);
+    if (!fx || st < 0) return;
+    // ---- particles (world space) ----
+    float tip[3], back[3], tb[3] = { M->w.tip[0], M->w.tip[1], M->w.tip[2] + 6.0f };
+    voxXfApply(&t, M->w.tip, tip); voxXfApply(&t, tb, back);
+    float ax[3] = { tip[0] - back[0], tip[1] - back[1], tip[2] - back[2] };
+    float al = sqrtf(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]); if (al < 1e-5f) al = 1;
+    for (int i = 0; i < 3; i++) ax[i] /= al;
+    static const float CHIP[7][3] = { { 0.95f, 0.82f, 0.62f }, { 0.65f, 1.0f, 0.3f }, { 1.0f, 0.55f, 0.85f }, { 0.8f, 0.75f, 1.0f },
+                                      { 1.0f, 0.5f, 0.95f }, { 1.0f, 0.95f, 0.65f }, { 1.0f, 0.62f, 0.2f } };
+    const float* cc = CHIP[st];
+    if (push > 0.05f && busy > 0.4f) {                           // sparks + chips spraying back off the bit
+        float v[3];
+        for (int i = 0; i < 3; i++) v[i] = -ax[i] * 0.02f + (drnd() - 0.5f) * 0.028f;
+        v[1] += 0.012f;
+        bool hot = frame & 1;                                    // a hot spark, then a chip of the drill's color
+        addSpark(tip, v, 6 + (int)(drnd() * 7), (hot ? 0.014f : 0.02f) * fxScale, 0.0018f,
+                 hot ? 1.0f : cc[0] * 0.85f, hot ? 0.92f : cc[1] * 0.85f, hot ? 0.6f : cc[2] * 0.85f);
+    }
+    int every = busy > 0.5f ? 4 : 10;                            // the style's own particles
+    if (frame % every) return;
+    float e[3] = { M->w.emit[0], M->w.emit[1], M->w.emit[2] };
+    float v[3] = { 0, 0, 0 }, g = 0, sz = 0.02f, col[3] = { cc[0], cc[1], cc[2] };
+    int life = 30;
+    switch (st) {
+    case W3_DS_MYCELITE:                                         // spores drifting up from the caps
+        e[0] += drnd() < 0.5f ? 0 : 3.5f; e[2] += drnd() < 0.5f ? 0 : 6.0f;
+        v[0] = (drnd() - 0.5f) * 0.004f; v[1] = 0.004f; v[2] = (drnd() - 0.5f) * 0.004f; g = -0.0001f; life = 50;
+        col[0] = 1.0f; col[1] = 0.86f; col[2] = 0.55f; sz = 0.016f; break;
+    case W3_DS_VENOM:                                            // bubbles from the tank, a drip off the bit
+        if (drnd() < 0.5f) { e[0] = M->w.tip[0]; e[1] = M->w.tip[1] - 2.0f; e[2] = M->w.tip[2] + 3.0f; g = 0.0025f; life = 24; }
+        else { e[0] += (drnd() - 0.5f) * 4.0f; v[1] = 0.006f; g = -0.0001f; life = 26; }
+        col[0] = 0.5f; col[1] = 1.0f; col[2] = 0.3f; break;
+    case W3_DS_BLOOM:                                            // petals tumbling off the flower
+        v[0] = (drnd() - 0.5f) * 0.012f; v[1] = 0.006f; v[2] = (drnd() - 0.5f) * 0.012f; g = 0.0004f; life = 55;
+        col[0] = 1.0f; col[1] = 0.55f + drnd() * 0.3f; col[2] = 0.82f; sz = 0.02f; break;
+    case W3_DS_ASTRAL: case W3_DS_NEBULA: case W3_DS_CELESTIUM:  // stardust twinkling round the housing
+        e[0] += (drnd() - 0.5f) * 14.0f; e[1] += (drnd() - 0.5f) * 9.0f; e[2] += (drnd() - 0.5f) * 16.0f;
+        v[1] = 0.0015f; life = 22; sz = 0.014f;
+        if (st == W3_DS_NEBULA && drnd() < 0.5f) { col[0] = 0.45f; col[1] = 0.85f; col[2] = 1.0f; }
+        else if (st != W3_DS_NEBULA) { col[0] = 1.0f; col[1] = 1.0f; col[2] = st == W3_DS_CELESTIUM ? 0.75f : 1.0f; }
+        break;
+    case W3_DS_STARFORGE:                                        // embers and smoke out of the stacks
+        e[0] += drnd() < 0.5f ? -2.0f : 2.0f;
+        v[0] = (drnd() - 0.5f) * 0.004f; v[1] = 0.012f + busy * 0.008f; v[2] = (drnd() - 0.5f) * 0.004f; g = 0.0002f; life = 28;
+        if (drnd() < 0.4f) { col[0] = 0.42f; col[1] = 0.4f; col[2] = 0.4f; sz = 0.03f; g = -0.0001f; }
+        else { col[0] = 1.0f; col[1] = 0.55f + drnd() * 0.3f; col[2] = 0.15f; sz = 0.016f; }
+        break;
+    }
+    float w[3], wv[3];
+    voxXfApply(&t, e, w);
+    // velocities are in world units (up = +y), so smoke rises whichever way the drill points
+    for (int i = 0; i < 3; i++) wv[i] = v[i] * fxScale;
+    addSpark(w, wv, life, sz * fxScale, g * fxScale, col[0], col[1], col[2]);
 }
 
 // One figure. armOnly: just the right arm + pickaxe (first-person view), with base = camera space
@@ -119,7 +199,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     bool hasPick = M->look[3] != -1;
     bool drill = M->w.drill;
     float restR = hasPick ? (drill ? 0.25f : 0.55f) : 0.0f;
-    float toolP = 0, thrust = 0, jx = 0, jy = 0, spin = 0;      // drills: tool pitch at the grip, push, shake, bit angle
+    float toolP = 0, thrust = 0, jx = 0, jy = 0, spin = 0, dBusy = 0;   // drills: tool pitch at the grip, push, shake, bit angle, rev
     float armR = restR + legA * 0.35f, armL = -legA * 0.8f, spreadL = -0.08f, spreadR = 0.08f;
     float bob = 2.0f * (fabsf(sinf(ph)) * 0.7f * st + sinf(p->frame * 0.05f) * 0.25f * (1 - st));
     float twist = 0, lean = 0;
@@ -142,6 +222,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
         thrust = sw > 0 ? 3.2f * sinf(clampf(sw / 0.55f, 0, 1) * (float)M_PI * 0.5f) * (sw < 0.55f ? 1.0f : 1.0f - smooth01((sw - 0.55f) / 0.45f)) : 0;
         jx = b * 0.35f * sinf(p->frame * 2.7f); jy = b * 0.3f * sinf(p->frame * 3.9f + 1.0f);
         spin = p->frame * (0.05f + 0.75f * b);
+        dBusy = b;
         armL = lerpf(armL, 0.95f, b); spreadL = lerpf(spreadL, 0.35f, b);
         twist = -0.12f * b; lean = 0.06f * b;
     } else if (p->swing > 0 && hasPick) {
@@ -158,7 +239,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
         minerAt(&xf, base, M, MP_ARM_R);
         voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
         minerPart(M, MP_ARM_R, &xf, L);
-        if (drill) drawDrill(M, &xf, toolP, thrust, jx, jy, spin, L);
+        if (drill) drawDrill(M, &xf, toolP, thrust, jx, jy, spin, dBusy, thrust / 3.2f, p->frame, true, 0.45f, L);
         else minerPart(M, MP_PICK, &xf, L);
         return;
     }
@@ -190,7 +271,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     minerPart(M, MP_ARM_L, &xf, L);
     minerAt(&xf, &upper, M, MP_ARM_R); voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
     minerPart(M, MP_ARM_R, &xf, L);
-    if (hasPick && drill) drawDrill(M, &xf, toolP, thrust, jx, jy, spin, L);
+    if (hasPick && drill) drawDrill(M, &xf, toolP, thrust, jx, jy, spin, dBusy, thrust / 3.2f, p->frame, true, 1.0f, L);
     else if (hasPick) minerPart(M, MP_PICK, &xf, L);             // put away while fishing
 }
 
@@ -240,7 +321,7 @@ void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, 
 // ===================================================================
 //  Sparks (pet poofs, dragon fire, golem dust)
 // ===================================================================
-#define MAX_SPARK 40
+#define MAX_SPARK 96
 typedef struct { float p[3], v[3]; int life, max; float size, grav; float rgb[3]; } Spark;
 static Spark spk[MAX_SPARK];
 static int spkNext;
@@ -265,6 +346,8 @@ static void sparksTickDraw(void) {
         voxGlowCube(s->p, s->size * (0.4f + 0.6f * s->life / (float)s->max), s->rgb);
     }
 }
+
+void actors3dTickSparks(void) { sparksTickDraw(); }
 
 // ===================================================================
 //  You, the partner and the pets in the world

@@ -27,7 +27,8 @@
 #define W3_NUM_PICKS   (W3_PICK_TIERS + 11)
 #define W3_PICK_PRISM  (W3_SKIN0 + 8)          // skins 9..11 (V1.4.0) come after it
 
-enum { MP_TORSO, MP_HEAD, MP_HAT, MP_ARM_L, MP_ARM_R, MP_PICK, MP_LEG_L, MP_LEG_R, MP_BACK, MP_BIT, NUM_MP };   // MP_BIT: a drill's bit (spins)
+enum { MP_TORSO, MP_HEAD, MP_HAT, MP_ARM_L, MP_ARM_R, MP_PICK, MP_LEG_L, MP_LEG_R, MP_BACK, MP_BIT, MP_ROTOR, NUM_MP };
+// MP_BIT: a drill's bit (spins); MP_ROTOR: a drill's ring round the chuck (orbit ring, halo, gear, petals: turns)
 typedef struct { int q0, q1; float pv[3]; } W3Part;     // quads [q0, q1) of the mesh, pivot in model voxels
 
 enum { W3_BACK_NONE, W3_BACK_CAPE, W3_BACK_TAIL, W3_BACK_SCARF };
@@ -44,7 +45,14 @@ typedef struct {
     bool   drill;           // the tool is a drill: MP_PICK = grip + motor, MP_BIT = the bit
     float  handY;           // drills: the grip, relative to the MP_PICK / MP_BIT pivot (model voxels, y)
     float  bitAxisY;        // drills: the bit's spin axis (runs along z), same space
+    int    drillStyle;      // drills: W3_DS_* (which trimmings / particles), -1 = not a drill
+    float  rotorZ;          // drills: where the rotor ring sits on the axis (z, same space)
+    float  tip[3];          // drills: the bit's tip, same space (drilling sparks)
+    float  emit[3];         // drills: where the style's particles come from (stacks, mushrooms, flower...)
+    int    glowKey;         // drills: the palette key that pulses (KP(7)), 0 = none
+    unsigned char glowRgb[3];   // its color at rest
 } W3Model;
+enum { W3_DS_MYCELITE, W3_DS_VENOM, W3_DS_BLOOM, W3_DS_ASTRAL, W3_DS_NEBULA, W3_DS_CELESTIUM, W3_DS_STARFORGE };
 
 // Builds look into m (appends quads; m->cap must be big enough, see W3_MAX_QUADS).
 // Returns false when it ran out of room.
