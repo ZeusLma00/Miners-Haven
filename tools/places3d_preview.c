@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
     setupWorld(0, &s);
     boardsTex();
     static const unsigned char PR[7][3] = { {150,120,90},{200,120,70},{190,190,200},{255,205,60},{120,230,255},{170,90,255},{255,90,90} };
-    places3dSetShopInfo(7, PR, 3);
+    places3dSetShopInfo(7, PR, 3, false);
     s.floor = 3; fillFloor(3, 1, 40);
     s.questReady = true;
     s.pets[0] = -1;
