@@ -2508,14 +2508,29 @@ static void nextFloor(void) {
 
 #if DEBUG_CHEATS
 // ---- Debug cheat menu (ZL) ----
-enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, CH_SHARDS, CH_BOSSWORLD, NUM_CHEATS };
+enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, CH_SHARDS, CH_BOSSWORLD, CH_TOOLMATS, NUM_CHEATS };
 static const char* const CHEAT_NAMES[NUM_CHEATS] = {
     "+$100,000", "Next floor", "+10 floors", "Skip to floor 100",
     "Spawn Rebirth Portals", "Unlock all worlds", "+20 potion ingredients", "Clock +1 minute",
     "Spawn treasure chest", "+1,000 pet XP", "Start a weather event", "Bring the merchant now", "Golden floor",
     "Unlock all looks", "Go to the next boss floor", "Boss clock: 5 seconds left",
     "Get the rebirth key", "+20 Star Shards", "Boss fight: next world's mechanic",
+    "Materials for a pickaxe / drill...",
 };
+static bool cheatToolOpen = false;      // the tool picker (CH_TOOLMATS) is showing over the cheat list
+static int  cheatToolSel = 1;
+
+// Tool picker: give the ores PICKS[t]'s recipe needs (forge order inside a world still applies)
+static void cheatGiveToolMats(int t) {
+    const PickInfo* pk = &PICKS[t];
+    int given = 0;
+    for (int j = 0; j < 3; j++)
+        if (pk->ing[j][1] > 0) { inventory[pk->ing[j][0]] += pk->ing[j][1]; given++; }
+    if (!given) { setToast("The %s needs no materials", pk->name); playSfx(SFX_DENY); return; }
+    setToast("Debug: materials for the %s added", pk->name);
+    playSfx(SFX_BUY);
+    saveDirty = true;
+}
 
 static void cheatJumpFloor(int f) {
     if (f > maxFloor()) f = maxFloor();
@@ -2610,6 +2625,10 @@ static void runCheat(int id) {
         case CH_WEATHER:                       // gold rush, then meteor shower, then gold rush...
             startWeather(wxFrames > 0 && wxKind == TOWNWX_GOLDRUSH ? TOWNWX_METEORS : TOWNWX_GOLDRUSH);
             break;
+        case CH_TOOLMATS:
+            cheatToolOpen = true;
+            playSfx(SFX_CURSOR);
+            return;
         case CH_MERCHANT:
             if (!sceneryIsNight()) sceneryAddTime(scenerySecsToSwitch() + 1);   // skip to nightfall
             merchantForced = sceneryDayNumber();
@@ -5780,6 +5799,19 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (kDown & KEY_ZL) {                         // ZL toggles the cheat menu from anywhere
         if (menu == MENU_CHEAT) menu = MENU_NONE;
         else { menu = MENU_CHEAT; menuSel = 0; invOpen = false; roomPrompt = PROMPT_NONE; }
+        cheatToolOpen = false;
+        goto done;
+    }
+    if (menu == MENU_CHEAT && cheatToolOpen) {     // tool picker: Up/Down tool, Left/Right world, A give, B back
+        if (kDown & KEY_DUP)   { cheatToolSel = (cheatToolSel + NUM_PICKS - 1) % NUM_PICKS; playSfx(SFX_CURSOR); }
+        if (kDown & KEY_DDOWN) { cheatToolSel = (cheatToolSel + 1) % NUM_PICKS; playSfx(SFX_CURSOR); }
+        if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {
+            int w = (PICKS[cheatToolSel].world + ((kDown & KEY_DRIGHT) ? 1 : NUM_CAVES - 1)) % NUM_CAVES;
+            cheatToolSel = pickWorldFirst(w);
+            playSfx(SFX_CURSOR);
+        }
+        if (kDown & KEY_B)     { cheatToolOpen = false; playSfx(SFX_CURSOR); }
+        else if (kDown & KEY_A) cheatGiveToolMats(cheatToolSel);
         goto done;
     }
     if (menu == MENU_CHEAT) {
@@ -6820,7 +6852,57 @@ static void drawCaves(void) {
 }
 
 #if DEBUG_CHEATS
+// Tool picker over the cheat list: every pickaxe and drill, grouped by world, with its recipe
+static void drawCheatToolPicker(void) {
+    rect(16, 14, 368, 212, 8, 8, 14, 250);
+    rect(16, 14, 368, 24, 60, 20, 28, 255);
+    rect(16, 38, 368, 1, 255, 110, 110, 255);
+    drawTextf(AL_LEFT, 26, 17, 0.55f, C2D_Color32(255, 140, 140, 255), "TOOL MATERIALS");
+    drawTextf(AL_RIGHT, 374, 20, 0.42f, gold(), "%s", CAVES[PICKS[cheatToolSel].world].name);
+
+    const int VIS = 7, ROW_H = 23;
+    int first = cheatToolSel - VIS / 2;
+    if (first > NUM_PICKS - VIS) first = NUM_PICKS - VIS;
+    if (first < 0) first = 0;
+    for (int r = 0; r < VIS && first + r < NUM_PICKS; r++) {
+        int i = first + r;
+        const PickInfo* pk = &PICKS[i];
+        float y = 42 + r * ROW_H;
+        bool sel = (i == cheatToolSel);
+        if (sel) {
+            rect(20, y, 354, ROW_H - 1, 80, 34, 44, 255);
+            rect(20, y, 3, ROW_H - 1, 255, 120, 120, 255);
+        } else if (r > 0 && i - 1 != cheatToolSel) {
+            rect(36, y - 1, 332, 1, 40, 36, 52, 255);
+        }
+        if (r == 0 || pk->world != PICKS[i - 1].world)            // a tick where each world's set starts
+            rect(20, y, 354, 1, 255, 110, 110, 160);
+        drawToolIcon(27, y + 2, pk);
+        float tw = drawTextf(AL_LEFT, 44, y + 1, 0.44f, sel ? white() : grey(), "%s", pk->name);
+        if (pickOwned[i]) drawTextf(AL_LEFT, 50 + tw, y + 3, 0.32f, green(), i == pickTier ? "IN HAND" : "OWNED");
+        float x = 44;
+        bool any = false;
+        for (int j = 0; j < 3; j++) {
+            int ore = pk->ing[j][0], need = pk->ing[j][1];
+            if (need <= 0) continue;
+            any = true;
+            x += drawTextf(AL_LEFT, x, y + 12, 0.33f, inventory[ore] >= need ? green() : C2D_Color32(200, 170, 150, 255),
+                           "%s %d/%d", BLOCKS[ore].name, inventory[ore], need) + 8;
+        }
+        if (!any) drawTextf(AL_LEFT, x, y + 12, 0.33f, grey(), "No materials needed");
+        if (sel) drawTextf(AL_RIGHT, 368, y + 5, 0.38f, C2D_Color32(255, 200, 120, 255), "A: give");
+    }
+    {   // scrollbar
+        int track = VIS * ROW_H - 1, thumb = track * VIS / NUM_PICKS;
+        rect(377, 42, 3, track, 40, 36, 52, 255);
+        rect(377, 42 + (track - thumb) * first / (NUM_PICKS - VIS), 3, thumb, 255, 120, 120, 255);
+    }
+    rect(16, 204, 368, 1, 255, 110, 110, 255);
+    drawTextf(AL_CENTER, 200, 208, 0.4f, grey(), "Up/Down: tool   Left/Right: world   A: give   B: back");
+}
+
 static void drawCheatMenu(void) {
+    if (cheatToolOpen) { drawCheatToolPicker(); return; }
     // panel
     rect(16, 14, 368, 212, 8, 8, 14, 250);
     rect(16, 14, 368, 24, 60, 20, 28, 255);                     // header bar
