@@ -61,7 +61,7 @@
 // ===================================================================
 #define START_BACKPACK        40      // ore slots at the start
 #define DMG_SCALE             20     // damage/health are stored x10 so hold taps can do 0.5
-#define PLAYER_DMG_PCT        90     // all tap/hold damage (and pets, Auto-Miner, Shockwave, which use it) x0.90; 100 = old damage
+#define PLAYER_DMG_PCT        90     // all tap/hold damage (and pets, Shockwave, which use it) x0.90; 100 = old damage
 #define CRIT_MULT             20     // critical click = this many times damage (+2 per Crit Power level)
 #define CRIT_SPLASH           7      // extra neighboring blocks a crit breaks
 #define OPEN_CELLS            8      // empty "cave pockets" per floor (0 = completely full floors)
@@ -514,7 +514,7 @@ static C2D_TextBuf textBuf;
 #define LUCK_PERK_PERMILLE    20    // Prospector perk: +2% lucky drops
 #define CRIT_PERK_PERMILLE    30    // Sharp Edge perk: +3% crit chance
 #define MASTER_CRIT_PERMILLE  50    // Master perk: another +5% crit chance
-#define AUTO_MINE_FRAMES      120   // Auto-Miner perk: hits a random block this often (2s)
+#define DMG_PERK_PCT          15    // Honed Edge (Diamond): +15% damage (replaced the Auto-Miner)
 #define SHOCKWAVE_PCT         25    // Shockwave perk: the 4 neighbors take this % of each tap
 #define DOUBLE_HAUL_PERMILLE  150   // Double Haul perk: chance a block drops 2 ore
 #define VOID_CRIT_PCT         25    // Void Edge (Voidsteel): crits hit this % harder
@@ -525,12 +525,13 @@ static C2D_TextBuf textBuf;
 #define BLOOM_LUCK_PERMILLE   40    // Bloom (Bloomstone Drill): +4% lucky drops
 #define STARPULL_PET_PCT      25    // Star Pull (Astral Drill): pets hit this % harder
 #define SUPERNOVA_CRIT_PCT    50    // Supernova (Celestium Drill): crits hit this % harder
-#define FORGE_AUTO_FRAMES     45    // Starforge (Starforge Drill): the Auto-Miner hits every 0.75s
-#define OVERDRIVE_AUTO_PCT    75    // Overdrive (Venom Drill): the Auto-Miner waits this % as long
+#define MASTER_DMG_PCT        10    // Master (Eternium): +10% damage
+#define OVERDRIVE_DMG_PCT     15    // Overdrive (Venom Drill): +15% damage
+#define FORGE_DMG_PCT         25    // Starforge (Starforge Drill): +25% damage
 #define ACH_VALUE_PCT         2     // every achievement adds this % to ore sell value
 #define DMG_CAP               60000000    // x30 crit still fits in an int
 
-enum { PERK_NONE, PERK_LUCK, PERK_CRIT, PERK_AUTO, PERK_SHOCK, PERK_DOUBLE, PERK_MASTER,
+enum { PERK_NONE, PERK_LUCK, PERK_CRIT, PERK_DMG, PERK_SHOCK, PERK_DOUBLE, PERK_MASTER,
        PERK_VOID, PERK_FROSTBITE, PERK_COLDSNAP, PERK_PERMAFROST,       // Crimson's middle pick, the Frost set
        PERK_SPORE, PERK_OVERDRIVE, PERK_BLOOM,                          // Fungal drills
        PERK_STARPULL, PERK_GRAVITY, PERK_SUPERNOVA, PERK_FORGE };       // Celestial drills
@@ -553,25 +554,25 @@ static const PickInfo PICKS[NUM_PICKS] = {
     { "Wooden Pickaxe",    150, 110,  60,  100, PERK_NONE,   "No perk",                          {{0, 0}, {0, 0}, {0, 0}}, 0, false },
     { "Copper Pickaxe",    215, 120,  50,  150, PERK_LUCK,   "Prospector: +2% lucky drops",      {{COPPER, 15}, {IRON, 20}, {0, 0}}, 0, false },
     { "Ardite Pickaxe",    210,  20,  20,  200, PERK_CRIT,   "Sharp Edge: +3% crit chance",      {{TIN, 25}, {LEAD, 20}, {ARDITE, 8}}, 0, false },
-    { "Diamond Pickaxe",    90, 225, 235,  300, PERK_AUTO,   "Auto-Miner: hits a block every 2s", {{GOLD, 15}, {DIAMOND, 10}, {COBALT, 20}}, 0, false },
+    { "Diamond Pickaxe",    90, 225, 235,  300, PERK_DMG,    "Honed Edge: +15% damage", {{GOLD, 15}, {DIAMOND, 10}, {COBALT, 20}}, 0, false },
     { "Draconium Pickaxe", 200,  40, 160,  450, PERK_SHOCK,  "Shockwave: taps also hit neighbors", {{TITANIUM, 25}, {URANIUM, 15}, {DRACONIUM, 6}}, 0, false },
     // ---- Crimson World ----
     { "Mithril Pickaxe",   110, 170, 255,  600, PERK_DOUBLE, "Double Haul: 15% chance of 2 ore",  {{MITHRIL, 20}, {ADAMANTITE, 15}, {ORICHALCUM, 15}}, 1, false },
     { "Voidsteel Pickaxe",  90,  50, 150,  700, PERK_VOID,   "Void Edge: crits hit 25% harder",   {{STARMETAL, 20}, {VOIDSTONE, 12}, {ADAMANTITE, 20}}, 1, false },
-    { "Eternium Pickaxe",  240, 240, 255,  800, PERK_MASTER, "Master: Auto-Miner 2x, +5% crit",   {{VOIDSTONE, 15}, {ETERNIUM, 8}, {MITHRIL, 25}}, 1, false },
+    { "Eternium Pickaxe",  240, 240, 255,  800, PERK_MASTER, "Master: +5% crit, +10% damage",   {{VOIDSTONE, 15}, {ETERNIUM, 8}, {MITHRIL, 25}}, 1, false },
     // ---- Frost World ----
     { "Frostite Pickaxe",  180, 230, 255,  880, PERK_FROSTBITE, "Frostbite: crits shatter 1 more block",  {{FROSTITE, 30}, {GLACIUM, 20}, {CRYOLITE, 10}}, 2, false },
     { "Rimesteel Pickaxe", 150, 170, 215,  960, PERK_COLDSNAP,  "Cold Snap: Shockwave chips 35%",         {{RIMESTEEL, 30}, {GLACIUM, 25}, {AURORIUM, 12}}, 2, false },
     { "Everfrost Pickaxe",  80, 130, 255, 1040, PERK_PERMAFROST,"Permafrost: +4% crit chance",            {{AURORIUM, 20}, {EVERFROST, 10}, {CRYOLITE, 25}}, 2, false },
     // ---- Fungal World: drills ----
     { "Mycelite Drill",    205, 180, 145, 1120, PERK_SPORE,     "Spore Spread: Double Haul 25%",          {{MYCELITE, 30}, {SPORITE, 20}, {VENOMITE, 10}}, 3, true },
-    { "Venom Drill",       110, 200,  40, 1200, PERK_OVERDRIVE, "Overdrive: Auto-Miner 25% faster",       {{VENOMITE, 20}, {LUMINITE, 25}, {TOXIUM, 12}}, 3, true },
+    { "Venom Drill",       110, 200,  40, 1200, PERK_OVERDRIVE, "Overdrive: +15% damage",       {{VENOMITE, 20}, {LUMINITE, 25}, {TOXIUM, 12}}, 3, true },
     { "Bloomstone Drill",  255, 120, 200, 1280, PERK_BLOOM,     "Bloom: +4% lucky drops",                 {{TOXIUM, 20}, {BLOOMSTONE, 10}, {LUMINITE, 30}}, 3, true },
     // ---- Celestial World: drills ----
     { "Astral Drill",      180, 160, 255, 1360, PERK_STARPULL,  "Star Pull: pets hit 25% harder",         {{ASTRALITE, 30}, {SOLARIUM, 20}, {LUNARITE, 10}}, 4, true },
     { "Nebula Drill",      255, 110, 220, 1440, PERK_GRAVITY,   "Gravity Well: Shockwave hits 8",          {{COSMIUM, 25}, {NEBULITE, 15}, {LUNARITE, 20}}, 4, true },
     { "Celestium Drill",   255, 250, 200, 1520, PERK_SUPERNOVA, "Supernova: crits hit 50% harder",        {{NEBULITE, 20}, {CELESTIUM, 12}, {COSMIUM, 30}}, 4, true },
-    { "Starforge Drill",   255, 170,  90, 1650, PERK_FORGE,     "Starforge: Auto-Miner every 0.75s",      {{CELESTIUM, 40}, {NEBULITE, 60}, {SOLARIUM, 120}}, 4, true },
+    { "Starforge Drill",   255, 170,  90, 1650, PERK_FORGE,     "Starforge: +25% damage",      {{CELESTIUM, 40}, {NEBULITE, 60}, {SOLARIUM, 120}}, 4, true },
 };
 
 // ===================================================================
@@ -817,7 +818,6 @@ static int   merchantRolled = -1;      // night the deals[] array was filled for
 static int   merchantForced = -1;      // debug cheat: the merchant comes this night
 static int   statsTab;                 // 0 stats, 1 achievements (Trophy Hall), 2 ores
 static bool  resetConfirm;             // "wipe your save?" box is open on the Stats Board
-static int   autoTimer;
 static float petBX = 160.0f, petBY = 120.0f;   // pet on the bottom screen
 static float petTopX = 180.0f;                  // pet in town
 static int   petTX = -1, petTY = -1, petTimer;  // block the pet is mining
@@ -825,10 +825,16 @@ static float pet2BX = 160.0f, pet2BY = 120.0f, pet2TopX = 160.0f;   // same for 
 static int   pet2TX = -1, pet2TY = -1, pet2Timer;
 static bool  petFaceL, pet2FaceL;               // which way the pets face in the cave
 
+// Perks stack: the tool in hand gives its own perk plus the perk of every
+// tool before it in PICKS order (all 18, across the worlds' sets).
 static bool hasPerk(int perk) {
-    for (int i = 1; i < NUM_PICKS; i++)
-        if (pickOwned[i] && PICKS[i].perk == perk) return true;
+    for (int i = 1; i <= pickTier && i < NUM_PICKS; i++)
+        if (PICKS[i].perk == perk) return true;
     return false;
+}
+static int perkDmgPct(void) {      // flat damage perks (Diamond, Eternium, Venom, Starforge), stacked
+    return (hasPerk(PERK_DMG) ? DMG_PERK_PCT : 0) + (hasPerk(PERK_MASTER) ? MASTER_DMG_PCT : 0)
+         + (hasPerk(PERK_OVERDRIVE) ? OVERDRIVE_DMG_PCT : 0) + (hasPerk(PERK_FORGE) ? FORGE_DMG_PCT : 0);
 }
 // After forging (or loading): hold the strongest tool you own
 static void pickRefresh(void) {
@@ -995,6 +1001,7 @@ static int damageMult(void) {
 }
 static int scaleDmg(int base) {     // rebirth bonus and pickaxe applied to an upgrade's damage
     long long d = (long long)base * damageMult() * PICKS[pickTier].dmgPct / 100;
+    d = d * (100 + perkDmgPct()) / 100;   // stacked damage perks
     d = d * PLAYER_DMG_PCT / 100;      // overall damage tuning
     if (d < DMG_SCALE) d = DMG_SCALE;  // never below 1.0, so a fresh game still breaks Stone in one tap
     return d > DMG_CAP ? DMG_CAP : (int)d;
@@ -2387,7 +2394,7 @@ static void resetToNewGame(void) {
     floorCleared = (targetsLeft == 0);
     clearTimer = 0;
     holdTimer = 0;
-    autoTimer = 0;
+
     petTX = -1;
     buildPool();
     menu = MENU_NONE;
@@ -2722,7 +2729,7 @@ static void openChest(int rarity) {
 // ===================================================================
 //  Boss floors: every BOSS_EVERY-th floor is one giant ore made of the
 //  priciest ore that spawns there. Its cells in grid[] hold the ore type
-//  (so taps, pets and the Auto-Miner all find it), but damage goes to
+//  (so taps and pets all find it), but damage goes to
 //  bossHp instead of the cells. No backpack room needed: it pays cash.
 // ===================================================================
 static bool inBoss(int cx, int cy) {
@@ -4063,16 +4070,6 @@ static bool randomBlock(int* cx, int* cy) {
     return false;
 }
 
-static void autoMineTick(void) {
-    if (!hasPerk(PERK_AUTO) || floorCleared) { autoTimer = 0; return; }
-    int iv = hasPerk(PERK_FORGE) ? FORGE_AUTO_FRAMES : hasPerk(PERK_MASTER) ? AUTO_MINE_FRAMES / 2 : AUTO_MINE_FRAMES;
-    if (hasPerk(PERK_OVERDRIVE)) iv = iv * OVERDRIVE_AUTO_PCT / 100;
-    if (++autoTimer < iv) return;
-    autoTimer = 0;
-    int cx, cy;
-    if (randomBlock(&cx, &cy)) hitBlockEx(cx, cy, tapDamage(), false, true);
-}
-
 // One pet hit. Returns true if the block broke.
 static bool petHit(int id, int cx, int cy, int dmg, bool canCrit) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY) return false;
@@ -4730,7 +4727,6 @@ static void extrasTick(void) {
     for (int c = 0; c < NUM_CAVES; c++)
         if (c == curCave && floorNum > deepest[c]) deepest[c] = floorNum;
     if (scene == SCENE_TOWN) {
-        autoMineTick();
         petTick();
     }
     cartTick();                                   // Mine Cart: sells a full backpack
@@ -5098,7 +5094,7 @@ static void goNextFloor(void) {
 }
 
 // Breaks and hits show up in 3D: compare the grid with last frame's copy, so
-// taps, held taps, pets, the Auto-Miner, crit splashes and the co-op partner
+// taps, held taps, pets, crit splashes and the co-op partner
 // all get chips, debris and a floating "+ore" with no hooks in the rules.
 static void fx3d(void) {
     int key = curCave * 100000 + floorNum * 8 + (coopFloorLoads() & 7);
@@ -5793,7 +5789,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         return;
     }
 
-    extrasTick();                                 // pets, Auto-Miner, achievements
+    extrasTick();                                 // pets, achievements
 
 #if DEBUG_CHEATS
     if (kDown & KEY_ZL) {                         // ZL toggles the cheat menu from anywhere
@@ -6348,6 +6344,7 @@ static void drawToolIcon(float x, float y, const PickInfo* pk) {
 static void drawPickTab(void) {
     int w = curCave, f = pickWorldFirst(w), n = pickWorldCount(w);
     drawTextf(AL_RIGHT, 372, 20, 0.36f, grey(), "%s set", CAVES[w].name);
+    drawTextf(AL_LEFT, 28, 21, 0.32f, grey(), "Perks stack with every earlier tool");
     for (int row = 0; row < n; row++) {
         int i = f + row;
         float y = 42 + row * 28;
@@ -6358,7 +6355,7 @@ static void drawPickTab(void) {
 
         bool owned = pickOwned[i], next = nextPickIn(w) == i;
         float tw = drawTextf(AL_LEFT, 44, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
-        drawTextf(AL_LEFT, 50 + tw, y + 1, 0.34f, owned ? green() : grey(), "%s", pk->perkText);
+        drawTextf(AL_LEFT, 50 + tw, y + 1, 0.34f, i <= pickTier ? green() : grey(), "%s", pk->perkText);   // green = active (perks stack)
 
         float x = 44;
         x += drawTextf(AL_LEFT, x, y + 11, 0.37f, gold(), "Damage x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100) + 10;
