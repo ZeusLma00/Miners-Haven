@@ -17,7 +17,7 @@
 #include <3ds.h>
 #include <stdbool.h>
 
-#define NET_PROTO_VERSION  9         // 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush), 7 (V1.1.3): 4-tall floors + standing on blocks, synced fishing, next-floor seed, 8 (V1.2.0): world switch moves everyone (M_WORLD) + team chat (M_CHAT, M_TYPING), 9 (V1.4.0): 15 per-world pets (16-bit pet masks), 18 tools in look[3]
+#define NET_PROTO_VERSION  10        // 10: floors 6-8 wide (8-column grid, chase #63), 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush), 7 (V1.1.3): 4-tall floors + standing on blocks, synced fishing, next-floor seed, 8 (V1.2.0): world switch moves everyone (M_WORLD) + team chat (M_CHAT, M_TYPING), 9 (V1.4.0): 15 per-world pets (16-bit pet masks), 18 tools in look[3]
 #define NET_MSG_MAX        1200      // biggest single message payload (a full floor is ~1,070 bytes)
 #define NET_MAX_HOSTS      8         // games shown in the Join list
 #define NET_MAX_PLAYERS    4         // host + 3 guests (= COOP_MAX_PLAYERS)

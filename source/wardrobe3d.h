@@ -59,3 +59,12 @@ enum { W3_DS_MYCELITE, W3_DS_VENOM, W3_DS_BLOOM, W3_DS_ASTRAL, W3_DS_NEBULA, W3_
 #define W3_MAX_QUADS 3000
 bool wardrobe3dBuild(VoxMesh* m, W3Model* out, const int look[4]);
 int  wardrobe3dPickModel(int pickCode);      // look[3] -> pickaxe model (-1 = none)
+
+// Shop icon of crafted tool t (0..17, PICKS order): its model seen from the side
+// (head / bit pointing left), one pixel per voxel, RGBA (a = 0 empty).
+// Rows = y from W3_ICON_Y1 down, columns = z from W3_ICON_Z0.
+#define W3_ICON_W  40
+#define W3_ICON_H  34
+#define W3_ICON_Z0 (-30)
+#define W3_ICON_Y1 19
+bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]);

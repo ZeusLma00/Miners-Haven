@@ -44,6 +44,13 @@ static float hashf(unsigned n) { return (float)(hash32(n) % 10000) / 10000.0f; }
 
 static int  floorIdx(const C3State* s) { return s->floor - s->minFloor; }
 static float zTop(int k) { return -ENTRY_LEN - CHUNK_D * (float)k; }   // front plane of floor chunk k
+// Floor widths (chase #63, cave3d.h c3FloorW): chunk k is widthAt(k) blocks wide, centered on x = 0
+static int   widthAt(const C3State* s, int k) { return c3FloorW(s->cave, s->minFloor + k); }
+static float halfAt(const C3State* s, int k)  { return c3HalfW(s->cave, s->minFloor + k); }
+static int   curW(const C3State* s)           { return c3FloorW(s->cave, s->floor); }
+static float curHalf(const C3State* s)        { return c3HalfW(s->cave, s->floor); }
+// The support beam where chunk k starts stands at the narrower of the two floors it joins
+static float beamHalf(const C3State* s, int k) { float a = halfAt(s, k), b = k > 0 ? halfAt(s, k - 1) : a; return a < b ? a : b; }
 
 static bool inBossCell(const C3State* s, int cx, int cy) {
     return s->bossActive && cx >= s->bossX0 && cx < s->bossX0 + s->bossCells && cy >= s->bossY0 && cy < s->bossY0 + s->bossCells;
@@ -56,7 +63,7 @@ static bool inBossVox(const C3State* s, int x, int z) {
 }
 // Is voxel (x, y, z) of the current floor's chunk solid?
 static bool vox(const C3State* s, int x, int y, int z) {
-    if (x < 0 || x >= CHUNK_W || y < 0 || y >= CHUNK_H || z < 0 || z >= CHUNK_D) return false;
+    if (x < 0 || x >= curW(s) || y < 0 || y >= CHUNK_H || z < 0 || z >= CHUNK_D) return false;
     if (inBossVox(s, x, z)) return true;
     int row = c3Row(y, z);
     return s->grid[row * C3_COLS + x] != 0;
@@ -171,12 +178,13 @@ static bool pointSolid(const C3State* s, float x, float z, float y) {
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.02f;    // the entrance tunnel
     float d = -ENTRY_LEN - z;
     int k = (int)(d / CHUNK_D);
-    if (fabsf(x) > CHUNK_W * 0.5f - 0.02f) return true;
     int fi = floorIdx(s);
     if (k > fi) return true;                                        // rock beyond the current floor
+    float hw = halfAt(s, k);
+    if (fabsf(x) > hw - 0.02f) return true;                         // this floor's side walls
     if (s->bossGong && boss3dGongSolid(s, x, z)) return true;       // the Boss Gong's frame (boss3d.c)
     if (k < fi) return false;
-    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
+    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + hw);
     return colSolid(s, x3, z3, y + STEP_EPS, y + PLAYER_H);         // blocks your body overlaps (feet to head)
 }
 // The top of the highest block under (x, z) at or below the feet height y (0 = the cave floor)
@@ -184,8 +192,8 @@ static float groundAt(const C3State* s, float x, float z, float y) {
     if (s->room || z >= -ENTRY_LEN) return 0.0f;
     float d = -ENTRY_LEN - z;
     int k = (int)(d / CHUNK_D);
-    if (k != floorIdx(s) || fabsf(x) > CHUNK_W * 0.5f) return 0.0f;
-    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + CHUNK_W * 0.5f);
+    if (k != floorIdx(s) || fabsf(x) > curHalf(s)) return 0.0f;
+    int z3 = (int)(d - CHUNK_D * k), x3 = (int)floorf(x + curHalf(s));
     for (int y3 = (int)floorf(y + STEP_EPS) - 1; y3 >= 0; y3--)
         if (y3 < CHUNK_H && vox(s, x3, y3, z3)) return (float)(y3 + 1);
     return 0.0f;
@@ -281,11 +289,11 @@ static bool camSolid(const C3State* s, float x, float y, float z) {
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.25f;
     float d = -ENTRY_LEN - z;
     int k = (int)(d / CHUNK_D);
-    if (fabsf(x) > CHUNK_W * 0.5f - 0.25f) return true;
     int fi = floorIdx(s);
     if (k > fi) return true;
+    if (fabsf(x) > halfAt(s, k) - 0.25f) return true;
     if (k < fi) return false;
-    return vox(s, (int)floorf(x + CHUNK_W * 0.5f), (int)y, (int)(d - CHUNK_D * k));
+    return vox(s, (int)floorf(x + curHalf(s)), (int)y, (int)(d - CHUNK_D * k));
 }
 
 // ===================================================================
@@ -378,7 +386,7 @@ bool c3CellExposed(const C3State* s, int cx, int cy) {
     static const int D[6][3] = { {1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1} };
     for (int i = 0; i < 6; i++) {
         int nx = x + D[i][0], ny = y + D[i][1], nz = z + D[i][2];
-        if (nx < 0 || nx >= CHUNK_W || ny < 0 || ny >= CHUNK_H || nz < 0 || nz >= CHUNK_D) continue;
+        if (nx < 0 || nx >= curW(s) || ny < 0 || ny >= CHUNK_H || nz < 0 || nz >= CHUNK_D) continue;
         if (!vox(s, nx, ny, nz)) return true;
     }
     return false;
@@ -515,11 +523,14 @@ bool c3Raycast(const C3State* s, int* cx, int* cy, float* dist) {
         if (z < 0.0f && (y < 0.0f || y >= roofAt(z))) return false; // floor / ceiling
         if (z > 0.0f) continue;                                     // still outside
         if (z >= -ENTRY_LEN) { if (fabsf(x) > ENTRY_HALF_W) return false; continue; }
-        if (fabsf(x) >= CHUNK_W * 0.5f) return false;               // side wall
+        {                                                           // side wall (of the floor at z)
+            int kz = (int)((-ENTRY_LEN - z) / CHUNK_D);
+            if (fabsf(x) >= halfAt(s, kz > fi ? fi : kz)) return false;
+        }
         if (z > zt) continue;                                       // dug-out floors in front
         float d = zt - z;
         if (d >= CHUNK_D) return false;                             // the rock behind
-        int x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)y, z3 = (int)d;
+        int x3 = (int)floorf(x + curHalf(s)), y3 = (int)y, z3 = (int)d;
         if (vox(s, x3, y3, z3)) {
             *cx = x3; *cy = c3Row(y3, z3);
             if (inBossVox(s, x3, z3)) {                             // the boss box: one of its cells in this slice
@@ -534,7 +545,7 @@ bool c3Raycast(const C3State* s, int* cx, int* cy, float* dist) {
 }
 
 void c3CellCenter(const C3State* s, int cx, int cy, float out[3]) {
-    out[0] = -CHUNK_W * 0.5f + cx + 0.5f;
+    out[0] = -curHalf(s) + cx + 0.5f;
     out[1] = (float)c3CellY(cy) + 0.5f;
     out[2] = zTop(floorIdx(s)) - c3CellZ(cy) - 0.5f;
 }
@@ -677,7 +688,8 @@ static void lightRaw(float x, float y, float z, float c, float l[3]) {
     int fi1 = floorIdx(S) + 1;
     for (int k = k0 - 1; k <= k0 + 1; k++) {
         if (k < 1 || k > fi1) continue;
-        lx[n] = -6.4f; lz[n++] = zTop(k); lx[n] = 6.4f; lz[n++] = zTop(k);
+        float bh = beamHalf(S, k) - 0.6f;
+        lx[n] = -bh; lz[n++] = zTop(k); lx[n] = bh; lz[n++] = zTop(k);
     }
     float dy = y - 2.2f, dy2 = dy * dy;
     for (int i = 0; i < n; i++) {
@@ -1012,6 +1024,26 @@ static void railRun(float z0, float z1) {
 // ===================================================================
 static const FacRect* FR;          // facade rects of this frame
 
+// A stretch of rock wall in the plane z = zp, x0..x1 by y0..y1, cut at whole blocks so the texture
+// keeps its size. facePZ: it faces +z (toward the town), else -z. (Floors of different widths
+// meet in a step: this closes it.)
+static void wallZRect(int sec, float x0, float x1, float y0, float y1, float zp, bool facePZ, float shade) {
+    float o[3], U[3] = { 0, 0, 0 }, V[3] = { 0, 0, 0 };
+    for (float xa = x0; xa < x1 - 0.01f; ) {
+        float xb = floorf(xa + 1.0f);
+        if (xb > x1) xb = x1;
+        for (float ya = y0; ya < y1 - 0.01f; ) {
+            float yb = floorf(ya + 1.0f);
+            if (yb > y1) yb = y1;
+            o[1] = yb; o[2] = zp; V[1] = -(yb - ya);
+            if (facePZ) { o[0] = xa; U[0] = xb - xa; } else { o[0] = xb; U[0] = -(xb - xa); }
+            wallFace(sec, o, U, V, shade);
+            ya = yb;
+        }
+        xa = xb;
+    }
+}
+
 // The rock face past the current floor: the next floor's first layer of blocks, as real ores,
 // so the mine looks endless (main.c rolls the next floor ahead of time; what you see is what
 // you get). A boss floor next shows its chamber instead: the boss ore's face glowing in a
@@ -1022,18 +1054,22 @@ static void buildNextFace(float z0, int secNext) {
     const float zf = z0 - CHUNK_D;                                 // the face's plane
     bool boss = s->nextBoss && s->nextGrid && s->nextBossType > 0;
     float pulse = 0.5f + 0.5f * sinf(s->frame * 0.07f);
-    int bx0 = s->bossCells > 0 ? s->bossX0 : 3, bx1 = s->bossCells > 0 ? s->bossX0 + s->bossCells : 11;
+    const int W = curW(s);
+    const float hw = curHalf(s), hwn = c3HalfW(s->cave, s->floor + 1);   // this floor, the next one (6-8 wide each)
+    const int wn = c3FloorW(s->cave, s->floor + 1);
     for (int y3 = 0; y3 < CHUNK_H; y3++)
-        for (int x3 = 0; x3 < CHUNK_W; x3++) {
+        for (int x3 = 0; x3 < W; x3++) {
             if (vox(s, x3, y3, CHUNK_D - 1)) continue;
-            voxFace(F_PZ, -CHUNK_W * 0.5f + x3, (float)y3, zf - 1, 1, o, U, V);
-            if (boss && x3 >= bx0 && x3 < bx1) {                   // the boss ore, breathing a red glow
+            float wx = -hw + x3;
+            voxFace(F_PZ, wx, (float)y3, zf - 1, 1, o, U, V);
+            if (boss) {                                            // the boss ore, breathing a red glow
                 float tint[3] = { 1.0f + 0.5f * pulse, 0.78f + 0.14f * pulse, 0.74f + 0.1f * pulse };
                 c3OreUV(s->nextBossType, uv);
                 faceTint(TEX_ORES, o, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], 0.72f, tint);
                 continue;
             }
-            int ore = (!boss && s->nextGrid) ? s->nextGrid[c3Row(y3, 0) * C3_COLS + x3] : 0;
+            int xn = (int)floorf(wx + 0.5f + hwn);                 // the next floor's block behind this one
+            int ore = (!boss && s->nextGrid && xn >= 0 && xn < wn) ? s->nextGrid[c3Row(y3, 0) * C3_COLS + xn] : 0;
             if (ore > 0) {                                         // a real block of the next floor
                 static const float T[3] = { 0.86f, 0.86f, 0.86f };
                 c3OreUV(ore, uv);
@@ -1043,7 +1079,7 @@ static void buildNextFace(float z0, int secNext) {
             wallFace(secNext, o, U, V, boss ? 0.42f : 0.68f);
         }
     if (boss) {                                                    // the chamber's frame + lanterns
-        const float H = (float)CHUNK_H, xl = -CHUNK_W * 0.5f + bx0, xr = -CHUNK_W * 0.5f + bx1;
+        const float H = (float)CHUNK_H, xl = -hw + 0.32f, xr = hw - 0.32f;
         box(TEX_DARKWOOD, xl - 0.32f, 0.0f, zf, xl, H, zf + 0.32f, 0.5f, 0);
         box(TEX_DARKWOOD, xr, 0.0f, zf, xr + 0.32f, H, zf + 0.32f, 0.5f, 0);
         box(TEX_DARKWOOD, xl - 0.4f, H - 0.34f, zf, xr + 0.4f, H, zf + 0.36f, 0.5f, 0);
@@ -1066,10 +1102,12 @@ static void buildChunkShell(int k, bool current) {
     int sec = mineSection(s->cave, f), secNext = mineSection(s->cave, f + 1 > s->maxFloor ? f : f + 1);
     float z0 = zTop(k);
     float o[3], U[3], V[3];
+    const int W = widthAt(s, k);
+    const float hw = halfAt(s, k);
     for (int z3 = 0; z3 < CHUNK_D; z3++) {
         float wz = z0 - z3 - 1;                                    // min z of this slice
-        for (int x3 = 0; x3 < CHUNK_W; x3++) {
-            float wx = -CHUNK_W * 0.5f + x3;
+        for (int x3 = 0; x3 < W; x3++) {
+            float wx = -hw + x3;
             bool bossHere = current && inBossVox(s, x3, z3);       // the boss ore is beveled: show the floor + ceiling round it
             if (!current || !vox(s, x3, 0, z3) || bossHere) {      // floor
                 voxFace(F_PY, wx, -1, wz, 1, o, U, V);
@@ -1082,24 +1120,35 @@ static void buildChunkShell(int k, bool current) {
         }
         for (int y3 = 0; y3 < CHUNK_H; y3++) {                     // side walls
             if (!current || !vox(s, 0, y3, z3)) {
-                voxFace(F_PX, -CHUNK_W * 0.5f - 1, (float)y3, wz, 1, o, U, V);
+                voxFace(F_PX, -hw - 1, (float)y3, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, 0.8f);
             }
-            if (!current || !vox(s, CHUNK_W - 1, y3, z3)) {
-                voxFace(F_NX, CHUNK_W * 0.5f, (float)y3, wz, 1, o, U, V);
+            if (!current || !vox(s, W - 1, y3, z3)) {
+                voxFace(F_NX, hw, (float)y3, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, 0.75f);
             }
         }
     }
+    if (k >= 1) {                                                  // the step where it meets the floor before it
+        float hp = halfAt(s, k - 1), H = (float)CHUNK_H;
+        if (hw > hp + 0.01f) {                                     // this floor is wider: rock facing in, at its front
+            wallZRect(sec, -hw, -hp, 0, H, z0, false, 0.7f);
+            wallZRect(sec, hp, hw, 0, H, z0, false, 0.7f);
+        } else if (hp > hw + 0.01f) {                              // narrower: rock facing back at the wider floor
+            int secPrev = mineSection(s->cave, f - 1);
+            wallZRect(secPrev, -hp, -hw, 0, H, z0, true, 0.68f);
+            wallZRect(secPrev, hw, hp, 0, H, z0, true, 0.68f);
+        }
+    }
     if (current) buildNextFace(z0, secNext);                       // the rock at the far end: the next floor's first layer
     if (k >= 1) {                                                  // support beam + lanterns between floors
-        const float H = (float)CHUNK_H;
-        box(TEX_DARKWOOD, -7.0f, 0.0f, z0 - 0.15f, -6.72f, H, z0 + 0.15f, 0.5f, 0);
-        box(TEX_DARKWOOD, 6.72f, 0.0f, z0 - 0.15f, 7.0f, H, z0 + 0.15f, 0.5f, 0);
-        box(TEX_DARKWOOD, -7.0f, H - 0.26f, z0 - 0.16f, 7.0f, H, z0 + 0.16f, 0.5f, 0);
+        const float H = (float)CHUNK_H, b = beamHalf(s, k);
+        box(TEX_DARKWOOD, -b, 0.0f, z0 - 0.15f, -b + 0.28f, H, z0 + 0.15f, 0.5f, 0);
+        box(TEX_DARKWOOD, b - 0.28f, 0.0f, z0 - 0.15f, b, H, z0 + 0.15f, 0.5f, 0);
+        box(TEX_DARKWOOD, -b, H - 0.26f, z0 - 0.16f, b, H, z0 + 0.16f, 0.5f, 0);
         float lc[3] = { 1.3f, 1.2f, 1.0f };
-        spriteMisc(MT_LANTERN, -6.45f, H - 0.85f, z0, 0.42f, lc);
-        spriteMisc(MT_LANTERN, 6.45f, H - 0.85f, z0, 0.42f, lc);
+        spriteMisc(MT_LANTERN, -b + 0.55f, H - 0.85f, z0, 0.42f, lc);
+        spriteMisc(MT_LANTERN, b - 0.55f, H - 0.85f, z0, 0.42f, lc);
     }
     if (cart3dShown(s) && !current) railRun(z0 - CHUNK_D, z0);     // the Mine Cart's rails (cart3d.c)
 }
@@ -1110,9 +1159,11 @@ static void buildCurrentOres(void) {
     float z0 = zTop(k);
     float pulse = 1.18f + 0.18f * sinf(s->frame * 0.25f);
     float o[3], U[3], V[3], uv[4][2];
+    const int W = curW(s);
+    const float hw = curHalf(s);
     for (int z3 = 0; z3 < CHUNK_D; z3++)
         for (int y3 = 0; y3 < CHUNK_H; y3++)
-            for (int x3 = 0; x3 < CHUNK_W; x3++) {
+            for (int x3 = 0; x3 < W; x3++) {
                 if (!vox(s, x3, y3, z3)) continue;
                 if (inBossVox(s, x3, z3)) continue;                 // the boss is one giant ore (boss3d.c)
                 int row = c3Row(y3, z3), idx = row * C3_COLS + x3;
@@ -1122,7 +1173,7 @@ static void buildCurrentOres(void) {
                 bool open[6] = {
                     z3 == 0 || !vox(s, x3, y3, z3 - 1),
                     z3 < CHUNK_D - 1 && !vox(s, x3, y3, z3 + 1),
-                    x3 < CHUNK_W - 1 && !vox(s, x3 + 1, y3, z3),
+                    x3 < W - 1 && !vox(s, x3 + 1, y3, z3),
                     x3 > 0 && !vox(s, x3 - 1, y3, z3),
                     y3 < CHUNK_H - 1 && !vox(s, x3, y3 + 1, z3),
                     y3 > 0 && !vox(s, x3, y3 - 1, z3),
@@ -1143,7 +1194,7 @@ static void buildCurrentOres(void) {
                 for (int m = 0; m < C3_MATES && !mate; m++) mate = s->mate[m].on && x3 == s->mate[m].cx && row == s->mate[m].cy;
                 if (target) { tint[0] *= pulse; tint[1] *= pulse; tint[2] *= pulse; }
                 else if (mate) { tint[0] *= 0.9f; tint[1] *= 1.1f; tint[2] *= 1.35f; }
-                float wx = -CHUNK_W * 0.5f + x3, wy = (float)y3, wz = z0 - z3 - 1;
+                float wx = -hw + x3, wy = (float)y3, wz = z0 - z3 - 1;
                 for (int fc = 0; fc < 6; fc++) {
                     if (!open[fc]) continue;
                     voxFace(fc, wx, wy, wz, 1, o, U, V);
@@ -1171,11 +1222,11 @@ static void buildCurrentOres(void) {
     if (s->golden && !s->cleared) {
         for (int i = 0; i < 10; i++) {
             unsigned h = hash32((unsigned)(i * 7919 + (s->frame / 9) * 104729));
-            int x3 = h % CHUNK_W, y3 = (h >> 8) % CHUNK_H, z3 = (h >> 12) % CHUNK_D;
+            int x3 = h % W, y3 = (h >> 8) % CHUNK_H, z3 = (h >> 12) % CHUNK_D;
             if (!vox(s, x3, y3, z3) || (z3 > 0 && vox(s, x3, y3, z3 - 1))) continue;
             float col[3] = { 1.4f, 1.25f, 0.8f };
             float sz = 0.12f + 0.2f * fabsf(sinf(s->frame * 0.2f + i));
-            spriteMisc(MT_SPARK, -CHUNK_W * 0.5f + x3 + 0.2f + hashf(h) * 0.6f, y3 + 0.2f + hashf(h + 1) * 0.6f, z0 - z3 + 0.03f, sz, col);
+            spriteMisc(MT_SPARK, -hw + x3 + 0.2f + hashf(h) * 0.6f, y3 + 0.2f + hashf(h + 1) * 0.6f, z0 - z3 + 0.03f, sz, col);
         }
     }
 }
@@ -1187,7 +1238,7 @@ static int wallSecAt(float z, float* halfW) {             // the section of the 
     if (z > -ENTRY_LEN) { *halfW = ENTRY_HALF_W; return mineSection(s->cave, s->minFloor); }
     int k = (int)((-ENTRY_LEN - z) / CHUNK_D);
     if (k > floorIdx(s)) return -1;
-    *halfW = CHUNK_W * 0.5f;
+    *halfW = halfAt(s, k);
     return mineSection(s->cave, s->minFloor + k);
 }
 static bool wallAir(float x, float y, float z) {          // nothing solid at this point (ore blocks, the boss)
@@ -1196,8 +1247,8 @@ static bool wallAir(float x, float y, float z) {          // nothing solid at th
     int k = (int)((-ENTRY_LEN - z) / CHUNK_D), fi = floorIdx(s);
     if (k < fi) return true;
     if (k > fi) return false;
-    int z3 = (int)(zTop(k) - z), x3 = (int)floorf(x + CHUNK_W * 0.5f), y3 = (int)floorf(y);
-    if (z3 < 0 || z3 >= CHUNK_D || x3 < 0 || x3 >= CHUNK_W || y3 < 0 || y3 >= CHUNK_H) return true;
+    int z3 = (int)(zTop(k) - z), x3 = (int)floorf(x + curHalf(s)), y3 = (int)floorf(y);
+    if (z3 < 0 || z3 >= CHUNK_D || x3 < 0 || x3 >= curW(s) || y3 < 0 || y3 >= CHUNK_H) return true;
     return !vox(s, x3, y3, z3);
 }
 static void buildWallMotes(const C3Camera* cam) {
@@ -1224,12 +1275,12 @@ static void buildEntrance(void) {
         }
     }
     // the first floor chunk's front wall around the opening
-    for (int y = 0; y < CHUNK_H; y++)
-        for (int x = -7; x < 7; x++) {
-            if (x >= -2 && x < 2 && y < (int)ENTRY_H) continue;      // the opening (the floors are taller: wall over it)
-            voxFace(F_PZ, (float)x, (float)y, -ENTRY_LEN - 1, 1, o, U, V);
-            wallFace(sec, o, U, V, 0.68f);
-        }
+    {
+        float h0 = halfAt(s, 0), H = (float)CHUNK_H;               // (the first floor is 6-8 wide)
+        wallZRect(sec, -h0, -ENTRY_HALF_W, 0, H, -ENTRY_LEN, true, 0.68f);
+        wallZRect(sec, ENTRY_HALF_W, h0, 0, H, -ENTRY_LEN, true, 0.68f);
+        wallZRect(sec, -ENTRY_HALF_W, ENTRY_HALF_W, ENTRY_H, H, -ENTRY_LEN, true, 0.68f);   // over the opening (the floors are taller)
+    }
     // timber frame at the cave mouth + lanterns
     box(TEX_DARKWOOD, -2.45f, 0.0f, -0.25f, -2.0f, 3.3f, 0.3f, 0.5f, 0);
     box(TEX_DARKWOOD, 2.0f, 0.0f, -0.25f, 2.45f, 3.3f, 0.3f, 0.5f, 0);
@@ -1629,7 +1680,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     if (s->bossActive && k1 == fi) {
         float p = 0.5f + 0.5f * sinf(s->frame * 0.07f), a = 0.5f + 0.18f * p;
         float* g = glowAt[nGlow];
-        g[0] = -CHUNK_W * 0.5f + s->bossX0 + s->bossCells * 0.5f; g[1] = 1.3f;
+        g[0] = -curHalf(s) + s->bossX0 + s->bossCells * 0.5f; g[1] = 1.3f;
         g[2] = zTop(fi) - 1.0f - (c3CellZ(s->bossY0 + s->bossCells - 1) - c3CellZ(s->bossY0) + 1) * 0.5f;
         g[3] = 0.45f; g[4] = 30.0f;
         for (int i = 0; i < 3; i++) glowRgb[nGlow][i] = s->bossRgb[i] / 255.0f * a;

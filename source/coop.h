@@ -33,7 +33,7 @@
 
 #define COOP 1
 
-#define COOP_COLS        14          // = COLS in main.c
+#define COOP_COLS        8           // = COLS in main.c (floors are 6-8 wide, chase #63)
 #define COOP_ROWS        16          // = ROWS in main.c
 #define COOP_FRAC_ONE    (1u << 24)  // full health as a fraction (Q24)
 #define COOP_MAX_PLAYERS 4           // local wireless: host + up to 3 others (net.c NET_MAX_PLAYERS)

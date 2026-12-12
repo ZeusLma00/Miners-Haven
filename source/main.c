@@ -44,6 +44,7 @@
 #include "places3d.h"       // Shop room + Barnaby, Wardrobe, Pet Corner, board writing
 #include "boards3d.h"
 #include "shops3d.h"        // every world's own Shop: name, room, keeper (shopkeep3d.c)
+#include "wardrobe3d.h"      // tool models -> Shop icons
 #include "npcui.h"         // NPC dialogue box
 
 // Debug cheats (set to 0 before you release):
@@ -64,7 +65,11 @@
 #define PLAYER_DMG_PCT        90     // all tap/hold damage (and pets, Shockwave, which use it) x0.90; 100 = old damage
 #define CRIT_MULT             20     // critical click = this many times damage (+2 per Crit Power level)
 #define CRIT_SPLASH           7      // extra neighboring blocks a crit breaks
-#define OPEN_CELLS            8      // empty "cave pockets" per floor (0 = completely full floors)
+#define OPEN_CELLS            4      // empty "cave pockets" per floor (0 = completely full floors; 8 when floors were 14 wide)
+// Narrow caves (chase #63): every floor is 6-8 blocks wide (cave3d.h c3FloorW), about half the old 14.
+// To keep the pace of a floor and the money per minute where they were, blocks are tougher and richer:
+#define NARROW_HP_PCT         200    // block health x2 (bosses keep their own health)
+#define ORE_PER_BLOCK         2      // a broken block gives 2 ore (crit splash breaks give 1)
 #define PLAYER_SPEED          3.0f   // Walk Speed stat at Lv 0 (Shop shows 3.0 -> 8.0). In 3D, 3.0 = the old walk of 0.078 blocks/frame
 #define WALK_SPEED_MAX        8.0f   // Walk Speed upgrade: +0.1 per level up to this (Lv 50 = 2.67x walk and sprint)
 
@@ -113,6 +118,8 @@
 #define UPGRADE_COST_PCT        400  // every upgrade price x4.00 (100 = table prices)
 
 #define POTION_FRAMES         (60 * 60 * 15)   // potion lasts 15 minutes
+#define POTION_STACK          4                // drinking the same potion again adds 15 min, up to 4x (chase #60)
+#define POTION_MAX_FRAMES     (POTION_FRAMES * POTION_STACK)
 #define ORE_VALUE_PCT         85     // every ore except Stone sells for this % of its table price (100 = full price); Stone stays $1
 #define LUCKY_BASE_PERMILLE   50              // base chance a broken block drops a pricier ore (5%)
 
@@ -130,9 +137,12 @@
 //  320px bottom screen, leaving a decoration column on each side.
 // ===================================================================
 #define BLOCK   16
-#define COLS    14                       // 20 - 3 - 3
+#define COLS    8                        // the widest floor (= CHUNK_W); each floor uses floorW() of them (6-8)
 #define ROWS    16                                      // = C3_ROWS: 4 tall x 4 deep in 3D (cave3d.h)
-#define FIELD_X (((320 / BLOCK) - COLS) / 2 * BLOCK)   // = 48 pixels
+static int floorW(void);                                // this floor's width in blocks (columns >= it are rock)
+#define FIELD_W (floorW() * BLOCK)
+#define FIELD_X ((320 - FIELD_W) / 2)                   // the map is centered, cave wall on both sides
+#define PANEL_W 48                                      // the stat plates on the left wall
 #define FIELD_SY (240.0f / (ROWS * BLOCK))            // the Floor page squeezes the 16 rows (256 px) into the 240 px screen
 
 // ===================================================================
@@ -403,6 +413,7 @@ static int maxHp[ROWS][COLS];
 
 static int  floorNum = 1;
 static int  curCave = 0;
+static int floorW(void) { return c3FloorW(curCave, floorNum); }
 // A world-only upgrade's level, but only while you're in its world (0 anywhere else)
 static int worldUp(int id);
 static int  caveFloor[NUM_CAVES] = { 1, 1, 1, 1, 1 };   // = each cave's minFloor
@@ -1151,11 +1162,15 @@ static long long rebirthHpPct(void) {   // block health bonus from rebirths, 100
 static int depthOf(int c, int f) {   // floor f of world c -> ore depth (later worlds stretch 100 depths over more floors)
     return CAVES[c].depthOffset + (f * CAVES[c].depthFloors + CAVES[c].maxFloor - 1) / CAVES[c].maxFloor;
 }
-static long long blockHpAt(int t, int f, int c) {   // health of one block of ore t on floor f of cave c
+static long long baseBlockHpAt(int t, int f, int c) {   // health of one block of ore t on floor f of cave c (14-wide floors)
     double h = (double)BLOCKS[t].baseHp * (100 + HP_PER_FLOOR_PCT * (depthOf(c, f) - 1)) * CAVES[c].hpPct * DMG_SCALE / 10000
              * (double)rebirthHpPct() / 100;
     if (h < DMG_SCALE) h = DMG_SCALE;
     return h > 250000000.0 ? 250000000LL : (long long)h;   // x8 for a Godly chest still fits in an int
+}
+static long long blockHpAt(int t, int f, int c) {       // ...on today's narrow floors (NARROW_HP_PCT)
+    long long h = baseBlockHpAt(t, f, c) * NARROW_HP_PCT / 100;
+    return h > 250000000LL ? 250000000LL : h;
 }
 
 static int backpackOre(void) {                 // ore actually in the bag
@@ -1514,8 +1529,9 @@ static void placeChest(bool force) {
 
 // ---- Boss floors and daily quests (the code is further down, above breakBlock) ----
 #define BOSS_EVERY        25    // every 25th floor is a boss floor: one giant ore with a health bar
+_Static_assert(BOSS_EVERY == C3_BOSS_EVERY && COLS == C3_COLS && COLS == COOP_COLS, "floor sizes must match cave3d.h / coop.h");
 #define BOSS_CELLS        8     // the boss covers 8 x 8 cells in the middle of the field
-#define BOSS_X0           3
+#define BOSS_X0           0     // boss floors are always the full 8 wide
 #define BOSS_Y0           6     // rows 6-13 = depth slices 1-3 of the 4-tall chunk (3D)
 #if BALANCE_V120
 #define BOSS_HP_BLOCKS    120
@@ -1588,6 +1604,7 @@ static int  nextGoldenOre, nextBossType;
 // Rolls floor f of the current world from a seed: the ores, a golden floor now and then, the cave pockets
 static void rollFloor(int f, u32 seed, int out[ROWS][COLS], bool* golden, int* gOre) {
     floorRng = seed ? seed : 1u;
+    const int W = c3FloorW(curCave, f);              // 6-8 wide (chase #63): columns past it are rock
     int lp[NUM_TYPES], ln = 0;
     long long weight[NUM_TYPES], totalW = 0;
     for (int t = STONE; t < NUM_TYPES; t++)
@@ -1602,7 +1619,7 @@ static void rollFloor(int f, u32 seed, int out[ROWS][COLS], bool* golden, int* g
                     if (roll < 0) { pick = lp[i]; break; }
                 }
             }
-            out[y][x] = pick;
+            out[y][x] = x < W ? pick : EMPTY;
         }
 
     // Golden floor: once in a while every block is one of the floor's priciest ores
@@ -1624,17 +1641,17 @@ static void rollFloor(int f, u32 seed, int out[ROWS][COLS], bool* golden, int* g
         *gOre = top[k];
         *golden = true;
         for (int yy = 0; yy < ROWS; yy++)
-            for (int xx = 0; xx < COLS; xx++) out[yy][xx] = *gOre;
+            for (int xx = 0; xx < W; xx++) out[yy][xx] = *gOre;
     }
 
     // Carve a few small cave pockets with a random walk
-    int x = (int)(rngNext() % COLS), y = (int)(rngNext() % ROWS);
+    int x = (int)(rngNext() % W), y = (int)(rngNext() % ROWS);
     int carved = 0;
     for (int steps = 0; carved < OPEN_CELLS && steps < 5000; steps++) {
         if (out[y][x] != EMPTY) { out[y][x] = EMPTY; carved++; }
         switch (rngNext() % 4) {
             case 0:  if (x > 0)        x--; break;
-            case 1:  if (x < COLS - 1) x++; break;
+            case 1:  if (x < W - 1)    x++; break;
             case 2:  if (y > 0)        y--; break;
             default: if (y < ROWS - 1) y++; break;
         }
@@ -1875,6 +1892,7 @@ static bool buildSave(void) {
 
     // The floor you're on (thrown away and re-dug if the ore list changes)
     putInt("numTypes", NUM_TYPES);
+    putInt("floorCols", COLS);                     // floors went from 14 to 8 columns max (chase #63)
     for (int y = 0; y < ROWS; y++) putRow("grid", y, grid[y], COLS);
     int hpScale = coopScale();            // co-op: save solo health, or it scales up again on the next co-op start
     for (int y = 0; y < ROWS; y++) {
@@ -2188,7 +2206,7 @@ static void applySave(void) {
         potions[i] = (int)clampLL(getNamed("potion", RECIPES[i].name, 0), 0, 100000);
     for (int k = 0; k < NUM_PKINDS; k++) {
         potMult[k]   = (int)clampLL(getNamed("potMult", KIND_NAMES[k], 0), 0, 10);
-        potFrames[k] = (int)clampLL(getNamed("potFrames", KIND_NAMES[k], 0), 0, POTION_FRAMES);
+        potFrames[k] = (int)clampLL(getNamed("potFrames", KIND_NAMES[k], 0), 0, POTION_MAX_FRAMES);
     }
 
     const char* pk = getStr("pickaxe");
@@ -2271,12 +2289,12 @@ static void applySave(void) {
     }
 
     // The current floor, if it's still valid for this version's ore list
-    bool ok = getInt("numTypes", -1) == NUM_TYPES;
+    bool ok = getInt("numTypes", -1) == NUM_TYPES && getInt("floorCols", 14) == COLS;
     for (int y = 0; y < ROWS && ok; y++)
         ok = getRow("grid", y, grid[y], COLS) && getRow("hp", y, hp[y], COLS) && getRow("maxHp", y, maxHp[y], COLS);
     for (int y = 0; y < ROWS && ok; y++)
         for (int x = 0; x < COLS; x++)
-            if (grid[y][x] < 0 || grid[y][x] >= NUM_TYPES) ok = false;
+            if (grid[y][x] < 0 || grid[y][x] >= NUM_TYPES || (x >= floorW() && grid[y][x] != EMPTY)) ok = false;
     if (!ok) generateFloor();
     else {
         chestX = (int)getInt("chestX", -1);
@@ -2717,8 +2735,8 @@ static bool inBoss(int cx, int cy) {
     return bossActive && cx >= BOSS_X0 && cx < BOSS_X0 + BOSS_CELLS && cy >= BOSS_Y0 && cy < BOSS_Y0 + BOSS_CELLS;
 }
 
-static long long blockHpOf(int t) {    // normal health of one block of ore t on this floor
-    return blockHpAt(t, floorNum, curCave);
+static long long blockHpOf(int t) {    // a boss's yardstick: one block of ore t at the old health
+    return baseBlockHpAt(t, floorNum, curCave);
 }
 
 static void setupBossFloor(void) {
@@ -2907,7 +2925,7 @@ static long long floorWorth(void) {
     long long tw = floorWeightTotal(), v = 0;
     for (int i = 0; i < poolN; i++)
         v += (long long)BLOCKS[pool[i]].weight * orePct(pool[i], floorNum) * orePriceX100(pool[i]);
-    v = v * (COLS * ROWS - OPEN_CELLS) / tw / 100;
+    v = v * (floorW() * ROWS - OPEN_CELLS) * ORE_PER_BLOCK / tw / 100;
     return v * baseValuePermille() / 1000;      // no potion/weather: sets quest goals, rewards and prices
 }
 static long long niceRound(long long v) {   // 1234 -> 1250, 87 -> 85
@@ -2932,13 +2950,13 @@ static void rollQuestTask(Quest* q, int kind) {
         }
         if (n == 0) { cand[0] = poolN > 0 ? pool[0] : STONE; n = 1; }
         q->ore = cand[rand() % n];
-        long long per = (long long)BLOCKS[q->ore].weight * orePct(q->ore, floorNum) * (COLS * ROWS - OPEN_CELLS) / floorWeightTotal();
+        long long per = (long long)BLOCKS[q->ore].weight * orePct(q->ore, floorNum) * (floorW() * ROWS - OPEN_CELLS) * ORE_PER_BLOCK / floorWeightTotal();
         long long g = per * QUEST_ORE_FLOORS;
         if (g < 10) g = 10;
         if (g > 500) g = 500;
         q->goal = niceRound(g);
     } else if (kind == Q_BLOCKS) {
-        q->goal = 300 + (rand() % 5) * 50;
+        q->goal = 150 + (rand() % 5) * 25;            // (blocks are twice as tough since floors got narrow)
     } else if (kind == Q_FLOORS) {
         q->goal = 3 + rand() % 3;
     } else if (kind == Q_FISH) {
@@ -3067,17 +3085,31 @@ static void describeQuest(const Quest* q, char* out, size_t n) {
     }
 }
 
+static int questRewardOre(const Quest* q) {                         // bag slots the reward takes
+    int need = 0;
+    if (q->recipe >= 0)
+        for (int j = 0; j < 4; j++) if (RECIPES[q->recipe].ing[j][1] > 0) need += RECIPES[q->recipe].ing[j][1];
+    return need;
+}
 static void claimQuest(int i) {
     Quest* q = &quests[i];
     if (q->claimed) { setToast("Already claimed. New quests tomorrow!"); playSfx(SFX_DENY); return; }
     if (q->prog < q->goal) { setToast("Not finished yet"); playSfx(SFX_DENY); return; }
+    if (q->recipe >= 0) {                                          // ore rewards need room in the bag first (chase #59)
+        int need = questRewardOre(q), room = backpackCap() - backpackCount();
+        if (need > room) {
+            setToast("Bag too full! Free %d more slot%s to claim this", need - (room > 0 ? room : 0), need - (room > 0 ? room : 0) == 1 ? "" : "s");
+            playSfx(SFX_DENY);
+            return;
+        }
+    }
     q->claimed = true;
     statQuests++;
     if (q->cash > 0) {
         addMoney(q->cash);
         setToast("Quest reward: +$%s", moneyStr(q->cash));
     } else if (q->recipe >= 0) {
-        for (int j = 0; j < 4; j++)                                // ingredients may overfill the backpack
+        for (int j = 0; j < 4; j++)                                // (room checked above)
             if (RECIPES[q->recipe].ing[j][1] > 0) inventory[RECIPES[q->recipe].ing[j][0]] += RECIPES[q->recipe].ing[j][1];
         setToast("Got ingredients for a %s", RECIPES[q->recipe].name);
     }
@@ -3089,8 +3121,12 @@ static void claimQuest(int i) {
 // breaks a block gets its ore (or chest loot); everyone else just sees it go.
 static bool breakForMate;
 static bool mateBrokeCell[ROWS][COLS];        // fx3d: no "+ore" pop over a teammate's break
+static u8   oreGotCell[ROWS][COLS];          // fx3d: how much ore that break gave ("+2 Coal")
 
+static bool splashBreak;                      // a crit splash is breaking it: 1 ore, not ORE_PER_BLOCK
+static int  lastBreakOre;                     // ore the last break put in the bag
 static void breakBlock(int cx, int cy) {
+    lastBreakOre = 0;
     if (inBoss(cx, cy)) return;               // the boss only takes damage through hitBoss()
     coopOnBreak(cx, cy);                      // co-op: tell the partner (no-op when solo)
     int t = grid[cy][cx];
@@ -3104,8 +3140,8 @@ static void breakBlock(int cx, int cy) {
         if (targetsLeft <= 0) onFloorCleared();
         return;
     }
-    petGainXp(petActive, PET_XP_BLOCK);
-    petGainXp(petActive2, PET_XP_BLOCK);
+    petGainXp(petActive, PET_XP_BLOCK * ORE_PER_BLOCK);    // (a block is worth 2 of the old ones)
+    petGainXp(petActive2, PET_XP_BLOCK * ORE_PER_BLOCK);
 
     if (cx == chestX && cy == chestY) {       // treasure chest: loot instead of ore
         chestX = chestY = -1;
@@ -3123,21 +3159,32 @@ static void breakBlock(int cx, int cy) {
             if (n > 0) drop = cand[rand() % n];
         }
 
-        inventory[drop]++;
-        oreMined[drop]++;
+        int per = splashBreak ? 1 : ORE_PER_BLOCK;   // ore per block (chase #63: narrow floors, richer blocks)
+        int n = per, room = backpackCap() - backpackCount();
+        if (n > room) n = room > 1 ? room : 1;
+        inventory[drop] += n;
+        oreMined[drop] += n;
+        lastBreakOre = n;
         statBlocks++;
-        questEvent(Q_ORE, drop, 1);
+        questEvent(Q_ORE, drop, n);
         if (hasPerk(PERK_DOUBLE) && (rand() % 1000) < DOUBLE_HAUL_PERMILLE + (hasPerk(PERK_SPORE) ? SPORE_HAUL_PERMILLE : 0)
             && backpackCount() < backpackCap()) {
-            inventory[drop]++;                    // Double Haul perk
-            oreMined[drop]++;
+            room = backpackCap() - backpackCount();
+            n = per < room ? per : room;
+            inventory[drop] += n;                 // Double Haul perk: the haul again
+            oreMined[drop] += n;
+            lastBreakOre += n;
         }
         if (gemBonus && backpackCount() < backpackCap()) {
-            inventory[drop]++;                    // Crystal Fox: Gem Sense
-            oreMined[drop]++;
+            room = backpackCap() - backpackCount();
+            n = per < room ? per : room;
+            inventory[drop] += n;                 // Crystal Fox: Gem Sense
+            oreMined[drop] += n;
+            lastBreakOre += n;
         }
     }
     questEvent(Q_BLOCKS, -1, 1);
+    oreGotCell[cy][cx] = (u8)(lastBreakOre > 255 ? 255 : lastBreakOre);
     grid[cy][cx] = EMPTY;
     hp[cy][cx] = 0;
     targetsLeft--;
@@ -3179,7 +3226,7 @@ static void critSplash(int cx, int cy) {
             long long share = (long long)maxHp[ny[i]][nx[i]] / coopScale();
             if (share < 1) share = 1;
             hitBlockEx(nx[i], ny[i], share > 2000000000LL ? 2000000000 : (int)share, false, true);
-        } else breakBlock(nx[i], ny[i]);
+        } else { splashBreak = true; breakBlock(nx[i], ny[i]); splashBreak = false; }
     }
 }
 
@@ -3352,7 +3399,7 @@ void mhcLoadFloor(const CoopFloor* f) {
             mhcSetCellHp(x, y, f->frac[y][x] ? f->frac[y][x] : 1);
         }
     if (bossActive) {
-        bossMaxHp = blockHpAt(bossType, floorNum, curCave) * bossHpBlocks() * mult;
+        bossMaxHp = baseBlockHpAt(bossType, floorNum, curCave) * bossHpBlocks() * mult;
         bmStart(curCave, floorNum);
         if (bossMaxHp > 1000000000000000LL) bossMaxHp = 1000000000000000LL;
         bossHp = bossMaxHp;
@@ -3540,7 +3587,7 @@ static bool touchCell(touchPosition t, int* cx, int* cy) {
     if (t.px < FIELD_X) return false;
     *cx = (t.px - FIELD_X) / BLOCK;
     *cy = (int)(t.py / (BLOCK * FIELD_SY));
-    return *cy >= 0 && *cy < ROWS;
+    return *cx < floorW() && *cy >= 0 && *cy < ROWS;
 }
 
 // ===================================================================
@@ -3751,6 +3798,15 @@ static void drinkPotion(int id) {
     if (potions[id] <= 0) { setToast("You don't have that potion"); return; }
     int k = RECIPES[id].kind, m = RECIPES[id].mult;
     if (potFrames[k] > 0 && potMult[k] > m) { setToast("A stronger potion is active"); return; }
+    if (potFrames[k] > 0 && potMult[k] == m) {                      // the same potion again: stacks its time, up to 4x
+        if (potFrames[k] > POTION_MAX_FRAMES - POTION_FRAMES) { setToast("Already stacked %dx (max)", POTION_STACK); playSfx(SFX_DENY); return; }
+        potions[id]--;
+        potFrames[k] += POTION_FRAMES;
+        int st = (potFrames[k] + POTION_FRAMES - 1) / POTION_FRAMES, mins = (potFrames[k] + 3599) / 3600;
+        setToast("%s x%d stacked %dx: %d minutes left", KIND_LABELS[k], m, st, mins);
+        saveDirty = true;
+        return;
+    }
     potions[id]--;
     potMult[k] = m;
     potFrames[k] = POTION_FRAMES;
@@ -4057,7 +4113,7 @@ static bool petHit(int id, int cx, int cy, int dmg, bool canCrit) {
     gemBonus = (id == PAB_GEMS && petAbilityOn(id));
     bool broke = hitBlockEx(cx, cy, dmg, canCrit, true);
     gemBonus = false;
-    if (broke) { statPetBlocks++; petGainXp(id, PET_XP_OWN_BLOCK); }
+    if (broke) { statPetBlocks++; petGainXp(id, PET_XP_OWN_BLOCK * ORE_PER_BLOCK); }
     return broke;
 }
 
@@ -4085,7 +4141,7 @@ static void petStrike(int id, int cx, int cy) {
     case PAB_NOVA:  pct = PET_NOVA_PCT; n = 8; break;
     case PAB_SNOWBALL:                                   // rolls on into the next block of the row
         if (broke && bt != EMPTY) {
-            int dir = (cx < COLS / 2) ? 1 : -1;
+            int dir = (cx < floorW() / 2) ? 1 : -1;
             for (int x = cx + dir; x >= 0 && x < COLS; x += dir)
                 if (grid[cy][x] != EMPTY) { petHit(id, x, cy, (int)dmg, false); break; }
         }
@@ -4826,7 +4882,7 @@ static bool  mateFish3;                    // co-op: a teammate is fishing in vi
 static Fish3DView fishV3;
 
 #define POP3_MAX 12                        // "+1 Coal" texts that float up from broken blocks
-typedef struct { float p[3]; int ore, age; } Pop3;
+typedef struct { float p[3]; int ore, age, n; } Pop3;
 static Pop3 pop3[POP3_MAX];
 
 static bool cavesPortalOpen(void) { return rebirths >= 1 || cavesPortalCheat || cavesAllCheat; }
@@ -5087,11 +5143,12 @@ static void fx3d(void) {
                 int was = prev3Grid[y][x];
                 if (was != EMPTY && grid[y][x] == EMPTY && !(bossActive && inBoss(x, y))) {
                     c3BreakFx(&g3, x, y, was, crit ? 18 : 10);
-                    if (!mateBrokeCell[y][x] && c3CellDist(&g3, x, y) < 9.0f) {   // "+1 Coal" over the hole (not a teammate's break)
+                    if (!mateBrokeCell[y][x] && oreGotCell[y][x] > 0 && c3CellDist(&g3, x, y) < 9.0f) {   // "+1 Coal" over the hole (not a teammate's break)
                         int slot = 0;
                         for (int i = 1; i < POP3_MAX; i++) if (pop3[i].age > pop3[slot].age) slot = i;
                         c3CellCenter(&g3, x, y, pop3[slot].p);
                         pop3[slot].ore = was;
+                        pop3[slot].n = oreGotCell[y][x];
                         pop3[slot].age = 0;
                     }
                 } else if (grid[y][x] != EMPTY && grid[y][x] == was && hp[y][x] < prev3Hp[y][x] && !inBoss(x, y)) {
@@ -5109,6 +5166,7 @@ static void fx3d(void) {
     memcpy(prev3Grid, grid, sizeof grid);
     memcpy(prev3Hp, hp, sizeof hp);
     memset(mateBrokeCell, 0, sizeof mateBrokeCell);
+    memset(oreGotCell, 0, sizeof oreGotCell);
     prev3Boss = bossActive ? bossHp : 0;
     prev3Key = key;
     for (int i = 0; i < POP3_MAX; i++) if (pop3[i].age < 999) pop3[i].age++;
@@ -6294,19 +6352,71 @@ static void drawShopTabs(void) {
         drawTextf(AL_LEFT, 162, 21, 0.36f, C2D_Color32(TC(TH->title), 255), "%s", shops3dName(uiShopTheme));
 }
 
-// A little tool icon in its metal color: a pickaxe, or a drill (grip, motor, cone)
-static void drawToolIcon(float x, float y, const PickInfo* pk) {
-    if (!pk->drill) {
-        rect(x, y + 2, 10, 3, pk->r, pk->g, pk->b, 255);
-        rect(x, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
-        rect(x + 8, y + 5, 2, 2, pk->r, pk->g, pk->b, 255);
-        rect(x + 4, y + 5, 2, 12, 150, 100, 56, 255);
-        return;
+// Shop tool icons: each tool's own 3D model seen from the side (wardrobe3dToolIcon),
+// shrunk 2x with a dark outline, kept as runs of one color (built once)
+#define TI_W (W3_ICON_W / 2 + 2)
+#define TI_H (W3_ICON_H / 2 + 2)
+typedef struct { u8 x, y, w, r, g, b; } IconRun;
+static IconRun toolRuns[NUM_PICKS][TI_W * TI_H];
+static short toolRunN[NUM_PICKS];
+static u8 toolIconW[NUM_PICKS], toolIconH[NUM_PICKS];
+static bool toolIconsMade;
+static void makeToolIcons(void) {
+    static u8 big[W3_ICON_H][W3_ICON_W][4];
+    static u8 sm[TI_H][TI_W][4];
+    for (int t = 0; t < NUM_PICKS; t++) {
+        wardrobe3dToolIcon(t, big);
+        memset(sm, 0, sizeof sm);
+        for (int y = 1; y < TI_H - 1; y++) for (int x = 1; x < TI_W - 1; x++) {     // 2x2 voxels -> 1 pixel
+            int n = 0, r = 0, g = 0, b = 0;
+            for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) {
+                int by = (y - 1) * 2 + dy, bx = (x - 1) * 2 + dx;
+                if (by >= W3_ICON_H || bx >= W3_ICON_W || !big[by][bx][3]) continue;
+                r += big[by][bx][0]; g += big[by][bx][1]; b += big[by][bx][2]; n++;
+            }
+            if (n) { sm[y][x][0] = r / n; sm[y][x][1] = g / n; sm[y][x][2] = b / n; sm[y][x][3] = 255; }
+        }
+        for (int y = 0; y < TI_H; y++) for (int x = 0; x < TI_W; x++) {             // outline
+            if (sm[y][x][3] == 255) continue;
+            bool edge = false;
+            for (int k = 0; k < 4 && !edge; k++) {
+                int nx = x + (k == 0) - (k == 1), ny = y + (k == 2) - (k == 3);
+                if (nx >= 0 && ny >= 0 && nx < TI_W && ny < TI_H && sm[ny][nx][3] == 255) edge = true;
+            }
+            if (edge) { sm[y][x][0] = 34; sm[y][x][1] = 24; sm[y][x][2] = 20; sm[y][x][3] = 254; }
+        }
+        int x0 = TI_W, y0 = TI_H, x1 = -1, y1 = -1;
+        for (int y = 0; y < TI_H; y++) for (int x = 0; x < TI_W; x++) if (sm[y][x][3]) {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+        int n = 0;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; ) {
+                if (!sm[y][x][3]) { x++; continue; }
+                int e = x + 1;
+                while (e <= x1 && sm[y][e][3] && !memcmp(sm[y][e], sm[y][x], 3)) e++;
+                toolRuns[t][n++] = (IconRun){ (u8)(x - x0), (u8)(y - y0), (u8)(e - x), sm[y][x][0], sm[y][x][1], sm[y][x][2] };
+                x = e;
+            }
+        toolRunN[t] = n;
+        toolIconW[t] = x1 >= x0 ? x1 - x0 + 1 : 0;
+        toolIconH[t] = y1 >= y0 ? y1 - y0 + 1 : 0;
     }
-    rect(x + 1, y + 11, 4, 6, 70, 54, 44, 255);                    // grip
-    rect(x, y + 6, 6, 6, 110, 106, 120, 255);                       // motor
-    rect(x, y + 8, 6, 1, pk->r, pk->g, pk->b, 255);                 // stripe
-    for (int k = 0; k < 4; k++) rect(x + 6 + k * 1.5f, y + 5 + k, 2, 8 - 2 * k, pk->r, pk->g, pk->b, 255);   // the cone bit
+    toolIconsMade = true;
+}
+// The tool's icon, centered in an 18 x 18 box at (x, y)
+static void drawToolIcon(float x, float y, const PickInfo* pk) {
+    if (!toolIconsMade) makeToolIcons();
+    int t = (int)(pk - PICKS);
+    if (t < 0 || t >= NUM_PICKS) return;
+    float ox = x + floorf((18 - toolIconW[t]) / 2.0f), oy = y + floorf((18 - toolIconH[t]) / 2.0f);
+    for (int i = 0; i < toolRunN[t]; i++) {
+        const IconRun* r = &toolRuns[t][i];
+        rect(ox + r->x, oy + r->y, r->w, 1, r->r, r->g, r->b, 255);
+    }
 }
 
 static void drawPickTab(void) {
@@ -6319,13 +6429,13 @@ static void drawPickTab(void) {
         bool sel = (row == menuSel);
         const PickInfo* pk = &PICKS[i];
         shopRow(y, 26, sel);
-        drawToolIcon(29, y, pk);
+        drawToolIcon(26, y + 2, pk);
 
         bool owned = pickOwned[i], next = nextPickIn(w) == i;
-        float tw = drawTextf(AL_LEFT, 44, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
-        drawTextf(AL_LEFT, 50 + tw, y + 1, 0.34f, i <= pickTier ? green() : grey(), "%s", pk->perkText);   // green = active (perks stack)
+        float tw = drawTextf(AL_LEFT, 46, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
+        drawTextf(AL_LEFT, 52 + tw, y + 1, 0.34f, i <= pickTier ? green() : grey(), "%s", pk->perkText);   // green = active (perks stack)
 
-        float x = 44;
+        float x = 46;
         x += drawTextf(AL_LEFT, x, y + 11, 0.37f, gold(), "Damage x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100) + 10;
         if (!owned) {
             for (int j = 0; j < 3; j++) {
@@ -6344,8 +6454,8 @@ static void drawPickTab(void) {
         float y = 44 + n * 28;
         if (PICKS[pickTier].world != w) {
             drawTextf(AL_LEFT, 26, y, 0.36f, grey(), "In hand:");
-            drawToolIcon(70, y - 3, &PICKS[pickTier]);
-            drawTextf(AL_LEFT, 84, y, 0.36f, green(), "%s (x%d.%02d)", PICKS[pickTier].name, PICKS[pickTier].dmgPct / 100, PICKS[pickTier].dmgPct % 100);
+            drawToolIcon(68, y - 4, &PICKS[pickTier]);
+            drawTextf(AL_LEFT, 88, y, 0.36f, green(), "%s (x%d.%02d)", PICKS[pickTier].name, PICKS[pickTier].dmgPct / 100, PICKS[pickTier].dmgPct % 100);
             y += 14;
         }
         float x = 26;
@@ -6522,7 +6632,7 @@ static void drawStats(void) {
                                                       statLine(208, y + 6 * d, "Achievement bonus", v);
 
         const PickInfo* pk = &PICKS[pickTier];
-        rect(28, 172, 8, 12, pk->r, pk->g, pk->b, 255);
+        drawToolIcon(22, 168, pk);
         drawTextf(AL_LEFT, 42, 170, 0.42f, gold(), "%s  (x%d.%02d damage)", pk->name, pk->dmgPct / 100, pk->dmgPct % 100);
         if (petActive >= 0) {
             drawPetAt(32, 194, petActive, 0.9f);
@@ -6723,7 +6833,7 @@ static void drawAlchemy(void) {
             rect(24, y - 2, 352, 26, r == menuSel ? 70 : 32, r == menuSel ? 45 : 28, r == menuSel ? 110 : 50, 255);
             drawTextf(AL_LEFT, 32, y - 2, 0.46f, potions[i] > 0 ? white() : grey(), "%s", RECIPES[i].name);
             drawTextf(AL_RIGHT, 368, y - 2, 0.46f, potions[i] > 0 ? gold() : grey(), "Owned: %d", potions[i]);
-            drawTextf(AL_LEFT, 32, y + 11, 0.37f, purple(), "%s x%d for 15 minutes", KIND_LABELS[RECIPES[i].kind], RECIPES[i].mult);
+            drawTextf(AL_LEFT, 32, y + 11, 0.37f, purple(), "%s x%d, 15 min each (stacks up to 4x)", KIND_LABELS[RECIPES[i].kind], RECIPES[i].mult);
         }
         drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   X: drink   B: close");
         return;
@@ -6888,9 +6998,11 @@ static void drawQuests(void) {
         drawTextf(AL_LEFT, 244, y + 15, 0.38f, grey(), "%s / %s", a, b);
 
         if (q->cash > 0) { fmtNum(a, sizeof(a), q->cash); drawTextf(AL_LEFT, 36, y + 30, 0.38f, green(), "Reward: $%s", a); }
-        else if (q->recipe >= 0) drawTextf(AL_LEFT, 36, y + 30, 0.38f, purple(), "Reward: ingredients for a %s", RECIPES[q->recipe].name);
+        else if (q->recipe >= 0) drawTextf(AL_LEFT, 36, y + 30, 0.38f, purple(), "Reward: ingredients for a %s (%d ore)", RECIPES[q->recipe].name, questRewardOre(q));
 
         if (q->claimed)   drawTextf(AL_RIGHT, 368, y + 29, 0.42f, grey(), "CLAIMED");
+        else if (ready && questRewardOre(q) > backpackCap() - backpackCount())
+                          drawTextf(AL_RIGHT, 368, y + 29, 0.42f, red(), "Bag too full");
         else if (ready)   drawTextf(AL_RIGHT, 368, y + 29, 0.42f, gold(), "A: Claim!");
     }
     drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: select   A: claim   B: close");
@@ -7538,7 +7650,7 @@ static void drawWorldOverlay3(float iod) {
         int r = BLOCKS[t].r, g = BLOCKS[t].g, b = BLOCKS[t].b;
         r = (r + 255) / 2; g = (g + 255) / 2; b = (b + 255) / 2;            // lighter, readable in the dark
         int a = pop3[i].age < 30 ? 255 : 255 - (pop3[i].age - 30) * 12;
-        drawTextf(AL_CENTER, sx, sy, 0.42f, C2D_Color32(r, g, b, a), "+1 %s", BLOCKS[t].name);
+        drawTextf(AL_CENTER, sx, sy, 0.42f, C2D_Color32(r, g, b, a), "+%d %s", pop3[i].n, BLOCKS[t].name);
     }
 
     // co-op teammates: name (in their tag color), quick-chat bubble
@@ -7709,12 +7821,12 @@ static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
 static void drawMap3d(void) {
     C2D_ViewScale(1.0f, FIELD_SY);                     // the grid's 16 rows fit the screen (FIELD_SY)
     for (int r = CHUNK_H; r < ROWS; r += CHUNK_H)      // every 4 rows: one step deeper into the rock
-        rect(FIELD_X, r * BLOCK - 1, COLS * BLOCK, 2, 0, 0, 0, 170);
+        rect(FIELD_X, r * BLOCK - 1, FIELD_W, 2, 0, 0, 0, 170);
     bool here = atDigFace3();
     if (floorCleared) { C2D_ViewReset(); return; }
     if (here)                                          // blocks you can't reach yet are shaded
         for (int y = 0; y < ROWS; y++)
-            for (int x = 0; x < COLS; x++)
+            for (int x = 0; x < floorW(); x++)
                 if (grid[y][x] != EMPTY && !inBoss(x, y) && !reach3(x, y))
                     rect(FIELD_X + x * BLOCK, y * BLOCK, BLOCK, BLOCK, 0, 0, 0, 100);
     if (aim3Cx >= 0) {
@@ -7724,7 +7836,7 @@ static void drawMap3d(void) {
     if (coopActive()) {
         if (g3.partnerCx >= 0) outline(FIELD_X + g3.partnerCx * BLOCK, g3.partnerCy * BLOCK, BLOCK, BLOCK, 120, 220, 255, 255);
         for (int y = 0; y < ROWS; y++)
-            for (int x = 0; x < COLS; x++) {
+            for (int x = 0; x < floorW(); x++) {
                 int f = coopTandemFlash(x, y);
                 if (f > 0) rect(FIELD_X + x * BLOCK, y * BLOCK, BLOCK, BLOCK, 255, 230, 120, f * 8 > 200 ? 200 : f * 8);
             }
@@ -7740,7 +7852,7 @@ static void drawMap3d(void) {
         float face = ENTRY_LEN + CHUNK_D * (float)(floorNum - cave()->minFloor);
         int left = (int)(c3InCave() ? face - c3DistToTown() : face + c3p.z);
         if (left < 1) left = 1;
-        rect(FIELD_X + 10, 92, COLS * BLOCK - 20, 52, 0, 0, 0, 205);
+        rect(PANEL_W + 10, 92, 320 - 2 * PANEL_W - 20, 52, 0, 0, 0, 205);
         drawTextf(AL_CENTER, 160, 96, 0.5f, white(), c3InCave() ? "Keep walking in" : "Walk into the cave");
         drawTextf(AL_CENTER, 160, 118, 0.4f, gold(), "Floor %d is %d m %s", floorNum, left, c3InCave() ? "ahead" : "into the cave");
     }
@@ -7995,8 +8107,8 @@ static void drawChest(float x, float y, int f, int rarity) {
 // Combo meter on the left wall of the mine
 static void drawCombo(void) {
     int tier = comboTier();
-    rect(4, 44, FIELD_X - 8, 186, 0, 0, 0, 140);
-    drawTextf(AL_CENTER, FIELD_X / 2, 46, 0.32f, C2D_Color32(200, 200, 220, 255), "COMBO");
+    rect(4, 44, PANEL_W - 8, 186, 0, 0, 0, 140);
+    drawTextf(AL_CENTER, PANEL_W / 2, 46, 0.32f, C2D_Color32(200, 200, 220, 255), "COMBO");
     float bx = 17, by = 62, bw = 14, bh = 140;
     rect(bx - 1, by - 1, bw + 2, bh + 2, 70, 70, 90, 255);
     rect(bx, by, bw, bh, 18, 18, 28, 255);
@@ -8008,25 +8120,25 @@ static void drawCombo(void) {
         float ty = by + bh - bh * COMBO_NEED[i] / COMBO_MAX;
         rect(bx - 3, ty, bw + 6, 1, col[i][0], col[i][1], col[i][2], 255);
     }
-    drawTextf(AL_CENTER, FIELD_X / 2, 206, 0.5f, tier ? C2D_Color32(col[tier][0], col[tier][1], col[tier][2], 255) : grey(),
+    drawTextf(AL_CENTER, PANEL_W / 2, 206, 0.5f, tier ? C2D_Color32(col[tier][0], col[tier][1], col[tier][2], 255) : grey(),
               "x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
 }
 
 static void drawMineStats(void) {
     drawCombo();
-    rect(2, 3, FIELD_X - 4, 34, 0, 0, 0, 150);
+    rect(2, 3, PANEL_W - 4, 34, 0, 0, 0, 150);
     if (bossActive) {
         int secs = (bossClock + 59) / 60;                  // the boss clock, once it runs
-        if (bossClockOn) drawTextf(AL_CENTER, FIELD_X / 2, 5, 0.36f, secs <= BOSS_WARN_SECS ? red() : C2D_Color32(255, 150, 120, 255), "%d:%02d", secs / 60, secs % 60);
-        else drawTextf(AL_CENTER, FIELD_X / 2, 5, 0.36f, C2D_Color32(255, 150, 120, 255), "BOSS");
-        drawTextf(AL_CENTER, FIELD_X / 2, 17, 0.5f, white(), "%d%%",
+        if (bossClockOn) drawTextf(AL_CENTER, PANEL_W / 2, 5, 0.36f, secs <= BOSS_WARN_SECS ? red() : C2D_Color32(255, 150, 120, 255), "%d:%02d", secs / 60, secs % 60);
+        else drawTextf(AL_CENTER, PANEL_W / 2, 5, 0.36f, C2D_Color32(255, 150, 120, 255), "BOSS");
+        drawTextf(AL_CENTER, PANEL_W / 2, 17, 0.5f, white(), "%d%%",
                   (int)((bossHp * 100 + bossMaxHp - 1) / (bossMaxHp > 0 ? bossMaxHp : 1)));
     } else {
-        drawTextf(AL_CENTER, FIELD_X / 2, 5, 0.34f, goldenFloor ? gold() : grey(), goldenFloor ? "GOLDEN" : "BLOCKS");
-        drawTextf(AL_CENTER, FIELD_X / 2, 17, 0.5f, white(), "%d", targetsLeft);
+        drawTextf(AL_CENTER, PANEL_W / 2, 5, 0.34f, goldenFloor ? gold() : grey(), goldenFloor ? "GOLDEN" : "BLOCKS");
+        drawTextf(AL_CENTER, PANEL_W / 2, 17, 0.5f, white(), "%d", targetsLeft);
     }
     if (rebirths > 0 && RAIL_X > 320) {                    // (the tab rail is here now: rebirths are on the Home page)
-        float x0 = FIELD_X + COLS * BLOCK;
+        float x0 = 320 - PANEL_W;
         float w = 320 - x0;
         rect(x0 + 2, 3, w - 4, 34, 0, 0, 0, 150);
         drawTextf(AL_CENTER, x0 + w / 2, 5, 0.34f, purple(), "REBIRTH");
@@ -8035,9 +8147,9 @@ static void drawMineStats(void) {
     if (wxFrames > 0) {                    // town weather event: sell while it lasts
         int secs = wxFrames / 60;
         bool gold = wxKind == TOWNWX_GOLDRUSH;
-        rect(2, 40, FIELD_X - 4, 34, gold ? 60 : 50, gold ? 44 : 20, gold ? 0 : 60, 190);
-        drawTextf(AL_CENTER, FIELD_X / 2, 42, 0.32f, gold ? C2D_Color32(255, 220, 90, 255) : C2D_Color32(255, 170, 120, 255), gold ? "ORE +50%%" : "ORE x2");
-        drawTextf(AL_CENTER, FIELD_X / 2, 55, 0.42f, white(), "%d:%02d", secs / 60, secs % 60);
+        rect(2, 40, PANEL_W - 4, 34, gold ? 60 : 50, gold ? 44 : 20, gold ? 0 : 60, 190);
+        drawTextf(AL_CENTER, PANEL_W / 2, 42, 0.32f, gold ? C2D_Color32(255, 220, 90, 255) : C2D_Color32(255, 170, 120, 255), gold ? "ORE +50%%" : "ORE x2");
+        drawTextf(AL_CENTER, PANEL_W / 2, 55, 0.42f, white(), "%d:%02d", secs / 60, secs % 60);
     }
 }
 
@@ -8456,17 +8568,17 @@ static void drawBottom(C3D_RenderTarget* bot) {
         drawInfoRail();
         return;
     }
-    drawMineSides(theme, FIELD_X, COLS * BLOCK, frameCount);
-    drawMineFrame(theme, FIELD_X, COLS * BLOCK);
+    drawMineSides(theme, FIELD_X, FIELD_W, frameCount);
+    drawMineFrame(theme, FIELD_X, FIELD_W);
     if (goldenFloor && !floorCleared) {                    // golden floor: a shimmering gold frame
         int p = 170 + (int)(60 * sinf(frameCount * 0.08f));
-        rect(FIELD_X - 3, 0, COLS * BLOCK + 6, 240, 255, 200, 60, 255);
-        rect(FIELD_X - 2, 0, COLS * BLOCK + 4, 240, p, p * 4 / 5, 40, 255);
+        rect(FIELD_X - 3, 0, FIELD_W + 6, 240, 255, 200, 60, 255);
+        rect(FIELD_X - 2, 0, FIELD_W + 4, 240, p, p * 4 / 5, 40, 255);
     }
 
     C2D_ViewScale(1.0f, FIELD_SY);                         // 16 rows x 16 px squeezed into 240 px
     for (int y = 0; y < ROWS; y++)
-        for (int x = 0; x < COLS; x++) {
+        for (int x = 0; x < floorW(); x++) {
             int t = grid[y][x];
             if (t == EMPTY || inBoss(x, y)) {                // dug out (or under the boss): the section's back wall
                 drawBackWall(section, FIELD_X + x * BLOCK, y * BLOCK, x, y, (unsigned)(curCave * 1000 + floorNum));
@@ -8491,7 +8603,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
         for (int i = 0; i < 10; i++) {
             u32 h = (u32)(i * 2654435761u) ^ (u32)(frameCount / 10) * 40503u;
             h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
-            int x = h % COLS, y = (h >> 8) % ROWS;
+            int x = h % floorW(), y = (h >> 8) % ROWS;
             if (grid[y][x] == EMPTY) continue;
             float sx = FIELD_X + x * BLOCK + (h >> 16) % 12 + 2, sy = y * BLOCK + (h >> 20) % 12 + 2;
             rect(sx - 1, sy, 3, 1, 255, 250, 210, 230);
@@ -8528,9 +8640,9 @@ static void drawBottom(C3D_RenderTarget* bot) {
         }
         C2D_ViewReset();
         drawTextf(AL_CENTER, 160, 8, 0.5f, C2D_Color32(255, 150, 120, 255), "BOSS: Giant %s", BLOCKS[bossType].name);
-        rect(FIELD_X + 16, 30, COLS * BLOCK - 32, 12, 10, 6, 8, 255);
-        rect(FIELD_X + 18, 32, (COLS * BLOCK - 36) * frac, 8, 220, 50, 40, 255);
-        rect(FIELD_X + 18, 32, (COLS * BLOCK - 36) * frac, 2, 255, 120, 100, 255);
+        rect(FIELD_X + 16, 30, FIELD_W - 32, 12, 10, 6, 8, 255);
+        rect(FIELD_X + 18, 32, (FIELD_W - 36) * frac, 8, 220, 50, 40, 255);
+        rect(FIELD_X + 18, 32, (FIELD_W - 36) * frac, 2, 255, 120, 100, 255);
         drawTextf(AL_CENTER, 160, 44, 0.38f, white(), "%d%%", (int)(frac * 100 + 0.99f));
     }
 
