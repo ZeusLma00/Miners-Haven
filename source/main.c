@@ -831,11 +831,16 @@ static float pet2BX = 160.0f, pet2BY = 120.0f, pet2TopX = 160.0f;   // same for 
 static int   pet2TX = -1, pet2TY = -1, pet2Timer;
 static bool  petFaceL, pet2FaceL;               // which way the pets face in the cave
 
-// Perks stack: the tool in hand gives its own perk plus the perk of every
-// tool before it in PICKS order (all 18, across the worlds' sets).
+// Perks stack, but only inside one world's set (chase #61, replaces V1.4.5's stacking across
+// all 18): the tool in hand gives its own perk plus the perk of every tool before it in ITS
+// world's set (sets are forged in order, so those are all yours).
+static bool perkActive(int i) {        // tool i's perk counts right now
+    if (i < 1 || i > pickTier || i >= NUM_PICKS) return false;
+    return PICKS[i].world == PICKS[pickTier].world;
+}
 static bool hasPerk(int perk) {
     for (int i = 1; i <= pickTier && i < NUM_PICKS; i++)
-        if (PICKS[i].perk == perk) return true;
+        if (PICKS[i].perk == perk && perkActive(i)) return true;
     return false;
 }
 static int perkDmgPct(void) {      // flat damage perks (Diamond, Eternium, Venom, Starforge), stacked
@@ -2973,6 +2978,7 @@ static void rollQuestTask(Quest* q, int kind) {
 static void rollQuestReward(Quest* q, bool ingredients) {
     q->cash = 0;
     q->recipe = -1;
+    if (curCave != 0) ingredients = false;     // (chase #58: potion ingredients are Haven ores; other worlds pay in their own cash)
     if (ingredients) {
         bool deep = rebirths > 0 || deepestAny() >= 76;           // triple potions use floor 76-100 ores
         q->recipe = (deep ? NUM_CRAFTABLE / 2 : 0) + rand() % (NUM_CRAFTABLE / 2);
@@ -2993,6 +2999,7 @@ static bool questKindOk(int kind) {
             return next <= maxFloor() && next - floorNum <= 8;
         }
         case Q_COOP: return coopActive();
+        case Q_POTIONS: return curCave == 0;        // brewing takes Haven ores (chase #58: no off-world tasks)
     }
     return true;
 }
@@ -3025,18 +3032,30 @@ static void questCheckDay(bool announce) {
     saveDirty = true;
 }
 
-// After a rebirth or a cave switch, unfinished quests that can't be done any more get a new task
+// After a rebirth or a cave switch, unfinished quests follow you into the world you're in now
+// (chase #58): an ore task picks one of this world's ores, cash goals and cash rewards are
+// re-sized to this world, potion tasks and ingredient rewards (Haven ores) only stay in Haven.
+// Kinds that work anywhere (blocks, floors, fish, crits, chests...) keep their progress.
 static void questRefresh(bool rebirth) {
     for (int i = 0; i < NUM_QUESTS; i++) {
         Quest* q = &quests[i];
         if (q->claimed || q->prog >= q->goal) continue;
         bool stuck = (rebirth && q->kind == Q_EARN) || (q->kind == Q_BOSS && !questKindOk(Q_BOSS))
-                  || (q->kind == Q_COOP && !coopActive());
+                  || (q->kind == Q_COOP && !coopActive()) || (q->kind == Q_POTIONS && !questKindOk(Q_POTIONS));
         if (q->kind == Q_ORE) {
             stuck = true;
             for (int f = floorNum; f <= maxFloor() && stuck; f++) if (orePct(q->ore, f) > 0) stuck = false;
         }
-        if (stuck) rollQuestTask(q, q->kind == Q_BOSS || q->kind == Q_COOP ? Q_EARN : q->kind);
+        if (q->kind == Q_EARN && !stuck) {                         // the goal was the old world's money: re-size it, same share done
+            long long og = q->goal, op = q->prog;
+            rollQuestTask(q, Q_EARN);
+            q->prog = og > 0 ? (long long)((double)op * q->goal / og) : 0;
+            if (q->prog >= q->goal) q->prog = q->goal - 1;
+        } else if (stuck) rollQuestTask(q, q->kind == Q_BOSS || q->kind == Q_COOP || q->kind == Q_POTIONS ? Q_EARN : q->kind);
+        if (q->cash > 0 || (q->recipe >= 0 && curCave != 0))       // cash rewards in this world's money
+            rollQuestReward(q, false);
+        else if (q->recipe < 0 && i == 0 && curCave == 0)          // back in Haven: the ore task pays ingredients again
+            rollQuestReward(q, true);
     }
 }
 
@@ -3151,7 +3170,8 @@ static void breakBlock(int cx, int cy) {
         oreMined[drop]++;
         statBlocks++;
         questEvent(Q_ORE, drop, 1);
-        if (hasPerk(PERK_DOUBLE) && (rand() % 1000) < DOUBLE_HAUL_PERMILLE + (hasPerk(PERK_SPORE) ? SPORE_HAUL_PERMILLE : 0)
+        if ((hasPerk(PERK_DOUBLE) || hasPerk(PERK_SPORE)) && (rand() % 1000) < DOUBLE_HAUL_PERMILLE   // (Spore Spread brings its own Double Haul: #61)
+            + (hasPerk(PERK_SPORE) ? SPORE_HAUL_PERMILLE : 0)
             && backpackCount() < backpackCap()) {
             inventory[drop]++;                    // Double Haul perk
             oreMined[drop]++;
@@ -3233,9 +3253,10 @@ static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
 static void hitBlock(int cx, int cy, int dmg) { hitBlockEx(cx, cy, dmg, true, false); }
 
 // Shockwave perk: each of your taps also chips the 4 blocks around it
-// (Cold Snap: harder chips; Gravity Well: the 4 corners too, at half the chip)
+// (Cold Snap: harder chips; Gravity Well: the 4 corners too, at half the chip). Perks only stack
+// inside a world's set now (#61), so Cold Snap and Gravity Well bring their own Shockwave.
 static void shockwave(int cx, int cy, int dmg) {
-    if (!hasPerk(PERK_SHOCK) || bossActive) return;     // the boss is one block: no extra chips
+    if (!(hasPerk(PERK_SHOCK) || hasPerk(PERK_COLDSNAP) || hasPerk(PERK_GRAVITY)) || bossActive) return;     // the boss is one block: no extra chips
     int d = (int)((long long)dmg * (hasPerk(PERK_COLDSNAP) ? COLDSNAP_SHOCK_PCT : SHOCKWAVE_PCT) / 100);
     if (d < 1) d = 1;
     static const int ox[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, oy[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
@@ -5459,6 +5480,7 @@ static void boards3dFeed(void) {
             if (pickOwned[f + i]) mask |= 1 << (i + 1);
         }
         places3dSetShopInfo(n + 1, (const unsigned char (*)[3])rgb, mask, PICKS[f].drill);
+        places3dSetShopTools(f, pickTier);
         pickInfoKey = key;
     }
     places3dSetPenPets(petWorldFirst(curCave), PETS_PER_WORLD);   // Willow's pen: this world's pets
@@ -6397,7 +6419,7 @@ static void drawToolIcon(float x, float y, const PickInfo* pk) {
 static void drawPickTab(void) {
     int w = curCave, f = pickWorldFirst(w), n = pickWorldCount(w);
     drawTextf(AL_RIGHT, 372, 20, 0.36f, grey(), "%s set", CAVES[w].name);
-    drawTextf(AL_LEFT, 28, 21, 0.32f, grey(), "Perks stack with every earlier tool");
+    drawTextf(AL_LEFT, 28, 21, 0.32f, grey(), "Perks stack within this set");
     for (int row = 0; row < n; row++) {
         int i = f + row;
         float y = 42 + row * 28;
@@ -6408,7 +6430,7 @@ static void drawPickTab(void) {
 
         bool owned = pickOwned[i], next = nextPickIn(w) == i;
         float tw = drawTextf(AL_LEFT, 46, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
-        drawTextf(AL_LEFT, 52 + tw, y + 1, 0.34f, i <= pickTier ? green() : grey(), "%s", pk->perkText);   // green = active (perks stack)
+        drawTextf(AL_LEFT, 52 + tw, y + 1, 0.34f, perkActive(i) ? green() : grey(), "%s", pk->perkText);   // green = active (perks stack within the set in hand)
 
         float x = 46;
         x += drawTextf(AL_LEFT, x, y + 11, 0.37f, gold(), "Damage x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100) + 10;

@@ -38,6 +38,7 @@ int main(int argc, char** argv) {
         s.pets[0] = -1;
         static const unsigned char PR[5][3] = { {150,120,90},{200,120,70},{190,190,200},{255,205,60},{120,230,255} };
         places3dSetShopInfo(4, PR, 3, w >= 3);
+        { static const int FIRST[5] = { 0, 5, 8, 11, 14 }; places3dSetShopTools(FIRST[w], FIRST[w]); }
         for (int f = 0; f < 120; f++) { s.frame = 100 + f; places3dTick(&s); }
         char nm[64];
         c3ResetPlayer();

@@ -9,6 +9,8 @@
 #include "pets3d.h"         // pet speeds / hover heights (a newly adopted pet walks out of the pen)
 #include "shopkeep3d.h"      // the rebirth worlds' shopkeepers
 #include "shops3d.h"         // the rebirth worlds' Shop rooms and shop fronts
+#include "wardrobe3d.h"       // the tools on the Shop's wall rack: their real models
+#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -260,7 +262,7 @@ static VoxQuad quadBuf[1800];
 static VoxMesh M = { quadBuf, 0, 1800 };
 typedef struct { int q0, q1; } Part;
 enum { BP_BODY, BP_ARM_L, BP_ARM_R, BP_HEAD, WP_BODY, WP_SHIN_L, WP_SHIN_R, WP_ARM_L, WP_ARM_R, WP_HEAD,
-       MP_BODY, MP_ARM_L, MP_ARM_R, MP_HEAD, NUM_PARTS };
+       MC_BODY, MC_ARM_L, MC_ARM_R, MC_HEAD, NUM_PARTS };
 static Part parts[NUM_PARTS];
 static bool modelsBuilt;
 
@@ -351,7 +353,7 @@ static void buildModels(void) {
     //      rebirth guide). Teal long coat with gold buttons and a red sash over a big belly, a
     //      leather satchel of glowing potions, bushy brown beard, gold monocle, and a wide
     //      maroon hat with a gold band and a long blue feather. ----
-    partBegin(MP_BODY);
+    partBegin(MC_BODY);
     voxBegin(14, 17, 11);
     voxBox(3, 0, 3, 6, 2, 8, PC_BOOTS); voxBox(8, 0, 3, 11, 2, 8, PC_BOOTS);          // boots, toes forward
     voxBox(3, 2, 3, 6, 5, 7, PC_PANTS); voxBox(8, 2, 3, 11, 5, 7, PC_PANTS);          // trousers
@@ -368,17 +370,17 @@ static void buildModels(void) {
     voxSet(0, 10, 4, PC_POT1); voxSet(0, 10, 6, PC_POT2); voxSet(1, 10, 5, PC_POT3);  // potions peeking out
     voxBox(12, 4, 3, 13, 15, 4, PC_SATCHEL);                                          // its strap across the back
     voxMesh(&M, -7, 0, -5.5f, 1);
-    partEnd(MP_BODY);
+    partEnd(MC_BODY);
     for (int k = 0; k < 2; k++) {                             // coat sleeves: pivot at the shoulder top
-        partBegin(k ? MP_ARM_R : MP_ARM_L);
+        partBegin(k ? MC_ARM_R : MC_ARM_L);
         voxBegin(4, 9, 4);
         voxBox(0, 0, 0, 4, 2, 4, PC_TAN);
         voxBox(0, 2, 0, 4, 4, 4, PC_GOLD);                    // big gold cuff
         voxBox(0, 4, 0, 4, 9, 4, PC_COAT);
         voxMesh(&M, -2, -9, -2, 1);
-        partEnd(k ? MP_ARM_R : MP_ARM_L);
+        partEnd(k ? MC_ARM_R : MC_ARM_L);
     }
-    partBegin(MP_HEAD);                                       // pivot at the neck
+    partBegin(MC_HEAD);                                       // pivot at the neck
     voxBegin(16, 17, 16);
     voxBox(4, 0, 4, 12, 9, 12, PC_TAN);                       // face
     voxBox(4, 4, 4, 12, 9, 6, PC_BEARD);                      // hair round the back
@@ -402,7 +404,7 @@ static void buildModels(void) {
     voxBox(13, 14, 5, 14, 17, 7, PC_FEATHER);
     voxSet(12, 12, 7, PC_WHITE);
     voxMesh(&M, -8, 0, -8, 1);
-    partEnd(MP_HEAD);
+    partEnd(MC_HEAD);
     modelsBuilt = true;
 }
 
@@ -1030,7 +1032,7 @@ static void drawMerchant(const C3State* s) {
     VoxXf b, p;
     baseXf(&b, MERCH_X, 0, MERCH_Z, yaw);
     voxXfTrans(&b, 0, bob, 0);
-    drawPart(MP_BODY, &b, light);
+    drawPart(MC_BODY, &b, light);
     for (int k = 0; k < 2; k++) {
         p = b;
         voxXfTrans(&p, k ? -7.0f : 7.0f, 15.5f, 0.0f);
@@ -1039,13 +1041,13 @@ static void drawMerchant(const C3State* s) {
         else if (k == 0) { pitch = -0.45f + 0.08f * sinf(frameNow * 0.06f); roll = 0.3f; }   // hand on his belly
         voxXfRotZ(&p, roll);
         voxXfRotX(&p, pitch);
-        drawPart(k ? MP_ARM_R : MP_ARM_L, &p, light);
+        drawPart(k ? MC_ARM_R : MC_ARM_L, &p, light);
     }
     p = b;
     voxXfTrans(&p, 0, 16, 0.0f);
     voxXfRotY(&p, merchHeadYaw);
     voxXfRotZ(&p, 0.05f * sinf(frameNow * 0.03f));          // a jolly little head tilt
-    drawPart(MP_HEAD, &p, light);
+    drawPart(MC_HEAD, &p, light);
     if (s->night) {                                         // the potions in his satchel glow at night
         float gc[3] = { 0.22f, 0.3f, 0.35f };
         c3pSprite(MT_GLOW, MERCH_X, (bob + 10) * VS, MERCH_Z - 7 * VS, 0.35f, gc);
@@ -1229,6 +1231,8 @@ static bool shopDrills;
 static int  shopWorld;                     // the world whose Shop this is (0 Haven = Barnaby's)
 static unsigned char shopPickRgb[8][3] = { { 150, 110, 60 }, { 215, 120, 50 }, { 210, 20, 20 }, { 90, 225, 235 }, { 200, 40, 160 }, { 110, 170, 255 }, { 240, 240, 255 } };
 
+static int  shopFirstTool = -1, shopHeldTool = -1;   // main.c PICKS ids: the rack's first tool, the one you hold
+void places3dSetShopTools(int firstTool, int heldTool) { shopFirstTool = firstTool; shopHeldTool = heldTool; }
 void places3dSetShopInfo(int numPicks, const unsigned char (*rgb)[3], int ownedMask, bool drills) {
     if (numPicks > 8) numPicks = 8;
     shopPicks = numPicks;
@@ -1273,28 +1277,6 @@ static bool shopCamSolid(const C3State* s, float x, float y, float z) {
     return false;
 }
 
-// A pickaxe flat on a wall (wall plane x = wx, facing -x when side = -1): head color rgb, glow when owned
-static void wallPick(float wx, float side, float y, float z, const unsigned char rgb[3], bool owned) {
-    float d = side * 0.04f;
-    int hr = owned ? rgb[0] : rgb[0] / 4 + 30, hg = owned ? rgb[1] : rgb[1] / 4 + 30, hb = owned ? rgb[2] : rgb[2] / 4 + 34;
-    cbox(fminf(wx, wx + d * 2), y - 0.42f, z - 0.035f, fmaxf(wx, wx + d * 2), y + 0.12f, z + 0.035f, owned ? 140 : 60, owned ? 96 : 46, owned ? 56 : 34);
-    cbox(fminf(wx, wx + d * 3), y + 0.08f, z - 0.27f, fmaxf(wx, wx + d * 3), y + 0.18f, z + 0.27f, hr, hg, hb);
-    cbox(fminf(wx, wx + d * 3), y + 0.02f, z - 0.3f, fmaxf(wx, wx + d * 3), y + 0.1f, z - 0.22f, hr, hg, hb);
-    cbox(fminf(wx, wx + d * 3), y + 0.02f, z + 0.22f, fmaxf(wx, wx + d * 3), y + 0.1f, z + 0.3f, hr, hg, hb);
-}
-// a drill on the rack: grip, motor body and a stepped cone bit, pointing up
-static void wallDrill(float wx, float side, float y, float z, const unsigned char rgb[3], bool owned) {
-    float d = side * 0.04f;
-    int hr = owned ? rgb[0] : rgb[0] / 4 + 30, hg = owned ? rgb[1] : rgb[1] / 4 + 30, hb = owned ? rgb[2] : rgb[2] / 4 + 34;
-    int mr = owned ? 96 : 46, mg = owned ? 92 : 44, mb = owned ? 104 : 50;
-    cbox(fminf(wx, wx + d * 2), y - 0.42f, z - 0.04f, fmaxf(wx, wx + d * 2), y - 0.18f, z + 0.04f, owned ? 60 : 34, owned ? 44 : 30, owned ? 36 : 28);   // grip
-    cbox(fminf(wx, wx + d * 3), y - 0.2f, z - 0.09f, fmaxf(wx, wx + d * 3), y + 0.02f, z + 0.09f, mr, mg, mb);                                     // motor
-    cbox(fminf(wx, wx + d * 3), y - 0.16f, z - 0.1f, fmaxf(wx, wx + d * 3), y - 0.1f, z + 0.1f, hr, hg, hb);                                      // stripe
-    for (int k = 0; k < 4; k++) {                                                                                                                 // the bit
-        float w = 0.075f - k * 0.017f;
-        cbox(fminf(wx, wx + d * 2), y + 0.02f + k * 0.06f, z - w, fmaxf(wx, wx + d * 2), y + 0.08f + k * 0.06f, z + w, hr, hg, hb);
-    }
-}
 // plaster wall split into small tiles so the lantern light falls smoothly
 static void plaster(const float o[3], const float U[3], const float V[3], float shade) {
     float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]);
@@ -1523,8 +1505,63 @@ static void drawKeeper(void) {
     c3pLight(0.0f, 1.2f, BARNABY_Z + 0.6f, 1.0f, light);
     shopkeep3dDraw(shopWorld, 0.0f, BARNABY_STEP, BARNABY_Z, (float)M_PI, n->headYaw, n->wave > 0, n->talking, frameNow, light);
 }
-// the east wall: the rack holds this world's set (forged tools in color, the rest dark), in the world's own frame
+// ---- the tools on the rack: each one's real voxel model (wardrobe3dToolMesh), built once ----
+static VoxMesh toolMesh[W3_PICK_TIERS];
+static VoxCol  toolPal[W3_PICK_TIERS][W3_PAL];
+static signed char toolBuilt[W3_PICK_TIERS];      // 0 not yet, 1 ok, -1 failed (out of memory)
+static bool toolModel(int t) {
+    if (t < 0 || t >= W3_PICK_TIERS) return false;
+    if (!toolBuilt[t]) {
+        toolMesh[t].q = (VoxQuad*)malloc(sizeof(VoxQuad) * W3_TOOL_MAX_QUADS);
+        toolMesh[t].n = 0; toolMesh[t].cap = toolMesh[t].q ? W3_TOOL_MAX_QUADS : 0;
+        toolBuilt[t] = toolMesh[t].q && wardrobe3dToolMesh(t, &toolMesh[t], toolPal[t]) ? 1 : -1;
+    }
+    return toolBuilt[t] > 0;
+}
+// Tool t standing on its handle against a wall: (x, y, z) = where the hand would be, facing -x
+// (side = -1, the east wall) or +x; owned = forged (in color), else a dark shape.
+static void wallTool(int t, float x, float y, float z, float side, float scale, bool owned) {
+    if (!toolModel(t)) return;
+    VoxCol pal[W3_PAL];
+    memcpy(pal, toolPal[t], sizeof pal);
+    if (!owned) for (int i = 0; i < W3_PAL; i++) {       // not forged yet: a dim silhouette
+        pal[i].r = (unsigned char)(pal[i].r / 4 + 26); pal[i].g = (unsigned char)(pal[i].g / 4 + 24); pal[i].b = (unsigned char)(pal[i].b / 4 + 28);
+        pal[i].glow = 0;
+    }
+    VoxXf xf;
+    voxXfIdent(&xf);
+    voxXfTrans(&xf, x, y, z);
+    if (side < 0) voxXfRotY(&xf, (float)M_PI);                             // its +x side (the icon view) to the room
+    voxXfRotX(&xf, (float)M_PI * 0.5f);                                    // head / bit (-z) up
+    voxXfScale(&xf, scale);
+    float light[3], into[3] = { -side, 0, 0 };
+    c3pLight(x, y, z, 1.0f, light);
+    voxHideFacing(into);                                 // (the faces against the wall are never seen)
+    voxSetBatch(TEX_VOXW);                               // (same texture; keeps TEX_MISC free for the room)
+    voxDraw(&toolMesh[t], 0, toolMesh[t].n, &xf, pal, light);
+    voxSetBatch(TEX_MISC);
+    voxHideFacing(NULL);
+}
+// The rack changes only when a tool is forged, the world changes or the daylight does: recorded
+// once (mesh3d MeshRec) and copied every frame.
+#define RACK_SCALE (1.0f / 20.0f)                 // at most: bigger than in your hand (1/28), they're for show
+static MeshRec rackRec;
+static int rackKey = -1;
+static void shopRackBuild(void);
 static void shopRack(void) {
+    float day = RS ? (RS->outside[0] + RS->outside[1] + RS->outside[2]) / 3.0f : 1.0f;
+    int key = ((((shopWorld * 32 + (shopFirstTool + 1)) * 32 + (shopHeldTool + 1)) * 256 + (shopTier & 255)) * 8 + shopPicks) * 32 + (int)(day * 24.0f + 0.5f);
+    if (key != rackKey) {
+        meshRecBegin();
+        shopRackBuild();
+        meshRecEnd(&rackRec);
+        rackKey = rackRec.v ? key : -1;
+        if (rackKey < 0) { shopRackBuild(); return; }
+    }
+    meshRecPlay(&rackRec);
+}
+// the east wall: the rack holds this world's set (forged tools in color, the rest dark), in the world's own frame
+static void shopRackBuild(void) {
     const float X1 = SHOP_HX;
     float frame[3], board[3];
     shops3dRackTint(shopWorld, frame, board);
@@ -1535,15 +1572,31 @@ static void shopRack(void) {
         int n = shopPicks - 1;
         for (int i = 0; i < n; i++) {
             float z = 296.4f + i * (3.2f / (n > 1 ? n - 1 : 1));
-            if (shopDrills) wallDrill(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], (shopTier >> (i + 1)) & 1);
-            else            wallPick(X1 - 0.13f, -1, 2.15f, z, shopPickRgb[i + 1], (shopTier >> (i + 1)) & 1);
+            // as big as the rack allows (heads are ~19 voxels across, tools ~29 long, middle ~8.5 up the handle)
+            float sc = n > 1 ? 3.2f / (n - 1) / 21.0f : RACK_SCALE;
+            if (sc > RACK_SCALE) sc = RACK_SCALE;
+            if (shopDrills) sc *= 0.82f;                        // (a drill's grip sticks out sideways)
+            if (shopFirstTool >= 0) wallTool(shopFirstTool + i, X1 - 0.2f, 2.07f - 8.5f * sc, z, -1, sc, (shopTier >> (i + 1)) & 1);
         }
         float lo[3] = { X1 - 0.14f, 3.25f, 297.35f }, lU[3] = { 0, 0, 1.3f }, lV[3] = { 0, -0.32f, 0 };
         boardFace(SIGN_PICKAXES, lo, lU, lV, 0.5f, false);
     }
-    // the tool you hold, on the counter
-    cbox(-0.1f, 1.1f, COUNTER_Z0 + 0.5f, 0.9f, 1.15f, COUNTER_Z0 + 0.56f, 140, 96, 56);   // the tool you hold, on the counter
-    cbox(0.75f, 1.1f, COUNTER_Z0 + 0.3f, 0.85f, 1.17f, COUNTER_Z0 + 0.78f, shopPickRgb[0][0], shopPickRgb[0][1], shopPickRgb[0][2]);
+    // the tool you hold, lying on the counter
+    if (shopHeldTool >= 0 && toolModel(shopHeldTool)) {
+        VoxXf xf;
+        voxXfIdent(&xf);
+        voxXfTrans(&xf, 0.45f, 1.105f, COUNTER_Z0 + 0.55f);
+        voxXfRotY(&xf, (float)M_PI * 0.5f);              // head / bit toward -x
+        voxXfRotZ(&xf, (float)M_PI * 0.5f);              // its side (the icon view) up
+        voxXfScale(&xf, 1.0f / 32.0f);
+        float light[3], down[3] = { 0, -1, 0 };
+        c3pLight(0.45f, 1.3f, COUNTER_Z0 + 0.55f, 1.0f, light);
+        voxHideFacing(down);
+        voxSetBatch(TEX_VOXW);
+        voxDraw(&toolMesh[shopHeldTool], 0, toolMesh[shopHeldTool].n, &xf, toolPal[shopHeldTool], light);
+        voxSetBatch(TEX_MISC);
+        voxHideFacing(NULL);
+    }
 }
 
 static C3Room SHOP_ROOM;

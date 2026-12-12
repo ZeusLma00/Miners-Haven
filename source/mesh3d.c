@@ -131,6 +131,60 @@ void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[
     meshQuadC(tex, p, uv, cc);
 }
 
+// ---- recorded geometry (see mesh3d.h) ----
+#define REC_CHUNK 24                      // quads per chunk: small enough to cull well
+static int  recStart[NUM_TEX3];
+static bool recViewWas, recOn;
+bool meshAllSides(void) { return recOn || stPass != 0; }
+void meshRecBegin(void) {
+    for (int t = 0; t < NUM_TEX3; t++) recStart[t] = cnt[t];
+    recViewWas = vOn; vOn = false; recOn = true;
+}
+void meshRecEnd(MeshRec* r) {
+    vOn = recViewWas; recOn = false;
+    r->quads = 0; r->nCh = 0;
+    int need = 0, needCh = 0;
+    for (int t = 0; t < NUM_TEX3; t++) { int q = (cnt[t] - recStart[t]) / 4; need += q; needCh += (q + REC_CHUNK - 1) / REC_CHUNK; }
+    if (need > r->capQuads) { free(r->v); r->v = (Vtx3*)malloc(sizeof(Vtx3) * 4 * need); r->capQuads = r->v ? need : 0; }
+    if (needCh > r->capCh)  { free(r->ch); r->ch = (MeshRecChunk*)malloc(sizeof(MeshRecChunk) * needCh); r->capCh = r->ch ? needCh : 0; }
+    if (!r->v || !r->ch) return;
+    for (int t = 0; t < NUM_TEX3; t++) {
+        int q0 = recStart[t] / 4, q1 = cnt[t] / 4;
+        for (int q = q0; q < q1; q += REC_CHUNK) {
+            int n = q1 - q < REC_CHUNK ? q1 - q : REC_CHUNK;
+            MeshRecChunk* c = &r->ch[r->nCh++];
+            c->tex = t; c->first = r->quads; c->quads = n;
+            const Vtx3* src = &arr[t][q * 4];
+            memcpy(&r->v[r->quads * 4], src, sizeof(Vtx3) * 4 * n);
+            c->box[0] = c->box[3] = src[0].x; c->box[1] = c->box[4] = src[0].y; c->box[2] = c->box[5] = src[0].z;
+            for (int i = 1; i < n * 4; i++) {
+                const float* xyz = &src[i].x;
+                for (int k = 0; k < 3; k++) {
+                    if (xyz[k] < c->box[k]) c->box[k] = xyz[k];
+                    if (xyz[k] > c->box[k + 3]) c->box[k + 3] = xyz[k];
+                }
+            }
+            r->quads += n;
+        }
+    }
+    for (int t = 0; t < NUM_TEX3; t++) cnt[t] = recStart[t];   // out of the batches again: meshRecPlay puts back what's in view
+}
+void meshRecPlay(const MeshRec* r) {
+    if (!r || !r->v || stPass) return;
+    for (int i = 0; i < r->nCh; i++) {
+        const MeshRecChunk* c = &r->ch[i];
+        int t = c->tex;
+        if (!arr[t] || cnt[t] + 4 * c->quads > 4 * MESH_CAP[t]) continue;
+        if (!meshBoxView(c->box[0], c->box[1], c->box[2], c->box[3], c->box[4], c->box[5])) continue;
+        memcpy(&arr[t][cnt[t]], &r->v[c->first * 4], sizeof(Vtx3) * 4 * c->quads);
+        cnt[t] += 4 * c->quads;
+    }
+}
+void meshRecFree(MeshRec* r) {
+    free(r->v); free(r->ch);
+    memset(r, 0, sizeof *r);
+}
+
 // ===================================================================
 //  Static layer (town geometry that never moves), see mesh3d.h
 // ===================================================================

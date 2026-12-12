@@ -145,6 +145,12 @@ void voxXfApply(const VoxXf* x, const float p[3], float out[3]) {
 static float eyeX, eyeY, eyeZ;
 static float wuv[4][2];
 static bool  uvReady;
+static bool  hideOn;
+static float hideN[3];
+void voxHideFacing(const float n[3]) {
+    hideOn = n != NULL;
+    if (n) { hideN[0] = n[0]; hideN[1] = n[1]; hideN[2] = n[2]; }
+}
 static int   voxTex = TEX_MISC;      // TEX_MISC, or TEX_VOXW for deco3d's town models (same texture)
 void voxSetBatch(int tex) { voxTex = tex; }
 
@@ -180,11 +186,12 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
         for (int i = 0; i < 3; i++) wn[d][i] = n[i] / l;
     }
     float p[4][3], c[3];
-    bool capt = meshStaticCapturing();               // static town bake: seen from every side
+    bool capt = meshAllSides();                      // static town bake / recording: seen from every side
     for (int k = q0; k < q1; k++) {
         const VoxQuad* q = &m->q[k];
         voxXfApply(xf, q->p[0], p[0]);
         const float* n = wn[q->dir];
+        if (hideOn && n[0] * hideN[0] + n[1] * hideN[1] + n[2] * hideN[2] > 0.5f) continue;   // (voxHideFacing)
         // back-face cull: the GPU draws both sides, so skip faces turned away from the camera
         // (one corner decides it, so the other three are only placed for faces that stay)
         if (!capt && (eyeX - p[0][0]) * n[0] + (eyeY - p[0][1]) * n[1] + (eyeZ - p[0][2]) * n[2] < 0.0f) continue;
@@ -209,7 +216,7 @@ static void cube(const float c[3], float h, const float rgb[3], const float* lig
     for (int d = 0; d < 6; d++) {
         const float* n = NRM[d];
         float fc[3] = { c[0] + n[0] * h, c[1] + n[1] * h, c[2] + n[2] * h };
-        if (!meshStaticCapturing() && (eyeX - fc[0]) * n[0] + (eyeY - fc[1]) * n[1] + (eyeZ - fc[2]) * n[2] < 0.0f) continue;
+        if (!meshAllSides() && (eyeX - fc[0]) * n[0] + (eyeY - fc[1]) * n[1] + (eyeZ - fc[2]) * n[2] < 0.0f) continue;
         int a = d / 2, u = (a + 1) % 3, v = (a + 2) % 3;
         float p[4][3];
         static const float CU[4] = { -1, 1, 1, -1 }, CV[4] = { -1, -1, 1, 1 };

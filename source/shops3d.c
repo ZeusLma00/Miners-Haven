@@ -28,6 +28,16 @@ static unsigned hsh(unsigned n) { n = (n << 13) ^ n; return (n * (n * n * 15731u
 static float hf(unsigned n) { return (float)(hsh(n) % 10000) / 10000.0f; }
 static float dayOf(const C3State* s) { return s ? (s->outside[0] + s->outside[1] + s->outside[2]) / 3.0f : 1.0f; }
 
+// The rooms are built in two parts: what never moves is recorded once (PASS_STATIC, see
+// shops3dBuildRoom) and copied every frame; only the ANIM { ... } pieces are built each frame
+// (PASS_ANIM). PASS_ALL builds everything (no recording). ON = may the helpers emit right now.
+enum { PASS_ALL, PASS_STATIC, PASS_ANIM };
+static int  PASS;
+static bool ON = true;
+static int  animIn(void) { int a = 1 | (ON ? 2 : 0); ON = PASS != PASS_STATIC; return a; }
+static int  animOut(int a) { ON = (a & 2) != 0; return 0; }
+#define ANIM for (int anim_ = animIn(); anim_; anim_ = animOut(anim_))
+
 // ===================================================================
 //  Geometry helpers (same as places3d.c's)
 // ===================================================================
@@ -38,6 +48,7 @@ static void miscUVc(float uv[4][2]) {
     for (int i = 0; i < 4; i++) { uv[i][0] = cu; uv[i][1] = cv; }
 }
 static void cquad(const float p[4][3], int r, int g, int b, float shade) {
+    if (!ON) return;
     float uv[4][2], t[3] = { r / 255.0f, g / 255.0f, b / 255.0f };
     miscUVc(uv);
     c3pQuadTint(TEX_MISC, p, uv, shade, t, 0);
@@ -48,6 +59,7 @@ static void crect(const float o[3], const float U[3], const float V[3], int r, i
     cquad(p, r, g, b, shade);
 }
 static void glowRect(const float o[3], const float U[3], const float V[3], float r, float g, float b) {
+    if (!ON) return;
     float p[4][3], uv[4][2], t[3] = { r, g, b };
     for (int i = 0; i < 3; i++) { p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i]; }
     miscUVc(uv);
@@ -86,6 +98,7 @@ static void cbox6(float x0, float y0, float z0, float x1, float y1, float z1, in
 }
 static void gbox(float x0, float y0, float z0, float x1, float y1, float z1, float r, float g, float b) {   // glowing box
     float c[3] = { (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f }, rgb[3] = { r, g, b };
+    if (!ON) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     if (fabsf(sx - sy) < 0.001f && fabsf(sy - sz) < 0.001f) { voxGlowCube(c, sx * 0.5f, rgb); return; }
     float o[6][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 }, { x0, y0, z1 } };
@@ -94,6 +107,7 @@ static void gbox(float x0, float y0, float z0, float x1, float y1, float z1, flo
     for (int i = 0; i < 6; i++) glowRect(o[i], U[i], V[i], r, g, b);
 }
 static void tboxT(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvs, const float tint[3]) {
+    if (!ON) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
     float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
@@ -103,6 +117,7 @@ static void tboxT(int tex, float x0, float y0, float z0, float x1, float y1, flo
     for (int i = 0; i < 5; i++) c3pFaceTint(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], tint);
 }
 static void boardFace(int area, const float o[3], const float U[3], const float V[3], float minLight) {
+    if (!ON) return;
     float u0, v0, u1, v1;
     boardsUV(area, &u0, &v0, &u1, &v1);
     float p[4][3], c[4][3];
@@ -115,16 +130,19 @@ static void boardFace(int area, const float o[3], const float U[3], const float 
     meshQuadC(TEX_BOARD, p, uv, c);
 }
 static void glowSprite(float x, float y, float z, float size, float r, float g, float b) {
+    if (!ON) return;
     float c[3] = { r, g, b };
     c3pSprite(MT_GLOW, x, y, z, size, c);
 }
 // a lit cube from voxel land (small props: coins, gems, sparks that don't glow)
 static void litCube(float x, float y, float z, float half, int r, int g, int b) {
+    if (!ON) return;
     float c[3] = { x, y, z }, rgb[3] = { r / 255.0f, g / 255.0f, b / 255.0f }, l[3];
     c3pLight(x, y, z, 1.0f, l);
     voxLitCube(c, half, rgb, l);
 }
 static void glowCube(float x, float y, float z, float half, float r, float g, float b) {
+    if (!ON) return;
     float c[3] = { x, y, z }, rgb[3] = { r, g, b };
     voxGlowCube(c, half, rgb);
 }
@@ -139,15 +157,18 @@ static void glowCube(float x, float y, float z, float half, float r, float g, fl
 #define H  SHOP_H
 
 static void floorTex(int tex, float tile, const float tint[3]) {
+    if (!ON) return;
     float o[3] = { X0, 0, Z0 }, U[3] = { X1 - X0, 0, 0 }, V[3] = { 0, 0, Z1 - Z0 };
     c3pFaceTint(tex, o, U, V, 0, 0, (X1 - X0) / tile, (Z1 - Z0) / tile, 0.85f, tint);
 }
 static void ceilTex(int tex, float tile, const float tint[3]) {
+    if (!ON) return;
     float o[3] = { X0, H, Z1 }, U[3] = { X1 - X0, 0, 0 }, V[3] = { 0, 0, Z0 - Z1 };
     c3pFaceTint(tex, o, U, V, 0, 0, (X1 - X0) / tile, (Z1 - Z0) / tile, 0.5f, tint);
 }
 // a band of all four walls from y0 to y1, textured (tile = units per repeat)
 static void wallBand(int tex, float y0, float y1, float tile, const float tint[3]) {
+    if (!ON) return;
     struct { float ox, oz, ux, uz, sh; } W[4] = {
         { X0, Z0, X1 - X0, 0, 0.8f }, { X1, Z1, X0 - X1, 0, 0.7f }, { X0, Z1, 0, Z0 - Z1, 0.85f }, { X1, Z0, 0, Z1 - Z0, 0.78f } };
     for (int i = 0; i < 4; i++) {
@@ -187,7 +208,7 @@ static void door(const float frame[3], const float leaf[3], int mr, int mg, int 
     tboxT(TEX_DARKWOOD, 0.7f, 0, Z1 - 0.12f, 0.85f, 2.4f, Z1, 0.6f, frame);
     tboxT(TEX_DARKWOOD, -0.85f, 2.4f, Z1 - 0.12f, 0.85f, 2.55f, Z1, 0.6f, frame);
     float o[3] = { -0.7f, 2.4f, Z1 - 0.02f }, U[3] = { 1.4f, 0, 0 }, V[3] = { 0, -2.4f, 0 };
-    c3pFaceTint(TEX_PLANK, o, U, V, 0, 1.6f, 1.0f, 0, 0.7f, leaf);
+    if (ON) c3pFaceTint(TEX_PLANK, o, U, V, 0, 1.6f, 1.0f, 0, 0.7f, leaf);
     cbox(0.45f, 1.05f, Z1 - 0.1f, 0.55f, 1.15f, Z1 - 0.02f, knobR, knobG, knobB);
     float so[3] = { 0.65f, 2.95f, Z1 - 0.05f }, sU[3] = { -1.3f, 0, 0 }, sV[3] = { 0, -0.33f, 0 };
     boardFace(SIGN_EXIT, so, sU, sV, 0.5f);
@@ -242,7 +263,8 @@ void shops3dLight(int w, const C3State* s, float x, float y, float z, float shad
         float a = 1.0f - (dx * dx + dy * dy + dz * dz) / (L->r2 * 1.5f);
         if (a <= 0) continue;
         a *= 1.2f;
-        if (L->flicker > 0) a *= 0.86f + 0.14f * sinf(fr * 0.23f + L->flicker * 1.7f) * sinf(fr * 0.11f + L->flicker);
+        if (L->flicker > 0 && PASS == PASS_STATIC) a *= 0.86f;         // recorded: no flicker (its average)
+        else if (L->flicker > 0) a *= 0.86f + 0.14f * sinf(fr * 0.23f + L->flicker * 1.7f) * sinf(fr * 0.11f + L->flicker);
         if (L->flicker < 0) a *= day;                                    // daylight through a window
         l[0] += a * L->r; l[1] += a * L->g; l[2] += a * L->b;
     }
@@ -264,6 +286,7 @@ void shops3dRackTint(int w, float frame[3], float board[3]) {
 //  1  THE EMBER FORGE (Crimson): basalt, iron and a roaring forge
 // ===================================================================
 static void flame(float x, float y, float z, float size, unsigned seed) {   // a flickering stack of glowing cubes
+    ANIM {
     for (int i = 0; i < 5; i++) {
         float t = fmodf(FR * 0.07f + i * 0.21f + hf(seed) * 3, 1.0f);
         float h = t * size * 1.6f, s = size * (0.42f - t * 0.32f);
@@ -272,9 +295,10 @@ static void flame(float x, float y, float z, float size, unsigned seed) {   // a
         glowCube(x + jx, y + h, z + jz, s, r, g, b > 0 ? b : 0);
     }
     glowSprite(x, y + size * 0.4f, z, size * 3.2f, 0.6f, 0.3f, 0.1f);
+    }
 }
 static void embers(float x, float y, float z, float spread, float height, int n, unsigned seed) {   // sparks drifting up
-    for (int i = 0; i < n; i++) {
+    ANIM for (int i = 0; i < n; i++) {
         float t = fmodf(FR * (0.006f + hf(seed + i) * 0.006f) + hf(seed + i * 7), 1.0f);
         float ex = x + (hf(seed + i * 3) - 0.5f) * spread + sinf(FR * 0.05f + i) * 0.08f;
         float ez = z + (hf(seed + i * 5) - 0.5f) * spread + cosf(FR * 0.04f + i) * 0.08f;
@@ -317,8 +341,10 @@ static void buildForge(void) {
     float pulse = 0.82f + 0.18f * sinf(FR * 0.05f);
     floorTex(TEX_STONE, 1.3f, FLOOR);
     // the forge grate in the floor: glowing coals under iron bars
-    floorGlow(-0.9f, 298.1f, 0.9f, 299.9f, 0.004f, 0.75f * pulse, 0.26f * pulse, 0.05f);
-    floorGlow(-0.6f, 298.4f, 0.6f, 299.6f, 0.006f, 1.0f * pulse, 0.55f * pulse, 0.12f);
+    ANIM {
+        floorGlow(-0.9f, 298.1f, 0.9f, 299.9f, 0.004f, 0.75f * pulse, 0.26f * pulse, 0.05f);
+        floorGlow(-0.6f, 298.4f, 0.6f, 299.6f, 0.006f, 1.0f * pulse, 0.55f * pulse, 0.12f);
+    }
     cbox(-1.0f, 0, 298.0f, 1.0f, 0.05f, 298.12f, 50, 46, 50); cbox(-1.0f, 0, 299.88f, 1.0f, 0.05f, 300.0f, 50, 46, 50);
     cbox(-1.0f, 0, 298.0f, -0.88f, 0.05f, 300.0f, 50, 46, 50); cbox(0.88f, 0, 298.0f, 1.0f, 0.05f, 300.0f, 50, 46, 50);
     for (int i = 1; i < 7; i++) { float x = -1.0f + i * 0.2857f; cbox(x - 0.03f, 0, 298.1f, x + 0.03f, 0.04f, 299.9f, 40, 36, 40); }
@@ -357,7 +383,7 @@ static void buildForge(void) {
         cbox(X0 + 0.03f, 0.58f, Z0 + 0.18f, X0 + 0.92f, 0.64f, Z0 + 2.32f, 56, 54, 60);
         floorRect(X0 + 0.12f, Z0 + 0.27f, X0 + 0.83f, Z0 + 2.23f, 0.7f, 34, 50, 60);
         float t = fmodf(FR * 0.01f, 1.0f);                                         // a wisp of steam
-        glowSprite(X0 + 0.5f, 0.85f + t * 0.8f, Z0 + 1.1f, 0.35f + t * 0.3f, 0.18f * (1 - t), 0.18f * (1 - t), 0.2f * (1 - t));
+        ANIM glowSprite(X0 + 0.5f, 0.85f + t * 0.8f, Z0 + 1.1f, 0.35f + t * 0.3f, 0.18f * (1 - t), 0.18f * (1 - t), 0.2f * (1 - t));
         cbox(X0 + 0.45f, 0.72f, Z0 + 0.5f, X0 + 0.5f, 1.25f, Z0 + 0.55f, 80, 78, 86);    // tongs standing in it
         cbox(X0 + 0.55f, 0.72f, Z0 + 0.55f, X0 + 0.6f, 1.2f, Z0 + 0.6f, 80, 78, 86);
     }
@@ -365,8 +391,10 @@ static void buildForge(void) {
         static const float FB[3] = { 0.5f, 0.28f, 0.22f };
         tboxT(TEX_STONE, X0, 0, 297.55f, X0 + 1.1f, 1.1f, 299.45f, 1.6f, FB);
         cbox(X0 + 1.1f, 0.3f, 297.95f, X0 + 1.11f, 0.98f, 299.05f, 26, 16, 14);    // the mouth (dark)
-        xGlow(298.05f, 0.34f, 298.95f, 0.62f, X0 + 1.115f, 1.0f * pulse, 0.42f * pulse, 0.08f);
-        xGlow(298.15f, 0.62f, 298.85f, 0.9f, X0 + 1.115f, 0.7f * pulse, 0.22f * pulse, 0.05f);
+        ANIM {
+            xGlow(298.05f, 0.34f, 298.95f, 0.62f, X0 + 1.115f, 1.0f * pulse, 0.42f * pulse, 0.08f);
+            xGlow(298.15f, 0.62f, 298.85f, 0.9f, X0 + 1.115f, 0.7f * pulse, 0.22f * pulse, 0.05f);
+        }
         for (int i = 0; i < 6; i++) gbox(X0 + 0.9f, 0.34f, 298.1f + i * 0.14f, X0 + 1.05f, 0.42f + (i & 1) * 0.05f, 298.2f + i * 0.14f, 1.0f, 0.5f + 0.2f * (i & 1), 0.1f);
         cbox(X0 + 1.05f, 0.24f, 297.85f, X0 + 1.2f, 0.32f, 299.15f, 70, 66, 72);    // the lip
         for (int k = 0; k < 4; k++) {                                              // hood narrowing up
@@ -393,7 +421,7 @@ static void buildForge(void) {
             bool ax = l & 1;
             ingot(X0 + 0.55f + (ax ? 0 : (i - 1) * 0.12f), l * 0.06f, 301.55f + (ax ? (i - 1) * 0.12f : 0), ax, l == 3 ? 220 : 150, l == 3 ? 176 : 150, l == 3 ? 70 : 160);
         }
-        gbox(X0 + 0.35f, 0, 300.6f, X0 + 0.6f, 0.05f, 300.7f, 1.0f, 0.45f + 0.15f * pulse, 0.1f);   // still glowing hot
+        ANIM gbox(X0 + 0.35f, 0, 300.6f, X0 + 0.6f, 0.05f, 300.7f, 1.0f, 0.45f + 0.15f * pulse, 0.1f);   // still glowing hot
         gbox(X0 + 0.4f, 0.05f, 300.75f, X0 + 0.65f, 0.1f, 300.85f, 1.0f, 0.4f, 0.08f);
     }
     // ---- back wall: iron shelves of ingots, crucibles, horseshoes, hammers ----
@@ -437,10 +465,10 @@ static void buildForge(void) {
     for (int k = 0; k < 4; k++) {                                                    // lava-glass inlays in the front
         float x = -COUNTER_HX + 0.35f + k * 1.475f;
         float o[3] = { x, 0.75f, COUNTER_Z1 + 0.005f }, U[3] = { 0.9f, 0, 0 }, V[3] = { 0, -0.45f, 0 };
-        glowRect(o, U, V, 0.4f * pulse, 0.1f * pulse, 0.04f);
+        ANIM glowRect(o, U, V, 0.4f * pulse, 0.1f * pulse, 0.04f);
     }
     anvil(1.95f, 1.1f, COUNTER_Z0 + 0.45f, 1.3f);
-    gbox(1.85f, 1.455f, COUNTER_Z0 + 0.4f, 2.25f, 1.49f, COUNTER_Z0 + 0.5f, 1.0f, 0.55f + 0.2f * pulse, 0.15f);   // red-hot pick head
+    ANIM gbox(1.85f, 1.455f, COUNTER_Z0 + 0.4f, 2.25f, 1.49f, COUNTER_Z0 + 0.5f, 1.0f, 0.55f + 0.2f * pulse, 0.15f);   // red-hot pick head
     hammer(2.45f, 1.1f, COUNTER_Z0 + 0.7f, false);
     embers(2.05f, 1.5f, COUNTER_Z0 + 0.45f, 0.15f, 0.6f, 4, 333);
     floorRect(-2.55f, COUNTER_Z0 + 0.2f, -1.65f, COUNTER_Z0 + 0.6f, 1.111f, 214, 200, 170);   // a scorched order book
@@ -548,7 +576,7 @@ static void buildFrost(void) {
         float lx = LIGHTS[2][i].x, ly = LIGHTS[2][i].y, lz = LIGHTS[2][i].z;
         cbox(lx - 0.015f, ly + 0.2f, lz - 0.015f, lx + 0.015f, H - 0.3f, lz + 0.015f, 40, 34, 30);
         float lc[3] = { 1.35f, 1.2f, 0.9f };
-        c3pSprite(MT_LANTERN, lx, ly, lz, 0.42f, lc);
+        if (ON) c3pSprite(MT_LANTERN, lx, ly, lz, 0.42f, lc);
         glowSprite(lx, ly, lz, 1.1f, 0.55f, 0.42f, 0.2f);
     }
     // the door with frosted windows either side
@@ -587,19 +615,19 @@ static void buildFrost(void) {
         cbox(cx - 0.42f, 0.85f, cz - 0.42f, cx + 0.42f, 1.0f, cz + 0.42f, 48, 48, 54);
         cbox(cx - 0.46f, 1.0f, cz - 0.46f, cx + 0.46f, 1.05f, cz + 0.46f, 70, 70, 78);
         cbox(cx + 0.5f, 0.4f, cz - 0.24f, cx + 0.52f, 0.75f, cz + 0.24f, 30, 30, 34);   // the grate door
-        xGlow(cz - 0.2f, 0.44f, cz + 0.2f, 0.71f, cx + 0.525f, 1.0f * fl, 0.48f * fl, 0.12f);
+        ANIM xGlow(cz - 0.2f, 0.44f, cz + 0.2f, 0.71f, cx + 0.525f, 1.0f * fl, 0.48f * fl, 0.12f);
         for (int i = 0; i < 3; i++) cbox(cx + 0.52f, 0.47f + i * 0.09f, cz - 0.2f, cx + 0.54f, 0.5f + i * 0.09f, cz + 0.2f, 30, 30, 34);
-        glowSprite(cx + 0.6f, 0.58f, cz, 0.9f, 0.5f * fl, 0.24f * fl, 0.06f);
+        ANIM glowSprite(cx + 0.6f, 0.58f, cz, 0.9f, 0.5f * fl, 0.24f * fl, 0.06f);
         cbox(cx - 0.08f, 1.05f, cz - 0.08f, cx + 0.08f, 2.4f, cz + 0.08f, 34, 34, 38);   // stovepipe
         cbox(cx - 0.08f, 2.3f, cz - 0.08f, cx - 0.5f, 2.46f, cz + 0.08f, 34, 34, 38);
         cbox(X0, 2.25f, cz - 0.14f, X0 + 0.05f, 2.51f, cz + 0.14f, 60, 60, 66);
         cbox(cx + 0.12f, 1.05f, cz - 0.25f, cx + 0.36f, 1.22f, cz - 0.02f, 190, 110, 60);   // copper kettle
         cbox(cx + 0.36f, 1.12f, cz - 0.16f, cx + 0.46f, 1.16f, cz - 0.12f, 190, 110, 60);
         cbox(cx + 0.2f, 1.22f, cz - 0.17f, cx + 0.28f, 1.27f, cz - 0.1f, 160, 90, 50);
-        for (int i = 0; i < 3; i++) {                                                    // steam
+        ANIM for (int i = 0; i < 3; i++) {                                               // steam
             float t = fmodf(FR * 0.008f + i * 0.33f, 1.0f);
             float c[3] = { 0.55f * (1 - t), 0.56f * (1 - t), 0.6f * (1 - t) };
-            c3pSprite(MT_FLUFF, cx + 0.5f + t * 0.2f, 1.2f + t * 0.9f, cz - 0.14f + sinf(t * 6 + i) * 0.05f, 0.12f + t * 0.25f, c);
+            if (ON) c3pSprite(MT_FLUFF, cx + 0.5f + t * 0.2f, 1.2f + t * 0.9f, cz - 0.14f + sinf(t * 6 + i) * 0.05f, 0.12f + t * 0.25f, c);
         }
     }
     // skis, snowshoes and a sled in the corner
@@ -677,14 +705,14 @@ static void buildFrost(void) {
         gbox(x0, y0 + 0.05f, z0, x1, y1, z1, 0.62f, 0.82f, 0.95f);
         gbox(x0 + 0.02f, y1 - 0.02f, z0 + 0.02f, x1 - 0.02f, y1 + 0.01f, z1 - 0.02f, 0.85f, 0.95f, 1.0f);
         float gy = 1.3f + 0.02f * sinf(FR * 0.05f);
-        glowCube((x0 + x1) * 0.5f, gy, (z0 + z1) * 0.5f + 0.32f, 0.07f, 0.3f, 0.7f, 1.0f);
+        ANIM glowCube((x0 + x1) * 0.5f, gy, (z0 + z1) * 0.5f + 0.32f, 0.07f, 0.3f, 0.7f, 1.0f);
     }
     cbox(-1.1f, 1.1f, COUNTER_Z0 + 0.4f, -0.94f, 1.28f, COUNTER_Z0 + 0.56f, 230, 230, 236);   // a steaming mug
     cbox(-0.94f, 1.14f, COUNTER_Z0 + 0.45f, -0.9f, 1.24f, COUNTER_Z0 + 0.51f, 230, 230, 236);
     floorRect(-1.08f, COUNTER_Z0 + 0.42f, -0.96f, COUNTER_Z0 + 0.54f, 1.281f, 110, 60, 40);
-    {
+    ANIM {
         float t = fmodf(FR * 0.01f, 1.0f), c[3] = { 0.45f * (1 - t), 0.45f * (1 - t), 0.5f * (1 - t) };
-        c3pSprite(MT_FLUFF, -1.02f, 1.35f + t * 0.4f, COUNTER_Z0 + 0.48f, 0.08f + t * 0.12f, c);
+        if (ON) c3pSprite(MT_FLUFF, -1.02f, 1.35f + t * 0.4f, COUNTER_Z0 + 0.48f, 0.08f + t * 0.12f, c);
     }
     floorRect(-2.55f, COUNTER_Z0 + 0.2f, -1.65f, COUNTER_Z0 + 0.6f, 1.111f, 236, 228, 200);   // the ledger
     for (int l = 0; l < 4; l++) floorRect(-2.5f, COUNTER_Z0 + 0.27f + l * 0.08f, -1.75f, COUNTER_Z0 + 0.285f + l * 0.08f, 1.113f, 120, 104, 90);
@@ -706,7 +734,7 @@ static void buildFrost(void) {
         cbox(cx - 0.16f, 2.55f, cz - 0.16f, cx + 0.16f, 2.72f, cz + 0.16f, 236, 236, 240);    // a fur hat on top
     }
     // drifting snow-dust near the windows
-    for (int i = 0; i < 10; i++) {
+    ANIM for (int i = 0; i < 10; i++) {
         float t = fmodf(FR * 0.003f + hf(i + 500), 1.0f);
         float x = (i & 1 ? 2.2f : -2.2f) + (hf(i + 510) - 0.5f) * 1.3f + sinf(FR * 0.02f + i) * 0.1f;
         glowCube(x, 2.5f - t * 2.4f, Z1 - 0.3f - hf(i + 520) * 0.6f, 0.012f, 0.8f, 0.85f, 0.9f);
@@ -728,7 +756,7 @@ static void mushroom(float x, float y, float z, float stem, float capR, int cr, 
         float sx = x + cosf(a) * rr, sz = z + sinf(a) * rr, sy = y + stem + capR * (i == 4 ? 0.72f : 0.6f);
         cbox(sx - capR * 0.1f, sy, sz - capR * 0.1f, sx + capR * 0.1f, sy + 0.012f, sz + capR * 0.1f, 250, 244, 232);
     }
-    if (glowGills) floorGlow(x - capR * 0.95f, z - capR * 0.95f, x + capR * 0.95f, z + capR * 0.95f, y + stem - 0.004f, gr, gg, gb);
+    if (glowGills) ANIM floorGlow(x - capR * 0.95f, z - capR * 0.95f, x + capR * 0.95f, z + capR * 0.95f, y + stem - 0.004f, gr, gg, gb);
 }
 static void tinyShroom(float x, float y, float z, float s, float r, float g, float b) {   // a glowing button mushroom
     cbox(x - s * 0.3f, y, z - s * 0.3f, x + s * 0.3f, y + s * 1.2f, z + s * 0.3f, 230, 222, 200);
@@ -736,7 +764,7 @@ static void tinyShroom(float x, float y, float z, float s, float r, float g, flo
 }
 static void vein(float x0, float y0, float x1, float y1, float zOrX, bool onX, float r, float g, float b) {   // a glowing line on a wall
     float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
-    if (len < 0.001f) return;
+    if (!ON || len < 0.001f) return;
     float nx = -dy / len * 0.02f, ny = dx / len * 0.02f;
     float p[4][3];
     if (!onX) {
@@ -753,7 +781,7 @@ static void vein(float x0, float y0, float x1, float y1, float zOrX, bool onX, f
 // a branching mycelium vein from (x, y) along a wall
 static void mycelium(float x, float y, float zOrX, bool onX, float dirX, unsigned seed, float pulse) {
     float px = x, py = y;
-    for (int i = 0; i < 7; i++) {
+    ANIM for (int i = 0; i < 7; i++) {
         float ang = (hf(seed + i) - 0.5f) * 1.6f + (dirX > 0 ? 0.4f : M_PI - 0.4f) * 0.5f + 0.5f;
         float nx = px + dirX * (0.25f + hf(seed + i * 3) * 0.2f), ny = py + sinf(ang) * 0.22f;
         if (ny < 0.2f) ny = 0.2f;
@@ -817,7 +845,7 @@ static void buildFungal(void) {
     // the mushroom lamps
     static const float LC[3][3] = { { 0.3f, 1.0f, 0.95f }, { 0.95f, 0.45f, 1.0f }, { 0.55f, 1.0f, 0.5f } };
     static const int CAPC[3][3] = { { 60, 150, 160 }, { 150, 70, 170 }, { 90, 160, 70 } };
-    for (int i = 0; i < 3; i++) {
+    ANIM for (int i = 0; i < 3; i++) {                                              // (they bob: built every frame)
         float x = LIGHTS[3][i].x, y = LIGHTS[3][i].y, z = LIGHTS[3][i].z, b = 0.04f * sinf(FR * 0.03f + i * 2);
         cbox(x - 0.015f, y + 0.25f + b, z - 0.015f, x + 0.015f, H, z + 0.015f, 90, 70, 56);
         cbox6(x - 0.26f, y + b, z - 0.26f, x + 0.26f, y + 0.07f + b, z + 0.26f, CAPC[i][0], CAPC[i][1], CAPC[i][2]);
@@ -848,7 +876,7 @@ static void buildFungal(void) {
         cbox(cx - 0.33f, 0.12f, cz + 0.3f, cx + 0.33f, top, cz + 0.33f, 190, 220, 210);
         cbox(cx - 0.33f, 0.12f, cz - 0.33f, cx + 0.33f, top, cz - 0.3f, 190, 220, 210);
         cbox(cx - 0.2f, top, cz - 0.2f, cx + 0.2f, top + 0.1f, cz + 0.2f, 170, 130, 80);     // cork
-        for (int i = 0; i < 5; i++) {
+        ANIM for (int i = 0; i < 5; i++) {
             float t = fmodf(FR * 0.004f + hf(i + j * 10 + 900), 1.0f);
             glowCube(cx + sinf(FR * 0.02f + i) * 0.18f, 0.6f + t * 0.4f, cz + cosf(FR * 0.017f + i * 2) * 0.18f, 0.02f, 0.85f, 1.0f, 0.9f);
         }
@@ -879,7 +907,7 @@ static void buildFungal(void) {
         float x = -3.2f + i * 0.4f, hgt = 0.18f + (i % 3) * 0.05f;
         const float* c = PC[i % 5];
         cbox(x - 0.08f, 1.3f, Z0 + 0.16f, x + 0.08f, 1.3f + hgt, Z0 + 0.32f, 200, 220, 220);
-        gbox(x - 0.065f, 1.31f, Z0 + 0.17f, x + 0.065f, 1.3f + hgt * 0.75f, Z0 + 0.31f, c[0] * pulse, c[1] * pulse, c[2] * pulse);
+        ANIM gbox(x - 0.065f, 1.31f, Z0 + 0.17f, x + 0.065f, 1.3f + hgt * 0.75f, Z0 + 0.31f, c[0] * pulse, c[1] * pulse, c[2] * pulse);
         cbox(x - 0.03f, 1.3f + hgt, Z0 + 0.21f, x + 0.03f, 1.3f + hgt + 0.06f, Z0 + 0.27f, 170, 130, 80);
     }
     for (int i = 0; i < 4; i++) {                                                    // potted sprouts
@@ -924,7 +952,7 @@ static void buildFungal(void) {
     floorRect(-1.29f, COUNTER_Z0 + 0.32f, -0.92f, COUNTER_Z0 + 0.7f, 1.114f, 236, 224, 190);
     for (int l = 0; l < 4; l++) { floorRect(-1.64f, COUNTER_Z0 + 0.38f + l * 0.07f, -1.36f, COUNTER_Z0 + 0.39f + l * 0.07f, 1.116f, 120, 100, 80); floorRect(-1.25f, COUNTER_Z0 + 0.38f + l * 0.07f, -0.97f, COUNTER_Z0 + 0.39f + l * 0.07f, 1.116f, 120, 100, 80); }
     cbox(1.5f, 1.1f, COUNTER_Z0 + 0.3f, 1.8f, 1.42f, COUNTER_Z0 + 0.6f, 190, 210, 205);
-    for (int k = 0; k < 4; k++) glowCube(1.58f + (k & 1) * 0.14f, 1.18f + (k >> 1) * 0.12f + 0.02f * sinf(FR * 0.05f + k), COUNTER_Z0 + 0.45f, 0.035f, 0.5f, 1.0f, 0.7f);
+    ANIM for (int k = 0; k < 4; k++) glowCube(1.58f + (k & 1) * 0.14f, 1.18f + (k >> 1) * 0.12f + 0.02f * sinf(FR * 0.05f + k), COUNTER_Z0 + 0.45f, 0.035f, 0.5f, 1.0f, 0.7f);
     cbox(1.52f, 1.42f, COUNTER_Z0 + 0.32f, 1.78f, 1.48f, COUNTER_Z0 + 0.58f, 170, 130, 80);
     cbox(2.1f, 1.1f, COUNTER_Z0 + 0.4f, 2.5f, 1.14f, COUNTER_Z0 + 0.6f, 214, 178, 80);    // brass scale
     cbox(2.28f, 1.14f, COUNTER_Z0 + 0.48f, 2.32f, 1.4f, COUNTER_Z0 + 0.52f, 214, 178, 80);
@@ -956,7 +984,7 @@ static void buildFungal(void) {
         tinyShroom(x, 0, z, 0.03f + hf(i + 1120) * 0.03f, PC[i % 5][0], PC[i % 5][1], PC[i % 5][2]);
     }
     // spores drifting through the air
-    for (int i = 0; i < 18; i++) {
+    ANIM for (int i = 0; i < 18; i++) {
         float t = fmodf(FR * 0.0015f + hf(i + 1200), 1.0f);
         float x = X0 + 0.6f + hf(i + 1210) * 8.8f + sinf(FR * 0.01f + i) * 0.3f, z = Z0 + 1.0f + hf(i + 1220) * 6.6f + cosf(FR * 0.012f + i) * 0.3f;
         const float* c = PC[i % 5];
@@ -1006,14 +1034,14 @@ static void buildCelestial(void) {
     floorRect(-1.25f, 297.4f, 1.25f, 300.6f, 0.0062f, 40, 38, 104);
     floorRect(-1.7f, 297.72f, 1.7f, 297.78f, 0.007f, 228, 192, 96); floorRect(-1.7f, 300.22f, 1.7f, 300.28f, 0.007f, 228, 192, 96);
     floorRect(-1.28f, 297.36f, 1.28f, 297.42f, 0.007f, 228, 192, 96); floorRect(-1.28f, 300.58f, 1.28f, 300.64f, 0.007f, 228, 192, 96);
-    for (int i = 0; i < 8; i++) {                                                    // compass star rays
+    ANIM for (int i = 0; i < 8; i++) {                                               // compass star rays
         float a = i * M_PI / 4, len = (i & 1) ? 0.7f : 1.2f, w = 0.13f;
         float cx = 0, cz = 299.0f, ex = cx + cosf(a) * len, ez = cz + sinf(a) * len;
         float px = -sinf(a) * w, pz = cosf(a) * w;
         float p[4][3] = { { cx + px, 0.009f, cz + pz }, { ex, 0.009f, ez }, { ex, 0.009f, ez }, { cx - px, 0.009f, cz - pz } };
         float uv[4][2], t[3] = { 0.95f, 0.78f, 0.38f };
         miscUVc(uv);
-        c3pQuadTint(TEX_MISC, p, uv, 1.0f, t, 0.75f + 0.25f * sinf(tw + i));
+        if (ON) c3pQuadTint(TEX_MISC, p, uv, 1.0f, t, 0.75f + 0.25f * sinf(tw + i));
     }
     for (int i = 0; i < 12; i++) {
         float a = i * 0.52f + 0.2f, rr = 1.0f + hf(i + 1300) * 0.4f;
@@ -1025,7 +1053,7 @@ static void buildCelestial(void) {
     wallTrim(1.2f, 1.3f, 228, 192, 96);
     wallTrim(H - 0.2f, H, 228, 192, 96);
     wallTrim(0, 0.1f, 228, 192, 96);
-    for (int i = 0; i < 70; i++) {                                                   // the painted stars twinkle
+    ANIM for (int i = 0; i < 70; i++) {                                                   // the painted stars twinkle
         int wsel = i % 4;
         float u = hf(i + 1400), v = 1.4f + hf(i + 1450) * (H - 1.7f), s = 0.015f + hf(i + 1500) * 0.03f;
         float k = 0.55f + 0.45f * sinf(tw * (0.7f + hf(i) * 0.8f) + i);
@@ -1047,7 +1075,7 @@ static void buildCelestial(void) {
     {
         float o[3] = { X0, H, Z1 }, U[3] = { X1 - X0, 0, 0 }, V[3] = { 0, 0, Z0 - Z1 };
         crect(o, U, V, 24, 22, 66, 0.6f);
-        for (int i = 0; i < 40; i++) {
+        ANIM for (int i = 0; i < 40; i++) {
             float x = X0 + 0.3f + hf(i + 1600) * 9.4f, z = Z0 + 0.3f + hf(i + 1650) * 7.4f, s = 0.015f + hf(i + 1700) * 0.025f;
             float k = 0.6f + 0.4f * sinf(tw * 0.9f + i * 1.3f);
             float o2[3] = { x - s, H - 0.01f, z + s }, U2[3] = { 2 * s, 0, 0 }, V2[3] = { 0, 0, -2 * s };
@@ -1065,7 +1093,7 @@ static void buildCelestial(void) {
         ring3(cx, cy, cz, 0.8f, 0.25f, 0.0f, 36, 0.012f, 228, 192, 96);
         static const int PL[4][3] = { { 120, 180, 255 }, { 230, 120, 90 }, { 200, 160, 255 }, { 120, 230, 170 } };
         static const float PR_[4] = { 0.45f, 0.8f, 1.1f, 1.35f }, PS[4] = { 0.035f, 0.05f, 0.07f, 0.045f }, SP[4] = { 0.02f, 0.012f, 0.008f, 0.005f };
-        for (int i = 0; i < 4; i++) {
+        ANIM for (int i = 0; i < 4; i++) {
             float a = FR * SP[i] + i * 1.7f, px = cx + cosf(a) * PR_[i], py = cy + sinf(a) * PR_[i] * sinf(0.25f), pz = cz + sinf(a) * PR_[i] * cosf(0.25f);
             cbox6(fminf(cx, px) - 0.008f, cy - 0.01f, cz - 0.008f, fmaxf(cx, px) + 0.008f, cy + 0.01f, cz + 0.008f, 200, 168, 84);   // its arm (roughly)
             litCube(px, py, pz, PS[i], PL[i][0], PL[i][1], PL[i][2]);
@@ -1073,7 +1101,7 @@ static void buildCelestial(void) {
         }
     }
     // floating crystal orbs (the room's lights) bob gently
-    for (int i = 0; i < 4; i++) {
+    ANIM for (int i = 0; i < 4; i++) {
         float b = 0.06f * sinf(FR * 0.03f + i * 1.6f);
         float x = LIGHTS[4][i].x, y = LIGHTS[4][i].y + b, z = LIGHTS[4][i].z;
         glowCube(x, y, z, 0.1f, 0.75f, 0.7f, 1.0f);
@@ -1089,7 +1117,7 @@ static void buildCelestial(void) {
     {
         float zc = 298.4f;
         xGlow(zc - 0.9f, 1.45f, zc + 0.9f, 2.65f, X0 + 0.012f, 0.1f, 0.1f, 0.3f);
-        for (int i = 0; i < 14; i++) { float z = zc - 0.85f + hf(i + 1800) * 1.7f, y = 1.5f + hf(i + 1810) * 1.1f, k = 0.6f + 0.4f * sinf(tw + i); xGlow(z - 0.015f, y - 0.015f, z + 0.015f, y + 0.015f, X0 + 0.014f, k, k, k); }
+        ANIM for (int i = 0; i < 14; i++) { float z = zc - 0.85f + hf(i + 1800) * 1.7f, y = 1.5f + hf(i + 1810) * 1.1f, k = 0.6f + 0.4f * sinf(tw + i); xGlow(z - 0.015f, y - 0.015f, z + 0.015f, y + 0.015f, X0 + 0.014f, k, k, k); }
         xGlow(zc + 0.3f, 2.2f, zc + 0.55f, 2.45f, X0 + 0.014f, 0.95f, 0.92f, 0.75f);   // a moon
         xGlow(zc + 0.38f, 2.28f, zc + 0.6f, 2.5f, X0 + 0.016f, 0.1f, 0.1f, 0.3f);
         cbox(X0, 2.65f, zc - 1.0f, X0 + 0.1f, 2.75f, zc + 1.0f, 228, 192, 96);
@@ -1121,11 +1149,11 @@ static void buildCelestial(void) {
         tboxT(TEX_STONE, gx - 0.35f, 0, gz - 0.35f, gx + 0.35f, 0.75f, gz + 0.35f, 1.5f, MARBLE);
         cbox(gx - 0.4f, 0.72f, gz - 0.4f, gx + 0.4f, 0.8f, gz + 0.4f, 228, 192, 96);
         sphere(gx, 1.18f, gz, 0.32f, 40, 38, 110);
-        for (int i = 0; i < 10; i++) {
+        ANIM for (int i = 0; i < 10; i++) {
             float a = FR * 0.01f + i * 0.63f, yy = 1.0f + hf(i + 1900) * 0.36f;
             glowCube(gx + cosf(a) * 0.33f, yy, gz + sinf(a) * 0.33f, 0.018f, 1.0f, 0.95f, 0.7f);
         }
-        ring3(gx, 1.18f, gz, 0.42f, 1.5708f, FR * 0.006f, 28, 0.014f, 228, 192, 96);
+        ANIM ring3(gx, 1.18f, gz, 0.42f, 1.5708f, FR * 0.006f, 28, 0.014f, 228, 192, 96);
         ring3(gx, 1.18f, gz, 0.42f, 0.0f, 0.0f, 28, 0.014f, 228, 192, 96);
     }
     {   // a crate of star charts with crystals floating above
@@ -1137,7 +1165,7 @@ static void buildCelestial(void) {
             cbox(X0 + 0.15f, 0.6f, z - 0.05f, X0 + 0.75f, 0.7f, z + 0.05f, 236, 226, 196);
             cbox(X0 + 0.42f, 0.6f, z - 0.055f, X0 + 0.48f, 0.71f, z + 0.055f, 170, 60, 80);
         }
-        for (int i = 0; i < 3; i++) {
+        ANIM for (int i = 0; i < 3; i++) {
             float b = 0.08f * sinf(FR * 0.035f + i * 2.1f), cx = X0 + 0.45f, cz = 300.8f + i * 0.35f, cy = 1.05f + i * 0.12f + b;
             float rot = FR * 0.02f + i;
             gbox(cx - 0.05f, cy - 0.1f, cz - 0.05f, cx + 0.05f, cy + 0.1f, cz + 0.05f, 0.6f + 0.2f * sinf(rot), 0.55f, 1.0f);
@@ -1162,7 +1190,7 @@ static void buildCelestial(void) {
     for (int i = 0; i < 3; i++) {                                                    // star jars
         float x = 0.6f + i * 0.6f;
         cbox(x - 0.13f, 1.3f, Z0 + 0.12f, x + 0.13f, 1.6f, Z0 + 0.38f, 190, 210, 235);
-        for (int k = 0; k < 5; k++) glowCube(x - 0.07f + hf(k + i * 7) * 0.14f, 1.37f + hf(k + i * 7 + 3) * 0.17f, Z0 + 0.25f, 0.02f, 1.0f, 0.95f, 0.6f + 0.3f * sinf(tw + k));
+        ANIM for (int k = 0; k < 5; k++) glowCube(x - 0.07f + hf(k + i * 7) * 0.14f, 1.37f + hf(k + i * 7 + 3) * 0.17f, Z0 + 0.25f, 0.02f, 1.0f, 0.95f, 0.6f + 0.3f * sinf(tw + k));
         cbox(x - 0.1f, 1.6f, Z0 + 0.15f, x + 0.1f, 1.65f, Z0 + 0.35f, 228, 192, 96);
     }
     {   // an hourglass
@@ -1204,7 +1232,7 @@ static void buildCelestial(void) {
         static const float CST[8][2] = { { -2.4f, 0.6f }, { -1.9f, 0.75f }, { -1.3f, 0.5f }, { -0.5f, 0.68f }, { 0.4f, 0.45f }, { 1.1f, 0.72f }, { 1.8f, 0.55f }, { 2.4f, 0.7f } };
         for (int i = 0; i < 8; i++) {
             float k = 0.7f + 0.3f * sinf(tw + i);
-            zGlow(CST[i][0] - 0.03f, CST[i][1] - 0.03f, CST[i][0] + 0.03f, CST[i][1] + 0.03f, COUNTER_Z1 + 0.008f, k, k, k * 0.85f);
+            ANIM zGlow(CST[i][0] - 0.03f, CST[i][1] - 0.03f, CST[i][0] + 0.03f, CST[i][1] + 0.03f, COUNTER_Z1 + 0.008f, k, k, k * 0.85f);
             if (i < 7) {
                 float x0 = CST[i][0], y0 = CST[i][1], x1 = CST[i + 1][0], y1 = CST[i + 1][1];
                 vein(x0, y0, x1, y1, COUNTER_Z1 + 0.007f, false, 0.3f, 0.35f, 0.6f);
@@ -1216,12 +1244,16 @@ static void buildCelestial(void) {
         cbox(cx - 0.12f, 1.1f, cz - 0.12f, cx + 0.12f, 1.16f, cz + 0.12f, 228, 192, 96);
         cbox(cx - 0.06f, 1.16f, cz - 0.06f, cx + 0.06f, 1.2f, cz + 0.06f, 228, 192, 96);
         float p = 0.75f + 0.25f * sinf(FR * 0.06f);
-        glowCube(cx, 1.33f, cz, 0.13f, 0.55f * p, 0.45f * p, 0.95f * p);
-        glowCube(cx, 1.33f, cz, 0.1f, 0.75f * p, 0.7f * p, 1.0f * p);
-        glowSprite(cx, 1.33f, cz, 0.8f, 0.3f * p, 0.25f * p, 0.5f * p);
+        ANIM {
+            glowCube(cx, 1.33f, cz, 0.13f, 0.55f * p, 0.45f * p, 0.95f * p);
+            glowCube(cx, 1.33f, cz, 0.1f, 0.75f * p, 0.7f * p, 1.0f * p);
+            glowSprite(cx, 1.33f, cz, 0.8f, 0.3f * p, 0.25f * p, 0.5f * p);
+        }
     }
-    ring3(1.9f, 1.24f, COUNTER_Z0 + 0.45f, 0.14f, 0.9f, FR * 0.015f, 16, 0.012f, 228, 192, 96);   // an astrolabe
-    ring3(1.9f, 1.24f, COUNTER_Z0 + 0.45f, 0.1f, -0.6f, -FR * 0.02f, 12, 0.012f, 228, 192, 96);
+    ANIM {                                                                           // an astrolabe
+        ring3(1.9f, 1.24f, COUNTER_Z0 + 0.45f, 0.14f, 0.9f, FR * 0.015f, 16, 0.012f, 228, 192, 96);
+        ring3(1.9f, 1.24f, COUNTER_Z0 + 0.45f, 0.1f, -0.6f, -FR * 0.02f, 12, 0.012f, 228, 192, 96);
+    }
     cbox(1.87f, 1.1f, COUNTER_Z0 + 0.42f, 1.93f, 1.24f, COUNTER_Z0 + 0.48f, 228, 192, 96);
     for (int i = 0; i < 3; i++) cbox(2.3f, 1.1f + i * 0.06f, COUNTER_Z0 + 0.3f, 2.65f, 1.16f + i * 0.06f, COUNTER_Z0 + 0.6f, BK[i][0], BK[i][1], BK[i][2]);
     floorRect(-1.0f, COUNTER_Z0 + 0.25f, -0.4f, COUNTER_Z0 + 0.7f, 1.111f, 30, 28, 80);    // a star chart, unrolled
@@ -1248,7 +1280,7 @@ static void buildCelestial(void) {
         cbox(x0, 2.6f, z0, x1, 2.68f, z1, 228, 192, 96);
     }
     // stardust drifting down through the room
-    for (int i = 0; i < 16; i++) {
+    ANIM for (int i = 0; i < 16; i++) {
         float t = fmodf(FR * 0.0016f + hf(i + 2400), 1.0f);
         float x = X0 + 0.6f + hf(i + 2410) * 8.8f, z = Z0 + 1.0f + hf(i + 2420) * 6.6f;
         float k = 0.6f + 0.4f * sinf(tw * 2 + i);
@@ -1256,15 +1288,38 @@ static void buildCelestial(void) {
     }
 }
 
-void shops3dBuildRoom(int world, const C3State* s, const C3Camera* cam) {
-    (void)cam;
-    S = s; FR = s ? s->frame : 0;
+static void buildWorld(int world) {
     switch (world) {
     case 1: buildForge(); break;
     case 2: buildFrost(); break;
     case 3: buildFungal(); break;
     default: buildCelestial(); break;
     }
+}
+// Recorded once per world (and again when the daylight through the windows has changed a
+// step): everything outside ANIM, lit without the flicker. Each frame then only copies the
+// chunks in view and builds the moving bits. (The rooms used to be rebuilt and relit from
+// scratch every frame: ~2.5x the CPU of Haven's Shop, which kept them at 30 fps.)
+static MeshRec REC;
+static int     recKey = -1;
+void shops3dBuildRoom(int world, const C3State* s, const C3Camera* cam) {
+    (void)cam;
+    S = s; FR = s ? s->frame : 0;
+    if (world < 1 || world > 4) world = 4;
+    int key = world * 64 + (int)(dayOf(s) * 24.0f + 0.5f);
+    if (key != recKey) {
+        PASS = PASS_STATIC; ON = true;
+        meshRecBegin();
+        buildWorld(world);
+        meshRecEnd(&REC);
+        recKey = REC.v ? key : -1;
+        PASS = PASS_ALL; ON = true;
+    }
+    if (recKey < 0) { PASS = PASS_ALL; ON = true; buildWorld(world); return; }   // out of memory: build it all
+    meshRecPlay(&REC);
+    PASS = PASS_ANIM; ON = false;
+    buildWorld(world);
+    PASS = PASS_ALL; ON = true;
 }
 
 // ===================================================================
