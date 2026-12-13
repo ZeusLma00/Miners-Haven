@@ -841,15 +841,15 @@ static void wallUV(int section, int a, int b, float* u0, float* v0, float* u1, f
 // end walls, so their pattern broke at every block edge (chase: walls look split up).
 static void wallFace(int sec, const float o[3], const float U[3], const float V[3], float shade) {
     float p[4][3], uv[4][2], c[4][3], u0, v0, u1, v1;
+    for (int i = 0; i < 3; i++) {
+        p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i];
+    }
+    if (meshHidden(p)) return;                                     // (before the UV math: most aren't seen)
     {
         float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]), lv = sqrtf(V[0] * V[0] + V[1] * V[1] + V[2] * V[2]);
         float a = (o[0] * U[0] + o[1] * U[1] + o[2] * U[2]) / (lu * lu), b = (o[0] * V[0] + o[1] * V[1] + o[2] * V[2]) / (lv * lv);
         wallUV(sec, (int)floorf(a + 0.5f), (int)floorf(b + 0.5f), &u0, &v0, &u1, &v1);
     }
-    for (int i = 0; i < 3; i++) {
-        p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i];
-    }
-    if (meshHidden(p)) return;
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
     uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
     // Far walls (down the tunnel, or seen from town through the cave mouth) take their light and
@@ -1088,6 +1088,62 @@ static void buildNextFace(float z0, int secNext) {
     }
 }
 
+// Far walls of the other floors are built from 2 x 2 wall pieces (V1.5.3): the back-wall art is a
+// 4 x 4 grid of 16 px pieces, so a 2 x 2 quad starting on an even piece shows exactly the same
+// picture, with a quarter of the quads to test, light and draw. Only past WALL_MERGE_DIST.
+static const float WALL_MERGE_BY_DETAIL[3] = { 6.0f, 9.0f, 14.0f };   // Low / Medium / High
+static void wallFace2(int sec, int a, int b, const float base[3], const float U[3], const float V[3], float shade) {
+    float p[4][3], uv[4][2], c[4][3];
+    for (int i = 0; i < 3; i++) {
+        float o = base[i] + a * U[i] + b * V[i];
+        p[0][i] = o; p[1][i] = o + 2 * U[i]; p[2][i] = o + 2 * (U[i] + V[i]); p[3][i] = o + 2 * V[i];
+    }
+    if (meshHidden(p)) return;
+    int slot = blockArtWallSlot(sec);
+    int px = (slot % 4) * 64 + (a & 3) * 16, py = BLOCKART_WALL_Y0 + (slot / 4) * 64 + (b & 3) * 16;
+    float u0 = (px + 0.05f) / ATLAS_W, u1 = (px + 31.95f) / ATLAS_W;
+    float v0 = 1.0f - (py + 0.05f) / ATLAS_H, v1 = 1.0f - (py + 31.95f) / ATLAS_H;
+    uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
+    uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
+    float mx = (p[0][0] + p[2][0]) * 0.5f, my = (p[0][1] + p[2][1]) * 0.5f, mz = (p[0][2] + p[2][2]) * 0.5f;
+    lightAt(mx, my, mz, shade, c[0]);
+    wall3dTint(sec, mx, my, mz, S->frame, c[0]);
+    for (int k = 1; k < 4; k++) { c[k][0] = c[0][0]; c[k][1] = c[0][1]; c[k][2] = c[0][2]; }
+    meshQuadSeen(TEX_ORES, p, uv, c);
+}
+// One whole wall of a floor you're not digging: cells (a, b) in [a0, a1] x [b0, b1], each at
+// base + a U + b V (the same a, b wallFace works out for its texture piece)
+static void wallGrid(int sec, const float base[3], const float U[3], const float V[3], int a0, int a1, int b0, int b1, float shade) {
+    float md = WALL_MERGE_BY_DETAIL[c3Detail < 0 ? 0 : c3Detail > 2 ? 2 : c3Detail];
+    for (int b = b0; b <= b1; b++) {
+        if (b == b0 || (b & 1) == 0) {                             // a strip of 2 rows all off screen (or hidden
+            int s0 = b, s1 = b == b0 && (b & 1) ? b : b + 1;       // by the tunnel's hole from town): skip it whole
+            if (s1 > b1) s1 = b1;
+            float lo[3], hi[3];
+            for (int i = 0; i < 3; i++) {
+                float p0 = base[i] + a0 * U[i] + s0 * V[i], p1 = base[i] + (a1 + 1) * U[i] + (s1 + 1) * V[i];
+                lo[i] = fminf(p0, p1) - 0.01f; hi[i] = fmaxf(p0, p1) + 0.01f;
+            }
+            if (!meshBoxView(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])) { b = s1; continue; }
+        }
+        for (int a = a0; a <= a1; a++) {
+            int ba = a & ~1, bb = b & ~1;                          // the 2 x 2 block this cell is in
+            if (ba >= a0 && ba + 1 <= a1 && bb >= b0 && bb + 1 <= b1) {
+                float cx = base[0] + (ba + 1) * U[0] + (bb + 1) * V[0] - camX;
+                float cy = base[1] + (ba + 1) * U[1] + (bb + 1) * V[1] - camY;
+                float cz = base[2] + (ba + 1) * U[2] + (bb + 1) * V[2] - camZ;
+                if (cx * cx + cy * cy + cz * cz > md * md) {
+                    if (a == ba && b == bb) wallFace2(sec, a, b, base, U, V, shade);
+                    continue;
+                }
+            }
+            float o[3];
+            for (int i = 0; i < 3; i++) o[i] = base[i] + a * U[i] + b * V[i];
+            wallFace(sec, o, U, V, shade);
+        }
+    }
+}
+
 static void buildChunkShell(int k, bool current) {
     const C3State* s = S;
     int f = s->minFloor + k;
@@ -1095,26 +1151,48 @@ static void buildChunkShell(int k, bool current) {
     float z0 = zTopS(s, k);
     float o[3], U[3], V[3];
     const int D = lenAt(s, k);                                     // 6-8 long (boss floors 4)
+    if (!current) {                                                // nothing dug here: whole walls
+        int zt = (int)lroundf(z0), hw = CHUNK_W / 2;
+        static const float UX[3] = { 1, 0, 0 }, UZ[3] = { 0, 0, 1 }, UNZ[3] = { 0, 0, -1 }, VNY[3] = { 0, -1, 0 };
+        const float bFloor[3] = { 0, 0, 0 }, bCeil[3] = { 0, (float)CHUNK_H, 0 };
+        const float bLeft[3] = { (float)-hw, 0, 0 }, bRight[3] = { (float)hw, 0, 0 };
+        wallGrid(sec, bFloor, UX, UZ, -hw, hw - 1, zt - D, zt - 1, 0.62f);    // floor (o = (a, 0, b))
+        wallGrid(sec, bCeil, UX, UNZ, -hw, hw - 1, -zt, -zt + D - 1, 0.45f);  // ceiling (o = (a, H, -b))
+        wallGrid(sec, bLeft, UNZ, VNY, -zt, -zt + D - 1, -CHUNK_H, -1, 0.8f);  // left wall (o = (-7, -b, -a))
+        wallGrid(sec, bRight, UZ, VNY, zt - D, zt - 1, -CHUNK_H, -1, 0.75f);   // right wall (o = (7, -b, a))
+    } else
     for (int z3 = 0; z3 < D; z3++) {
         float wz = z0 - z3 - 1;                                    // min z of this slice
+        // Seen from town only the part of this slice behind the tunnel's hole can show (V1.5.3:
+        // most of every floor used to be lit and tested quad by quad, then thrown away)
+        float rx0 = -99.0f, rx1 = 99.0f, ry0 = -99.0f, ry1 = 99.0f, ax0, ax1, ay0, ay1, bx0, bx1, by0, by1;
+        if (meshPortalRange(wz, &ax0, &ax1, &ay0, &ay1) && meshPortalRange(wz + 1.0f, &bx0, &bx1, &by0, &by1)) {
+            const float M = 0.3f;
+            rx0 = fminf(ax0, bx0) - M; rx1 = fmaxf(ax1, bx1) + M;
+            ry0 = fminf(ay0, by0) - M; ry1 = fmaxf(ay1, by1) + M;
+        }
+        bool floorSeen = ry0 <= 0.0f, ceilSeen = ry1 >= (float)CHUNK_H;
         for (int x3 = 0; x3 < CHUNK_W; x3++) {
             float wx = -CHUNK_W * 0.5f + x3;
+            if (wx + 1.0f < rx0 || wx > rx1) continue;
             bool bossHere = current && inBossVox(s, x3, z3);       // the boss ore is beveled: show the floor + ceiling round it
-            if (!current || !vox(s, x3, 0, z3) || bossHere) {      // floor
+            if (floorSeen && (!current || !vox(s, x3, 0, z3) || bossHere)) {      // floor
                 voxFace(F_PY, wx, -1, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, 0.62f);
             }
-            if (!current || !vox(s, x3, CHUNK_H - 1, z3) || bossHere) {   // ceiling
+            if (ceilSeen && (!current || !vox(s, x3, CHUNK_H - 1, z3) || bossHere)) {   // ceiling
                 voxFace(F_NY, wx, CHUNK_H, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, 0.45f);
             }
         }
+        bool leftSeen = rx0 <= -CHUNK_W * 0.5f, rightSeen = rx1 >= CHUNK_W * 0.5f;
         for (int y3 = 0; y3 < CHUNK_H; y3++) {                     // side walls
-            if (!current || !vox(s, 0, y3, z3)) {
+            if (y3 + 1.0f < ry0 || y3 > ry1) continue;
+            if (leftSeen && (!current || !vox(s, 0, y3, z3))) {
                 voxFace(F_PX, -CHUNK_W * 0.5f - 1, (float)y3, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, 0.8f);
             }
-            if (!current || !vox(s, CHUNK_W - 1, y3, z3)) {
+            if (rightSeen && (!current || !vox(s, CHUNK_W - 1, y3, z3))) {
                 voxFace(F_NX, CHUNK_W * 0.5f, (float)y3, wz, 1, o, U, V);
                 wallFace(sec, o, U, V, 0.75f);
             }

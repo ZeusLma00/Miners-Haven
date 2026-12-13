@@ -42,6 +42,7 @@ void    meshViewSkip(bool skip);
 // From outside the cave: also drop what can't be seen through the hole x0..x1, y0..y1 at depth z
 // (only while set; call after meshSetView, and meshNoPortal when done)
 void    meshSetPortal(float z, float x0, float x1, float y0, float y1);
+bool    meshPortalRange(float z, float* x0, float* x1, float* y0, float* y1);  // see mesh3d.c
 void    meshNoPortal(void);     // true: stop testing quads (box was all on screen); false: test again
 Batch3* meshBatch(int tex);
 int     meshQuadCount(int tex);

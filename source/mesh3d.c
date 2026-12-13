@@ -72,6 +72,15 @@ void meshSetPortal(float z, float x0, float x1, float y0, float y1) {
     pZ = z; pX0 = x0; pX1 = x1; pY0 = y0; pY1 = y1; pOn = true;
 }
 void meshNoPortal(void) { pOn = false; }
+// What a plane at depth z (past the hole) can show through it: the hole's edges seen from the eye
+// and carried on to that depth. Lets the cave skip whole rows of wall before testing each quad.
+bool meshPortalRange(float z, float* x0, float* x1, float* y0, float* y1) {
+    if (!vOn || !pOn || z >= pZ) return false;
+    float t = (vEye[2] - z) / (vEye[2] - pZ);
+    *x0 = vEye[0] + (pX0 - vEye[0]) * t; *x1 = vEye[0] + (pX1 - vEye[0]) * t;
+    *y0 = vEye[1] + (pY0 - vEye[1]) * t; *y1 = vEye[1] + (pY1 - vEye[1]) * t;
+    return true;
+}
 static int throughPortal(const float p[3]) {
     if (p[2] >= pZ) return 0;                                      // this side of the hole
     float t = (vEye[2] - pZ) / (vEye[2] - p[2]);

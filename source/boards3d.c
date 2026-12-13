@@ -204,31 +204,100 @@ static void paw(int x, int y, int r, int g, int b) {
 // ===================================================================
 //  Stats Board: chalk on the green board
 // ===================================================================
-static void paintStats(const BoardsInput* in) {
+// The board without its writing is painted once and kept (V1.5.3): the play-time clocks tick
+// every second, and repainting the whole chalkboard (noise, smudges) each time made the CPU
+// time jump up and down while you stood at the board. Now only the lines that changed are
+// wiped back to the clean board and written again.
+static uint32_t statsBg[384 * 184], questBg[384 * 188];   // = AREA[BOARD_STATS] / AREA[BOARD_QUEST] sizes
+static int statsBgPerCol = -1;
+static bool questBgReady;
+static void saveBg(const Area* A, uint32_t* bg) {
+    for (int y = 0; y < A->h; y++) memcpy(&bg[y * A->w], &pix[(A->y + y) * BOARDS_TEX_W + A->x], sizeof(uint32_t) * (size_t)A->w);
+}
+static void restoreBg(const Area* A, const uint32_t* bg, int x, int y, int w, int h) {   // (x, y) in the texture
+    if (x < A->x) { w -= A->x - x; x = A->x; }
+    if (y < A->y) { h -= A->y - y; y = A->y; }
+    if (x + w > A->x + A->w) w = A->x + A->w - x;
+    if (y + h > A->y + A->h) h = A->y + A->h - y;
+    for (int r = 0; r < h; r++)
+        memcpy(&pix[(y + r) * BOARDS_TEX_W + x], &bg[(y + r - A->y) * A->w + (x - A->x)], sizeof(uint32_t) * (size_t)(w > 0 ? w : 0));
+}
+static int statsPerCol(const BoardsInput* in) {
+    int n = in->nStats > BOARD_MAX_STATS ? BOARD_MAX_STATS : in->nStats;
+    int perCol = (n + 1) / 2;
+    return perCol < 1 ? 1 : perCol;
+}
+static void statsBase(int perCol) {                  // the clean board: chalk, title, underline, divider
     const Area* A = &AREA[BOARD_STATS];
     clip = *A;
     chalkboard(A);
     textC(A->x + A->w / 2, A->y + 5, SZ18, 244, 244, 236, 1, "STATS BOARD");
     chalkLine(A->x + 110, A->y + 30, 164);
-    int n = in->nStats > BOARD_MAX_STATS ? BOARD_MAX_STATS : in->nStats;
-    int perCol = (n + 1) / 2;
-    if (perCol < 1) perCol = 1;
-    for (int i = 0; i < n; i++) {
-        int col = i / perCol, row = i % perCol;
-        int x0 = A->x + 12 + col * 186, y = A->y + 36 + row * 19;
-        const BoardStat* s = &in->stats[i];
-        text(x0, y, SZ13, 192, 220, 202, 1, s->label);
-        int vs = SZ13, room = 172 - textW(SZ13, s->label) - 6;   // a long value (e.g. Rebirths + boost) writes smaller
-        while (vs > SZ10 && textW(vs, s->value) > room) vs--;
-        int vy = y + (SZ13 - vs);                                 // keep it on the label's baseline, roughly
-        if (s->gold) textR(x0 + 172, vy, vs, 252, 232, 140, 1, s->value);
-        else         textR(x0 + 172, vy, vs, 252, 252, 244, 1, s->value);
-    }
     for (int y = A->y + 38; y < A->y + 36 + perCol * 19 - 4; y += 2) {   // dotted divider between the columns
         unsigned q = hsh((unsigned)y * 7u);
         put(A->x + 192, y, 220, 230, 220, 60 + (int)(q % 70));
     }
+    saveBg(A, statsBg);
+    statsBgPerCol = perCol;
+}
+// Where stat line i sits; its writing stays inside [x - 2, x + 176) x [y - 1, y + 17)
+static void statPos(int perCol, int i, int* x0, int* y) {
+    const Area* A = &AREA[BOARD_STATS];
+    *x0 = A->x + 12 + (i / perCol) * 186; *y = A->y + 36 + (i % perCol) * 19;
+}
+static void statLine(int perCol, int i, const BoardStat* s) {
+    int x0, y;
+    statPos(perCol, i, &x0, &y);
+    text(x0, y, SZ13, 192, 220, 202, 1, s->label);
+    int vs = SZ13, room = 172 - textW(SZ13, s->label) - 6;   // a long value (e.g. Rebirths + boost) writes smaller
+    while (vs > SZ10 && textW(vs, s->value) > room) vs--;
+    int vy = y + (SZ13 - vs);                                 // keep it on the label's baseline, roughly
+    if (s->gold) textR(x0 + 172, vy, vs, 252, 232, 140, 1, s->value);
+    else         textR(x0 + 172, vy, vs, 252, 252, 244, 1, s->value);
+}
+static void statsFoot(const BoardsInput* in) {
+    const Area* A = &AREA[BOARD_STATS];
     if (in->statsFoot[0]) textC(A->x + A->w / 2, A->y + A->h - 17, SZ10, 168, 200, 182, 1, in->statsFoot);
+}
+static void paintStats(const BoardsInput* in) {
+    const Area* A = &AREA[BOARD_STATS];
+    int perCol = statsPerCol(in);
+    if (perCol != statsBgPerCol) statsBase(perCol);
+    else restoreBg(A, statsBg, A->x, A->y, A->w, A->h);
+    clip = *A;
+    int n = in->nStats > BOARD_MAX_STATS ? BOARD_MAX_STATS : in->nStats;
+    for (int i = 0; i < n; i++) statLine(perCol, i, &in->stats[i]);
+    statsFoot(in);
+}
+// Only the lines that differ from what's on the board; *y0..*y1 = the rows touched
+static void paintStatsDiff(const BoardsInput* in, const BoardsInput* was, int* y0, int* y1) {
+    const Area* A = &AREA[BOARD_STATS];
+    int perCol = statsPerCol(in);
+    if (perCol != statsBgPerCol || in->nStats != was->nStats) {
+        paintStats(in);
+        if (A->y < *y0) *y0 = A->y;
+        if (A->y + A->h > *y1) *y1 = A->y + A->h;
+        return;
+    }
+    clip = *A;
+    int n = in->nStats > BOARD_MAX_STATS ? BOARD_MAX_STATS : in->nStats;
+    for (int i = 0; i < n; i++) {
+        const BoardStat *a = &in->stats[i], *b = &was->stats[i];
+        if (!strcmp(a->label, b->label) && !strcmp(a->value, b->value) && a->gold == b->gold) continue;
+        int x0, y;
+        statPos(perCol, i, &x0, &y);
+        restoreBg(A, statsBg, x0 - 2, y - 1, 178, 18);
+        statLine(perCol, i, a);
+        if (y - 1 < *y0) *y0 = y - 1;
+        if (y + 17 > *y1) *y1 = y + 17;
+    }
+    if (strcmp(in->statsFoot, was->statsFoot)) {
+        int y = A->y + A->h - 17;
+        restoreBg(A, statsBg, A->x, y, A->w, 15);
+        statsFoot(in);
+        if (y < *y0) *y0 = y;
+        if (y + 15 > *y1) *y1 = y + 15;
+    }
 }
 
 // ===================================================================
@@ -299,7 +368,8 @@ static void note(int x, int y, int w, int h, const BoardQuest* q, int idx) {
 static void paintQuests(const BoardsInput* in) {
     const Area* A = &AREA[BOARD_QUEST];
     clip = *A;
-    corkPlanks(A);
+    if (!questBgReady) { corkPlanks(A); saveBg(A, questBg); questBgReady = true; }   // painted once, then copied
+    else restoreBg(A, questBg, A->x, A->y, A->w, A->h);
     int n = in->nQuests > 3 ? 3 : in->nQuests;
     for (int i = 0; i < n; i++) note(A->x + 8 + i * 125, A->y + 7 + (i == 1 ? 4 : 0), 118, 160, &in->quests[i], i);
     if (n == 0) textC(A->x + A->w / 2, A->y + A->h / 2 - 8, SZ16, 80, 56, 34, 0, "No quests today");
@@ -610,7 +680,7 @@ bool boardsUpdate(const BoardsInput* in, int* y0, int* y1) {
     bool s = !sameStats(in, &last), q = !sameQuests(in, &last);
     if (!s && !q) return false;
     int a = BOARDS_TEX_H, b = 0;
-    if (s) { paintStats(in);  if (AREA[BOARD_STATS].y < a) a = AREA[BOARD_STATS].y; if (AREA[BOARD_STATS].y + AREA[BOARD_STATS].h > b) b = AREA[BOARD_STATS].y + AREA[BOARD_STATS].h; }
+    if (s) paintStatsDiff(in, &last, &a, &b);
     if (q) { paintQuests(in); if (AREA[BOARD_QUEST].y < a) a = AREA[BOARD_QUEST].y; if (AREA[BOARD_QUEST].y + AREA[BOARD_QUEST].h > b) b = AREA[BOARD_QUEST].y + AREA[BOARD_QUEST].h; }
     last = *in;
     if (y0) *y0 = a;
