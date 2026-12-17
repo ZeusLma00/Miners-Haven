@@ -508,6 +508,13 @@ int coopTradeReserve(void) {
     return n > 0 ? n : 0;
 }
 
+// Ore you put on the trade table is locked while the trade is open: selling, the Mine Cart and
+// crafting can't use it, so the trade can always pay what your teammate was promised (no dupes)
+int coopTradeLocked(int ore) {
+    if (!trOn || ore <= 0 || ore >= TRADE_ORES) return 0;
+    return trMine[ore];
+}
+
 static void tradeOpen(const Mate* m) {            // you tapped Trade on their card
     if (trOn && trWith == m->id) { trWindow = true; trNew = false; return; }
     if (trOn) { mhcToast("Finish or cancel your other trade first"); mhcSfx(3); return; }
@@ -1649,9 +1656,13 @@ void coopLocalBossHit(long long* dmg, bool quiet) {
     u32 f = fracOfDamage(d, mhcBossMaxHp());
     u32 tap = bestMateTap();
     if (!quiet && tap > 0) {
-        // boss health = 120 blocks, so scale the buddy floor down to match
-        u32 minF = (u32)((unsigned long long)tap * BUDDY_MIN_PCT / 100 / 120);
-        if (f < minF) f = minF;
+        // the tap is a fraction of one normal block: rescale it to the boss's real health
+        // (2000+ blocks of a pricier ore, x3 for final bosses), not a fixed guess
+        long long ref = mhcTapRefHp();
+        if (ref > 0) {
+            double minF = (double)tap * BUDDY_MIN_PCT / 100.0 * (double)ref / (double)mhcBossMaxHp();
+            if (f < (u32)minF) f = (u32)minF;
+        }
     }
     if (!quiet) myBossHitAt = frame;
     bossFrac = bossFrac > f ? bossFrac - f : 0;

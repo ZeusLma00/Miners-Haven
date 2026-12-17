@@ -45,8 +45,8 @@ APP_TITLE   :=  Miner's Haven 3D
 # APP_VERSION is the ONE place to bump the version: it feeds the app
 # description, the title-screen corner text and the CIA version.
 APP_VER_MAJOR := 1
-APP_VER_MINOR := 5
-APP_VER_MICRO := 3
+APP_VER_MINOR := 6
+APP_VER_MICRO := 0
 APP_VERSION := V$(APP_VER_MAJOR).$(APP_VER_MINOR).$(APP_VER_MICRO)
 APP_DESCRIPTION := 3D version of Miner's Haven, a game where cave out floors inside a cave and sell ores for money. $(APP_VERSION)
 APP_AUTHOR  := CB Games Studio
@@ -55,6 +55,9 @@ ICON        := assets/icon.png
 BANNER_IMAGE := assets/banner.png
 BANNER_AUDIO := assets/banner_jingle.wav
 RSF          := $(TARGET).rsf
+# Debug cheat menu: on for plain "make" (the debug .3dsx). "make cia" ignores
+# this and always builds with 0 in its own folder (build-release), see below.
+DEBUG_CHEATS ?= 1
 #ROMFS		:=	romfs
 #GFXBUILD	:=	$(ROMFS)/gfx
 
@@ -67,7 +70,7 @@ CFLAGS	:=	-g -Wall -O2 -mword-relocations \
 			-ffunction-sections \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION_STR=\"$(APP_VERSION)\"
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION_STR=\"$(APP_VERSION)\" -DDEBUG_CHEATS=$(DEBUG_CHEATS)
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
@@ -198,17 +201,23 @@ endif
 clean:
 	@echo clean ...
 	@rm -fr $(BUILD) $(TARGET).3dsx $(TARGET).smdh $(TARGET).elf $(GFXBUILD) $(TARGET).cia
+	@rm -fr build-release $(TARGET)-release.3dsx $(TARGET)-release.smdh $(TARGET)-release.elf
 
 #---------------------------------------------------------------------------------
 # make cia: installable CIA with the banner + jingle (needs bannertool and
 # makerom on your PATH, and $(TARGET).rsf; see assets/README.md). Plain
 # "make" still builds the .3dsx and never needs these.
+# The CIA is the release: it is compiled separately in build-release with
+# DEBUG_CHEATS=0 (into $(TARGET)-release.elf), so the debug .3dsx from plain
+# "make" is left alone and the .cia never has the cheat menu.
 #---------------------------------------------------------------------------------
-cia: all
+RELEASE_TARGET := $(TARGET)-release
+cia:
 	@test -f $(RSF) || { echo "make cia: $(RSF) is missing (see assets/README.md, step 2b)"; exit 1; }
-	@bannertool makebanner -i $(BANNER_IMAGE) -a $(BANNER_AUDIO) -o $(BUILD)/banner.bnr
-	@bannertool makesmdh -s "$(APP_TITLE)" -l "$(APP_TITLE)" -p "$(APP_AUTHOR)" -i $(ICON) -o $(BUILD)/icon.icn
-	@makerom -f cia -o $(TARGET).cia -target t -exefslogo -elf $(TARGET).elf -rsf $(RSF) -icon $(BUILD)/icon.icn -banner $(BUILD)/banner.bnr -major $(APP_VER_MAJOR) -minor $(APP_VER_MINOR) -micro $(APP_VER_MICRO)
+	@$(MAKE) --no-print-directory BUILD=build-release TARGET=$(RELEASE_TARGET) DEBUG_CHEATS=0 all
+	@bannertool makebanner -i $(BANNER_IMAGE) -a $(BANNER_AUDIO) -o build-release/banner.bnr
+	@bannertool makesmdh -s "$(APP_TITLE)" -l "$(APP_TITLE)" -p "$(APP_AUTHOR)" -i $(ICON) -o build-release/icon.icn
+	@makerom -f cia -o $(TARGET).cia -target t -exefslogo -elf $(RELEASE_TARGET).elf -rsf $(RSF) -icon build-release/icon.icn -banner build-release/banner.bnr -major $(APP_VER_MAJOR) -minor $(APP_VER_MINOR) -micro $(APP_VER_MICRO)
 	@echo built ... $(TARGET).cia
 
 #---------------------------------------------------------------------------------

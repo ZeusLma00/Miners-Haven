@@ -3,7 +3,7 @@
 // Bottom screen: the cave you mine with the stylus (or the Rebirth Room).
 
 #ifndef APP_VERSION_STR
-#define APP_VERSION_STR "V1.1.3"   // fallback; the Makefile passes the real one
+#define APP_VERSION_STR "V1.6.0"   // fallback; the Makefile passes the real one
 #endif
 #include <3ds.h>
 #include <citro2d.h>
@@ -47,10 +47,13 @@
 #include "wardrobe3d.h"      // tool models -> Shop icons
 #include "npcui.h"         // NPC dialogue box
 
-// Debug cheats (set to 0 before you release):
-//   ZL = open/close the cheat menu (New 3DS only). Pick a cheat with
-//   Up/Down and press A; B or ZL closes it.
-#define DEBUG_CHEATS 1
+// Debug cheats: ZL = open/close the cheat menu (New 3DS only). Pick a cheat
+// with Up/Down and press A; B or ZL closes it.
+// The Makefile sets this: plain "make" (the debug .3dsx) passes 1, and
+// "make cia" always builds the release with 0, so a .cia can't ship cheats.
+#ifndef DEBUG_CHEATS
+#define DEBUG_CHEATS 0
+#endif
 
 #ifndef SAVE_PATH
 #define SAVE_PATH "sdmc:/3ds/MinersHaven.sav"
@@ -286,6 +289,9 @@ enum { UP_PACK, UP_DAMAGE, UP_SPEED, UP_HOLDDMG, UP_CRIT, UP_VALUE, UP_CART,
        UP_FURPACK, UP_WARMERS,        // Frost: Frostbite Outfitters (Sigrid)
        UP_SPOREFEED, UP_TRUFFLE,      // Fungal: Spore & Sprout (Granny Morel)
        UP_STARCHART, UP_METEOR,       // Celestial: Starfall Emporium (Astra)
+       // to-do 57 (chase, Dec 17): new upgrades for the tabbed Shop
+       UP_STEADY, UP_SLAYER, UP_HAGGLE, UP_BOUNTY, UP_BREW, UP_TACKLE,   // every Shop
+       UP_TREASMAP, UP_BELLOWS, UP_SKATES, UP_STEW, UP_NEBULA,            // one per world (Haven .. Celestial)
        NUM_UPGRADES };
 
 typedef struct {
@@ -323,6 +329,19 @@ static const UpgradeInfo UPGRADES[NUM_UPGRADES] = {
     { "Truffle Nose",     900, 1.50, 10, 0, 10, WORLD_ONLY(3) },   // +1% lucky drop chance per level
     { "Star Chart",      1200, 1.50, 15, 0, 15, WORLD_ONLY(4) },   // +0.4% crit chance per level
     { "Meteor Hammer",   2500, 1.55, 10, 0, 10, WORLD_ONLY(4) },   // +8% damage to bosses per level
+    // to-do 57: every Shop (player-local effects only, so co-op stays in sync)
+    { "Steady Hands",     250, 1.50, 10, 0, 10 },   // combo meter drains 8% slower per level, and waits longer before it drops
+    { "Giant Slayer",    1200, 1.50, 15, 0, 15 },   // +5% damage to bosses per level
+    { "Haggler",          800, 1.55, 10, 0, 10 },   // traveling merchant prices -3% per level
+    { "Bounty Hunter",    600, 1.50, 10, 0, 10 },   // quest cash rewards +10% per level
+    { "Long Brew",        400, 1.50, 10, 0, 10 },   // each potion you drink lasts +10% per level
+    { "Bait & Tackle",    300, 1.45, 10, 0, 10 },   // fish bite 5% sooner per level
+    // to-do 57: one more world-only upgrade per Shop
+    { "Treasure Map",     500, 1.50, 10, 0, 10, WORLD_ONLY(0) },   // chest cash +15% per level
+    { "Forge Bellows",    700, 1.50, 10, 0, 10, WORLD_ONLY(1) },   // held taps hit +6% harder per level
+    { "Ice Skates",       400, 1.50, 10, 0, 10, WORLD_ONLY(2) },   // walk +0.2 per level
+    { "Mushroom Stew",    600, 1.50, 10, 0, 10, WORLD_ONLY(3) },   // potion timers run 5% slower per level
+    { "Nebula Pouch",    1500, 1.50, 10, 0, 10, WORLD_ONLY(4) },   // +12 backpack space per level
 };
 #define RHYTHM_PCT      8      // Rhythm Gloves: combo fills +8% faster per level
 #define POLISH_PCT      3      // Polishing Kit: ore sells +3% per level
@@ -334,6 +353,18 @@ static const UpgradeInfo UPGRADES[NUM_UPGRADES] = {
 #define TRUFFLE_PERMILLE 10    // Truffle Nose: +1% lucky drops per level
 #define STARCHART_PERMILLE 4   // Star Chart: +0.4% crit chance per level
 #define METEOR_PCT      8      // Meteor Hammer: +8% boss damage per level
+#define STEADY_PCT      8      // Steady Hands: combo drains 8% slower per level...
+#define STEADY_WAIT     4      // ...and waits 4 more frames per level before it drops to zero
+#define SLAYER_PCT      5      // Giant Slayer: +5% boss damage per level
+#define HAGGLE_PCT      3      // Haggler: merchant prices -3% per level
+#define BOUNTY_PCT      10     // Bounty Hunter: quest cash +10% per level
+#define BREW_PCT        10     // Long Brew: each potion lasts +10% per level
+#define TACKLE_PCT      5      // Bait & Tackle: fish bite 5% sooner per level
+#define TREASMAP_PCT    15     // Treasure Map: chest cash +15% per level (Haven)
+#define BELLOWS_PCT     6      // Forge Bellows: held taps +6% per level (Crimson)
+#define SKATES_TENTHS   2      // Ice Skates: walk +0.2 per level (Frost)
+#define STEW_PCT        5      // Mushroom Stew: potion timers 5% slower per level (Fungal)
+#define NEBULA_PER      12     // Nebula Pouch: +12 backpack per level (Celestial)
 #define CRIT_POWER_PER  2     // Crit Power: crit multiplier added per level
 #define LUCK_UP_PERMILLE 5     // Lucky Find: +0.5% lucky drops per level
 #define PET_TRAIN_PCT    5     // Pet Training: +5% pet damage per level
@@ -417,6 +448,7 @@ static long long money = 0;
 static long long savedAt;               // time() of the last save (idle money)
 static int  inventory[NUM_TYPES];
 static int  upgradeLevel[NUM_UPGRADES];
+static bool upEver[NUM_UPGRADES];      // bought at least once on this save (the Shop's NEW tag goes away; save key upEver)
 static int worldUp(int id) { return UPGRADES[id].onlyIn && UPGRADES[id].onlyIn - 1 == curCave ? upgradeLevel[id] : 0; }
 static int  rebirths = 0;
 static bool rebirthUnlocked = false;
@@ -452,7 +484,7 @@ static int  clearTimer;
 static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current floor
 
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
-       MENU_WARDROBE, MENU_PETS, MENU_TALK };   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
+       MENU_WARDROBE, MENU_PETS, MENU_TALK, MENU_FORGE };   // FORGE = the Shop's tool wall (touch GUI on the bottom screen)   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
 enum { SCENE_TOWN, SCENE_ROOM };
 enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
@@ -579,6 +611,16 @@ static const PickInfo PICKS[NUM_PICKS] = {
     { "Nebula Drill",      255, 110, 220, 1440, PERK_GRAVITY,   "Gravity Well: Shockwave hits 8",          {{COSMIUM, 25}, {NEBULITE, 15}, {LUNARITE, 20}}, 4, true },
     { "Celestium Drill",   255, 250, 200, 1520, PERK_SUPERNOVA, "Supernova: crits hit 50% harder",        {{NEBULITE, 20}, {CELESTIUM, 12}, {COSMIUM, 30}}, 4, true },
     { "Starforge Drill",   255, 170,  90, 1650, PERK_FORGE,     "Starforge: +25% damage",      {{CELESTIUM, 40}, {NEBULITE, 60}, {SOLARIUM, 120}}, 4, true },
+};
+// What forging a tool costs in money, on top of its ores (chase #56). Scaled per world: each set climbs
+// toward that world's rebirth cost ($1.5M Haven, $100M Crimson, $2B Frost, $15B Fungal, $60B Celestial),
+// about the price range of the same world's pets, so a new tool is a real buy but never a wall.
+static const long long PICK_COST[NUM_PICKS] = {
+    0LL, 5000LL, 40000LL, 200000LL, 750000LL,                       // Haven: Wooden (you start with it)..Draconium
+    6000000LL, 18000000LL, 45000000LL,                              // Crimson
+    250000000LL, 600000000LL, 1200000000LL,                         // Frost
+    3000000000LL, 6000000000LL, 11000000000LL,                      // Fungal drills
+    25000000000LL, 40000000000LL, 60000000000LL, 100000000000LL,    // Celestial drills
 };
 
 // ===================================================================
@@ -798,7 +840,7 @@ static long long playFrames, runFrames, bestRebirthFrames;   // 60 frames = 1 se
 static bool runTimed = true;           // false if this run started before stats existed
 
 static int   townArea;                 // 0 = town, 1 = Hall of Fame (walk off the left edge)
-static int   shopTab;                  // 0 upgrades, 1 pickaxes (pets + wardrobe have their own places now)
+static int   shopTab;                  // ST_MINING .. ST_TOOLS (to-do 57); pets + wardrobe have their own places
 static bool  petIntroSeen;             // Willow's one-time Pet Corner intro (same dialogue box as Barnaby's)
 static bool  shopIntroSeen;            // Barnaby explained the shop + the game once (saved, never repeats)
 static int   shopIntroWorlds;          // bit w: world w's shopkeeper has said hello once (saved as shopIntroW)
@@ -991,7 +1033,8 @@ static bool looksCheat;                    // debug: every look unlocked (not sa
 
 static const CaveInfo* cave(void) { return &CAVES[curCave]; }
 static int maxFloor(void)      { return cave()->maxFloor; }
-static int backpackCap(void)   { return packCapAt(upgradeLevel[UP_PACK]) + FURPACK_PER * worldUp(UP_FURPACK); }   // + Fur-Lined Pack (Frost)
+static int backpackCap(void)   { return packCapAt(upgradeLevel[UP_PACK]) + FURPACK_PER * worldUp(UP_FURPACK)      // + Fur-Lined Pack (Frost)
+                                       + NEBULA_PER * worldUp(UP_NEBULA); }                                  // + Nebula Pouch (Celestial)
 static int critPermille(void)  {
     return critAt(upgradeLevel[UP_CRIT]) + (hasPerk(PERK_CRIT) ? CRIT_PERK_PERMILLE : 0)
          + (hasPerk(PERK_MASTER) ? MASTER_CRIT_PERMILLE : 0) + (hasPerk(PERK_PERMAFROST) ? PERMAFROST_PERMILLE : 0)
@@ -1023,7 +1066,10 @@ static int tapDamage(void)  {                   // + Iron Arms (pets build on th
     d = d * (100 + TEMPER_PCT * worldUp(UP_TEMPER)) / 100;                // Tempered Edge (Crimson)
     return d > DMG_CAP ? DMG_CAP : (int)d;
 }
-static int holdDamage(void) { return tapDamage(); }   // Click Damage covers held taps too
+static int holdDamage(void) {                   // Click Damage covers held taps too, + Forge Bellows (Crimson)
+    long long d = (long long)tapDamage() * (100 + BELLOWS_PCT * worldUp(UP_BELLOWS)) / 100;
+    return d > DMG_CAP ? DMG_CAP : (int)d;
+}
 
 static int potionMultOf(int kind) { return potFrames[kind] > 0 ? potMult[kind] : 1; }
 
@@ -1094,9 +1140,13 @@ static void noteSale(long long total) {
     long long b = sellBoostPct();
     if (b > 100 && total > 0) saleBoostExtra += total - total * 100 / b;
 }
+static int invFree(int t) {                     // ore you can sell or spend (not locked in a co-op trade)
+    int n = inventory[t] - coopTradeLocked(t);
+    return n > 0 ? n : 0;
+}
 static long long sellTotal(void) {
     double sum = 0;
-    for (int t = STONE; t < NUM_TYPES; t++) sum += (double)inventory[t] * orePriceX100(t) / 100.0;
+    for (int t = STONE; t < NUM_TYPES; t++) sum += (double)invFree(t) * orePriceX100(t) / 100.0;
     double v = sum * (double)valuePermille() / 1000.0;
     return v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
 }
@@ -1582,6 +1632,7 @@ typedef struct {
     bool claimed;
 } Quest;
 static Quest quests[NUM_QUESTS];
+static long long questCash(const Quest* q);    // q->cash + Bounty Hunter (below the upgrades)
 static long long questDay = -1;        // day number the quests belong to
 static bool questToldDone[NUM_QUESTS]; // "quest complete" toast already shown
 
@@ -1810,6 +1861,7 @@ static bool buildSave(void) {
         if (oreMined[t])  putNamed("mined", BLOCKS[t].name, oreMined[t]);
     }
     for (int u = 0; u < NUM_UPGRADES; u++) putNamed("up", UPGRADES[u].name, upgradeLevel[u]);
+    for (int u = 0; u < NUM_UPGRADES; u++) if (upEver[u]) putNamed("upEver", UPGRADES[u].name, 1);
     for (int p = 0; p < NUM_POTIONS; p++)  putNamed("potion", RECIPES[p].name, potions[p]);
     for (int k = 0; k < NUM_PKINDS; k++) {
         putNamed("potMult", KIND_NAMES[k], potMult[k]);
@@ -2190,8 +2242,10 @@ static void applySave(void) {
         inventory[t] = t == EMPTY ? 0 : (int)clampLL(getNamed("inv", BLOCKS[t].name, 0), 0, 1000000);
         oreMined[t]  = t == EMPTY ? 0 : (int)clampLL(getNamed("mined", BLOCKS[t].name, 0), 0, 2000000000);
     }
-    for (int u = 0; u < NUM_UPGRADES; u++)
+    for (int u = 0; u < NUM_UPGRADES; u++) {
         upgradeLevel[u] = (int)clampLL(getNamed("up", UPGRADES[u].name, 0), 0, upgradeMax(u));
+        upEver[u] = getNamed("upEver", UPGRADES[u].name, 0) != 0 || upgradeLevel[u] > 0;
+    }
     if (upgradeLevel[UP_HOLDDMG] > 0) {   // Fast Click Damage was merged into Click Damage: refund it
         double c = UPGRADES[UP_HOLDDMG].baseCost, refund = 0;
         for (int i = 0; i < upgradeLevel[UP_HOLDDMG]; i++) { refund += c; c *= UPGRADES[UP_HOLDDMG].growth; }
@@ -2203,7 +2257,7 @@ static void applySave(void) {
         potions[i] = (int)clampLL(getNamed("potion", RECIPES[i].name, 0), 0, 100000);
     for (int k = 0; k < NUM_PKINDS; k++) {
         potMult[k]   = (int)clampLL(getNamed("potMult", KIND_NAMES[k], 0), 0, 10);
-        potFrames[k] = (int)clampLL(getNamed("potFrames", KIND_NAMES[k], 0), 0, POTION_MAX_FRAMES);
+        potFrames[k] = (int)clampLL(getNamed("potFrames", KIND_NAMES[k], 0), 0, POTION_MAX_FRAMES * 2);   // x2: Long Brew Lv 10
     }
 
     const char* pk = getStr("pickaxe");
@@ -2701,7 +2755,8 @@ static void openChest(int rarity) {
         int best = STONE;
         for (int i = 0; i < poolN; i++) if (BLOCKS[pool[i]].value > BLOCKS[best].value) best = pool[i];
         long long v = (long long)baseWorthOf(best, CHEST_CASH_ORES) * cr->cashPct / 100 * (75 + rand() % 51) / 100
-                      * teamSharePct() / 100;   // co-op: only the breaker gets it
+                      * teamSharePct() / 100   // co-op: only the breaker gets it
+                      * (100 + TREASMAP_PCT * worldUp(UP_TREASMAP)) / 100;   // Treasure Map (Haven)
         amt = v > MONEY_CAP ? MONEY_CAP : v;
         if (amt < 25) amt = 25;
         addMoney(amt);
@@ -2825,6 +2880,7 @@ static bool hitBoss(int dmg, bool canCrit, bool quiet) {
         }
         d = d * pct / 100 * runModPct(MOD_BOSS) / 100;
         d = d * (100 + METEOR_PCT * worldUp(UP_METEOR)) / 100;             // Meteor Hammer (Celestial)
+        d = d * (100 + SLAYER_PCT * upgradeLevel[UP_SLAYER]) / 100;        // Giant Slayer
         if (d < 1) d = 1;
     }
     if (crit) { d *= critMult(); statCrits++; questEvent(Q_CRITS, -1, 1); critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
@@ -3117,8 +3173,9 @@ static void claimQuest(int i) {
     q->claimed = true;
     statQuests++;
     if (q->cash > 0) {
-        addMoney(q->cash);
-        setToast("Quest reward: +$%s", moneyStr(q->cash));
+        long long c = questCash(q);
+        addMoney(c);
+        setToast("Quest reward: +$%s", moneyStr(c));
     } else if (q->recipe >= 0) {
         for (int j = 0; j < 4; j++)                                // (room checked above)
             if (RECIPES[q->recipe].ing[j][1] > 0) inventory[RECIPES[q->recipe].ing[j][0]] += RECIPES[q->recipe].ing[j][1];
@@ -3286,8 +3343,9 @@ static void comboHit(int cx, int cy, int weightPct) {
 }
 static void comboTick(void) {
     if (floorCleared || fxTimer > 0) return;         // the "Next Floor" screen doesn't break your combo
-    comboMeter -= comboMeter / COMBO_TAU;
-    if (++comboIdle >= COMBO_RESET_FRAMES) comboMeter = 0;
+    int steady = upgradeLevel[UP_STEADY];                                   // Steady Hands: slower drain, longer grace
+    comboMeter -= comboMeter / COMBO_TAU * (100 - STEADY_PCT * steady) / 100;
+    if (++comboIdle >= COMBO_RESET_FRAMES + STEADY_WAIT * steady) comboMeter = 0;
 }
 
 // ===================================================================
@@ -3479,9 +3537,11 @@ void mhcPetTake(int pet, int xp) {                  // traded to you, level and 
     saveDirty = true;
 }
 void mhcDrawPet(int pet, float cx, float cy) { if (pet >= 0 && pet < NUM_PETS) drawPetSprite(pet, cx, cy, 0, false, false); }
+long long mhcTapRefHp(void) {                    // the block a tap fraction is measured against (see mhcTapFrac)
+    return poolN > 0 ? blockHpAt(pool[0], floorNum, curCave) * coopScale() : 0;
+}
 u32 mhcTapFrac(void) {
-    if (poolN <= 0) return 0;
-    long long h = blockHpAt(pool[0], floorNum, curCave) * coopScale();
+    long long h = mhcTapRefHp();
     if (h <= 0) return 0;
     unsigned long long f = (unsigned long long)tapDamage() * COOP_FRAC_ONE / (unsigned long long)h;
     return f > COOP_FRAC_ONE ? COOP_FRAC_ONE : (u32)f;
@@ -3593,7 +3653,7 @@ static bool touchCell(touchPosition t, int* cx, int* cy) {
 // ===================================================================
 static void sellAll(void) {
     long long total = sellTotal();
-    for (int t = STONE; t < NUM_TYPES; t++) inventory[t] = 0;
+    for (int t = STONE; t < NUM_TYPES; t++) inventory[t] -= invFree(t);   // trade-locked ore stays
     if (total > 0) {
         addMoney(total);
         statEarned += total;
@@ -3634,7 +3694,7 @@ static void cartTick(void) {
     for (int pass = 0; pass < 2 && n == 0; pass++) {
         potionsToo = pass == 0;                     // 2nd try: only keep the pickaxe ores
         for (int t = STONE; t < NUM_TYPES; t++) {
-            int sell = inventory[t] - cartKeep(t, potionsToo);
+            int sell = invFree(t) - cartKeep(t, potionsToo);
             if (sell > 0) { sum += (double)sell * orePriceX100(t) / 100.0; n += sell; }
         }
     }
@@ -3643,7 +3703,7 @@ static void cartTick(void) {
         return;
     }
     for (int t = STONE; t < NUM_TYPES; t++) {
-        int sell = inventory[t] - cartKeep(t, potionsToo);
+        int sell = invFree(t) - cartKeep(t, potionsToo);
         if (sell > 0) inventory[t] -= sell;
     }
     double v = sum * (double)valuePermille() / 1000.0 * cartPct() / 100.0;
@@ -3676,7 +3736,8 @@ static int sellRowType(int row) {    // ore type shown on a row, or -1
 }
 static void sellSome(int type, int count) {
     if (type < 0 || count <= 0) return;
-    if (count > inventory[type]) count = inventory[type];
+    if (count > invFree(type)) count = invFree(type);
+    if (count <= 0) { setToast("That ore is on the trade table"); return; }
     long long total = worthOf(type, count);
     inventory[type] -= count;
     addMoney(total);
@@ -3694,9 +3755,29 @@ static void buyUpgrade(int id) {
     if (money < cost) { setToast("Not enough money"); playSfx(SFX_DENY); return; }
     money -= cost;
     upgradeLevel[id]++;
+    upEver[id] = true;
     playSfx(SFX_BUY);
     setToast("%s upgraded!", UPGRADES[id].name);
     if (id == UP_SPEED && upgradeLevel[id] == 1) setToast("Fast Clicks unlocked! Hold the stylus.");
+    saveDirty = true;
+}
+
+// X in the Shop: as many levels as you can afford, in one go
+static void buyUpgradeMax(int id) {
+    int before = upgradeLevel[id];
+    if (before >= upgradeMax(id)) { setToast("Already maxed"); playSfx(SFX_DENY); return; }
+    long long spent = 0;
+    while (upgradeLevel[id] < upgradeMax(id) && money >= upgradeCost(id)) {
+        long long c = upgradeCost(id);
+        money -= c; spent += c;
+        upgradeLevel[id]++;
+    }
+    int got = upgradeLevel[id] - before;
+    if (got == 0) { setToast("Not enough money"); playSfx(SFX_DENY); return; }
+    upEver[id] = true;
+    playSfx(SFX_BUY);
+    setToast("%s +%d level%s for $%s", UPGRADES[id].name, got, got == 1 ? "" : "s", moneyStr(spent));
+    if (id == UP_SPEED && before == 0) setToast("Fast Clicks unlocked! Hold the stylus.");
     saveDirty = true;
 }
 
@@ -3704,79 +3785,100 @@ static void fmtTenths(char* out, size_t n, int tenths) {
     snprintf(out, n, "%d.%d", tenths / 10, tenths % 10);
 }
 
-static void describeUpgrade(int id, char* out, size_t n) {
-    int lv = upgradeLevel[id];
-    bool maxed = lv >= upgradeMax(id);
-    int nx = maxed ? lv : lv + 1;
-    char a[16], b[16];
+// ---- The Shop's tabs (to-do 57, chase Dec 17) ----
+// Mining / Loot / Extras hold the upgrades every Shop sells, Special holds this world's own,
+// Tools is the pickaxe (drill) forge. Every tab fits on one screen: no scrolling.
+enum { ST_MINING, ST_LOOT, ST_EXTRAS, ST_SPECIAL, ST_TOOLS, NUM_STABS };
+typedef struct { u8 tab; const char* stat; const char* blurb; } UpgradeText;   // blurb: 2 lines of the detail card
+static const UpgradeText UP_TEXT[NUM_UPGRADES] = {
+    [UP_PACK]      = { ST_LOOT,   "Backpack space",     "Carry more ore before you have to sell." },
+    [UP_DAMAGE]    = { ST_MINING, "Tap & hold damage",  "Every tap and held tap hits harder." },
+    [UP_SPEED]     = { ST_MINING, "Held taps / second", "Hold the stylus to keep on tapping." },
+    [UP_HOLDDMG]   = { ST_MINING, "",                   "" },   // retired, never shown
+    [UP_CRIT]      = { ST_MINING, "Crit chance",        "More of your taps land a critical hit." },
+    [UP_VALUE]     = { ST_LOOT,   "Ore sell value",     "Every ore you sell is worth more." },
+    [UP_CART]      = { ST_LOOT,   "Auto-sell price",    "The cart sells a full backpack for you. Select: on/off" },
+    [UP_LUCK]      = { ST_LOOT,   "Lucky drop chance",  "Blocks sometimes drop a pricier ore." },
+    [UP_CRITPOW]   = { ST_MINING, "Crit damage",        "Critical hits hit even harder." },
+    [UP_PETDMG]    = { ST_EXTRAS, "Pet damage",         "Your pets hit blocks harder." },
+    [UP_CHEST]     = { ST_LOOT,   "Chest chance",       "Treasure chests show up on more floors." },
+    [UP_WALK]      = { ST_EXTRAS, "Walk speed",         "Walk and sprint faster everywhere." },
+    [UP_RHYTHM]    = { ST_SPECIAL, "Combo fill speed",  "Your combo meter fills faster. Haven only." },
+    [UP_POLISH]    = { ST_SPECIAL, "Ore sells for",     "Polished ore sells for more. Haven only." },
+    [UP_TEMPER]    = { ST_SPECIAL, "Tap damage",        "Cinda's steel hits harder. Crimson only." },
+    [UP_MOLTEN]    = { ST_SPECIAL, "Crit power",        "Crits hit harder in the heat. Crimson only." },
+    [UP_FURPACK]   = { ST_SPECIAL, "Extra backpack",    "Fur lining makes room for more. Frost only." },
+    [UP_WARMERS]   = { ST_SPECIAL, "Held tap speed",    "Warm hands tap faster. Frost only." },
+    [UP_SPOREFEED] = { ST_SPECIAL, "Pet damage",        "Well-fed pets hit harder. Fungal only." },
+    [UP_TRUFFLE]   = { ST_SPECIAL, "Lucky drops",       "Sniff out pricier ore. Fungal only." },
+    [UP_STARCHART] = { ST_SPECIAL, "Crit chance",       "Read the stars for more crits. Celestial only." },
+    [UP_METEOR]    = { ST_SPECIAL, "Boss damage",       "Bosses take more damage. Celestial only." },
+    [UP_STEADY]    = { ST_MINING, "Combo drain",        "Your combo meter drains slower." },
+    [UP_SLAYER]    = { ST_MINING, "Boss damage",        "Hit boss rocks harder and beat the 60 s clock." },
+    [UP_HAGGLE]    = { ST_LOOT,   "Merchant prices",    "The traveling merchant gives you a better deal." },
+    [UP_BOUNTY]    = { ST_LOOT,   "Quest cash",         "Quest Board cash rewards pay out more." },
+    [UP_BREW]      = { ST_EXTRAS, "Potion time",        "Every potion you drink lasts longer." },
+    [UP_TACKLE]    = { ST_EXTRAS, "Bite wait",          "Fish bite sooner at the river dock." },
+    [UP_TREASMAP]  = { ST_SPECIAL, "Chest cash",        "Haven's chests hold more cash. Haven only." },
+    [UP_BELLOWS]   = { ST_SPECIAL, "Held tap damage",   "Held taps hit harder. Crimson only." },
+    [UP_SKATES]    = { ST_SPECIAL, "Walk speed",        "Glide over the ice faster. Frost only." },
+    [UP_STEW]      = { ST_SPECIAL, "Potion timers",     "Potions tick down slower. Fungal only." },
+    [UP_NEBULA]    = { ST_SPECIAL, "Extra backpack",    "A pouch bigger inside than out. Celestial only." },
+};
+static int upgradeTab(int id) { return UPGRADES[id].onlyIn ? ST_SPECIAL : UP_TEXT[id].tab; }
+static bool upgradeIsNew(int id) { return id >= UP_STEADY; }   // the to-do 57 upgrades get a NEW tag until first bought
+static int upgradesInTab(int tab, int* ids) {       // the tab's upgrades in Shop order; returns how many
+    int n = 0;
+    for (int i = 0; i < NUM_UPGRADES; i++)
+        if (upgradeVisible(i) && upgradeTab(i) == tab) { if (ids) ids[n] = i; n++; }
+    return n;
+}
+static int shopBuyFlash;                                 // frames the detail card glows after a buy
+
+// What upgrade id does at level lv, short enough for the detail card's now / next boxes
+static void upgradeValue(int id, int lv, char* out, size_t n) {
     switch (id) {
-        case UP_PACK:
-            snprintf(out, n, "Backpack size: %d -> %d", packCapAt(lv), packCapAt(nx));
-            break;
-        case UP_DAMAGE:
-            fmtTenths(a, sizeof(a), scaleDmg(tapDmgAt(lv)));
-            fmtTenths(b, sizeof(b), scaleDmg(tapDmgAt(nx)));
-            snprintf(out, n, "Tap & hold damage: %s -> %s", a, b);
-            break;
-        case UP_SPEED:
-            if (lv == 0)
-                snprintf(out, n, "Hold to keep tapping: off -> %d.%d taps/sec",
-                         rateTenthsAt(nx) / 10, rateTenthsAt(nx) % 10);
-            else
-                snprintf(out, n, "Hold tap speed: %d.%d -> %d.%d taps/sec",
-                         rateTenthsAt(lv) / 10, rateTenthsAt(lv) % 10,
-                         rateTenthsAt(nx) / 10, rateTenthsAt(nx) % 10);
-            break;
-        case UP_CRIT:
-            snprintf(out, n, "Crit chance: %d.%d%% -> %d.%d%%",
-                     critAt(lv) / 10, critAt(lv) % 10, critAt(nx) / 10, critAt(nx) % 10);
-            break;
-        case UP_VALUE:
-            snprintf(out, n, "Ore sell value: %d%% -> %d%%", valueAt(lv) / 10, valueAt(nx) / 10);
-            break;
-        case UP_LUCK:
-            snprintf(out, n, "Lucky drop chance: +%d.%d%% -> +%d.%d%%", LUCK_UP_PERMILLE * lv / 10, LUCK_UP_PERMILLE * lv % 10,
-                     LUCK_UP_PERMILLE * nx / 10, LUCK_UP_PERMILLE * nx % 10);
-            break;
-        case UP_CRITPOW:
-            snprintf(out, n, "Crits hit x%d -> x%d", CRIT_MULT + CRIT_POWER_PER * lv, CRIT_MULT + CRIT_POWER_PER * nx);
-            break;
-        case UP_PETDMG:
-            snprintf(out, n, "Pet damage: +%d%% -> +%d%%", PET_TRAIN_PCT * lv, PET_TRAIN_PCT * nx);
-            break;
-        case UP_CHEST:
-            snprintf(out, n, "Chest chance per floor: %d%% -> %d%%", CHEST_FLOOR_PCT + CHEST_UP_PCT * lv, CHEST_FLOOR_PCT + CHEST_UP_PCT * nx);
-            break;
-        case UP_WALK:
-            fmtTenths(a, sizeof(a), walkTenthsAt(lv));
-            fmtTenths(b, sizeof(b), walkTenthsAt(nx));
-            snprintf(out, n, "Walk speed: %s -> %s   (sprint gets faster too)", a, b);
-            break;
-        case UP_RHYTHM:    snprintf(out, n, "Combo fills faster: +%d%% -> +%d%%   (Haven only)", RHYTHM_PCT * lv, RHYTHM_PCT * nx); break;
-        case UP_POLISH:    snprintf(out, n, "Ore sells for more: +%d%% -> +%d%%   (Haven only)", POLISH_PCT * lv, POLISH_PCT * nx); break;
-        case UP_TEMPER:    snprintf(out, n, "Tap damage: +%d%% -> +%d%%   (Crimson only)", TEMPER_PCT * lv, TEMPER_PCT * nx); break;
-        case UP_MOLTEN:    snprintf(out, n, "Crit power: +x%d -> +x%d   (Crimson only)", MOLTEN_PER * lv, MOLTEN_PER * nx); break;
-        case UP_FURPACK:   snprintf(out, n, "Backpack: +%d -> +%d   (Frost only)", FURPACK_PER * lv, FURPACK_PER * nx); break;
-        case UP_WARMERS:   snprintf(out, n, "Held taps faster: +%d%% -> +%d%%   (Frost only)", WARMERS_PCT * lv, WARMERS_PCT * nx); break;
-        case UP_SPOREFEED: snprintf(out, n, "Pet damage: +%d%% -> +%d%%   (Fungal only)", SPOREFEED_PCT * lv, SPOREFEED_PCT * nx); break;
-        case UP_TRUFFLE:   snprintf(out, n, "Lucky drops: +%d%% -> +%d%%   (Fungal only)", TRUFFLE_PERMILLE * lv / 10, TRUFFLE_PERMILLE * nx / 10); break;
-        case UP_STARCHART: snprintf(out, n, "Crit chance: +%d.%d%% -> +%d.%d%%   (Celestial only)", STARCHART_PERMILLE * lv / 10, STARCHART_PERMILLE * lv % 10,
-                                    STARCHART_PERMILLE * nx / 10, STARCHART_PERMILLE * nx % 10); break;
-        case UP_METEOR:    snprintf(out, n, "Boss damage: +%d%% -> +%d%%   (Celestial only)", METEOR_PCT * lv, METEOR_PCT * nx); break;
-        case UP_CART:
-            if (lv == 0) snprintf(out, n, "Auto-sells a full backpack at %d%% (Select: on/off)", CART_BASE_PCT + 5 * nx);
-            else if (maxed) snprintf(out, n, "Auto-sells at full price (Select: on/off)");
-            else snprintf(out, n, "Auto-sell price: %d%% -> %d%%   (Select: on/off)", CART_BASE_PCT + 5 * lv, CART_BASE_PCT + 5 * nx);
-            break;
-        default:
-            out[0] = '\0';
+        case UP_PACK:      snprintf(out, n, "%d", packCapAt(lv)); break;
+        case UP_DAMAGE:    fmtTenths(out, n, scaleDmg(tapDmgAt(lv))); break;
+        case UP_SPEED:     if (lv == 0) snprintf(out, n, "off"); else snprintf(out, n, "%d.%d", rateTenthsAt(lv) / 10, rateTenthsAt(lv) % 10); break;
+        case UP_CRIT:      snprintf(out, n, "%d.%d%%", critAt(lv) / 10, critAt(lv) % 10); break;
+        case UP_VALUE:     snprintf(out, n, "%d%%", valueAt(lv) / 10); break;
+        case UP_CART:      if (lv == 0) snprintf(out, n, "off"); else snprintf(out, n, "%d%%", CART_BASE_PCT + 5 * lv); break;
+        case UP_LUCK:      snprintf(out, n, "+%d.%d%%", LUCK_UP_PERMILLE * lv / 10, LUCK_UP_PERMILLE * lv % 10); break;
+        case UP_CRITPOW:   snprintf(out, n, "x%d", CRIT_MULT + CRIT_POWER_PER * lv); break;
+        case UP_PETDMG:    snprintf(out, n, "+%d%%", PET_TRAIN_PCT * lv); break;
+        case UP_CHEST:     snprintf(out, n, "%d%%", CHEST_FLOOR_PCT + CHEST_UP_PCT * lv); break;
+        case UP_WALK:      fmtTenths(out, n, walkTenthsAt(lv)); break;
+        case UP_RHYTHM:    snprintf(out, n, "+%d%%", RHYTHM_PCT * lv); break;
+        case UP_POLISH:    snprintf(out, n, "+%d%%", POLISH_PCT * lv); break;
+        case UP_TEMPER:    snprintf(out, n, "+%d%%", TEMPER_PCT * lv); break;
+        case UP_MOLTEN:    snprintf(out, n, "+x%d", MOLTEN_PER * lv); break;
+        case UP_FURPACK:   snprintf(out, n, "+%d", FURPACK_PER * lv); break;
+        case UP_WARMERS:   snprintf(out, n, "+%d%%", WARMERS_PCT * lv); break;
+        case UP_SPOREFEED: snprintf(out, n, "+%d%%", SPOREFEED_PCT * lv); break;
+        case UP_TRUFFLE:   snprintf(out, n, "+%d%%", TRUFFLE_PERMILLE * lv / 10); break;
+        case UP_STARCHART: snprintf(out, n, "+%d.%d%%", STARCHART_PERMILLE * lv / 10, STARCHART_PERMILLE * lv % 10); break;
+        case UP_METEOR:    snprintf(out, n, "+%d%%", METEOR_PCT * lv); break;
+        case UP_STEADY:    snprintf(out, n, "-%d%%", STEADY_PCT * lv); break;
+        case UP_SLAYER:    snprintf(out, n, "+%d%%", SLAYER_PCT * lv); break;
+        case UP_HAGGLE:    snprintf(out, n, "-%d%%", HAGGLE_PCT * lv); break;
+        case UP_BOUNTY:    snprintf(out, n, "+%d%%", BOUNTY_PCT * lv); break;
+        case UP_BREW: {    int sec = POTION_FRAMES / 60 * (100 + BREW_PCT * lv) / 100;
+                           snprintf(out, n, "%d:%02d", sec / 60, sec % 60); break; }
+        case UP_TACKLE:    snprintf(out, n, "-%d%%", TACKLE_PCT * lv); break;
+        case UP_TREASMAP:  snprintf(out, n, "+%d%%", TREASMAP_PCT * lv); break;
+        case UP_BELLOWS:   snprintf(out, n, "+%d%%", BELLOWS_PCT * lv); break;
+        case UP_SKATES:    snprintf(out, n, "+%d.%d", SKATES_TENTHS * lv / 10, SKATES_TENTHS * lv % 10); break;
+        case UP_STEW:      snprintf(out, n, "-%d%%", STEW_PCT * lv); break;
+        case UP_NEBULA:    snprintf(out, n, "+%d", NEBULA_PER * lv); break;
+        default:           out[0] = '\0';
     }
 }
 
 static bool canCraft(int id) {
     if (id < 0 || id >= NUM_CRAFTABLE) return false;     // merchant-only potion
     for (int j = 0; j < 4; j++)
-        if (RECIPES[id].ing[j][1] > 0 && inventory[RECIPES[id].ing[j][0]] < RECIPES[id].ing[j][1]) return false;
+        if (RECIPES[id].ing[j][1] > 0 && invFree(RECIPES[id].ing[j][0]) < RECIPES[id].ing[j][1]) return false;
     return true;
 }
 
@@ -3792,23 +3894,31 @@ static void craftPotion(int id) {
     saveDirty = true;
 }
 
+static long long questCash(const Quest* q) {   // Bounty Hunter: quest cash rewards pay more
+    long long c = q->cash * (100 + BOUNTY_PCT * upgradeLevel[UP_BOUNTY]) / 100;
+    return c > MONEY_CAP ? MONEY_CAP : c;
+}
+static int potionFrames(void) {         // one drink's time: 15 minutes + Long Brew
+    return POTION_FRAMES * (100 + BREW_PCT * upgradeLevel[UP_BREW]) / 100;
+}
 static void drinkPotion(int id) {
     if (potions[id] <= 0) { setToast("You don't have that potion"); return; }
     int k = RECIPES[id].kind, m = RECIPES[id].mult;
     if (potFrames[k] > 0 && potMult[k] > m) { setToast("A stronger potion is active"); return; }
     if (potFrames[k] > 0 && potMult[k] == m) {                      // the same potion again: stacks its time, up to 4x
-        if (potFrames[k] > POTION_MAX_FRAMES - POTION_FRAMES) { setToast("Already stacked %dx (max)", POTION_STACK); playSfx(SFX_DENY); return; }
+        int one = potionFrames();
+        if (potFrames[k] > one * (POTION_STACK - 1)) { setToast("Already stacked %dx (max)", POTION_STACK); playSfx(SFX_DENY); return; }
         potions[id]--;
-        potFrames[k] += POTION_FRAMES;
-        int st = (potFrames[k] + POTION_FRAMES - 1) / POTION_FRAMES, mins = (potFrames[k] + 3599) / 3600;
+        potFrames[k] += one;
+        int st = (potFrames[k] + one - 1) / one, mins = (potFrames[k] + 3599) / 3600;
         setToast("%s x%d stacked %dx: %d minutes left", KIND_LABELS[k], m, st, mins);
         saveDirty = true;
         return;
     }
     potions[id]--;
     potMult[k] = m;
-    potFrames[k] = POTION_FRAMES;
-    setToast("%s x%d for 15 minutes", KIND_LABELS[k], m);
+    potFrames[k] = potionFrames();
+    setToast("%s x%d for %d minutes", KIND_LABELS[k], m, (potFrames[k] + 3599) / 3600);
     saveDirty = true;
 }
 
@@ -3883,11 +3993,15 @@ static void declineRebirth(void) {
 //  Pickaxes, pets, achievements (logic)
 // ===================================================================
 // A tool can be forged once it's the next one of its world's set and the ores are in your backpack
+static bool pickHasOres(int tier) {
+    for (int j = 0; j < 3; j++)
+        if (PICKS[tier].ing[j][1] > 0 && invFree(PICKS[tier].ing[j][0]) < PICKS[tier].ing[j][1]) return false;
+    return true;
+}
+// ...and the money (PICK_COST) is in your pocket
 static bool canCraftPick(int tier) {
     if (tier < 1 || tier >= NUM_PICKS || nextPickIn(PICKS[tier].world) != tier) return false;
-    for (int j = 0; j < 3; j++)
-        if (PICKS[tier].ing[j][1] > 0 && inventory[PICKS[tier].ing[j][0]] < PICKS[tier].ing[j][1]) return false;
-    return true;
+    return pickHasOres(tier) && money >= PICK_COST[tier];
 }
 
 static void craftPick(int tier) {
@@ -3896,9 +4010,17 @@ static void craftPick(int tier) {
     if (pickOwned[tier]) { setToast("You already have this %s", kind); return; }
     int nx = nextPickIn(PICKS[tier].world);
     if (nx != tier && nx >= 0) { setToast("Forge the %s first", PICKS[nx].name); return; }
-    if (!canCraftPick(tier)) { setToast("Missing ores"); playSfx(SFX_DENY); return; }
+    if (!canCraftPick(tier)) {
+        bool ores = pickHasOres(tier);
+        if (!ores && money < PICK_COST[tier]) setToast("Missing ores and $%s", moneyStr(PICK_COST[tier] - money));
+        else if (!ores)                       setToast("Missing ores");
+        else                                  setToast("You need $%s more", moneyStr(PICK_COST[tier] - money));
+        playSfx(SFX_DENY);
+        return;
+    }
     for (int j = 0; j < 3; j++)
         if (PICKS[tier].ing[j][1] > 0) inventory[PICKS[tier].ing[j][0]] -= PICKS[tier].ing[j][1];
+    money -= PICK_COST[tier];
     int held = pickTier;
     pickOwned[tier] = true;
     pickRefresh();
@@ -4554,7 +4676,7 @@ static void fishEnd(const char* msg, int state) {
 }
 static void castLine(void) {
     fishState = FS_WAIT;
-    fishTimer = 90 + rand() % 240;                      // 1.5 - 5.5 s until a bite
+    fishTimer = (90 + rand() % 240) * (100 - TACKLE_PCT * upgradeLevel[UP_TACKLE]) / 100;   // 1.5 - 5.5 s until a bite, - Bait & Tackle
     fishBobX = 292 + rand() % 70;
     fishCastDist = 3.0f + (rand() % 400) / 100.0f;      // 3D: 3 - 7 blocks out over the river
     fishCastSide = ((rand() % 300) - 150) / 100.0f;     // up to 1.5 blocks left or right
@@ -4709,16 +4831,21 @@ static const char* dealName(int i) {
 }
 static void dealInfo(int i, char* out, size_t n) {
     switch (deals[i].kind) {
-    case DEAL_POTION: snprintf(out, n, "%s x%d for 15 minutes", KIND_LABELS[RECIPES[deals[i].potion].kind], RECIPES[deals[i].potion].mult); break;
+    case DEAL_POTION: snprintf(out, n, "%s x%d for %d minutes", KIND_LABELS[RECIPES[deals[i].potion].kind], RECIPES[deals[i].potion].mult,
+                               (potionFrames() + 3599) / 3600); break;
     case DEAL_CRATE:  snprintf(out, n, "Ingredients for 2 Triple potions"); break;
     case DEAL_TREAT:  snprintf(out, n, "+%d XP for each pet following you", DEAL_TREAT_XP); break;
     default:          snprintf(out, n, "Next %d fish: rare fish 3x as likely", FISH_LURE_CASTS); break;
     }
 }
+static long long dealCost(int i) {      // tonight's price - Haggler
+    long long p = deals[i].price * (100 - HAGGLE_PCT * upgradeLevel[UP_HAGGLE]) / 100;
+    return p < 1 ? 1 : p;
+}
 static void buyDeal(int i) {
     if (i < 0 || i >= MERCHANT_SLOTS) return;
     if (merchantBought & (1 << i)) { setToast("Sold out! Come back another night"); playSfx(SFX_DENY); return; }
-    if (money < deals[i].price)    { setToast("Not enough money"); playSfx(SFX_DENY); return; }
+    if (money < dealCost(i))       { setToast("Not enough money"); playSfx(SFX_DENY); return; }
     switch (deals[i].kind) {
     case DEAL_POTION:
         potions[deals[i].potion]++;
@@ -4744,7 +4871,7 @@ static void buyDeal(int i) {
         setToast("Golden Lure: rare fish bite more for %d casts", fishLure);
         break;
     }
-    money -= deals[i].price;
+    money -= dealCost(i);
     merchantBought |= 1 << i;
     playSfx(SFX_BUY);
     saveDirty = true;
@@ -4830,14 +4957,11 @@ static void enterRoom(void) {
 static int menuRowCount(void) {
     if (menu == MENU_WARDROBE) return NUM_LOOK_SLOTS;
     if (menu == MENU_PETS) return PETS_PER_WORLD + 1;                // this world's pets + the Second Pet Slot row
-    if (menu == MENU_SHOP && shopTab == 1) return pickWorldCount(curCave);   // this world's set
+    if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
+    if (menu == MENU_FORGE) return pickWorldCount(curCave);                  // the tool wall: the same set
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
     if (menu == MENU_QUEST) return NUM_QUESTS;
-    if (menu == MENU_SHOP) {
-        int n = 0;
-        for (int i = 0; i < NUM_UPGRADES; i++) if (upgradeVisible(i)) n++;
-        return n;
-    }
+    if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
     if (menu == MENU_ALCH) return NUM_CRAFTABLE;              // per tab
     if (menu == MENU_MERCHANT) return MERCHANT_SLOTS;
     if (menu == MENU_SELL) { int n = sellRowCount(); return n > 0 ? n : 1; }
@@ -4849,12 +4973,9 @@ static int menuRowCount(void) {
     return 1;
 }
 
-static int shopUpgradeAt(int row) {        // map a visible row to an upgrade id: this world's specials first
-    int n = 0;
-    for (int pass = 0; pass < 2; pass++)
-        for (int i = 0; i < NUM_UPGRADES; i++)
-            if (upgradeVisible(i) && (UPGRADES[i].onlyIn != 0) == (pass == 0)) { if (n == row) return i; n++; }
-    return 0;
+static int shopUpgradeAt(int row) {        // map a row of the open tab to an upgrade id
+    int ids[NUM_UPGRADES], n = upgradesInTab(shopTab, ids);
+    return n > 0 ? ids[row < n ? row : n - 1] : 0;
 }
 
 // ===================================================================
@@ -4946,7 +5067,7 @@ static void fill3d(void) {
             }
         }
     }
-    s->walkMul = walkTenthsAt(upgradeLevel[UP_WALK]) / (PLAYER_SPEED * 10);   // Walk Speed upgrade: 1.0 at 3.0 .. 2.67 at 8.0
+    s->walkMul = (walkTenthsAt(upgradeLevel[UP_WALK]) + SKATES_TENTHS * worldUp(UP_SKATES)) / (PLAYER_SPEED * 10);   // + Ice Skates (Frost)   // Walk Speed upgrade: 1.0 at 3.0 .. 2.67 at 8.0
     s->pets[0] = petActive;
     s->pets[1] = petSlot2 ? petActive2 : -1;
     s->targetCx = aim3Cx; s->targetCy = aim3Cy;
@@ -5284,6 +5405,51 @@ static const char* const KEEPER_HELLO[NUM_CAVES][4] = {
 static bool keeperIntroSeen(void) { return curCave == 0 ? shopIntroSeen : (shopIntroWorlds >> curCave) & 1; }
 
 static void openShopMenu(void) { menu = MENU_SHOP; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
+// The tool wall (chase #55): walk up to the rack, A opens its touch GUI on the bottom screen,
+// starting on the tool you're standing in front of
+static int forgeFlash;                  // frames of the "just forged" sparkle (counts down)
+static void openToolWall(void) {
+    menu = MENU_FORGE; invOpen = false;
+    menuSel = places3dRackSlot();
+    if (menuSel >= pickWorldCount(curCave)) menuSel = pickWorldCount(curCave) - 1;
+    forgeFlash = 0;
+    playSfx(SFX_SHOP_OPEN);
+}
+// Tool wall layout (bottom screen, 320 x 240): the set on the left, the chosen tool on the right,
+// Close + Forge buttons along the bottom
+#define TW_LIST_X 6
+#define TW_LIST_Y 29
+#define TW_LIST_W 118
+#define TW_LIST_H 176
+#define TW_DET_X  130
+#define TW_DET_Y  28
+#define TW_DET_W  184
+#define TW_DET_H  178
+#define TW_BTN_Y  212
+#define TW_BTN_H  24
+static int toolWallPitch(void) {        // row height: 3-5 tools share the list
+    int n = pickWorldCount(curCave), p = n > 0 ? TW_LIST_H / n : 44;
+    return p > 44 ? 44 : p;
+}
+static void drawToolWall(void);
+static void drawToolWallTop(void);
+static void forgeAt(int sel) {
+    int tier = pickWorldFirst(curCave) + sel;
+    if (tier < 0 || tier >= NUM_PICKS) return;
+    if (pickOwned[tier]) { setToast(tier == pickTier ? "It's already in your hand" : "You already have this one"); return; }
+    craftPick(tier);
+    if (pickOwned[tier]) forgeFlash = 45;            // forged: sparks on the big picture
+}
+static void forgeTouch(touchPosition t) {
+    int n = pickWorldCount(curCave), pitch = toolWallPitch();
+    for (int i = 0; i < n; i++)
+        if (inRect(t, TW_LIST_X, TW_LIST_Y + i * pitch, TW_LIST_W, pitch - 3)) {
+            if (menuSel != i) { menuSel = i; playSfx(SFX_CURSOR); }
+            return;
+        }
+    if (inRect(t, TW_DET_X, TW_BTN_Y, TW_DET_W, TW_BTN_H)) { forgeAt(menuSel); return; }
+    if (inRect(t, TW_LIST_X, TW_BTN_Y, TW_LIST_W, TW_BTN_H)) { menu = MENU_NONE; playSfx(SFX_TAB); }
+}
 static void enterShop3(void) {
     places3dEnterShop();
     roomFade = 16;
@@ -5347,6 +5513,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         else if (nearShop())  enterShop3();
         else if (spot3 == SPOT_SHOPKEEP) talkToBarnaby();
         else if (spot3 == SPOT_SHOPDOOR) leaveShop3();
+        else if (spot3 == SPOT_TOOLWALL) openToolWall();
         else if (spot3 == SPOT_WARDROBE) { menu = MENU_WARDROBE; menuSel = 0; invOpen = false; playSfx(SFX_TAB); }
         else if (spot3 == SPOT_PETS) {
             invOpen = false;
@@ -5550,7 +5717,7 @@ static void boards3dFeed(void) {
         snprintf(b->count, sizeof b->count, "%s / %s", a, g);
         b->frac = q->goal > 0 ? (float)q->prog / (float)q->goal : 0.0f;
         if (b->frac > 1.0f) b->frac = 1.0f;
-        if (q->cash > 0) { fmtNum(a, sizeof a, q->cash); snprintf(b->reward, sizeof b->reward, "$%s", a); }   // the note already says "Reward"
+        if (q->cash > 0) { fmtNum(a, sizeof a, questCash(q)); snprintf(b->reward, sizeof b->reward, "$%s", a); }   // the note already says "Reward"
         else if (q->recipe >= 0) snprintf(b->reward, sizeof b->reward, "%s ingredients", RECIPES[q->recipe].name);
         b->state = q->claimed ? 2 : questReady(i) ? 1 : 0;
         if (q->kind == Q_ORE && q->ore >= 0) {
@@ -5811,8 +5978,13 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (critFlash > 0) critFlash--;
     if (noticeTimer > 0) noticeTimer--;
     if (keyBanner > 0) keyBanner--;
-    for (int k = 0; k < NUM_PKINDS; k++)
-        if (potFrames[k] > 0 && --potFrames[k] == 0) potMult[k] = 0;
+    {   // potion timers; Mushroom Stew (Fungal) skips STEW_PCT% of the ticks per level
+        static int stewAcc;
+        bool tick = true;
+        if (worldUp(UP_STEW) > 0) { stewAcc += STEW_PCT * worldUp(UP_STEW); if (stewAcc >= 100) { stewAcc -= 100; tick = false; } }
+        for (int k = 0; k < NUM_PKINDS && tick; k++)
+            if (potFrames[k] > 0 && --potFrames[k] == 0) potMult[k] = 0;
+    }
 
     if (++saveTimer >= 60 * 30) { saveTimer = 0; saveDirty = true; }
 
@@ -5887,14 +6059,22 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         if (kDown & KEY_B)     menu = MENU_NONE;
 
         if (menu == MENU_SHOP) {
-            if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {          // switch tab
-                shopTab ^= 1;                                // Upgrades <-> Pickaxes
+            int step = (kDown & (KEY_DRIGHT | KEY_R)) ? 1 : (kDown & (KEY_DLEFT | KEY_L)) ? -1 : 0;
+            if (step) {                                      // switch tab (Mining .. Tools, wraps round)
+                shopTab = (shopTab + step + NUM_STABS) % NUM_STABS;
                 playSfx(SFX_TAB);
                 menuSel = 0;
-            } else if (kDown & KEY_A) {
-                if (shopTab == 0) buyUpgrade(shopUpgradeAt(menuSel));
-                else              craftPick(pickWorldFirst(curCave) + menuSel);
+            } else if (kDown & (KEY_A | KEY_X)) {
+                if (shopTab == ST_TOOLS) { if (kDown & KEY_A) craftPick(pickWorldFirst(curCave) + menuSel); }
+                else {
+                    int id = shopUpgradeAt(menuSel), lv = upgradeLevel[id];
+                    if (kDown & KEY_A) buyUpgrade(id); else buyUpgradeMax(id);   // X: as many levels as you can afford
+                    if (upgradeLevel[id] > lv) shopBuyFlash = 20;
+                }
             }
+        } else if (menu == MENU_FORGE) {                     // the tool wall: A forges, touch works too
+            if (kDown & KEY_A) forgeAt(menuSel);
+            if (kDown & KEY_TOUCH) forgeTouch(touch);
         } else if (menu == MENU_WARDROBE) {                  // Wardrobe: A/R next look, Y/L previous
             int step = (kDown & (KEY_A | KEY_R)) ? 1 : (kDown & (KEY_Y | KEY_L)) ? -1 : 0;
             if (step) wardrobeStep(menuSel, step);
@@ -5911,7 +6091,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             }
         } else if (menu == MENU_SELL) {
             int type = sellRowType(menuSel);
-            int have = type >= 0 ? inventory[type] : 0;
+            int have = type >= 0 ? invFree(type) : 0;                  // minus ore on a trade table
             if (kDown & (KEY_DUP | KEY_DDOWN)) sellQty = have;          // new ore: start at all of it
             int step = 0;
             if (kDown & KEY_DRIGHT) step += 1;
@@ -6324,6 +6504,62 @@ static void upgradeIcon(int id, float x, float y) {
         rect(x + 6, y + 6, 5, 5, 150, 120, 110, 255); rect(x + 7, y + 7, 2, 2, 255, 200, 120, 255);
         rect(x + 4, y + 4, 2, 2, 255, 170, 80, 255); rect(x + 2, y + 2, 2, 2, 255, 220, 140, 220); rect(x, y, 2, 2, 255, 240, 200, 160);
         break;
+    case UP_STEADY:     // a steady hand over a level combo bar
+        rect(x + 1, y + 9, 10, 3, 40, 40, 50, 255); rect(x + 2, y + 10, 6, 1, 255, 190, 60, 255);
+        rect(x + 3, y + 3, 6, 5, 230, 180, 140, 255); rect(x + 3, y + 1, 1, 3, 230, 180, 140, 255);
+        rect(x + 5, y, 1, 3, 230, 180, 140, 255); rect(x + 7, y + 1, 1, 3, 230, 180, 140, 255);
+        rect(x + 9, y + 4, 2, 2, 230, 180, 140, 255); rect(x + 3, y + 7, 6, 1, 190, 140, 110, 255);
+        break;
+    case UP_SLAYER:     // a cracked boss rock with a sword through it
+        rect(x + 1, y + 4, 9, 8, 120, 110, 120, 255); rect(x + 2, y + 3, 7, 1, 150, 140, 150, 255);
+        rect(x + 4, y + 6, 1, 4, 50, 40, 50, 255); rect(x + 5, y + 8, 2, 1, 50, 40, 50, 255);
+        rect(x + 8, y, 2, 7, 220, 226, 240, 255); rect(x + 7, y + 6, 4, 1, 230, 190, 80, 255); rect(x + 8, y + 7, 2, 2, 140, 90, 50, 255);
+        break;
+    case UP_HAGGLE:     // a price tag with a coin
+        rect(x + 1, y + 2, 8, 7, 240, 220, 170, 255); rect(x + 9, y + 3, 1, 5, 240, 220, 170, 255); rect(x + 10, y + 4, 1, 3, 240, 220, 170, 255);
+        rect(x + 2, y + 3, 1, 1, 90, 70, 50, 255); rect(x + 4, y + 5, 4, 1, 200, 60, 60, 255);
+        rect(x + 6, y + 7, 5, 5, 240, 196, 60, 255); rect(x + 8, y + 8, 1, 3, 190, 140, 30, 255);
+        break;
+    case UP_BOUNTY:     // a pinned quest note with a coin
+        rect(x + 1, y + 1, 9, 10, 236, 222, 186, 255); rect(x + 5, y, 2, 2, 210, 60, 60, 255);
+        rect(x + 3, y + 4, 5, 1, 120, 100, 80, 255); rect(x + 3, y + 6, 4, 1, 120, 100, 80, 255);
+        rect(x + 7, y + 7, 5, 5, 240, 196, 60, 255); rect(x + 9, y + 8, 1, 3, 190, 140, 30, 255);
+        break;
+    case UP_BREW:       // a potion with a little clock
+        rect(x + 2, y + 5, 7, 7, 160, 90, 230, 255); rect(x + 4, y + 2, 3, 3, 200, 220, 240, 255); rect(x + 4, y + 1, 3, 1, 150, 100, 60, 255);
+        rect(x + 3, y + 6, 2, 2, 220, 180, 255, 255);
+        rect(x + 8, y, 4, 4, 255, 255, 255, 255); rect(x + 9, y + 1, 1, 2, 40, 40, 60, 255); rect(x + 10, y + 2, 1, 1, 40, 40, 60, 255);
+        break;
+    case UP_TACKLE:     // a hook and a bobber
+        rect(x + 6, y, 1, 7, 200, 200, 210, 255); rect(x + 3, y + 7, 4, 1, 200, 200, 210, 255); rect(x + 3, y + 5, 1, 2, 200, 200, 210, 255);
+        rect(x + 7, y + 7, 4, 4, 230, 60, 60, 255); rect(x + 7, y + 9, 4, 2, 245, 245, 245, 255); rect(x + 8, y + 6, 2, 1, 60, 60, 60, 255);
+        break;
+    case UP_TREASMAP:   // a treasure map with an X
+        rect(x, y + 2, 12, 9, 226, 200, 140, 255); rect(x, y + 2, 1, 9, 190, 160, 100, 255); rect(x + 11, y + 2, 1, 9, 190, 160, 100, 255);
+        rect(x + 2, y + 8, 1, 1, 150, 110, 70, 255); rect(x + 3, y + 7, 2, 1, 150, 110, 70, 255); rect(x + 5, y + 6, 1, 1, 150, 110, 70, 255);
+        rect(x + 7, y + 3, 1, 1, 210, 50, 50, 255); rect(x + 9, y + 3, 1, 1, 210, 50, 50, 255); rect(x + 8, y + 4, 1, 1, 210, 50, 50, 255);
+        rect(x + 7, y + 5, 1, 1, 210, 50, 50, 255); rect(x + 9, y + 5, 1, 1, 210, 50, 50, 255);
+        break;
+    case UP_BELLOWS:    // forge bellows puffing fire
+        rect(x, y + 4, 7, 6, 140, 90, 50, 255); rect(x + 1, y + 5, 5, 4, 110, 70, 40, 255); rect(x + 7, y + 6, 2, 2, 120, 120, 130, 255);
+        rect(x + 9, y + 5, 2, 4, 255, 140, 40, 255); rect(x + 10, y + 3, 2, 2, 255, 200, 90, 255); rect(x + 11, y + 6, 1, 1, 255, 230, 140, 255);
+        rect(x + 1, y + 10, 1, 2, 90, 60, 30, 255); rect(x + 5, y + 10, 1, 2, 90, 60, 30, 255);
+        break;
+    case UP_SKATES:     // an ice skate
+        rect(x + 2, y + 1, 5, 6, 230, 236, 245, 255); rect(x + 2, y + 6, 9, 3, 230, 236, 245, 255);
+        rect(x + 3, y + 2, 3, 1, 90, 130, 190, 255); rect(x + 3, y + 4, 3, 1, 90, 130, 190, 255);
+        rect(x + 1, y + 10, 11, 1, 180, 220, 255, 255); rect(x + 3, y + 9, 1, 1, 150, 160, 170, 255); rect(x + 9, y + 9, 1, 1, 150, 160, 170, 255);
+        break;
+    case UP_STEW:       // a bowl of mushroom stew
+        rect(x + 1, y + 6, 10, 3, 150, 100, 70, 255); rect(x + 2, y + 9, 8, 2, 120, 80, 56, 255);
+        rect(x + 2, y + 5, 8, 1, 200, 140, 90, 255);
+        rect(x + 3, y + 2, 4, 2, 210, 70, 70, 255); rect(x + 4, y + 4, 2, 1, 236, 226, 200, 255); rect(x + 4, y + 2, 1, 1, 255, 255, 255, 255);
+        rect(x + 8, y + 1, 1, 2, 220, 220, 230, 160); rect(x + 9, y, 1, 2, 220, 220, 230, 120);
+        break;
+    case UP_NEBULA:     // a starry pouch
+        rect(x + 2, y + 4, 8, 8, 90, 60, 160, 255); rect(x + 3, y + 2, 6, 2, 120, 90, 190, 255); rect(x + 4, y + 1, 4, 1, 240, 206, 110, 255);
+        rect(x + 4, y + 6, 1, 1, 255, 255, 255, 255); rect(x + 7, y + 8, 1, 1, 255, 240, 180, 255); rect(x + 5, y + 10, 1, 1, 200, 220, 255, 255);
+        break;
     default:            // anything else: a gem
         rect(x + 3, y + 2, 6, 8, 120, 200, 255, 255);
         rect(x + 1, y + 4, 10, 4, 120, 200, 255, 255);
@@ -6331,22 +6567,218 @@ static void upgradeIcon(int id, float x, float y) {
     }
 }
 
-static void drawShopTabs(void) {
-    const char* const names[2] = { "UPGRADES", PICKS[pickWorldFirst(curCave)].drill ? "DRILLS" : "PICKAXES" };
-    for (int i = 0; i < 2; i++) {
-        float x = 22 + i * 68;
-        bool sel = (i == shopTab);
-        const ShopTheme* t = TH;
-        if (sel) {
-            rect(x, 17, 66, 21, TC(t->trim), 255);
-            rect(x + 1, 18, 64, 20, TC(t->rowSel), 255);
-        } else {
-            rect(x + 1, 19, 64, 17, TC(t->tabOff), 255);
-        }
-        drawTextf(AL_CENTER, x + 33, 20, 0.42f, sel ? C2D_Color32(TC(t->title), 255) : C2D_Color32(TC(t->tabOffText), 255), "%s", names[i]);
+// ---- The Upgrades Shop (to-do 57): tabs, a list on the left, a detail card on the right ----
+static int shopAffordable(int tab) {                 // upgrades in that tab you could buy right now
+    if (tab == ST_TOOLS) return 0;
+    int ids[NUM_UPGRADES], n = upgradesInTab(tab, ids), k = 0;
+    for (int i = 0; i < n; i++) if (upgradeLevel[ids[i]] < upgradeMax(ids[i]) && money >= upgradeCost(ids[i])) k++;
+    return k;
+}
+static void upgradeIconAt(int id, float x, float y, float sc) {   // an upgrade's 12 x 12 icon, scaled up
+    C2D_ViewTranslate(x, y);
+    C2D_ViewScale(sc, sc);
+    upgradeIcon(id, 0, 0);
+    C2D_ViewReset();
+}
+static void shopTabIcon(int tab, float x, float y) {
+    const ShopTheme* t = TH;
+    switch (tab) {
+    case ST_MINING: upgradeIcon(UP_DAMAGE, x, y); break;
+    case ST_LOOT:   upgradeIcon(UP_VALUE, x, y); break;
+    case ST_EXTRAS: upgradeIcon(UP_WALK, x, y); break;
+    case ST_SPECIAL: {                                   // this world's star, glowing
+        float g = 0.75f + 0.25f * sinf(frameCount * 0.08f);
+        int r = (int)(t->special[0] * g), gg = (int)(t->special[1] * g), b = (int)(t->special[2] * g);
+        rect(x + 5, y, 2, 12, r, gg, b, 255); rect(x, y + 5, 12, 2, r, gg, b, 255);
+        rect(x + 3, y + 3, 6, 6, r, gg, b, 255); rect(x + 5, y + 5, 2, 2, 255, 255, 255, 255);
+        break; }
+    default:                                             // Tools: two little picks on a rack
+        rect(x, y + 10, 12, 2, 120, 84, 52, 255);
+        rect(x + 1, y + 1, 4, 2, 190, 196, 210, 255); rect(x + 2, y + 3, 2, 7, 150, 100, 56, 255);
+        rect(x + 7, y + 1, 4, 2, 110, 200, 235, 255); rect(x + 8, y + 3, 2, 7, 150, 100, 56, 255);
+        break;
     }
-    if (uiShopTheme)                                                 // the shop's own name between the tabs and your money
-        drawTextf(AL_LEFT, 162, 21, 0.36f, C2D_Color32(TC(TH->title), 255), "%s", shops3dName(uiShopTheme));
+}
+static void drawShopTabs(void) {
+    const ShopTheme* t = TH;
+    static const char* const NAMES[NUM_STABS] = { "MINING", "LOOT", "EXTRAS", "SPECIAL", "TOOLS" };
+    // header: the shop's name and its keeper (your money is drawn by drawShopBody)
+    float nw = drawTextf(AL_LEFT, 26, 17, 0.5f, C2D_Color32(TC(t->title), 255), "%s", shops3dName(uiShopTheme));
+    drawTextf(AL_LEFT, 26 + nw + 6, 20, 0.36f, C2D_Color32(TC(t->desc), 255), "- %s", places3dNpcName(NPC_BARNABY));
+    for (int i = 0; i < NUM_STABS; i++) {
+        float x = 22 + i * 72, w = 68;
+        bool sel = i == shopTab;
+        if (sel) {                                       // the open tab joins the card below it
+            rect(x, 40, w, 21, TC(t->trim), 255);
+            rect(x + 1, 41, w - 2, 21, TC(t->rowSel), 255);
+            rect(x + 1, 41, w - 2, 1, TC(t->rowHiSel), 255);
+        } else {
+            rect(x + 1, 43, w - 2, 16, TC(t->tabOff), 255);
+            rect(x + 1, 58, w - 2, 1, TC(t->rowShadow), 255);
+        }
+        float tw = fontWidthC(NAMES[i], 0.38f, white());
+        float ix = x + (w - tw - 15) / 2, ty = sel ? 44 : 45;
+        shopTabIcon(i, ix, ty + 1);
+        drawTextf(AL_LEFT, ix + 15, ty, 0.38f, C2D_Color32(TC(sel ? t->title : t->tabOffText), 255), "%s", NAMES[i]);
+        int k = shopAffordable(i);
+        if (k > 0 && !sel) {                             // green bubble: how many you can buy in there
+            float bx = x + w - 8, by = 36;
+            rect(bx, by, 10, 10, 30, 80, 30, 255);
+            rect(bx + 1, by + 1, 8, 8, 110, 210, 110, 255);
+            rect(bx + 1, by + 1, 8, 1, 180, 250, 180, 255);
+            drawTextf(AL_CENTER, bx + 5, by, 0.3f, C2D_Color32(16, 40, 16, 255), "%d", k > 9 ? 9 : k);
+        }
+    }
+    rect(20, 61, 360, 1, TC(t->trim), 255);
+    rect(22 + shopTab * 72 + 1, 61, 66, 1, TC(t->rowSel), 255);
+}
+
+// One row of the upgrade list (special = this world's own: a glowing stripe)
+static void shopListRow(float x, float y, float w, float h, bool sel, bool special) {
+    const ShopTheme* t = TH;
+    if (sel) { rect(x - 2, y - 2, w + 4, h + 4, TC(t->outline), 255); rect(x - 1, y - 1, w + 2, h + 2, TC(t->outlineIn), 255); }
+    rect(x, y, w, h, TC(sel ? t->rowSel : t->row), 255);
+    rect(x, y, w, 1, TC(sel ? t->rowHiSel : t->rowHi), 255);
+    rect(x, y + h - 1, w, 1, TC(t->rowShadow), 255);
+    if (special) {
+        float g = 0.7f + 0.3f * sinf(frameCount * 0.08f + y);
+        rect(x, y, 2, h, (int)(t->special[0] * g), (int)(t->special[1] * g), (int)(t->special[2] * g), 255);
+        rect(x, y, w, h, TC(t->special), 18);
+    }
+    if (sel) {                                           // little pointer
+        float b = (frameCount / 15) % 2 ? 1.0f : 0.0f;
+        rect(x - 6 - b, y + h / 2 - 4, 2, 8, TC(t->pointer), 255);
+        rect(x - 4 - b, y + h / 2 - 3, 2, 6, TC(t->pointer), 255);
+    }
+}
+
+// Splits s into lines no wider than maxW (whole words); returns how many
+static int wrapText(const char* s, float scale, float maxW, char out[][64], int maxLines) {
+    int n = 0;
+    char line[64] = "", buf[128];
+    snprintf(buf, sizeof buf, "%s", s);
+    for (char* w = strtok(buf, " "); w; w = strtok(NULL, " ")) {
+        char tryl[64];
+        snprintf(tryl, sizeof tryl, "%s%s%s", line, line[0] ? " " : "", w);
+        if (fontWidthC(tryl, scale, white()) > maxW && line[0]) {
+            if (n < maxLines) snprintf(out[n++], 64, "%s", line);
+            snprintf(line, sizeof line, "%s", w);
+        } else snprintf(line, sizeof line, "%s", tryl);
+    }
+    if (line[0] && n < maxLines) snprintf(out[n++], 64, "%s", line);
+    return n;
+}
+
+// The card on the right: the selected upgrade up close
+static void drawUpgradeCard(int id) {
+    const ShopTheme* t = TH;
+    int lv = upgradeLevel[id], mx = upgradeMax(id);
+    bool special = UPGRADES[id].onlyIn != 0, maxed = lv >= mx;
+    long long cost = upgradeCost(id);
+    float X = 230, Y = 66, W = 148, H = 144;
+    rect(X - 1, Y - 1, W + 2, H + 2, TC(t->outline), 255);
+    rect(X, Y, W, H, TC(t->header), 255);
+    rect(X, Y, W, 1, TC(t->rowHi), 255);
+    // the icon at 2x in its slot
+    rect(X + 5, Y + 5, 32, 32, TC(t->outlineIn), 255);
+    rect(X + 6, Y + 6, 30, 30, TC(t->rowShadow), 255);
+    rect(X + 6, Y + 6, 30, 1, TC(t->row), 255);
+    upgradeIconAt(id, X + 9, Y + 9, 2.0f);
+    // name + level
+    u32 nameCol = C2D_Color32(TC(special ? t->special : t->title), 255);
+    float nameScale = fontWidthC(UPGRADES[id].name, 0.46f, nameCol) > W - 46 ? 0.40f : 0.46f;
+    drawTextf(AL_LEFT, X + 42, Y + 4, nameScale, nameCol, "%s", UPGRADES[id].name);
+    if (maxed) drawTextf(AL_LEFT, X + 42, Y + 20, 0.36f, C2D_Color32(TC(t->pointer), 255), "MAX LEVEL %d", mx);
+    else       drawTextf(AL_LEFT, X + 42, Y + 20, 0.36f, C2D_Color32(TC(t->desc), 255), "Level %d / %d", lv, mx);
+    {   // level track, a tick every 5 levels
+        float bx = X + 6, by = Y + 42, bw = W - 12, fill = mx > 0 ? bw * lv / mx : 0;
+        rect(bx - 1, by - 1, bw + 2, 7, TC(t->border), 255);
+        rect(bx, by, bw, 5, TC(t->rowShadow), 255);
+        rect(bx, by, fill, 5, TC(t->pointer), 255);
+        rect(bx, by, fill, 1, 255, 255, 255, 110);
+        if (shopBuyFlash > 0 && mx > 0) rect(bx + fill - bw / mx, by - 1, bw / mx, 7, 255, 255, 255, shopBuyFlash * 10);
+        for (int k = 5; k < mx; k += 5) rect(bx + bw * k / mx, by, 1, 5, TC(t->border), 200);
+    }
+    {   // what it does (two lines)
+        char lines[3][64];
+        int nl = wrapText(UP_TEXT[id].blurb, 0.36f, W - 12, lines, 2);
+        for (int i = 0; i < nl; i++) drawTextf(AL_LEFT, X + 6, Y + 52 + i * 12, 0.36f, C2D_Color32(TC(t->desc), 255), "%s", lines[i]);
+    }
+    {   // now -> next
+        char now[24], nxt[24];
+        upgradeValue(id, lv, now, sizeof now);
+        upgradeValue(id, maxed ? lv : lv + 1, nxt, sizeof nxt);
+        float by = Y + 80, bw = 60, bh = 22, y2 = by + 13;
+        drawTextf(AL_LEFT, X + 6, by, 0.34f, C2D_Color32(TC(t->tabOffText), 255), "%s", UP_TEXT[id].stat);
+        if (maxed) {                                     // one box: where it ended up, with a gold star
+            float mw = W - 12;
+            rect(X + 6, y2, mw, bh, TC(t->rowShadow), 255);
+            float vw = drawTextf(AL_CENTER, X + 6 + mw / 2 - 6, y2 + 4, 0.44f, white(), "%s", now);
+            float sx = X + 6 + mw / 2 - 6 + vw / 2 + 5;
+            rect(sx + 2, y2 + 6, 2, 8, TC(t->pointer), 255); rect(sx - 1, y2 + 9, 8, 2, TC(t->pointer), 255);
+            rect(sx + 1, y2 + 8, 4, 4, TC(t->pointer), 255);
+        } else {
+            rect(X + 6, y2, bw, bh, TC(t->rowShadow), 255);
+            drawTextf(AL_CENTER, X + 6 + bw / 2, y2 + 4, 0.44f, white(), "%s", now);
+            float ax = X + 6 + bw + 4;                   // arrow
+            rect(ax, y2 + 10, 8, 2, TC(t->pointer), 255); rect(ax + 6, y2 + 8, 2, 6, TC(t->pointer), 255); rect(ax + 8, y2 + 9, 2, 4, TC(t->pointer), 255);
+            float nx = X + W - 6 - bw;
+            rect(nx, y2, bw, bh, TC(t->rowSel), 255);
+            rect(nx, y2, bw, 1, TC(t->rowHiSel), 255);
+            drawTextf(AL_CENTER, nx + bw / 2, y2 + 4, 0.44f, green(), "%s", nxt);
+        }
+    }
+    {   // the buy button
+        float by = Y + H - 26, bx = X + 6, bw = W - 12, bh = 21;
+        if (maxed) {
+            rect(bx, by, bw, bh, TC(t->rowShadow), 255);
+            drawTextf(AL_CENTER, bx + bw / 2, by + 4, 0.44f, C2D_Color32(185, 185, 195, 255), "MAXED OUT");
+        } else if (money >= cost) {
+            rect(bx - 1, by - 1, bw + 2, bh + 2, TC(t->trim), 255);
+            rect(bx, by, bw, bh, TC(shopBuyFlash > 0 ? t->rowHiSel : t->rowSel), 255);
+            rect(bx, by, bw, 1, TC(t->rowHiSel), 255);
+            rect(bx, by + bh - 2, bw, 2, TC(t->rowShadow), 255);
+            rect(bx + 5, by + 4, 13, 13, 70, 70, 80, 255); rect(bx + 6, by + 5, 11, 11, 235, 235, 240, 255);   // the A button
+            drawTextf(AL_CENTER, bx + 11.5f, by + 4, 0.36f, C2D_Color32(40, 40, 50, 255), "A");
+            drawTextf(AL_CENTER, bx + bw / 2 + 8, by + 3, 0.46f, green(), "BUY  $%s", moneyStr(cost));
+        } else {
+            rect(bx, by, bw, bh, TC(t->tabOff), 255);
+            drawTextf(AL_CENTER, bx + bw / 2, by + 1, 0.40f, red(), "$%s", moneyStr(cost));
+            drawTextf(AL_CENTER, bx + bw / 2, by + 11, 0.33f, C2D_Color32(TC(t->tabOffText), 255), "need $%s more", moneyStr(cost - money));
+        }
+    }
+}
+
+// Under the world's own upgrades: the keeper's portrait and a word from them
+static const char* const KEEPER_SPECIAL_LINE[NUM_CAVES] = {
+    "Haven-made gear, friend! You won't find it in any other world.",
+    "Forged in this heat. It only holds its edge here in Crimson.",
+    "Frost gear for Frost folk. It's no use anywhere warmer.",
+    "Grown right here, dearie. It wilts outside the Fungal caves.",
+    "Starstuff only shines under these skies. Celestial only.",
+};
+static void drawKeeperCorner(float y) {
+    const ShopTheme* t = TH;
+    float px = 30, py = y + 2, s = 4;
+    rect(px - 2, py - 2, 8 * s + 4, 8 * s + 4, TC(t->outline), 255);
+    rect(px - 1, py - 1, 8 * s + 2, 8 * s + 2, TC(t->rowShadow), 255);
+    const char* const* face = places3dFace(NPC_BARNABY);   // this world's keeper (places3dSetWorld)
+    for (int r = 0; r < 8; r++)
+        for (int c = 0; face[r][c] && c < 8; c++) {
+            unsigned char rgb[3];
+            if (places3dFaceColor(NPC_BARNABY, face[r][c], rgb)) rect(px + c * s, py + r * s, s, s, rgb[0], rgb[1], rgb[2], 255);
+        }
+    // a parchment speech bubble in ink letters, like the keeper's dialogue box
+    float bx = px + 8 * s + 10, bw = 222 - bx, by = y, bh = 40;
+    rect(bx - 1, by - 1, bw + 2, bh + 2, 92, 66, 40, 255);
+    rect(bx, by, bw, bh, 236, 222, 186, 255);
+    rect(bx, by + bh - 2, bw, 2, 210, 190, 150, 255);
+    rect(bx - 5, by + 14, 5, 2, 92, 66, 40, 255); rect(bx - 3, by + 16, 3, 2, 92, 66, 40, 255);   // the tail
+    rect(bx - 3, by + 15, 3, 1, 236, 222, 186, 255);
+    char lines[3][64];
+    int w = uiShopTheme < 0 || uiShopTheme >= NUM_CAVES ? 0 : uiShopTheme;
+    int n = wrapText(KEEPER_SPECIAL_LINE[w], 0.36f, bw - 10, lines, 3);
+    for (int i = 0; i < n; i++) drawTextf(AL_LEFT, bx + 5, by + 2 + i * 12, 0.36f, C2D_Color32(60, 40, 24, 255), "%s", lines[i]);
 }
 
 // Shop tool icons: each tool's own 3D model seen from the side (wardrobe3dToolIcon),
@@ -6418,15 +6850,13 @@ static void drawToolIcon(float x, float y, const PickInfo* pk) {
 
 static void drawPickTab(void) {
     int w = curCave, f = pickWorldFirst(w), n = pickWorldCount(w);
-    drawTextf(AL_RIGHT, 372, 20, 0.36f, grey(), "%s set", CAVES[w].name);
-    drawTextf(AL_LEFT, 28, 21, 0.32f, grey(), "Perks stack within this set");
-    for (int row = 0; row < n; row++) {
+    for (int row = 0; row < n; row++) {              // under the Shop's tab strip (to-do 57)
         int i = f + row;
-        float y = 42 + row * 28;
+        float y = 69 + row * 24;
         bool sel = (row == menuSel);
         const PickInfo* pk = &PICKS[i];
-        shopRow(y, 26, sel);
-        drawToolIcon(26, y + 2, pk);
+        shopRow(y, 22, sel);
+        drawToolIcon(26, y + 1, pk);
 
         bool owned = pickOwned[i], next = nextPickIn(w) == i;
         float tw = drawTextf(AL_LEFT, 46, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
@@ -6434,6 +6864,8 @@ static void drawPickTab(void) {
 
         float x = 46;
         x += drawTextf(AL_LEFT, x, y + 11, 0.37f, gold(), "Damage x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100) + 10;
+        if (!owned && PICK_COST[i] > 0)
+            x += drawTextf(AL_LEFT, x, y + 11, 0.37f, !next ? grey() : money >= PICK_COST[i] ? green() : red(), "$%s", moneyStr(PICK_COST[i])) + 8;
         if (!owned) {
             for (int j = 0; j < 3; j++) {
                 int ore = pk->ing[j][0], need = pk->ing[j][1];
@@ -6448,7 +6880,7 @@ static void drawPickTab(void) {
         else                drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(145, 145, 165, 255), "LOCKED");
     }
     {   // the tool in hand + every world's set at a glance
-        float y = 44 + n * 28;
+        float y = 69 + n * 24;
         if (PICKS[pickTier].world != w) {
             drawTextf(AL_LEFT, 26, y, 0.36f, grey(), "In hand:");
             drawToolIcon(68, y - 4, &PICKS[pickTier]);
@@ -6464,9 +6896,10 @@ static void drawPickTab(void) {
             nm[k] = 0;
             x += drawTextf(AL_LEFT, x, y, 0.33f, c == w ? gold() : have == all ? green() : grey(), "%s %d/%d", nm, have, all) + 10;
         }
-        drawTextf(AL_LEFT, 26, y + 11, 0.31f, grey(), "Each world forges its own set from its own ores. Every tool's perk counts.");
+        if (y + 11 < 203)
+            drawTextf(AL_LEFT, 26, y + 11, 0.31f, grey(), "Each world forges its own set from its own ores. Perks stack within a set.");
     }
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   Up/Down: select   A: forge   B: close");
+    drawTextf(AL_CENTER, 200, 216, 0.38f, grey(), "L/R: tab    Up/Down: pick    A: forge    B: close");
 }
 
 // Pet sprites (16 x 14 pixel art) live in scenery.c. Flyers flap all the
@@ -6767,49 +7200,39 @@ static void drawWardrobeMenu(void) { drawPlacePanel("WARDROBE", gold()); drawWar
 static void drawPetMenu(void)      { drawPlacePanel("WILLOW'S PET CORNER", C2D_Color32(255, 190, 150, 255)); drawPetTab(); }
 
 static void drawShopBody(void) {
+    const ShopTheme* t = TH;
     shopPanel();
     drawShopTabs();
     drawTextf(AL_RIGHT, 372, 18, 0.55f, green(), "$%s", moneyStr(money));
-    if (shopTab == 1) { drawPickTab(); return; }
+    if (shopBuyFlash > 0) shopBuyFlash--;
+    if (shopTab == ST_TOOLS) { drawPickTab(); return; }
 
-    int n = menuRowCount();
-    enum { UP_VIS = 7 };                               // 7 rows fit above the footer; the list scrolls
-    int first = menuSel - UP_VIS / 2;
-    if (first > n - UP_VIS) first = n - UP_VIS;
-    if (first < 0) first = 0;
-    if (first > 0)          drawTextf(AL_RIGHT, 372, 34, 0.4f, grey(), "more ^");
-    if (first + UP_VIS < n) drawTextf(AL_RIGHT, 372, 206, 0.4f, grey(), "more v");
-    for (int i = first; i < n && i < first + UP_VIS; i++) {
-        int id = shopUpgradeAt(i);
-        float y = 42 + (i - first) * 24;
-        bool sel = (i == menuSel);
-        bool special = UPGRADES[id].onlyIn != 0;
-        shopRowEx(y, 23, sel, special);
-        upgradeIcon(id, 30, y + 4);
-
-        float w = drawTextf(AL_LEFT, 48, y - 2, 0.48f, special ? C2D_Color32(TC(TH->special), 255) : white(), "%s", UPGRADES[id].name);
-        {   // level pips: one per 10% of max level
-            int pips = 10, full = upgradeLevel[id] * pips / UPGRADES[id].maxLevel;
-            for (int k = 0; k < pips; k++) {
-                if (k < full) rect(56 + w + k * 6, y + 3, 4, 4, TC(TH->pointer), 255);
-                else          rect(56 + w + k * 6, y + 3, 4, 4, TC(TH->rowShadow), 255);
-            }
-            drawTextf(AL_LEFT, 56 + w + pips * 6 + 4, y, 0.36f, C2D_Color32(200, 180, 150, 255), "Lv %d/%d",
-                      upgradeLevel[id], upgradeMax(id));
+    int ids[NUM_UPGRADES], n = upgradesInTab(shopTab, ids);   // at most 7: every tab fits, no scrolling
+    for (int i = 0; i < n && i < 7; i++) {
+        int id = ids[i], lv = upgradeLevel[id], mx = upgradeMax(id);
+        float y = 67 + i * 20.5f, x = 26, w = 196;
+        bool sel = i == menuSel, special = UPGRADES[id].onlyIn != 0;
+        shopListRow(x, y, w, 18, sel, special);
+        upgradeIcon(id, x + 4, y + 3);
+        float tw = drawTextf(AL_LEFT, x + 21, y + 2, 0.42f, special ? C2D_Color32(TC(t->special), 255) : white(), "%s", UPGRADES[id].name);
+        if (upgradeIsNew(id) && !upEver[id]) {           // NEW until you buy it the first time
+            float nx = x + 21 + tw + 4;
+            rect(nx, y + 4, 22, 10, 120, 80, 20, 255);
+            rect(nx + 1, y + 5, 20, 8, 255, 214, 90, 255);
+            drawTextf(AL_CENTER, nx + 11, y + 3, 0.33f, C2D_Color32(70, 34, 10, 255), "NEW");
         }
-
-        char desc[96];                  // longest upgrade description can reach 65 bytes
-        describeUpgrade(id, desc, sizeof(desc));
-        drawTextf(AL_LEFT, 48, y + 11, 0.37f, C2D_Color32(TC(TH->desc), 255), "%s", desc);
-
-        if (upgradeLevel[id] >= upgradeMax(id)) {
-            drawTextf(AL_RIGHT, 368, y + 3, 0.5f, C2D_Color32(185, 185, 195, 255), "MAX");
-        } else {
+        if (lv >= mx) drawTextf(AL_RIGHT, x + w - 4, y + 3, 0.38f, C2D_Color32(TC(t->pointer), 255), "MAX");
+        else {
             long long cost = upgradeCost(id);
-            drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= cost ? green() : red(), "$%s", moneyStr(cost));
+            drawTextf(AL_RIGHT, x + w - 4, y + 3, 0.38f, money >= cost ? green() : red(), "$%s", moneyStr(cost));
         }
+        float px = x + 21, pw = w - 25;                  // level progress along the bottom of the row
+        rect(px, y + 15, pw, 1, TC(t->rowShadow), 255);
+        if (mx > 0) rect(px, y + 15, pw * lv / mx, 1, TC(t->pointer), 220);
     }
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   Up/Down: select   A: buy   B: close");
+    if (shopTab == ST_SPECIAL) drawKeeperCorner(67 + n * 20.5f + 6);
+    if (n > 0) drawUpgradeCard(ids[menuSel < n ? menuSel : n - 1]);
+    drawTextf(AL_CENTER, 200, 216, 0.38f, grey(), "L/R: tab    Up/Down: pick    A: buy    X: buy max    B: close");
 }
 
 static void drawShop(void) {            // in that world's look (the Wardrobe / Pet Corner panels stay Haven's)
@@ -6830,7 +7253,8 @@ static void drawAlchemy(void) {
             rect(24, y - 2, 352, 26, r == menuSel ? 70 : 32, r == menuSel ? 45 : 28, r == menuSel ? 110 : 50, 255);
             drawTextf(AL_LEFT, 32, y - 2, 0.46f, potions[i] > 0 ? white() : grey(), "%s", RECIPES[i].name);
             drawTextf(AL_RIGHT, 368, y - 2, 0.46f, potions[i] > 0 ? gold() : grey(), "Owned: %d", potions[i]);
-            drawTextf(AL_LEFT, 32, y + 11, 0.37f, purple(), "%s x%d, 15 min each (stacks up to 4x)", KIND_LABELS[RECIPES[i].kind], RECIPES[i].mult);
+            drawTextf(AL_LEFT, 32, y + 11, 0.37f, purple(), "%s x%d, %d min each (stacks up to %dx)", KIND_LABELS[RECIPES[i].kind], RECIPES[i].mult,
+                      (potionFrames() + 3599) / 3600, POTION_STACK);
         }
         drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   X: drink   B: close");
         return;
@@ -6994,7 +7418,7 @@ static void drawQuests(void) {
         fmtNum(b, sizeof(b), q->goal);
         drawTextf(AL_LEFT, 244, y + 15, 0.38f, grey(), "%s / %s", a, b);
 
-        if (q->cash > 0) { fmtNum(a, sizeof(a), q->cash); drawTextf(AL_LEFT, 36, y + 30, 0.38f, green(), "Reward: $%s", a); }
+        if (q->cash > 0) { fmtNum(a, sizeof(a), questCash(q)); drawTextf(AL_LEFT, 36, y + 30, 0.38f, green(), "Reward: $%s", a); }
         else if (q->recipe >= 0) drawTextf(AL_LEFT, 36, y + 30, 0.38f, purple(), "Reward: ingredients for a %s (%d ore)", RECIPES[q->recipe].name, questRewardOre(q));
 
         if (q->claimed)   drawTextf(AL_RIGHT, 368, y + 29, 0.42f, grey(), "CLAIMED");
@@ -7209,7 +7633,7 @@ static void drawMerchantMenu(void) {
         dealInfo(i, d, sizeof(d));
         drawTextf(AL_LEFT, 46, y + 14, 0.37f, sold ? grey() : purple(), "%s", d);
         if (sold) drawTextf(AL_RIGHT, 368, y + 6, 0.48f, grey(), "SOLD OUT");
-        else drawTextf(AL_RIGHT, 368, y + 6, 0.48f, money >= deals[i].price ? green() : red(), "$%s", moneyStr(deals[i].price));
+        else drawTextf(AL_RIGHT, 368, y + 6, 0.48f, money >= dealCost(i) ? green() : red(), "$%s", moneyStr(dealCost(i)));
     }
     drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: select   A: buy   B: close");
 }
@@ -7447,6 +7871,7 @@ static void drawTownHud(void) {
     if (menu == MENU_SHOP)   drawShop();
     if (menu == MENU_WARDROBE) drawWardrobeMenu();
     if (menu == MENU_PETS)   drawPetMenu();
+    if (menu == MENU_FORGE)  drawToolWallTop();
     if (menu == MENU_TALK)   npcuiDraw();
     if (menu == MENU_ALCH)   drawAlchemy();
     if (menu == MENU_SELL)   drawSellMenu();
@@ -7498,7 +7923,7 @@ static u32 spotColor3(int sp) {
     if (sp == SPOT_QUEST && anyQuestReady()) return gold();
     if (sp == SPOT_FISH) return C2D_Color32(140, 200, 255, 255);
     if (sp == SPOT_COOP) return C2D_Color32(140, 230, 255, 255);
-    if (sp == SPOT_WARDROBE || sp == SPOT_SHOPKEEP) return gold();
+    if (sp == SPOT_WARDROBE || sp == SPOT_SHOPKEEP || sp == SPOT_TOOLWALL) return gold();
     if (sp == SPOT_PETS) return C2D_Color32(255, 190, 150, 255);
     return white();
 }
@@ -7510,6 +7935,7 @@ static void hint3d(char* out, size_t n, u32* col) {
     else if (nearShop())   { snprintf(out, n, "A: Go into the Shop"); *col = white(); }
     else if (spot3 == SPOT_SHOPKEEP) { snprintf(out, n, keeperIntroSeen() ? "A: Shop with %s" : "A: Talk to %s", places3dNpcName(NPC_BARNABY)); *col = gold(); }
     else if (spot3 == SPOT_SHOPDOOR) { snprintf(out, n, "A: Leave the Shop"); *col = white(); }
+    else if (spot3 == SPOT_TOOLWALL) { snprintf(out, n, "A: Look at the %s", PICKS[pickWorldFirst(curCave)].drill ? "drills" : "pickaxes"); *col = gold(); }
     else if (spot3 == SPOT_WARDROBE) { snprintf(out, n, "A: Change your look"); *col = gold(); }
     else if (spot3 == SPOT_PETS)     { snprintf(out, n, petIntroSeen ? "A: See Willow's pets" : "A: Talk to Willow"); *col = C2D_Color32(255, 190, 150, 255); }
     else if (nearAlch())   { snprintf(out, n, "A: Alchemist"); *col = white(); }
@@ -7602,7 +8028,8 @@ static void drawWorldOverlay3(float iod) {
         for (int sp = SPOT_MARKET; sp < NUM_SPOTS_ALL; sp++) {
             if (sp == SPOT_CART) continue;
             if (sp == SPOT_COOP) continue;                         // the Co-op Camp is gone (co-op is on the title menu)
-            if ((sp == SPOT_SHOPKEEP || sp == SPOT_SHOPDOOR) != inShop) continue;
+            if ((sp == SPOT_SHOPKEEP || sp == SPOT_SHOPDOOR || sp == SPOT_TOOLWALL) != inShop) continue;
+            if (sp == SPOT_TOOLWALL && spot3 != sp) continue;      // (the rack has its own sign: named only up close)
             if (sp == SPOT_PORTAL && !cavesPortalOpen()) continue;
             if (sp == SPOT_TEMPLE && !rebirthUnlocked) continue;
             if (sp == SPOT_MERCHANT && !merchantHere()) continue;
@@ -7981,6 +8408,294 @@ static void drawWrapped(float x, float y, float w, float sc, u32 col, const char
         p = *e ? e + 1 : e;
     }
     if (n) { line[n] = 0; drawTextf(AL_CENTER, x + w / 2, y, sc, col, "%s", line); }
+}
+
+// ===================================================================
+//  The tool wall (chase #55, #56): walk up to the Shop's rack and its touch GUI opens on the
+//  bottom screen, in that world's Shop look (SHOP_THEMES). Left: the world's set as cards.
+//  Right: the chosen tool big, its damage, perk and what it costs (money + ores). Tap a card
+//  to look, tap FORGE to buy it. D-Pad / A / B work too.
+// ===================================================================
+static void twPanel(void) {
+    const ShopTheme* t = TH;
+    int w = uiShopTheme, f = frameCount;
+    rect(0, 0, 320, 240, TC(t->border), 255);
+    rect(2, 2, 316, 236, TC(t->plank), 255);
+    if (w == 4) {                                                    // marble veins
+        for (int k = 0; k < 8; k++) for (int y = 24; y < 238; y += 2) rect(8 + k * 42 + (y - 24) / 5, y, 1, 1, TC(t->seam), 160);
+    } else {
+        for (int x = 2; x < 318; x += 26) rect(x, 23, 1, 215, TC(t->seam), 255);   // plank seams
+    }
+    rect(2, 2, 316, 20, TC(t->header), 255);                         // header
+    rect(2, 22, 316, 1, TC(t->trim), 255);
+    rect(2, 208, 316, 1, TC(t->trim), 255);                          // above the buttons
+    static const int RX[2] = { 3, 314 }, RY[2] = { 3, 234 };
+    for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) rect(RX[i], RY[j], 3, 3, TC(t->rivet), 255);
+    // the world's touches, as on the Shop counter's menu
+    if (w == 1) {                                                    // embers rising, a glowing seam, rivets
+        for (int i = 0; i < 10; i++) {
+            int a = (f + i * 37) % 90, x = 10 + (i * 53) % 300 + (int)(3 * sinf((f + i * 20) * 0.05f));
+            rect(x, 236 - a * 0.25f, 1, 1, 255, 140 + (i * 7) % 80, 40, 255 - a * 2);
+        }
+        for (int x = 14; x < 310; x += 30) rect(x, 5, 2, 2, 120, 110, 116, 255);
+        rect(2, 207, 316, 1, 255, 90, 20, 120 + (int)(60 * sinf(f * 0.08f)));
+    } else if (w == 2) {                                             // snow on the header, icicles, flakes
+        for (int x = 2; x < 318; x += 4) { int h = 2 + ((x * 7) % 5 == 0) + ((x / 4) % 3 == 0); rect(x, 0, 4, h, 244, 248, 255, 255); }
+        for (int x = 8; x < 314; x += 9) { int l = 2 + (x * 13) % 5; rect(x, 23, 1, l, 200, 230, 250, 230); }
+        for (int i = 0; i < 10; i++) {
+            int y = (f / 2 + i * 41) % 28, x = 8 + (i * 61) % 304 + (int)(2 * sinf((f + i * 30) * 0.04f));
+            rect(x, 209 + y, 1, 1, 255, 255, 255, 200);
+        }
+    } else if (w == 3) {                                             // moss, glowing caps, spores
+        for (int x = 2; x < 318; x += 3) rect(x, 23, 3, 1 + (x * 5) % 4, 70 + (x * 3) % 30, 130 + (x * 7) % 30, 56, 255);
+        static const int CX[2] = { 8, 308 };
+        for (int i = 0; i < 2; i++) {
+            float g = 0.75f + 0.25f * sinf(f * 0.05f + i);
+            rect(CX[i] + 1, 229, 1, 5, 230, 220, 200, 255);
+            rect(CX[i] - 1, 227, 5, 2, (int)(120 * g), (int)(255 * g), (int)(200 * g), 255);
+        }
+        for (int i = 0; i < 8; i++) {
+            int a = (f + i * 53) % 160, x = 14 + (i * 37) % 292 + (int)(6 * sinf((f + i * 25) * 0.03f));
+            rect(x, 236 - a * 0.12f, 1, 1, 170, 255, 200, 200 - a);
+        }
+    } else if (w == 4) {                                             // twinkling stars, gold corner stars
+        for (int i = 0; i < 32; i++) {
+            int x = 4 + (i * 97) % 312, y = 24 + (i * 61) % 212;
+            rect(x, y, 1, 1, 230, 232, 255, 60 + (int)(90 * (0.5f + 0.5f * sinf(f * 0.06f + i * 1.7f))));
+        }
+    }
+}
+// a card in the Shop's row style (outlined when chosen)
+static void twCard(float x, float y, float w, float h, bool sel) {
+    const ShopTheme* t = TH;
+    if (sel) { rect(x - 2, y - 2, w + 4, h + 4, TC(t->outline), 255); rect(x - 1, y - 1, w + 2, h + 2, TC(t->outlineIn), 255); }
+    rect(x, y, w, h, TC(sel ? t->rowSel : t->row), 255);
+    rect(x, y, w, 1, TC(sel ? t->rowHiSel : t->rowHi), 255);
+    rect(x, y + h - 1, w, 1, TC(t->rowShadow), 255);
+}
+static void twButton(float x, float y, float w, float h, bool live, const char* label) {
+    const ShopTheme* t = TH;
+    float g = live ? 0.75f + 0.25f * sinf(frameCount * 0.1f) : 1.0f;
+    rect(x, y, w, h, TC(t->rowShadow), 255);
+    if (live) {                                                      // ready: a glowing trim, the row's bright face
+        rect(x, y, w, h, (u8)(t->trim[0] * g), (u8)(t->trim[1] * g), (u8)(t->trim[2] * g), 255);
+        rect(x + 2, y + 2, w - 4, h - 4, TC(t->rowHiSel), 255);
+        rect(x + 2, y + 2, w - 4, 1, 255, 255, 255, 70);
+    } else {
+        rect(x + 1, y + 1, w - 2, h - 2, TC(t->tabOff), 255);
+    }
+    float sc = 0.48f;
+    while (sc > 0.32f && fontWidth(label, sc) > w - 10) sc -= 0.02f;
+    drawTextf(AL_CENTER, x + w / 2, y + h / 2 - 8 * sc / 0.48f - 1, sc,
+              live ? C2D_Color32(TC(t->title), 255) : C2D_Color32(TC(t->tabOffText), 255), "%s", label);
+}
+// The tool's own model from the side at full detail (wardrobe3dToolIcon), drawn 2x: built when you pick it
+static IconRun twRuns[(W3_ICON_W + 2) * (W3_ICON_H + 2)];
+static int twRunN, twIconTool = -1, twIconW, twIconH;
+static void twMakeIcon(int t) {
+    static u8 big[W3_ICON_H][W3_ICON_W][4];
+    static u8 px[W3_ICON_H + 2][W3_ICON_W + 2][4];
+    twIconTool = t; twRunN = 0; twIconW = twIconH = 0;
+    if (!wardrobe3dToolIcon(t, big)) return;
+    memset(px, 0, sizeof px);
+    for (int y = 0; y < W3_ICON_H; y++) for (int x = 0; x < W3_ICON_W; x++)
+        if (big[y][x][3]) { memcpy(px[y + 1][x + 1], big[y][x], 3); px[y + 1][x + 1][3] = 255; }
+    for (int y = 0; y < W3_ICON_H + 2; y++) for (int x = 0; x < W3_ICON_W + 2; x++) {   // dark outline
+        if (px[y][x][3] == 255) continue;
+        bool edge = false;
+        for (int k = 0; k < 4 && !edge; k++) {
+            int nx = x + (k == 0) - (k == 1), ny = y + (k == 2) - (k == 3);
+            if (nx >= 0 && ny >= 0 && nx < W3_ICON_W + 2 && ny < W3_ICON_H + 2 && px[ny][nx][3] == 255) edge = true;
+        }
+        if (edge) { px[y][x][0] = 34; px[y][x][1] = 24; px[y][x][2] = 20; px[y][x][3] = 254; }
+    }
+    int x0 = 99, y0 = 99, x1 = -1, y1 = -1;
+    for (int y = 0; y < W3_ICON_H + 2; y++) for (int x = 0; x < W3_ICON_W + 2; x++) if (px[y][x][3]) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    if (x1 < 0) return;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; ) {
+            if (!px[y][x][3]) { x++; continue; }
+            int e = x + 1;
+            while (e <= x1 && px[y][e][3] && !memcmp(px[y][e], px[y][x], 3)) e++;
+            twRuns[twRunN++] = (IconRun){ (u8)(x - x0), (u8)(y - y0), (u8)(e - x), px[y][x][0], px[y][x][1], px[y][x][2] };
+            x = e;
+        }
+    twIconW = x1 - x0 + 1; twIconH = y1 - y0 + 1;
+}
+// dim = not forgeable yet: a dark silhouette, as on the rack
+static void twBigIcon(int t, float cx, float cy, bool dim) {
+    if (twIconTool != t) twMakeIcon(t);
+    float ox = floorf(cx - twIconW), oy = floorf(cy - twIconH);
+    for (int i = 0; i < twRunN; i++) {
+        const IconRun* r = &twRuns[i];
+        u8 R = r->r, G = r->g, B = r->b;
+        if (dim) { R = R / 4 + 26; G = G / 4 + 24; B = B / 4 + 28; }
+        rect(ox + r->x * 2, oy + r->y * 2, r->w * 2, 2, R, G, B, 255);
+    }
+}
+static void twOreIcon(int ore, float x, float y) {         // a 12 x 12 ore block
+    C2D_ViewTranslate(x, y);
+    C2D_ViewScale(0.75f, 0.75f);
+    drawOreBlock(ore, 0, 0, 100, 0);
+    C2D_ViewReset();
+}
+static void twLock(float x, float y, u8 a) {               // a little padlock
+    rect(x + 1, y, 5, 1, 150, 150, 165, a); rect(x, y + 1, 1, 3, 150, 150, 165, a); rect(x + 6, y + 1, 1, 3, 150, 150, 165, a);
+    rect(x - 1, y + 4, 9, 6, 120, 120, 135, a); rect(x + 3, y + 6, 1, 2, 40, 40, 50, a);
+}
+// "Draconium" from "Draconium Pickaxe" (the cards are narrow)
+static const char* twShort(const char* name) {
+    static char b[24];
+    int k = 0;
+    while (name[k] && name[k] != ' ' && k < (int)sizeof b - 1) { b[k] = name[k]; k++; }
+    b[k] = 0;
+    return b;
+}
+static void drawToolWall(void) {
+    uiShopTheme = curCave;
+    const ShopTheme* t = TH;
+    int w = curCave, f = pickWorldFirst(w), n = pickWorldCount(w), pitch = toolWallPitch();
+    if (menuSel >= n) menuSel = n - 1;
+    if (menuSel < 0) menuSel = 0;
+    twPanel();
+    drawTextf(AL_LEFT, 9, 4, 0.42f, C2D_Color32(TC(t->title), 255), "%s", shops3dName(w));
+    drawTextf(AL_RIGHT, 311, 3, 0.48f, green(), "$%s", moneyStr(money));
+
+    // ---- the set ----
+    int nx = nextPickIn(w);
+    for (int i = 0; i < n; i++) {
+        int id = f + i;
+        float y = TW_LIST_Y + i * pitch, h = pitch - 3;
+        bool sel = i == menuSel, owned = pickOwned[id], next = id == nx;
+        twCard(TW_LIST_X, y, TW_LIST_W, h, sel);
+        float iy = y + (h - 18) / 2;
+        rect(TW_LIST_X + 3, iy - 1, 20, 20, TC(t->rowShadow), 255);  // a little plate behind the icon
+        drawToolIcon(TW_LIST_X + 4, iy, &PICKS[id]);
+        if (!owned && !next) { rect(TW_LIST_X + 3, iy - 1, 20, 20, TC(t->rowShadow), 170); twLock(TW_LIST_X + 10, iy + 5, 255); }
+        float ty = y + h / 2 - 12;
+        drawTextf(AL_LEFT, TW_LIST_X + 27, ty, 0.42f, owned || next ? white() : grey(), "%s", twShort(PICKS[id].name));
+        u32 sc; const char* st;
+        if (id == pickTier)  { st = "IN HAND"; sc = green(); }
+        else if (owned)      { st = "OWNED";   sc = C2D_Color32(185, 185, 195, 255); }
+        else if (next)       { st = canCraftPick(id) ? "READY TO FORGE" : "NEXT UP"; sc = canCraftPick(id) ? green() : gold(); }
+        else                 { st = "LOCKED";  sc = C2D_Color32(145, 145, 165, 255); }
+        drawTextf(AL_LEFT, TW_LIST_X + 27, ty + 12, 0.3f, sc, "%s", st);
+        if (id == pickTier) rect(TW_LIST_X + TW_LIST_W - 7, y + h / 2 - 2, 4, 4, 130, 238, 130, 255);   // a green dot
+    }
+
+    // ---- the chosen tool ----
+    int id = f + menuSel;
+    const PickInfo* pk = &PICKS[id];
+    bool owned = pickOwned[id], next = id == nx;
+    twCard(TW_DET_X, TW_DET_Y, TW_DET_W, TW_DET_H, false);
+    {   // the picture: a dark plate with a soft glow in the tool's color
+        float bx = TW_DET_X + 5, by = TW_DET_Y + 5, bw = 90, bh = 78;
+        rect(bx, by, bw, bh, TC(t->rowShadow), 255);
+        rect(bx + 1, by + 1, bw - 2, bh - 2, TC(t->header), 255);
+        if (owned || next)
+            for (int k = 0; k < 3; k++) {
+                float in = 8 + k * 9;
+                rect(bx + in, by + in * 0.8f, bw - in * 2, bh - in * 1.6f, pk->r, pk->g, pk->b, 14);
+            }
+        rect(bx + 1, by + 1, bw - 2, 1, TC(t->rowHi), 255);
+        twBigIcon(id, bx + bw / 2, by + bh / 2, !owned && !next);
+        if (!owned && !next) twLock(bx + bw - 13, by + 5, 255);
+        if (forgeFlash > 0) {                                        // just forged: a flash and sparks flying out
+            float k = forgeFlash / 45.0f;
+            rect(bx + 1, by + 1, bw - 2, bh - 2, 255, 250, 220, (u8)(150 * k * k));
+            for (int s = 0; s < 14; s++) {
+                float a = s * 0.4488f + 0.3f, d = (1.0f - k) * 46.0f + 6.0f;
+                float sx = bx + bw / 2 + cosf(a) * d * (1.0f + (s % 3) * 0.15f), sy = by + bh / 2 + sinf(a) * d * 0.8f;
+                rect(sx - 1, sy - 1, 2, 2, TC(t->pointer), (u8)(255 * k));
+            }
+            forgeFlash--;
+        }
+    }
+    {   // damage, place in the set, state
+        float x = TW_DET_X + 102, y = TW_DET_Y + 6;
+        drawTextf(AL_LEFT, x, y, 0.3f, C2D_Color32(TC(t->desc), 255), "DAMAGE");
+        drawTextf(AL_LEFT, x, y + 9, 0.58f, gold(), "x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100);
+        drawTextf(AL_LEFT, x, y + 30, 0.3f, C2D_Color32(TC(t->desc), 255), "TIER");
+        drawTextf(AL_LEFT, x, y + 39, 0.42f, white(), "%d of %d", menuSel + 1, n);
+        const char* st; u8 cr, cg, cb;
+        if (id == pickTier)  { st = "IN HAND"; cr = 60;  cg = 130; cb = 60; }
+        else if (owned)      { st = "OWNED";   cr = 90;  cg = 90;  cb = 100; }
+        else if (next)       { st = "NEXT UP"; cr = 150; cg = 110; cb = 30; }
+        else                 { st = "LOCKED";  cr = 60;  cg = 60;  cb = 72; }
+        float cw = fontWidth(st, 0.34f) + 10;
+        rect(x, y + 57, cw, 14, TC(t->rowShadow), 255);
+        rect(x + 1, y + 58, cw - 2, 12, cr, cg, cb, 255);
+        drawTextf(AL_LEFT, x + 5, y + 58, 0.34f, white(), "%s", st);
+    }
+    float name = 0.5f;
+    while (name > 0.36f && fontWidth(pk->name, name) > TW_DET_W - 10) name -= 0.02f;
+    drawTextf(AL_CENTER, TW_DET_X + TW_DET_W / 2, TW_DET_Y + 84, name, C2D_Color32(TC(t->title), 255), "%s", pk->name);
+    drawWrapped(TW_DET_X + 6, TW_DET_Y + 100, TW_DET_W - 12, 0.34f,
+                pk->perk == PERK_NONE ? grey() : perkActive(id) ? green() : C2D_Color32(TC(t->desc), 255), pk->perkText);
+
+    // ---- what it costs ----
+    float cy = TW_DET_Y + 122;
+    rect(TW_DET_X + 6, cy, TW_DET_W - 12, 1, TC(t->trim), 140);
+    if (owned) {
+        drawTextf(AL_CENTER, TW_DET_X + TW_DET_W / 2, cy + 10, 0.4f, id == pickTier ? green() : white(), "%s",
+                  id == 0 ? "Your trusty starting pickaxe" : id == pickTier ? "Forged - it's in your hand" : "Forged - it's yours");
+        if (PICKS[pickTier].world == w && id != pickTier)
+            drawTextf(AL_CENTER, TW_DET_X + TW_DET_W / 2, cy + 26, 0.32f, grey(), "Its perk stacks with the one in hand");
+        else if (PICKS[pickTier].world != w)
+            drawTextf(AL_CENTER, TW_DET_X + TW_DET_W / 2, cy + 26, 0.32f, grey(), "You hold the best tool you own");
+    } else {
+        long long cost = PICK_COST[id];
+        u32 off = C2D_Color32(145, 145, 165, 255);
+        drawTextf(AL_LEFT, TW_DET_X + 8, cy + 3, 0.34f, C2D_Color32(TC(t->desc), 255), "COST");
+        drawTextf(AL_RIGHT, TW_DET_X + TW_DET_W - 8, cy + 2, 0.46f, !next ? off : money >= cost ? green() : red(), "$%s", moneyStr(cost));
+        int row = 0;
+        for (int j = 0; j < 3; j++) {
+            int ore = pk->ing[j][0], need = pk->ing[j][1];
+            if (need <= 0) continue;
+            float ry = cy + 15 + row * 12;
+            int have = inventory[ore];
+            twOreIcon(ore, TW_DET_X + 8, ry - 1);
+            drawTextf(AL_LEFT, TW_DET_X + 24, ry - 2, 0.34f, next ? white() : off, "%s", BLOCKS[ore].name);
+            drawTextf(AL_RIGHT, TW_DET_X + TW_DET_W - 8, ry - 2, 0.34f, !next ? off : have >= need ? green() : red(), "%d/%d", have > 9999 ? 9999 : have, need);
+            float bw = TW_DET_W - 32, fr = have >= need ? 1.0f : (float)have / need;
+            rect(TW_DET_X + 24, ry + 10, bw, 1, TC(t->rowShadow), 255);
+            if (have >= need) rect(TW_DET_X + 24, ry + 10, bw, 1, 110, 220, 110, next ? 255 : 110);
+            else              rect(TW_DET_X + 24, ry + 10, bw * fr, 1, TC(t->pointer), next ? 255 : 110);
+            row++;
+        }
+    }
+
+    // ---- buttons ----
+    twButton(TW_LIST_X, TW_BTN_Y, TW_LIST_W, TW_BTN_H, false, "CLOSE");
+    char lab[40];
+    bool live = false;
+    if (id == pickTier)       snprintf(lab, sizeof lab, "IN HAND");
+    else if (owned)           snprintf(lab, sizeof lab, "OWNED");
+    else if (!next)           snprintf(lab, sizeof lab, "FORGE THE %s FIRST", twShort(PICKS[nx >= 0 ? nx : id].name));
+    else if (!pickHasOres(id)) snprintf(lab, sizeof lab, "NEED MORE ORE");
+    else if (money < PICK_COST[id]) snprintf(lab, sizeof lab, "NEED $%s MORE", moneyStr(PICK_COST[id] - money));
+    else { snprintf(lab, sizeof lab, "FORGE  $%s", moneyStr(PICK_COST[id])); live = true; }
+    for (char* c = lab; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+    twButton(TW_DET_X, TW_BTN_Y, TW_DET_W, TW_BTN_H, live, lab);
+    uiShopTheme = 0;
+}
+// The top screen while the tool wall is open: a small note in the Shop's look
+static void drawToolWallTop(void) {
+    uiShopTheme = curCave;
+    const ShopTheme* t = TH;
+    const char* msg = "Tap a tool on the touch screen    A: forge    B: back";
+    float w = fontWidth(msg, 0.4f) + 20;
+    rect(200 - w / 2 - 2, 196, w + 4, 22, TC(t->border), 235);
+    rect(200 - w / 2, 198, w, 18, TC(t->header), 235);
+    rect(200 - w / 2, 198, w, 1, TC(t->trim), 255);
+    rect(200 - w / 2, 215, w, 1, TC(t->trim), 255);
+    drawTextf(AL_CENTER, 200, 199, 0.4f, C2D_Color32(TC(t->title), 255), "%s", msg);
+    uiShopTheme = 0;
 }
 static void drawModPick(void) {
     rect(0, 0, 320, 240, 8, 4, 16, 235);
@@ -8367,7 +9082,7 @@ static void drawQuestsPage(void) {
         if (ch > 44) {
             if (q->claimed) drawTextf(AL_LEFT, 11, y + 30, 0.32f, grey(), "Claimed");
             else if (ready) drawTextf(AL_LEFT, 11, y + 30, 0.32f, gold(), "Done! Claim it at the Quest Board");
-            else if (q->cash > 0) drawTextf(AL_LEFT, 11, y + 30, 0.32f, green(), "Reward: $%s", moneyStr(q->cash));
+            else if (q->cash > 0) drawTextf(AL_LEFT, 11, y + 30, 0.32f, green(), "Reward: $%s", moneyStr(questCash(q)));
             else if (q->recipe >= 0) drawTextf(AL_LEFT, 11, y + 30, 0.32f, purple(), "Reward: potion ingredients");
         }
     }
@@ -8555,6 +9270,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     }
     if (menu == MENU_FISH)    { drawFishing(); return; }   // the fish are in 3D on the top screen
     if (menu == MENU_FISHLOG) { drawFishLog(); return; }
+    if (menu == MENU_FORGE)   { drawToolWall(); return; }   // the Shop's tool wall: its own touch GUI
 
     // Cave walls on both sides; the look changes with the cave and the depth
     int theme = mineTheme(curCave, floorNum);
