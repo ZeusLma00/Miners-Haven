@@ -47,10 +47,13 @@
 #include "wardrobe3d.h"      // tool models -> Shop icons
 #include "npcui.h"         // NPC dialogue box
 
-// Debug cheats (set to 0 before you release):
-//   ZL = open/close the cheat menu (New 3DS only). Pick a cheat with
-//   Up/Down and press A; B or ZL closes it.
-#define DEBUG_CHEATS 1
+// Debug cheats: ZL = open/close the cheat menu (New 3DS only). Pick a cheat
+// with Up/Down and press A; B or ZL closes it.
+// The Makefile sets this: plain "make" (the debug .3dsx) passes 1, and
+// "make cia" always builds the release with 0, so a .cia can't ship cheats.
+#ifndef DEBUG_CHEATS
+#define DEBUG_CHEATS 0
+#endif
 
 #ifndef SAVE_PATH
 #define SAVE_PATH "sdmc:/3ds/MinersHaven.sav"
@@ -1137,9 +1140,13 @@ static void noteSale(long long total) {
     long long b = sellBoostPct();
     if (b > 100 && total > 0) saleBoostExtra += total - total * 100 / b;
 }
+static int invFree(int t) {                     // ore you can sell or spend (not locked in a co-op trade)
+    int n = inventory[t] - coopTradeLocked(t);
+    return n > 0 ? n : 0;
+}
 static long long sellTotal(void) {
     double sum = 0;
-    for (int t = STONE; t < NUM_TYPES; t++) sum += (double)inventory[t] * orePriceX100(t) / 100.0;
+    for (int t = STONE; t < NUM_TYPES; t++) sum += (double)invFree(t) * orePriceX100(t) / 100.0;
     double v = sum * (double)valuePermille() / 1000.0;
     return v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
 }
@@ -3530,9 +3537,11 @@ void mhcPetTake(int pet, int xp) {                  // traded to you, level and 
     saveDirty = true;
 }
 void mhcDrawPet(int pet, float cx, float cy) { if (pet >= 0 && pet < NUM_PETS) drawPetSprite(pet, cx, cy, 0, false, false); }
+long long mhcTapRefHp(void) {                    // the block a tap fraction is measured against (see mhcTapFrac)
+    return poolN > 0 ? blockHpAt(pool[0], floorNum, curCave) * coopScale() : 0;
+}
 u32 mhcTapFrac(void) {
-    if (poolN <= 0) return 0;
-    long long h = blockHpAt(pool[0], floorNum, curCave) * coopScale();
+    long long h = mhcTapRefHp();
     if (h <= 0) return 0;
     unsigned long long f = (unsigned long long)tapDamage() * COOP_FRAC_ONE / (unsigned long long)h;
     return f > COOP_FRAC_ONE ? COOP_FRAC_ONE : (u32)f;
@@ -3644,7 +3653,7 @@ static bool touchCell(touchPosition t, int* cx, int* cy) {
 // ===================================================================
 static void sellAll(void) {
     long long total = sellTotal();
-    for (int t = STONE; t < NUM_TYPES; t++) inventory[t] = 0;
+    for (int t = STONE; t < NUM_TYPES; t++) inventory[t] -= invFree(t);   // trade-locked ore stays
     if (total > 0) {
         addMoney(total);
         statEarned += total;
@@ -3685,7 +3694,7 @@ static void cartTick(void) {
     for (int pass = 0; pass < 2 && n == 0; pass++) {
         potionsToo = pass == 0;                     // 2nd try: only keep the pickaxe ores
         for (int t = STONE; t < NUM_TYPES; t++) {
-            int sell = inventory[t] - cartKeep(t, potionsToo);
+            int sell = invFree(t) - cartKeep(t, potionsToo);
             if (sell > 0) { sum += (double)sell * orePriceX100(t) / 100.0; n += sell; }
         }
     }
@@ -3694,7 +3703,7 @@ static void cartTick(void) {
         return;
     }
     for (int t = STONE; t < NUM_TYPES; t++) {
-        int sell = inventory[t] - cartKeep(t, potionsToo);
+        int sell = invFree(t) - cartKeep(t, potionsToo);
         if (sell > 0) inventory[t] -= sell;
     }
     double v = sum * (double)valuePermille() / 1000.0 * cartPct() / 100.0;
@@ -3727,7 +3736,8 @@ static int sellRowType(int row) {    // ore type shown on a row, or -1
 }
 static void sellSome(int type, int count) {
     if (type < 0 || count <= 0) return;
-    if (count > inventory[type]) count = inventory[type];
+    if (count > invFree(type)) count = invFree(type);
+    if (count <= 0) { setToast("That ore is on the trade table"); return; }
     long long total = worthOf(type, count);
     inventory[type] -= count;
     addMoney(total);
@@ -3868,7 +3878,7 @@ static void upgradeValue(int id, int lv, char* out, size_t n) {
 static bool canCraft(int id) {
     if (id < 0 || id >= NUM_CRAFTABLE) return false;     // merchant-only potion
     for (int j = 0; j < 4; j++)
-        if (RECIPES[id].ing[j][1] > 0 && inventory[RECIPES[id].ing[j][0]] < RECIPES[id].ing[j][1]) return false;
+        if (RECIPES[id].ing[j][1] > 0 && invFree(RECIPES[id].ing[j][0]) < RECIPES[id].ing[j][1]) return false;
     return true;
 }
 
@@ -3985,7 +3995,7 @@ static void declineRebirth(void) {
 // A tool can be forged once it's the next one of its world's set and the ores are in your backpack
 static bool pickHasOres(int tier) {
     for (int j = 0; j < 3; j++)
-        if (PICKS[tier].ing[j][1] > 0 && inventory[PICKS[tier].ing[j][0]] < PICKS[tier].ing[j][1]) return false;
+        if (PICKS[tier].ing[j][1] > 0 && invFree(PICKS[tier].ing[j][0]) < PICKS[tier].ing[j][1]) return false;
     return true;
 }
 // ...and the money (PICK_COST) is in your pocket
@@ -6081,7 +6091,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             }
         } else if (menu == MENU_SELL) {
             int type = sellRowType(menuSel);
-            int have = type >= 0 ? inventory[type] : 0;
+            int have = type >= 0 ? invFree(type) : 0;                  // minus ore on a trade table
             if (kDown & (KEY_DUP | KEY_DDOWN)) sellQty = have;          // new ore: start at all of it
             int step = 0;
             if (kDown & KEY_DRIGHT) step += 1;

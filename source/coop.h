@@ -160,6 +160,7 @@ void coopOnFloorCleared(void);                             // onFloorCleared
 bool coopBlockRebirth(void);                               // startRebirth start: true = return (wait for both)
 bool coopBlockCaveSwitch(int cave);                        // switchCave start: true = return (guest: asked the host to move everyone)
 void coopOnCaveSwitched(int cave, u8 by);                  // host, after switching: everyone to that world + the plaza (by 0 = you)
+int  coopTradeLocked(int ore);                             // ore on your side of an open trade (can't be sold/used)
 int  coopTradeReserve(void);                               // backpack room an accepted trade still needs
 bool coopAssistMode(void);                                 // hits land even with a full backpack
 
@@ -245,6 +246,7 @@ int       mhcPetOut(int which);                   // 0 = first pet out, 1 = seco
 void      mhcPetGive(int pet);                    // traded away: no longer yours (put away if it was out)
 void      mhcPetTake(int pet, int xp);            // traded to you, with its XP
 void      mhcDrawPet(int pet, float cx, float cy);// pet sprite centered at (cx, cy) on the bottom screen
+long long mhcTapRefHp(void);                   // health of the block mhcTapFrac is measured against
 u32       mhcTapFrac(void);                      // one tap on this floor's commonest ore, as a fraction
 void      mhcSoloSave(void);                     // guest joining: remember own world + floor
 void      mhcSoloRestore(void);                  // session over: back to own world + floor

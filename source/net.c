@@ -50,6 +50,7 @@ typedef struct {
     int  lastRecvFrame, lastSendFrame;
     int  resendCount, quality;
     int  graceUntil;            // netGrace: no timeout before this frame (they're typing on the keyboard)
+    bool overflow;              // a reliable message didn't fit the queue: this link is out of sync, drop it
 } Peer;
 
 static NetState         state = NET_OFF;
@@ -81,6 +82,7 @@ static void peerReset(Peer* p, u8 id) {
     p->qHead = p->qCount = 0;
     p->outSeq = p->inSeq = 0;
     p->ackDirty = false;
+    p->overflow = false;
     p->unrelN = 0;
     p->lastRecvFrame = p->lastSendFrame = frame;
     p->resendCount = 0;
@@ -276,7 +278,11 @@ int netPeerQuality(u8 id) {
 
 // ---- queueing (per link) ----
 static bool queueRel(Peer* p, u8 from, u8 type, const void* data, u16 len) {
-    if (len > NET_MSG_MAX || p->qCount >= NET_QUEUE) return false;
+    if (len > NET_MSG_MAX) return false;
+    // A full queue means this link has fallen far behind. Dropping a reliable message would leave
+    // the two consoles with different floors (a block broken here stays solid there), so flag the
+    // link and netUpdate drops it with a notice instead of carrying on out of sync.
+    if (p->qCount >= NET_QUEUE) { p->overflow = true; return false; }
     QMsg* m = &p->queue[(p->qHead + p->qCount) % NET_QUEUE];
     m->rseq = ++p->outSeq;
     m->type = type;
@@ -491,6 +497,12 @@ void netPump(void) {
     for (int i = 0; i < NET_MAX_PEERS && state == NET_CONNECTED; i++) {
         Peer* p = &peers[i];
         if (!p->used) continue;
+        if (p->overflow) {
+            if (hosting) { setErr("A player's connection was too slow", 0); dropPeer(p->id, true); continue; }
+            setErr("Connection too slow", 0);
+            state = NET_LOST;
+            return;
+        }
         if (frame - p->lastRecvFrame > NET_TIMEOUT && frame >= p->graceUntil) {
             if (hosting) { setErr("A player timed out", 0); dropPeer(p->id, true); continue; }
             setErr("Host timed out", 0);
