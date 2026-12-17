@@ -88,12 +88,16 @@ bool places3dTownSolid(const C3State* s, float x, float z) {
 }
 
 // ---- spots ----
+#define RACK_Z0   296.4f                   // the tool rack on the Shop's east wall: first tool's z...
+#define RACK_ZLEN 3.2f                     // ...spread over this much
+#define RACK_ZMID (RACK_Z0 + RACK_ZLEN * 0.5f)
 static void spotXZ(int spot, float* x, float* z) {
     switch (spot) {
     case SPOT_WARDROBE: *x = WARD_X - 2.3f; *z = WARD_Z; return;
     case SPOT_PETS:     *x = -17.25f;       *z = ALLEY_Z; return;
     case SPOT_SHOPKEEP: *x = 0.0f;          *z = 297.4f; return;
     case SPOT_SHOPDOOR: *x = 0.0f;          *z = 301.3f; return;
+    case SPOT_TOOLWALL: *x = SHOP_HX - 1.0f; *z = RACK_ZMID; return;
     default:            *x = 9999; *z = 9999; return;
     }
 }
@@ -115,6 +119,9 @@ int places3dRoomSpot(const C3State* s) {
     if (dd < 1.4f) return SPOT_SHOPDOOR;
     spotXZ(SPOT_SHOPKEEP, &x, &z);
     float dk = (x - c3p.x) * (x - c3p.x) + (z - c3p.z) * (z - c3p.z);
+    // the tool rack on the east wall: walk up to it (closer to the wall than to the keeper)
+    float dw = SHOP_HX - c3p.x;
+    if (dw < 1.7f && c3p.z > RACK_Z0 - 0.5f && c3p.z < RACK_Z0 + RACK_ZLEN + 0.5f && dw * dw < dk) return SPOT_TOOLWALL;
     if (dk < 4.5f && fabsf(c3p.x) < COUNTER_HX + 0.6f) return SPOT_SHOPKEEP;
     return SPOT_NONE;
 }
@@ -124,6 +131,7 @@ void places3dSpotLabel(int spot, float out[3]) {
     case SPOT_PETS:     out[0] = WILLOW_X;      out[1] = 3.0f;  out[2] = ALLEY_Z; return;
     case SPOT_SHOPKEEP: out[0] = 0.0f;          out[1] = 2.45f; out[2] = BARNABY_Z; return;
     case SPOT_SHOPDOOR: out[0] = 0.0f;          out[1] = 2.7f;  out[2] = SHOP_Z1 - 0.1f; return;
+    case SPOT_TOOLWALL: out[0] = SHOP_HX - 0.5f; out[1] = 2.75f; out[2] = RACK_ZMID; return;
     default: out[0] = out[1] = out[2] = 0; return;
     }
 }
@@ -140,6 +148,7 @@ const char* places3dSpotName(int spot) {
         return up;
     }
     case SPOT_SHOPDOOR: return "EXIT";
+    case SPOT_TOOLWALL: return "TOOL WALL";
     default:            return "";
     }
 }
@@ -1233,6 +1242,12 @@ static unsigned char shopPickRgb[8][3] = { { 150, 110, 60 }, { 215, 120, 50 }, {
 
 static int  shopFirstTool = -1, shopHeldTool = -1;   // main.c PICKS ids: the rack's first tool, the one you hold
 void places3dSetShopTools(int firstTool, int heldTool) { shopFirstTool = firstTool; shopHeldTool = heldTool; }
+int places3dRackSlot(void) {
+    int n = shopPicks - 1;
+    if (n <= 1) return 0;
+    int i = (int)floorf((c3p.z - RACK_Z0) / (RACK_ZLEN / (n - 1)) + 0.5f);
+    return i < 0 ? 0 : i >= n ? n - 1 : i;
+}
 void places3dSetShopInfo(int numPicks, const unsigned char (*rgb)[3], int ownedMask, bool drills) {
     if (numPicks > 8) numPicks = 8;
     shopPicks = numPicks;
@@ -1571,7 +1586,7 @@ static void shopRackBuild(void) {
         c3pFaceTint(TEX_PLANK, o, U, V, 0, 1.2f, 2.8f, 0, 0.8f, board);
         int n = shopPicks - 1;
         for (int i = 0; i < n; i++) {
-            float z = 296.4f + i * (3.2f / (n > 1 ? n - 1 : 1));
+            float z = RACK_Z0 + i * (RACK_ZLEN / (n > 1 ? n - 1 : 1));
             // as big as the rack allows (heads are ~19 voxels across, tools ~29 long, middle ~8.5 up the handle)
             float sc = n > 1 ? 3.2f / (n - 1) / 21.0f : RACK_SCALE;
             if (sc > RACK_SCALE) sc = RACK_SCALE;
