@@ -8113,8 +8113,6 @@ static void twPanel(void) {
             int x = 4 + (i * 97) % 312, y = 24 + (i * 61) % 212;
             rect(x, y, 1, 1, 230, 232, 255, 60 + (int)(90 * (0.5f + 0.5f * sinf(f * 0.06f + i * 1.7f))));
         }
-        static const int SX[2] = { 5, 310 };
-        for (int i = 0; i < 2; i++) { rect(SX[i] + 2, 8, 1, 5, TC(t->trim), 255); rect(SX[i], 10, 5, 1, TC(t->trim), 255); }
     }
 }
 // a card in the Shop's row style (outlined when chosen)
@@ -8286,12 +8284,12 @@ static void drawToolWall(void) {
     }
     float name = 0.5f;
     while (name > 0.36f && fontWidth(pk->name, name) > TW_DET_W - 10) name -= 0.02f;
-    drawTextf(AL_CENTER, TW_DET_X + TW_DET_W / 2, TW_DET_Y + 86, name, C2D_Color32(TC(t->title), 255), "%s", pk->name);
-    drawWrapped(TW_DET_X + 6, TW_DET_Y + 104, TW_DET_W - 12, 0.34f,
+    drawTextf(AL_CENTER, TW_DET_X + TW_DET_W / 2, TW_DET_Y + 84, name, C2D_Color32(TC(t->title), 255), "%s", pk->name);
+    drawWrapped(TW_DET_X + 6, TW_DET_Y + 100, TW_DET_W - 12, 0.34f,
                 pk->perk == PERK_NONE ? grey() : perkActive(id) ? green() : C2D_Color32(TC(t->desc), 255), pk->perkText);
 
     // ---- what it costs ----
-    float cy = TW_DET_Y + 128;
+    float cy = TW_DET_Y + 122;
     rect(TW_DET_X + 6, cy, TW_DET_W - 12, 1, TC(t->trim), 140);
     if (owned) {
         drawTextf(AL_CENTER, TW_DET_X + TW_DET_W / 2, cy + 10, 0.4f, id == pickTier ? green() : white(), "%s",
@@ -8303,21 +8301,21 @@ static void drawToolWall(void) {
     } else {
         long long cost = PICK_COST[id];
         u32 off = C2D_Color32(145, 145, 165, 255);
-        drawTextf(AL_LEFT, TW_DET_X + 8, cy + 4, 0.34f, C2D_Color32(TC(t->desc), 255), "COST");
+        drawTextf(AL_LEFT, TW_DET_X + 8, cy + 3, 0.34f, C2D_Color32(TC(t->desc), 255), "COST");
         drawTextf(AL_RIGHT, TW_DET_X + TW_DET_W - 8, cy + 2, 0.46f, !next ? off : money >= cost ? green() : red(), "$%s", moneyStr(cost));
         int row = 0;
         for (int j = 0; j < 3; j++) {
             int ore = pk->ing[j][0], need = pk->ing[j][1];
             if (need <= 0) continue;
-            float ry = cy + 18 + row * 14;
+            float ry = cy + 15 + row * 12;
             int have = inventory[ore];
-            twOreIcon(ore, TW_DET_X + 8, ry);
+            twOreIcon(ore, TW_DET_X + 8, ry - 1);
             drawTextf(AL_LEFT, TW_DET_X + 24, ry - 2, 0.34f, next ? white() : off, "%s", BLOCKS[ore].name);
             drawTextf(AL_RIGHT, TW_DET_X + TW_DET_W - 8, ry - 2, 0.34f, !next ? off : have >= need ? green() : red(), "%d/%d", have > 9999 ? 9999 : have, need);
             float bw = TW_DET_W - 32, fr = have >= need ? 1.0f : (float)have / need;
-            rect(TW_DET_X + 24, ry + 11, bw, 2, TC(t->rowShadow), 255);
-            if (have >= need) rect(TW_DET_X + 24, ry + 11, bw, 2, 110, 220, 110, next ? 255 : 110);
-            else              rect(TW_DET_X + 24, ry + 11, bw * fr, 2, TC(t->pointer), next ? 255 : 110);
+            rect(TW_DET_X + 24, ry + 10, bw, 1, TC(t->rowShadow), 255);
+            if (have >= need) rect(TW_DET_X + 24, ry + 10, bw, 1, 110, 220, 110, next ? 255 : 110);
+            else              rect(TW_DET_X + 24, ry + 10, bw * fr, 1, TC(t->pointer), next ? 255 : 110);
             row++;
         }
     }
