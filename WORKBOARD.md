@@ -12,7 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
-| Code review bugs 1-4 + agent setup | claude | claude/project-thread-n5ylx7 | main.c, coop.c, net.c, Makefile, AGENTS.md | 2026-12-17 |
+| Items 55, 56, 57 + code review bugs 1-4 + agent setup | claude | V1.6.0 |
 
 ## Up next (unclaimed)
 
@@ -28,3 +28,4 @@ From the Dec 17 code review (Medium/Low bugs):
 
 | Item | Agent | Merged in |
 |---|---|---|
+| Items 55, 56, 57 + code review bugs 1-4 + agent setup | claude | V1.6.0 |
