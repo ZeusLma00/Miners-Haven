@@ -2,7 +2,8 @@
 #include "rebmods.h"
 #include <stdio.h>
 
-static const char* const NAME[NUM_MODS] = { "Gold Rush", "Iron Arms", "Boss Hunter", "Pet Pals", "Lucky Strike", "Head Start" };
+static const char* const NAME[NUM_MODS] = { "Gold Rush", "Iron Arms", "Boss Hunter", "Pet Pals", "Lucky Strike", "Head Start",
+    "Angler", "Treasure Seeker", "Brewmaster", "Hardcore" };                    // V1.7.0 (Hermes)
 static const char* const BLURB[NUM_MODS] = {
     "Every ore sells for more",
     "You and your pets hit harder",
@@ -10,6 +11,10 @@ static const char* const BLURB[NUM_MODS] = {
     "Pets hit harder and level up faster",
     "More critical hits",
     "Start the run with cash in hand",
+    "Fish bite far sooner",                       // V1.7.0 (Hermes)
+    "Chests roll one rarity better",
+    "Potions last longer",
+    "Rewards up, blocks tougher, shards extra",
 };
 static const short VAL[NUM_MODS][MOD_MAX_LVL] = {
     { 110, 115, 120, 125, 130 },       // ore value %
@@ -18,9 +23,14 @@ static const short VAL[NUM_MODS][MOD_MAX_LVL] = {
     { 120, 140, 160, 180, 200 },       // pet damage + pet XP %
     {  20,  30,  40,  50,  60 },       // + crit chance, permille (2% .. 6%)
     {   2,   4,   6,   8,  10 },       // start money, % of the rebirth you paid
+    { 130, 165, 200, 235, 270 },       // bite speed % (higher = bites sooner)
+    {  40,  60,  80, 100, 120 },       // chest rarity-upgrade chance % (capped at best rarity)
+    { 125, 150, 175, 200, 225 },       // potion duration %
+    { 160, 180, 200, 220, 240 },       // ore reward %; blocks +30% hits at any level
 };
 static const unsigned char COL[NUM_MODS][3] = {
     { 255, 205, 70 }, { 230, 120, 80 }, { 255, 95, 85 }, { 120, 220, 140 }, { 120, 200, 255 }, { 200, 150, 255 },
+    {  60, 200, 190 }, { 235, 235, 245 }, { 245, 130, 190 }, { 140, 140, 160 },   // V1.7.0 (Hermes)
 };
 static const signed char COST[MOD_MAX_LVL] = { 3, 5, 8, 12, -1 };   // to level 2, 3, 4, 5
 
@@ -41,6 +51,11 @@ void modEffect(int m, int lvl, char* out, int n) {
         case MOD_PETS:  snprintf(out, n, "+%d%% pet damage + XP", v - 100); break;
         case MOD_LUCK:  snprintf(out, n, "+%d%% crit chance", v / 10); break;
         case MOD_START: snprintf(out, n, "Start with %d%% of the cost", v); break;
+        // V1.7.0 (Hermes)
+        case MOD_ANGLER:    snprintf(out, n, "+%d%% bite speed", v - 100); break;
+        case MOD_TREASURE:  snprintf(out, n, "%d%% better chests", v); break;
+        case MOD_BREW:      snprintf(out, n, "+%d%% potion time", v - 100); break;
+        case MOD_HARD:      snprintf(out, n, "+%d%% rewards, tougher blocks, +1 shard/level", v - 100); break;
         default:        snprintf(out, n, "-"); break;
     }
 }
