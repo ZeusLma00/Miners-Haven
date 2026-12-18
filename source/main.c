@@ -1141,6 +1141,7 @@ static long long baseValuePermille(void) { // permanent multipliers on ore value
     if (dripRewards & 4) v = v * (100 + DRIP_VALUE_PCT) / 100;     // Drip Lord
     v = v * (100 + achBonusPct()) / 100;
     v = v * runModPct(MOD_GOLD) / 100;                              // Gold Rush (rebirth modifier)
+    if (runMod == MOD_HARD) v = v * modValue(MOD_HARD, modLevel[MOD_HARD]) / 100;   // V1.7.0 (Hermes): Hardcore pays more ore
     if (petAbilityActive(PAB_GLOW)) v = v * (100 + PET_GLOW_PCT) / 100;   // Glow Moth: Moonglow
     return v;
 }
@@ -1240,6 +1241,7 @@ static int depthOf(int c, int f) {   // floor f of world c -> ore depth (later w
 static long long blockHpAt(int t, int f, int c) {   // health of one block of ore t on floor f of cave c
     double h = (double)BLOCKS[t].baseHp * (100 + HP_PER_FLOOR_PCT * (depthOf(c, f) - 1)) * CAVES[c].hpPct * DMG_SCALE / 10000
              * (double)rebirthHpPct() / 100;
+    if (runMod == MOD_HARD) h *= 1.3;   // V1.7.0 (Hermes): Hardcore blocks take +30% more hits
     if (h < DMG_SCALE) h = DMG_SCALE;
     return h > 250000000.0 ? 250000000LL : (long long)h;   // x8 for a Godly chest still fits in an int
 }
@@ -1590,6 +1592,9 @@ static void placeChest(bool force) {
         r -= CHEST_RARITY[i].chance;
         if (r < 0) { chestRarity = i; break; }
     }
+    // V1.7.0 (Hermes): Treasure Seeker can roll this chest one rarity better (never past the best)
+    if (runMod == MOD_TREASURE && rand() % 100 < modValue(MOD_TREASURE, modLevel[MOD_TREASURE])
+        && chestRarity < NUM_CHEST_RARITIES - 1) chestRarity++;
     int k = rand() % n;
     for (int y = 0; y < ROWS; y++)
         for (int x = 0; x < COLS; x++)
@@ -3938,8 +3943,8 @@ static long long questCash(const Quest* q) {   // Bounty Hunter: quest cash rewa
     long long c = q->cash * (100 + BOUNTY_PCT * upgradeLevel[UP_BOUNTY]) / 100;
     return c > MONEY_CAP ? MONEY_CAP : c;
 }
-static int potionFrames(void) {         // one drink's time: 15 minutes + Long Brew
-    return POTION_FRAMES * (100 + BREW_PCT * upgradeLevel[UP_BREW]) / 100;
+static int potionFrames(void) {         // one drink's time: 15 minutes + Long Brew + Brewmaster mod (V1.7.0)
+    return POTION_FRAMES * (100 + BREW_PCT * upgradeLevel[UP_BREW]) / 100 * runModPct(MOD_BREW) / 100;
 }
 static void drinkPotion(int id) {
     if (potions[id] <= 0) { setToast("You don't have that potion"); return; }
@@ -4003,6 +4008,7 @@ static void doRebirth(void) {
     generateFloor();
     questRefresh(true);
     starShards += SHARDS_PER_REBIRTH;
+    if (pendingMod == MOD_HARD) starShards += modLevel[MOD_HARD];   // V1.7.0 (Hermes): Hardcore rebirths pay extra shards
     runMod = pendingMod;                           // the modifier picked at the guide lasts this whole run
     pendingMod = -1;
     if (runMod == MOD_START) money = paid * modValue(MOD_START, modLevel[MOD_START]) / 100;
@@ -4718,6 +4724,7 @@ static void fishEnd(const char* msg, int state) {
 static void castLine(void) {
     fishState = FS_WAIT;
     fishTimer = (90 + rand() % 240) * (100 - TACKLE_PCT * upgradeLevel[UP_TACKLE]) / 100;   // 1.5 - 5.5 s until a bite, - Bait & Tackle
+    if (runMod == MOD_ANGLER) fishTimer = fishTimer * 100 / modValue(MOD_ANGLER, modLevel[MOD_ANGLER]);   // V1.7.0 (Hermes): Angler bites sooner
     fishBobX = 292 + rand() % 70;
     fishCastDist = 3.0f + (rand() % 400) / 100.0f;      // 3D: 3 - 7 blocks out over the river
     fishCastSide = ((rand() % 300) - 150) / 100.0f;     // up to 1.5 blocks left or right
