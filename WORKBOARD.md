@@ -13,6 +13,7 @@ with a local model, branches `hermes/*`).
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
 | Items 55, 56, 57 + code review bugs 1-4 + agent setup | claude | V1.6.0 |
+| Tool materials + cleaner pickaxe/drill animations (all 18 crafted tools; previews first) | claude | claude/project-thread-tbqrk3 | source/toolmat3d.c/.h (new), vox3d.c/.h, wardrobe3d.c/.h, actors3d.c, tex3d.c/.h, tools/*preview* (no main.c / coop.c) | Dec 18 |
 
 ## Up next (unclaimed)
 
