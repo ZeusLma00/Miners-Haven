@@ -1560,11 +1560,16 @@ static void audioUpdate(int track) {
     if (!audioReady) return;
     applyVolumes();
     music_set(track);
+    // Perf (hermes/perf-3ds): while music is muted the synth still ran at full rate and ndsp
+    // just multiplied by zero. Fill silence instead — the ring stays fed, so unmuting resumes
+    // instantly from wherever the song clock stopped (music_set keeps queueing scene changes).
+    const bool muted = (gSettings.musicVol == 0);
     for (int n = 0; n < MUSIC_PER_FRAME; n++) {   // buffers finish in the order they were queued
         ndspWaveBuf* w = &musWave[musNext];
         if (w->status != NDSP_WBUF_DONE && w->status != NDSP_WBUF_FREE) break;
         s16* d = musBuf + musNext * MUSIC_CHUNK;
-        music_render(d, MUSIC_CHUNK);
+        if (muted) memset(d, 0, MUSIC_CHUNK * sizeof(s16));
+        else music_render(d, MUSIC_CHUNK);
         DSP_FlushDataCache(d, MUSIC_CHUNK * sizeof(s16));
         ndspChnWaveBufAdd(MUSIC_CH, w);
         musNext = (musNext + 1) % MUSIC_BUFS;
