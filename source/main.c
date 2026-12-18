@@ -815,6 +815,18 @@ static const AchInfo ACHS[] = {
     { "frost_75",     "Frostfoot",            "Reach Frost World floor 75",       ACH_CAVEFLOOR, 75,  2 },
     { "fungal_100",   "Spore Delver",         "Reach Fungal World floor 100",     ACH_CAVEFLOOR, 100, 3 },
     { "celestial_150","Starlit Strider",      "Reach Celestial World floor 150",  ACH_CAVEFLOOR, 150, 4 },
+    // V1.7.0 (Hermes): per-world ore achievements - the old table only covered Diamond/Draconium/
+    // Eternium/Celestium; each rebirth world now has two of its own (oreMined[] is lifetime).
+    { "ore_mithril",      "Ember Vein",          "Mine 40 Mithril",               ACH_ORE,        40, MITHRIL },
+    { "ore_orichalcum",   "Crimson Hoard",       "Mine 25 Orikalcum",             ACH_ORE,        25, ORICHALCUM },
+    { "ore_starmetal",    "Starfall Claim",      "Mine 30 Starmetal",             ACH_ORE,        30, STARMETAL },
+    { "ore_voidstone",    "Void Touched",        "Mine 20 Voidstone",             ACH_ORE,        20, VOIDSTONE },
+    { "ore_frostite",     "Glacier Miner",       "Mine 60 Frostite",              ACH_ORE,        60, FROSTITE },
+    { "ore_everfrost",    "Everfrozen",          "Mine 20 Everfrost",             ACH_ORE,        20, EVERFROST },
+    { "ore_mycelite",     "Mycelial Cache",      "Mine 50 Mycelite",              ACH_ORE,        50, MYCELITE },
+    { "ore_toxium",       "Poison Prospector",   "Mine 30 Toxium",                ACH_ORE,        30, TOXIUM },
+    { "ore_lunarite",     "Lunar Layers",        "Mine 30 Lunarite",              ACH_ORE,        30, LUNARITE },
+    { "ore_astralite",    "Astral Claim",        "Mine 35 Astralite",             ACH_ORE,        35, ASTRALITE },
 };
 #define NUM_ACH ((int)(sizeof(ACHS) / sizeof(ACHS[0])))
 
