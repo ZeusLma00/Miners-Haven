@@ -1650,7 +1650,8 @@ static void questRefresh(bool rebirth);
 static void questEvent(int kind, int ore, long long amount);
 // (chase #51, V1.4.0: fishing, crits, chests, potions, bosses and co-op floors joined the board;
 //  new kinds go at the end, the save file stores the number)
-enum { Q_ORE, Q_BLOCKS, Q_FLOORS, Q_EARN, Q_FISH, Q_CRITS, Q_CHESTS, Q_POTIONS, Q_BOSS, Q_COOP, NUM_QKINDS };
+enum { Q_ORE, Q_BLOCKS, Q_FLOORS, Q_EARN, Q_FISH, Q_CRITS, Q_CHESTS, Q_POTIONS, Q_BOSS, Q_COOP,
+       Q_MECH, Q_GOLDEN, Q_DRIP, Q_PETLVL, NUM_QKINDS };
 #define NUM_QUESTS        3
 #define QUEST_ORE_FLOORS  3     // "mine N <ore>" asks for about this many floors' worth of it
 #define QUEST_CASH_FLOORS 2     // cash rewards are worth about this many floors of ore
@@ -1659,9 +1660,14 @@ typedef struct {
     long long goal, prog;
     long long cash;             // cash reward, or 0
     int recipe;                 // ...or ingredients for one of RECIPES[] (-1 = none)
+    int shards;                 // Star Shards paid out (the weekly Big Job uses this; dailies keep 0)
     bool claimed;
 } Quest;
 static Quest quests[NUM_QUESTS];
+// V1.7 (Hermes): the Big Job - one special quest per calendar week, big goals, cash AND Star Shards
+static Quest weekQ;             // rolled by rollWeekJob() when todayNum()/7 changes (questCheckDay)
+static long long weekDay = -1;  // the week number this Big Job belongs to
+static bool weekToldDone;       // "Big Job complete" toast already shown
 static long long questCash(const Quest* q);    // q->cash + Bounty Hunter (below the upgrades)
 static long long questDay = -1;        // day number the quests belong to
 static bool questToldDone[NUM_QUESTS]; // "quest complete" toast already shown
@@ -1967,6 +1973,17 @@ static bool buildSave(void) {
         snprintf(k, sizeof(k), "quest%d.cash", i);   putInt(k, quests[i].cash);
         snprintf(k, sizeof(k), "quest%d.recipe", i); putLine("%s=%s\n", k, quests[i].recipe >= 0 ? RECIPES[quests[i].recipe].name : "none");
         snprintf(k, sizeof(k), "quest%d.claimed", i); putInt(k, quests[i].claimed);
+    }
+    // V1.7 (Hermes): the Big Job of this week (week.day = -1 => roll a new one next tick)
+    putInt("week.day", weekDay);
+    { char k[24];
+      snprintf(k, sizeof(k), "wq.kind");   putInt(k, weekQ.kind);
+      snprintf(k, sizeof(k), "wq.ore");    putLine("%s=%s\n", k, weekQ.ore >= 0 ? BLOCKS[weekQ.ore].name : "none");
+      snprintf(k, sizeof(k), "wq.goal");   putInt(k, weekQ.goal);
+      snprintf(k, sizeof(k), "wq.prog");   putInt(k, weekQ.prog);
+      snprintf(k, sizeof(k), "wq.cash");   putInt(k, weekQ.cash);
+      snprintf(k, sizeof(k), "wq.shards"); putInt(k, weekQ.shards);
+      snprintf(k, sizeof(k), "wq.claimed"); putInt(k, weekQ.claimed);
     }
 
     // The floor you're on (thrown away and re-dug if the ore list changes)
@@ -2367,6 +2384,26 @@ static void applySave(void) {
         snprintf(k, sizeof(k), "quest%d.claimed", i); q->claimed = getInt(k, 0) != 0;
         if (q->kind == Q_ORE && q->ore < 0) questDay = -1;      // broken entry: roll new quests
         questToldDone[i] = q->prog >= q->goal;
+    }
+    // V1.7 (Hermes): the Big Job. Saves from before this feature have no "week.day": roll a fresh one next tick.
+    weekDay = getInt("week.day", -1);
+    if (weekDay >= 0) {
+        char k[24];
+        snprintf(k, sizeof(k), "wq.kind");   weekQ.kind = (int)clampLL(getInt(k, Q_BLOCKS), 0, NUM_QKINDS - 1);
+        snprintf(k, sizeof(k), "wq.ore");
+        const char* on = getStr(k);
+        weekQ.ore = -1;
+        for (int t = STONE; t < NUM_TYPES; t++) if (on && strcmp(on, BLOCKS[t].name) == 0) weekQ.ore = t;
+        snprintf(k, sizeof(k), "wq.goal");   weekQ.goal = clampLL(getInt(k, 100), 1, 1LL << 50);
+        snprintf(k, sizeof(k), "wq.prog");   weekQ.prog = clampLL(getInt(k, 0), 0, weekQ.goal);
+        snprintf(k, sizeof(k), "wq.cash");   weekQ.cash = clampLL(getInt(k, 0), 0, MONEY_CAP);
+        snprintf(k, sizeof(k), "wq.shards"); weekQ.shards = (int)clampLL(getInt(k, 3), 0, 1000);
+        snprintf(k, sizeof(k), "wq.claimed"); weekQ.claimed = getInt(k, 0) != 0;
+        weekQ.recipe = -1;                            // Big Jobs pay cash + shards only
+        if (weekQ.kind == Q_ORE && weekQ.ore < 0) weekDay = -1;   // broken entry: roll a new Big Job next tick
+        weekToldDone = weekQ.prog >= weekQ.goal;
+    } else {
+        weekDay = -1;                                 // pre-V1.7 save: the first questCheckDay roll covers it
     }
 
     // The current floor, if it's still valid for this version's ore list
@@ -3069,6 +3106,14 @@ static void rollQuestTask(Quest* q, int kind) {
         q->goal = 1;                                // only offered with a boss a few floors ahead
     } else if (kind == Q_COOP) {
         q->goal = 2 + rand() % 2;                   // only offered in co-op
+    } else if (kind == Q_MECH) {
+        q->goal = 15 + (rand() % 4) * 5;            // land hits on a boss (mechanic shrugs some off)
+    } else if (kind == Q_GOLDEN) {
+        q->goal = 1 + rand() % 2;                   // golden floors show up at random
+    } else if (kind == Q_DRIP) {
+        q->goal = 2 + rand() % 2;                   // Drip fish are rare catches
+    } else if (kind == Q_PETLVL) {
+        q->goal = 2 + rand() % 2;                   // pets level up once they're fed enough XP
     } else {
         long long g = floorWorth() * 3;
         if (g < 100) g = 100;
@@ -3101,11 +3146,19 @@ static bool questKindOk(int kind) {
         }
         case Q_COOP: return coopActive();
         case Q_POTIONS: return curCave == 0;        // brewing takes Haven ores (chase #58: no off-world tasks)
+        case Q_MECH: {                                            // V1.7 (Hermes): a boss fight has to be near
+            int next = (floorNum / BOSS_EVERY + 1) * BOSS_EVERY;
+            return next <= maxFloor() && next - floorNum <= 8;
+        }
+        case Q_PETLVL: {                                          // ...and at least one pet in the stable
+            for (int p = 0; p < NUM_PETS; p++) if (petOwned[p]) return true;
+            return false;
+        }
     }
     return true;
 }
 static int pickQuestKind(const int* kinds, int n) {
-    int ok[8], m = 0;
+    int ok[12], m = 0;          // was 8: the pool grew (V1.7 Hermes Big Job)
     for (int i = 0; i < n && m < 8; i++) if (questKindOk(kinds[i])) ok[m++] = kinds[i];
     return m ? ok[rand() % m] : kinds[0];
 }
@@ -3113,10 +3166,11 @@ static int pickQuestKind(const int* kinds, int n) {
 static void newQuests(void) {
     // slot 0: mine an ore (ingredients). slot 1: a digging task (cash). slot 2: anything else.
     static const int SLOT1[] = { Q_BLOCKS, Q_FLOORS, Q_CRITS, Q_CHESTS };
-    static const int SLOT2[] = { Q_EARN, Q_ORE, Q_FISH, Q_POTIONS, Q_BOSS, Q_COOP };
+    static const int SLOT2[] = { Q_EARN, Q_ORE, Q_FISH, Q_POTIONS, Q_BOSS, Q_COOP,
+                                 Q_MECH, Q_GOLDEN, Q_DRIP, Q_PETLVL };   // V1.7 (Hermes): the new kinds rotate in too
     rollQuestTask(&quests[0], Q_ORE);
     rollQuestTask(&quests[1], pickQuestKind(SLOT1, 4));
-    rollQuestTask(&quests[2], pickQuestKind(SLOT2, 6));
+    rollQuestTask(&quests[2], pickQuestKind(SLOT2, 10));
     if (quests[2].kind == Q_ORE && quests[2].ore == quests[0].ore) rollQuestTask(&quests[2], Q_EARN);
     rollQuestReward(&quests[0], true);
     rollQuestReward(&quests[1], false);
@@ -3124,7 +3178,33 @@ static void newQuests(void) {
     for (int i = 0; i < NUM_QUESTS; i++) { quests[i].claimed = false; questToldDone[i] = false; }
 }
 
+// V1.7 (Hermes): the Big Job - one special quest per calendar week, open to any kind with a
+// big goal and a triple-cash + Star Shards payout. Rolls on the first tick of a new week
+// (questCheckDay), and follows you through rebirths/cave switches like dailies do (questRefresh).
+static void rollWeekJob(void) {
+    static const int POOL[] = { Q_BLOCKS, Q_EARN, Q_ORE, Q_FISH, Q_CRITS, Q_CHESTS,
+                                Q_BOSS, Q_MECH, Q_GOLDEN, Q_DRIP, Q_PETLVL };
+    int kind = pickQuestKind(POOL, 11);           // only kinds that can actually be done right now
+    rollQuestTask(&weekQ, kind);
+    if (kind != Q_BOSS) weekQ.goal = niceRound(weekQ.goal * 2);   // roughly double a daily's goal
+    long long c = floorWorth() * QUEST_CASH_FLOORS * 3;           // about this many floors of ore, triple a daily's share
+    if (c < 600) c = 600;
+    if (c > MONEY_CAP / 4) c = MONEY_CAP / 4;
+    weekQ.cash = niceRound(c);
+    weekQ.shards = 3 + rand() % 3;                // Star Shards buy rebirth modifiers; the Big Job pays them out
+    weekQ.recipe = -1;                            // rollQuestTask doesn't touch rewards, and a Big Job never pays ingredients
+    weekQ.claimed = false;
+    weekToldDone = false;
+}
+
 static void questCheckDay(bool announce) {
+    long long w = todayNum() / 7;
+    if (w != weekDay) {                                       // a new week: roll the Big Job (before the daily gate)
+        weekDay = w;
+        rollWeekJob();
+        if (announce) setToast("A new Big Job is on the Quest Board!");
+        saveDirty = true;
+    }
     long long d = todayNum();
     if (d == questDay) return;
     questDay = d;
@@ -3158,12 +3238,30 @@ static void questRefresh(bool rebirth) {
         else if (q->recipe < 0 && i == 0 && curCave == 0)          // back in Haven: the ore task pays ingredients again
             rollQuestReward(q, true);
     }
+    // The Big Job follows the same rules (chase #58): re-rolled if stuck, EARN goals re-sized to this world
+    if (!weekQ.claimed && weekQ.prog < weekQ.goal) {
+        bool wstuck = false;
+        if (rebirth && weekQ.kind == Q_EARN) wstuck = true;
+        else if ((weekQ.kind == Q_BOSS || weekQ.kind == Q_MECH) && !questKindOk(weekQ.kind)) wstuck = true;
+        else if (weekQ.kind == Q_COOP && !coopActive()) wstuck = true;
+        else if (weekQ.kind == Q_POTIONS && !questKindOk(Q_POTIONS)) wstuck = true;
+        else if (weekQ.kind == Q_ORE) { wstuck = true; for (int f = floorNum; f <= maxFloor() && wstuck; f++) if (orePct(weekQ.ore, f) > 0) wstuck = false; }
+        else if (weekQ.kind == Q_PETLVL && !questKindOk(Q_PETLVL)) wstuck = true;
+        if (wstuck) { rollWeekJob(); saveDirty = true; }           // stuck: a fresh Big Job, progress restarts
+        else if (weekQ.kind == Q_EARN) {                            // the goal was the old world's money: re-size it, same share done
+            long long og = weekQ.goal, op = weekQ.prog;
+            rollQuestTask(&weekQ, Q_EARN);
+            weekQ.prog = og > 0 ? (long long)((double)op * weekQ.goal / og) : 0;
+            if (weekQ.prog >= weekQ.goal) weekQ.prog = weekQ.goal - 1;
+            weekToldDone = false;
+        }
+    }
 }
 
 static bool questReady(int i) { return !quests[i].claimed && quests[i].prog >= quests[i].goal; }
 static bool anyQuestReady(void) {
     for (int i = 0; i < NUM_QUESTS; i++) if (questReady(i)) return true;
-    return false;
+    return !weekQ.claimed && weekQ.prog >= weekQ.goal;      // V1.7 (Hermes): the Big Job lights the board up too
 }
 
 static void questEvent(int kind, int ore, long long amount) {
@@ -3175,6 +3273,13 @@ static void questEvent(int kind, int ore, long long amount) {
         if (q->prog >= q->goal) {
             q->prog = q->goal;
             if (!questToldDone[i]) { questToldDone[i] = true; setToast("Quest complete! Claim it at the Quest Board"); }
+        }
+    }
+    if (!weekQ.claimed && weekQ.prog < weekQ.goal && weekQ.kind == kind && (kind != Q_ORE || weekQ.ore == ore)) {
+        weekQ.prog += amount;                                      // V1.7 (Hermes): the Big Job counts too
+        if (weekQ.prog >= weekQ.goal) {
+            weekQ.prog = weekQ.goal;
+            if (!weekToldDone) { weekToldDone = true; setToast("Big Job complete! Claim it at the Quest Board"); }
         }
     }
 }
@@ -3193,6 +3298,10 @@ static void describeQuest(const Quest* q, char* out, size_t n) {
         case Q_POTIONS: snprintf(out, n, q->goal == 1 ? "Brew a potion" : "Brew %s potions", g); break;
         case Q_BOSS:   snprintf(out, n, "Defeat a boss"); break;
         case Q_COOP:   snprintf(out, n, "Clear %s floors with your team", g); break;
+        case Q_MECH:   snprintf(out, n, "Land %s hits on a boss", g); break;                  // V1.7 (Hermes)
+        case Q_GOLDEN: snprintf(out, n, q->goal == 1 ? "Find a golden floor" : "Find %s golden floors", g); break;
+        case Q_DRIP:   snprintf(out, n, "Catch %s Drip fish at the river", g); break;
+        case Q_PETLVL: snprintf(out, n, "Level up your pets %s times", g); break;
         default:       snprintf(out, n, "Earn $%s at the Marketplace", g); break;
     }
 }
@@ -3226,6 +3335,20 @@ static void claimQuest(int i) {
             if (RECIPES[q->recipe].ing[j][1] > 0) inventory[RECIPES[q->recipe].ing[j][0]] += RECIPES[q->recipe].ing[j][1];
         setToast("Got ingredients for a %s", RECIPES[q->recipe].name);
     }
+    playSfx(SFX_BUY);
+    saveDirty = true;
+}
+
+// V1.7 (Hermes): the Big Job pays cash AND Star Shards - no bag check, it never rewards ore
+static void claimWeeklyJob(void) {
+    if (weekQ.claimed) { setToast("Already claimed. A new Big Job comes with the next week!"); playSfx(SFX_DENY); return; }
+    if (weekQ.prog < weekQ.goal) { setToast("Not finished yet"); playSfx(SFX_DENY); return; }
+    weekQ.claimed = true;
+    statQuests++;
+    long long c = questCash(&weekQ);
+    addMoney(c);
+    starShards += weekQ.shards;
+    setToast("Big Job: +$%s  +%d Star Shards", moneyStr(c), weekQ.shards);
     playSfx(SFX_BUY);
     saveDirty = true;
 }
@@ -5008,7 +5131,7 @@ static int menuRowCount(void) {
     if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
     if (menu == MENU_FORGE) return pickWorldCount(curCave);                  // the tool wall: the same set
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
-    if (menu == MENU_QUEST) return NUM_QUESTS;
+    if (menu == MENU_QUEST) return NUM_QUESTS + 1;      // the three dailies plus the weekly Big Job (V1.7 Hermes)
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
     if (menu == MENU_ALCH) return NUM_CRAFTABLE;              // per tab
     if (menu == MENU_MERCHANT) return MERCHANT_SLOTS;
@@ -6185,7 +6308,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         } else if (menu == MENU_MERCHANT) {
             if (kDown & KEY_A) buyDeal(menuSel);
         } else if (menu == MENU_QUEST) {
-            if (kDown & KEY_A) claimQuest(menuSel);
+            if (kDown & KEY_A) { if (menuSel < NUM_QUESTS) claimQuest(menuSel); else claimWeeklyJob(); }   // last row = the Big Job
         } else if (menu == MENU_CAVES) {
             if (kDown & KEY_A) {
                 if (menuSel == curCave)            setToast("You're already here");
@@ -7487,37 +7610,44 @@ static void drawQuests(void) {
     int s = secsToNewDay();
     drawTextf(AL_RIGHT, 372, 20, 0.4f, grey(), "New quests in %dh %02dm", s / 3600, (s / 60) % 60);
 
-    for (int i = 0; i < NUM_QUESTS; i++) {
-        const Quest* q = &quests[i];
-        float y = 44 + i * 54;
-        bool sel = (i == menuSel), ready = questReady(i);
-        rect(24, y - 2, 352, 50, sel ? 92 : 56, sel ? 70 : 42, sel ? 40 : 26, 255);
-        rect(26, y, 4, 46, ready ? 255 : q->claimed ? 90 : 170, ready ? 200 : q->claimed ? 90 : 120, ready ? 70 : q->claimed ? 90 : 60, 255);
+    for (int i = 0; i < NUM_QUESTS + 1; i++) {                 // V1.7 (Hermes): the three dailies plus the weekly Big Job
+        const Quest* q = i < NUM_QUESTS ? &quests[i] : &weekQ;
+        bool big = (i == NUM_QUESTS);
+        float y = 37 + i * 46;
+        bool sel = (i == menuSel), ready = !q->claimed && q->prog >= q->goal;
+        rect(24, y - 2, 352, 44, sel ? 92 : 56, sel ? 70 : 42, sel ? 40 : 26, 255);
+        int cr = ready ? 255 : q->claimed ? 90 : big ? 180 : 170;         // purple accent marks the Big Job
+        int cg = ready ? 200 : q->claimed ? 90 : big ? 90 : 120;
+        int cb = ready ? 70 : q->claimed ? 90 : big ? 220 : 60;
+        rect(26, y, 4, 42, cr, cg, cb, 255);
 
         char d[64];
         describeQuest(q, d, sizeof(d));
         drawTextf(AL_LEFT, 36, y, 0.5f, q->claimed ? grey() : white(), "%s", d);
         if (q->kind == Q_ORE && q->ore >= 0)
-            rect(354, y + 3, 12, 12, BLOCKS[q->ore].r, BLOCKS[q->ore].g, BLOCKS[q->ore].b, 255);
+            rect(354, y + 2, 12, 12, BLOCKS[q->ore].r, BLOCKS[q->ore].g, BLOCKS[q->ore].b, 255);
 
         // progress bar
         float frac = q->goal > 0 ? (float)q->prog / (float)q->goal : 0;
-        rect(36, y + 19, 200, 7, 24, 18, 12, 255);
-        rect(36, y + 19, 200 * frac, 7, ready || q->claimed ? 120 : 90, ready || q->claimed ? 220 : 170, ready || q->claimed ? 110 : 230, 255);
+        rect(36, y + 17, 200, 6, 24, 18, 12, 255);
+        rect(36, y + 17, 200 * frac, 6, ready || q->claimed ? 120 : 90, ready || q->claimed ? 220 : 170, ready || q->claimed ? 110 : 230, 255);
         char a[24], b[24];
         fmtNum(a, sizeof(a), q->prog);
         fmtNum(b, sizeof(b), q->goal);
-        drawTextf(AL_LEFT, 244, y + 15, 0.38f, grey(), "%s / %s", a, b);
+        drawTextf(AL_LEFT, 244, y + 13, 0.38f, grey(), "%s / %s", a, b);
 
-        if (q->cash > 0) { fmtNum(a, sizeof(a), questCash(q)); drawTextf(AL_LEFT, 36, y + 30, 0.38f, green(), "Reward: $%s", a); }
-        else if (q->recipe >= 0) drawTextf(AL_LEFT, 36, y + 30, 0.38f, purple(), "Reward: ingredients for a %s (%d ore)", RECIPES[q->recipe].name, questRewardOre(q));
+        if (big && !q->claimed) {                                // V1.7 (Hermes): Big Jobs pay cash AND Star Shards
+            fmtNum(a, sizeof(a), questCash(q));
+            drawTextf(AL_LEFT, 36, y + 28, 0.36f, gold(), "Reward: $%s + %d Star Shards", a, q->shards);
+        } else if (q->cash > 0) { fmtNum(a, sizeof(a), questCash(q)); drawTextf(AL_LEFT, 36, y + 28, 0.38f, green(), "Reward: $%s", a); }
+        else if (q->recipe >= 0) drawTextf(AL_LEFT, 36, y + 28, 0.38f, purple(), "Reward: ingredients for a %s (%d ore)", RECIPES[q->recipe].name, questRewardOre(q));
 
-        if (q->claimed)   drawTextf(AL_RIGHT, 368, y + 29, 0.42f, grey(), "CLAIMED");
-        else if (ready && questRewardOre(q) > backpackCap() - backpackCount())
-                          drawTextf(AL_RIGHT, 368, y + 29, 0.42f, red(), "Bag too full");
-        else if (ready)   drawTextf(AL_RIGHT, 368, y + 29, 0.42f, gold(), "A: Claim!");
+        if (q->claimed)   drawTextf(AL_RIGHT, 368, y + 27, 0.42f, grey(), "CLAIMED");
+        else if (ready && q->recipe >= 0 && questRewardOre(q) > backpackCap() - backpackCount())
+                          drawTextf(AL_RIGHT, 368, y + 27, 0.42f, red(), "Bag too full");
+        else if (ready)   drawTextf(AL_RIGHT, 368, y + 27, 0.42f, gold(), big ? "A: Claim Big Job!" : "A: Claim!");
     }
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: select   A: claim   B: close");
+    drawTextf(AL_CENTER, 200, 224, 0.4f, grey(), "Up/Down: select   A: claim   B: close");
 }
 
 static void drawInventoryPopup(void) {
@@ -9156,13 +9286,14 @@ static void drawQuestsPage(void) {
     drawTextf(AL_LEFT, 5, 3, 0.42f, white(), "Today's quests");
     int s = secsToNewDay();
     drawTextf(AL_RIGHT, RAIL_X - 5, 5, 0.32f, grey(), "new in %dh %02dm", s / 3600, (s / 60) % 60);
-    float ch = (bottom - 26) / NUM_QUESTS;
-    for (int i = 0; i < NUM_QUESTS; i++) {
-        const Quest* q = &quests[i];
+    float ch = (bottom - 26) / (NUM_QUESTS + 1);        // V1.7 (Hermes): four rows now, the Big Job included
+    for (int i = 0; i < NUM_QUESTS + 1; i++) {
+        const Quest* q = i < NUM_QUESTS ? &quests[i] : &weekQ;
+        bool big = (i == NUM_QUESTS);
         float y = 25 + i * ch;
-        bool ready = questReady(i);
+        bool ready = !q->claimed && q->prog >= q->goal;
         infoPanel(3, y, RAIL_X - 6, ch - 4, NULL);
-        rect(3, y + 2, 3, ch - 8, ready ? 255 : q->claimed ? 90 : 170, ready ? 200 : q->claimed ? 90 : 120, ready ? 70 : q->claimed ? 90 : 60, 255);
+        rect(3, y + 2, 3, ch - 8, ready ? 255 : q->claimed ? 90 : big ? 180 : 170, ready ? 200 : q->claimed ? 90 : big ? 90 : 120, ready ? 70 : q->claimed ? 90 : big ? 220 : 60, 255);
         char d[64];
         describeQuest(q, d, sizeof d);
         drawTextf(AL_LEFT, 11, y + 4, 0.36f, q->claimed ? grey() : white(), "%s", d);
@@ -9170,10 +9301,10 @@ static void drawQuestsPage(void) {
         char a[24], b[24];
         fmtNum(a, sizeof a, q->prog); fmtNum(b, sizeof b, q->goal);
         drawTextf(AL_LEFT, 176, y + 16, 0.32f, grey(), "%s / %s", a, b);
-        if (ch > 44) {
+        if (ch > 40) {
             if (q->claimed) drawTextf(AL_LEFT, 11, y + 30, 0.32f, grey(), "Claimed");
-            else if (ready) drawTextf(AL_LEFT, 11, y + 30, 0.32f, gold(), "Done! Claim it at the Quest Board");
-            else if (q->cash > 0) drawTextf(AL_LEFT, 11, y + 30, 0.32f, green(), "Reward: $%s", moneyStr(questCash(q)));
+            else if (ready) drawTextf(AL_LEFT, 11, y + 30, 0.32f, gold(), big ? "Big Job done! Claim it at the Quest Board" : "Done! Claim it at the Quest Board");
+            else if (q->cash > 0) drawTextf(AL_LEFT, 11, y + 30, 0.32f, green(), moneyStr(questCash(q)));
             else if (q->recipe >= 0) drawTextf(AL_LEFT, 11, y + 30, 0.32f, purple(), "Reward: potion ingredients");
         }
     }
