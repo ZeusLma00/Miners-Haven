@@ -880,7 +880,7 @@ static int   roomFade;                 // black fade when you walk in or out of 
 static int   alchTab;                  // Alchemist: 0 brew, 1 merchant potions
 static int   statFish;                 // fish caught (Riverside)
 static int   fishLure;                 // Golden Lure casts left
-#define FISH_SPECIES 12
+#define FISH_SPECIES 20          // V1.7: eight more species landed in the other worlds' pools
 static int   fishCaught[FISH_SPECIES];  // Fish Log: how many of each fish you've landed (FISH[] order)
 static int   fishRewards;               // Fish Log milestone rewards already given (bit mask, FL_* below)
 #define ANGLER_VALUE_PCT 5              // Master Angler (every fish in the log): ore sells for +5% forever
@@ -2299,7 +2299,7 @@ static void applySave(void) {
     petIntroSeen = getInt("petIntro", 0) != 0;
     statFish = (int)clampLL(getInt("fish.caught", 0), 0, 2000000000);
     fishLure = (int)clampLL(getInt("fish.lure", 0), 0, 100000);
-    fishRewards = (int)clampLL(getInt("fish.rewards", 0), 0, 7);
+    fishRewards = (int)clampLL(getInt("fish.rewards", 0), 0, 127);   // V1.7: bits now reach the world-pool flags; old saves stay valid
     for (int i = 0; i < FISH_SPECIES; i++) fishCaught[i] = (int)clampLL(getNamed("fishlog", fishName(i), 0), 0, 2000000000);
     statDrip = (int)clampLL(getInt("fish.drip", 0), 0, 2000000000);
     dripRewards = (int)clampLL(getInt("fish.driprewards", 0), 0, 7);
@@ -4622,28 +4622,42 @@ typedef struct {
     u8 cond;            // FC_*: any time, night only, Gold Rush only, Meteor Shower only
     u8 special;         // FSP_*
     bool rare;          // the Golden Lure makes it 3x as likely
+    int world;          // V1.7: home cave (CAVES[] index) or -1 for any world
 } FishInfo;
 #define NUM_FISH FISH_SPECIES
 static const FishInfo FISH[NUM_FISH] = {
-    { "Pebble Perch",  150, 150, 165, 30, 34, 10, TIN,       3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false },
-    { "Leadfin Loach", 105, 115, 160, 26, 32, 11, LEAD,      3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false },
-    { "Ruby Minnow",   235,  60,  70, 16, 28, 14, ARDITE,    2, 3, -1,      0, 0, FC_ANY,      FSP_NONE,    false },
-    { "Steel Trout",   170, 185, 210, 12, 26, 16, TITANIUM,  3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false },
-    { "Glow Eel",      130, 240, 100,  9, 22, 19, OSMIUM,    2, 4, URANIUM, 1, 3, FC_ANY,      FSP_NONE,    true  },
-    { "Dragon Koi",    230,  70, 180,  5, 18, 23, DRACONIUM, 1, 2, URANIUM, 2, 3, FC_ANY,      FSP_NONE,    true  },
-    { "Golden Carp",   255, 215,  60,  2, 16, 26, -1,        0, 0, -1,      0, 0, FC_ANY,      FSP_RECIPES, true  },   // a Double + a Triple recipe
-    { "Moonfin",       175, 195, 255, 10, 26, 15, OSMIUM,    3, 5, URANIUM, 2, 3, FC_NIGHT,    FSP_NONE,    false },
-    { "Lantern Eel",   255, 220, 110,  5, 20, 21, DRACONIUM, 2, 3, OSMIUM,  2, 3, FC_NIGHT,    FSP_NONE,    true  },
-    { "Ghost Pike",    215, 230, 245,  2, 16, 25, -1,        0, 0, -1,      0, 0, FC_NIGHT,    FSP_TRIPLE,  true  },   // a Triple recipe
-    { "Gilded Goby",   255, 195,  40, 12, 24, 17, -1,        0, 0, -1,      0, 0, FC_GOLDRUSH, FSP_CASH,    false },   // coughs up gold coins
-    { "Starfall Ray",  255, 140, 100, 10, 18, 24, DRACONIUM, 2, 4, URANIUM, 3, 5, FC_METEORS,  FSP_NONE,    true  },
+    // V1.7: world gates bites by cave; -1 = any world (the original twelve stayed universal)
+    { "Pebble Perch",  150, 150, 165, 30, 34, 10, TIN,       3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
+    { "Leadfin Loach", 105, 115, 160, 26, 32, 11, LEAD,      3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
+    { "Ruby Minnow",   235,  60,  70, 16, 28, 14, ARDITE,    2, 3, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
+    { "Steel Trout",   170, 185, 210, 12, 26, 16, TITANIUM,  3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
+    { "Glow Eel",      130, 240, 100,  9, 22, 19, OSMIUM,    2, 4, URANIUM, 1, 3, FC_ANY,      FSP_NONE,    true,  -1 },
+    { "Dragon Koi",    230,  70, 180,  5, 18, 23, DRACONIUM, 1, 2, URANIUM, 2, 3, FC_ANY,      FSP_NONE,    true,  -1 },
+    { "Golden Carp",   255, 215,  60,  2, 16, 26, -1,        0, 0, -1,      0, 0, FC_ANY,      FSP_RECIPES, true,  -1 },   // a Double + a Triple recipe
+    { "Moonfin",       175, 195, 255, 10, 26, 15, OSMIUM,    3, 5, URANIUM, 2, 3, FC_NIGHT,    FSP_NONE,    false, -1 },
+    { "Lantern Eel",   255, 220, 110,  5, 20, 21, DRACONIUM, 2, 3, OSMIUM,  2, 3, FC_NIGHT,    FSP_NONE,    true,  -1 },
+    { "Ghost Pike",    215, 230, 245,  2, 16, 25, -1,        0, 0, -1,      0, 0, FC_NIGHT,    FSP_TRIPLE,  true,  -1 },   // a Triple recipe
+    { "Gilded Goby",   255, 195,  40, 12, 24, 17, -1,        0, 0, -1,      0, 0, FC_GOLDRUSH, FSP_CASH,    false, -1 },   // coughs up gold coins
+    { "Starfall Ray",  255, 140, 100, 10, 18, 24, DRACONIUM, 2, 4, URANIUM, 3, 5, FC_METEORS,  FSP_NONE,    true,  -1 },
+    // V1.7: one common + one rare per world outside Haven; they only bite on their home Riverside
+    { "Ember Chub",      214,  82,  45, 20, 30, 14, MITHRIL,   2, 4, -1,    0, 0, FC_ANY, FSP_NONE, false, 1 },
+    { "Magmafin Eel",    235,  75,  60,  8, 24, 17, VOIDSTONE, 1, 3, -1,    0, 0, FC_ANY, FSP_NONE, true,  1 },
+    { "Rimefin Smelt",   195, 230, 250, 20, 30, 15, GLACIUM,   2, 4, -1,    0, 0, FC_ANY, FSP_NONE, false, 2 },
+    { "Aurora Pike",     165, 225, 245,  7, 22, 18, RIMESTEEL, 1, 3, -1,    0, 0, FC_ANY, FSP_NONE, true,  2 },
+    { "Sporecap Carp",   135, 195,  70, 20, 30, 13, SPORITE,   2, 4, -1,    0, 0, FC_ANY, FSP_NONE, false, 3 },
+    { "Venomfin Ray",    160, 215, 100,  7, 24, 16, VENOMITE,  1, 3, -1,    0, 0, FC_ANY, FSP_NONE, true,  3 },
+    { "Nebula Guppy",    205, 205, 250, 20, 30, 14, NEBULITE,  2, 4, -1,    0, 0, FC_ANY, FSP_NONE, false, 4 },
+    { "Stellar Sailfin", 230, 190, 140,  6, 20, 19, SOLARIUM,  1, 3, -1,    0, 0, FC_ANY, FSP_NONE, true,  4 },
 };
 static const char* fishName(int i) { return FISH[i].name; }
 #define GOBY_CASH_MINUTES 2     // Gilded Goby: cash worth this many minutes of your income
 // Fish Log milestones: species caught -> reward (given once)
 #define FL_LURE_AT    4         // 4 species: a free Golden Lure
 #define FL_POTION_AT  8         // 8 species: a Quintuple Money Potion
-enum { FL_LURE = 1, FL_POTION = 2, FL_ANGLER = 4 };   // all 12: Master Angler (+5% ore value, golden rod)
+enum { FL_LURE = 1, FL_POTION = 2, FL_ANGLER = 4 };   // all 20 species: Master Angler (+5% ore value, golden rod)
+// V1.7: one bit per world pool — finishing a cave's exclusive species pays Star Shards once.
+#define WPOOL_SHARDS     3      // Star Shards paid for completing a world pool
+static const int FL_WPOOL[5] = { 0, 8, 16, 32, 64 };   // CAVES index -> reward bit (Haven has no exclusive species)
 
 // ---- Drip fish: the rare, flashy version of every species ----
 // Shades, a gold chain and shimmering scales. Rarer than the normal fish,
@@ -4656,7 +4670,7 @@ enum { FL_LURE = 1, FL_POTION = 2, FL_ANGLER = 4 };   // all 12: Master Angler (
 #define DRIP_SPEED_PLUS     3   // and it darts faster
 #define DL_LURE_AT          3   // 3 Drip species: 2 Golden Lures (40 casts)
 #define DL_CAP_AT           6   // 6 Drip species: the Drip Cap hat (Wardrobe, UL_DRIP)
-enum { DL_LURE = 1, DL_CAP = 2, DL_LORD = 4 };         // all 12: Drip Lord (another +5% ore value, drip rod)
+enum { DL_LURE = 1, DL_CAP = 2, DL_LORD = 4 };         // all species: Drip Lord (another +5% ore value, drip rod)
 
 static int   fishState, fishTimer, fishType;   // fishLure, statFish, fishCaught: with the game state (saved)
 static float fishPos, fishVel, fishGoal, zonePos, zoneVel, fishProg, fishBobX;
@@ -4745,8 +4759,9 @@ static int fishSpecies(void) {
 }
 static int rollFish(void) {
     int w[NUM_FISH], tot = 0;
-    for (int i = 0; i < NUM_FISH; i++) {
-        w[i] = fishCanBite(i) ? FISH[i].weight * (fishLure > 0 && FISH[i].rare ? 3 : 1) : 0;
+    for (int i = 0; i < NUM_FISH; i++) {                        // V1.7: world-locked fish only join the pool on their home cave
+        bool inWorld = FISH[i].world < 0 || FISH[i].world == curCave;
+        w[i] = (inWorld && fishCanBite(i)) ? FISH[i].weight * (fishLure > 0 && FISH[i].rare ? 3 : 1) : 0;
         tot += w[i];
     }
     int r = rand() % tot;
@@ -4769,7 +4784,18 @@ static void fishLogMilestones(void) {
         potions[POT_MONEY5]++;
         setToast("Fish Log %d/%d! Reward: a Quintuple Money Potion", n, NUM_FISH);
     }
-    if (n >= NUM_FISH && !(fishRewards & FL_ANGLER)) {
+    // V1.7: finishing a world's exclusive pool pays Star Shards (only species with a home count)
+    for (int w = 0; w < NUM_CAVES; w++) {
+        if (!FL_WPOOL[w]) continue;                            // Haven has no exclusive species
+        int tot = 0, got = 0;
+        for (int i = 0; i < NUM_FISH; i++) if (FISH[i].world == w) { tot++; if (fishCaught[i] > 0) got++; }
+        if (tot && got >= tot) {
+            fishRewards |= FL_WPOOL[w];
+            starShards += WPOOL_SHARDS;
+            setToast("%s pool complete! +%d Star Shards", CAVES[w].name, WPOOL_SHARDS);
+        }
+    }
+    if (n >= NUM_FISH && !(fishRewards & FL_ANGLER)) {   // Master Angler gets the last word when everything lands at once
         fishRewards |= FL_ANGLER;
         setToast("MASTER ANGLER! Ore sells for +%d%% forever", ANGLER_VALUE_PCT);
     }
@@ -4864,7 +4890,11 @@ static void fishLogTick(u32 kDown) {
     int s0 = fishLogSel;
     if (kDown & KEY_DUP)    fishLogSel = (fishLogSel + NUM_FISH - 1) % NUM_FISH;
     if (kDown & KEY_DDOWN)  fishLogSel = (fishLogSel + 1) % NUM_FISH;
-    if (kDown & (KEY_DLEFT | KEY_DRIGHT)) fishLogSel = (fishLogSel + NUM_FISH / 2) % NUM_FISH;   // other column
+    if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {                                       // V1.7: swap columns within the current page
+        int ps = (fishLogSel / 12) * 12, c = NUM_FISH - ps; if (c > 12) c = 12;
+        int rows = (c + 1) / 2, slot = fishLogSel - ps;
+        fishLogSel = ps + ((slot < rows) ? slot + rows : slot - rows);
+    }
     if (fishLogSel != s0) playSfx(SFX_CURSOR);
     if (kDown & (KEY_L | KEY_R)) { fishLogPage ^= 1; playSfx(SFX_TAB); }   // Fish Log <-> Drip Log
     if (kDown & KEY_TOUCH) {                                               // touch the page tabs at the top
@@ -7866,9 +7896,13 @@ static void drawFishLog(void) {
     }
     rect(0, 24, 320, 2, drip ? 255 : 90, drip ? 210 : 150, drip ? 80 : 220, 255);
 
-    for (int i = 0; i < NUM_FISH; i++) {
+    int visBase = (fishLogSel / 12) * 12;                    // V1.7: show 12 entries at a time so all species fit on screen
+    int visCnt = NUM_FISH - visBase; if (visCnt > 12) visCnt = 12;
+    int visRows = (visCnt + 1) / 2;                          // two columns per page, half-height on the last one
+    for (int s = 0; s < visCnt; s++) {
+        int i = visBase + s;
         const FishInfo* f = &FISH[i];
-        int col = i / (NUM_FISH / 2), row = i % (NUM_FISH / 2);
+        int col = s / visRows, row = s % visRows;
         float x = 6 + col * 156, y = 30 + row * 22;
         int n = drip ? dripCaught[i] : fishCaught[i];
         bool sel = (i == fishLogSel), got = n > 0;
@@ -7895,7 +7929,10 @@ static void drawFishLog(void) {
     else if (f->ore2 >= 0) snprintf(d, sizeof(d), "Brings up %s%s + %s", drip ? "3x " : "", BLOCKS[f->ore1].name, BLOCKS[f->ore2].name);
     else snprintf(d, sizeof(d), "Brings up %s%s", drip ? "3x " : "", BLOCKS[f->ore1].name);
     rect(0, 164, 320, 50, 16, 28, 48, 255);
-    drawTextf(AL_LEFT, 8, 167, 0.38f, f->cond == FC_ANY ? grey() : C2D_Color32(175, 195, 255, 255), "%s%s%s", when[f->cond], f->rare ? " (rare)" : "", drip ? ", Drip version" : "");
+    char cnd[64];                                                 // V1.7: world-locked fish show their home cave instead of the weather line
+    if (f->world >= 0) snprintf(cnd, sizeof(cnd), "%s only%s%s", CAVES[f->world].name, f->rare ? " (rare)" : "", drip ? ", Drip version" : "");
+    else                snprintf(cnd, sizeof(cnd), "%s%s%s", when[f->cond], f->rare ? " (rare)" : "", drip ? ", Drip version" : "");
+    drawTextf(AL_LEFT, 8, 167, 0.38f, (f->world >= 0 || f->cond != FC_ANY) ? C2D_Color32(175, 195, 255, 255) : grey(), "%s", cnd);
     drawTextf(AL_LEFT, 8, 180, 0.38f, drip ? gold() : grey(), "%s", d);
 
     // milestone rewards
