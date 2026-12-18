@@ -91,6 +91,7 @@ static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, bool 
             uint32_t p = t->pix[ty * t->w + tx];
             int alpha = p & 255;
             if (!blend && alpha <= 128) continue;                   // alpha test
+            float ta = alpha < 250 && !blend ? alpha / 255.0f : 1.0f;   // (texels the test lets through still blend by their alpha)
             float r = (p >> 24) / 255.0f * cr, g = ((p >> 16) & 255) / 255.0f * cg, bb = ((p >> 8) & 255) / 255.0f * cb;
             if (fogOn) {
                 float f = (d - fogNear) / (fogFar - fogNear);
@@ -103,7 +104,7 @@ static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, bool 
                 float a = 0.72f;
                 o[0] = (unsigned char)(o[0] * (1 - a) + rr * a); o[1] = (unsigned char)(o[1] * (1 - a) + gg * a); o[2] = (unsigned char)(o[2] * (1 - a) + b2 * a);
             } else {
-                o[0] = (unsigned char)rr; o[1] = (unsigned char)gg; o[2] = (unsigned char)b2;
+                o[0] = (unsigned char)(o[0] * (1 - ta) + rr * ta); o[1] = (unsigned char)(o[1] * (1 - ta) + gg * ta); o[2] = (unsigned char)(o[2] * (1 - ta) + b2 * ta);
                 zbuf[y * W + x] = z;
             }
         }

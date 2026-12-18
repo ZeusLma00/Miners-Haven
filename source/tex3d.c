@@ -1,8 +1,11 @@
 #include "tex3d.h"
+#include "toolmat3d.h"
 #include <string.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <math.h>
+
+_Static_assert(TM_ATLAS == TX_MISC_SIZE, "the tool materials are laid out for the misc atlas size");
 
 static uint32_t h32(uint32_t n) {
     n = (n << 13) ^ n;
@@ -387,6 +390,14 @@ static void misc(uint32_t* o, const Tex3dPalette* p) {
             if (dx < -2 && dy < -2 && d < 11 * 11 && d > 6 * 6 && dx > dy - 6) c = rgba(255, 250, 215, 255);  // shine
             mp(MT_COIN, x, y, c);
         }
+    for (int y = 0; y < 16; y++)                 // the swing trail: bright along the tip's edge (row 0), see-through
+        for (int x = 0; x < 16; x++) {           // inside, fading along u and dithered away at the end
+            int a = 232 - 80 * x / 15 - 5 * y - (y == 0 ? 30 : 0);
+            if (x >= 11 && ((x + y) & 1)) a = 0;
+            int v = 255 - 45 * x / 15 - 50 * y / 15;
+            mp(MT_TRAIL, x, y, a > 128 ? rgba(v, v, v, a) : 0);
+        }
+    toolmat3dBake(o);                          // the crafted tools' materials fill the rest of the atlas
 }
 
 void tex3dBuild(int id, uint32_t* out, const Tex3dPalette* p) {
