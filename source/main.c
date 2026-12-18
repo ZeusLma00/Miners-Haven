@@ -741,7 +741,10 @@ enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
        ACH_PICK, ACH_PETS, ACH_REBIRTHS, ACH_FASTREB, ACH_BOSSES, ACH_PETMAX,    // ACH_PETMAX: pets at max level
        // V1.4.0 (chase #51): fishing, world keys, co-op, Wardrobe and the Quest Board
        ACH_FISH, ACH_DRIP, ACH_KEYS, ACH_COOP, ACH_TRADES, ACH_LOOKS, ACH_QUESTS,
-       ACH_TOOL };                                                              // ACH_TOOL: own PICKS[param]
+       ACH_TOOL,                                                             // ACH_TOOL: own PICKS[param]
+       // V1.7.0 (Hermes): see each rebirth world for yourself - param = cave index (CAVES[] order),
+       // value = the deepest display floor reached IN that world (deepest[])
+       ACH_CAVEFLOOR };
 // chase (Dec 11): achievements add at most +50% ore value. The 50% is shared out over the solo
 // achievements (about +1.1% each); co-op ones count too, so a co-op player reaches 50% sooner.
 #define ACH_BONUS_MAX_PCT     50
@@ -807,6 +810,11 @@ static const AchInfo ACHS[] = {
     { "quest_1",      "Helping Hand",         "Claim a Quest Board reward",       ACH_QUESTS,   1,         0 },
     { "quest_50",     "Quest Master",         "Claim 50 Quest Board rewards",     ACH_QUESTS,   50,        0 },
     { "tools_all",    "Master Smith",         "Forge every pickaxe and drill",    ACH_PICK,     NUM_PICKS - 1, 0 },
+    // V1.7.0 (Hermes): rebirth-world achievements - see each world for yourself; they unlock new hats too.
+    { "crimson_50",   "Ember Trail",          "Reach Crimson World floor 50",     ACH_CAVEFLOOR, 50,  1 },
+    { "frost_75",     "Frostfoot",            "Reach Frost World floor 75",       ACH_CAVEFLOOR, 75,  2 },
+    { "fungal_100",   "Spore Delver",         "Reach Fungal World floor 100",     ACH_CAVEFLOOR, 100, 3 },
+    { "celestial_150","Starlit Strider",      "Reach Celestial World floor 150",  ACH_CAVEFLOOR, 150, 4 },
 };
 #define NUM_ACH ((int)(sizeof(ACHS) / sizeof(ACHS[0])))
 
@@ -987,6 +995,11 @@ static const LookInfo LOOK_HATS[NUM_HATS] = {
     { "Bucket Hat",    UL_ACH,    "fish_100", 0, "Catch 100 fish" },
     { "Pith Helmet",   UL_ACH,    "quest_50", 0, "Claim 50 Quest Board rewards" },
     { "Team Bandana",  UL_ACH,    "coop_1", 0, "Clear a floor in co-op" },
+    // V1.7.0 (Hermes): one hat per rebirth world - art rows live at the end of HATS[] in scenery.c
+    { "Ember Visor",   UL_ACH,    "crimson_50",     0, "Reach Crimson World floor 50" },
+    { "Frost Crown",   UL_ACH,    "frost_75",      0, "Reach Frost World floor 75" },
+    { "Spore Cap",     UL_ACH,    "fungal_100",    0, "Reach Fungal World floor 100" },
+    { "Star Diadem",   UL_ACH,    "celestial_150", 0, "Reach Celestial World floor 150" },
 };
 static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Classic Overalls",  UL_FREE,   0, 0, "" },
@@ -4159,6 +4172,7 @@ static long long achValue(int i) {
         case ACH_FISH:     return statFish;
         case ACH_DRIP:     return statDrip;
         case ACH_KEYS:     { int n = 0; for (int c = 0; c < NUM_CAVES; c++) if (worldKey[c] != KEY_NONE) n++; return n; }
+        case ACH_CAVEFLOOR: return deepest[ACHS[i].param];   // the deepest display floor reached IN that world
         case ACH_COOP:     return statCoopFloors;
         case ACH_TRADES:   return statTrades;
         case ACH_LOOKS:    return looksCheat ? 0 : looksUnlockedCount();   // the debug "unlock all looks" cheat doesn't count

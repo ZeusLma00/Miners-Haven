@@ -1362,6 +1362,19 @@ static const HatArt HATS[NUM_HATS] = {
     {   // Team Bandana (Better Together): red with white dots, knotted at the back, tails hanging
         { "..............", "..............", "....RRwRRR....", "...RwRRRwRR...", ".RRrrrrrrrr...", ".R............" },
         { { 'R', 200, 40, 48, false }, { 'r', 150, 28, 36, false }, { 'w', 245, 240, 235, false } }, 3 },
+    // V1.7.0 (Hermes): one hat per rebirth world - Ember Trail / Frostfoot / Spore Delver / Starlit Strider
+    {   // Ember Visor: gunmetal cap, dark-metal shell, glowing ember visor slit
+        { "..............", "....HHHHHH....", "...HhhhhhhH...", "...HvvvvvvH...", "...HHHHHHHH...", ".HHHHHHHHHHHH." },
+        { { 'H', 108, 106, 120, false }, { 'h', 72, 70, 84, false }, { 'v', 255, 140, 40, true } }, 3 },
+    {   // Frost Crown: ice-blue band, bright frozen gems, white spike row and snow trim brim
+        { "..............", "...W..W...W...", "...kkkkkkkk...", "...kGKkkGKk...", "...KKKKKKKK...", ".wwwwwwwwwwww." },
+        { { 'W', 235, 250, 255, false }, { 'k', 120, 190, 240, false }, { 'K', 180, 230, 255, true } }, 3 },
+    {   // Spore Cap: pink mushroom cap with spotted top, toxic-green gills and glow-spore dots
+        { "..............", "....PPPPPP....", "...PpPpPpPp...", "...pppppppp...", "...ggggGGgg...", "..pppppppppp.." },
+        { { 'P', 236, 96, 128, false }, { 'p', 178, 62, 94, false }, { 'g', 122, 182, 96, false }, { 'G', 170, 255, 120, true } }, 4 },
+    {   // Star Diadem: gold circlet with sapphire gems, bright-gold star tip and full brim
+        { "..............", "......S.......", "....kkkkkk....", "...KBkkkkBK...", "...kkkkkkkk...", "..kkkkkkkkkk.." },
+        { { 'k', 250, 205, 70, false }, { 'K', 255, 240, 160, true }, { 'B', 80, 160, 255, false }, { 'S', 255, 255, 255, true } }, 4 },
 };
 
 // Pickaxes: 10 x 10, held with the grip at the bottom-left (row 9, col 0).
