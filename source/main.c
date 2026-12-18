@@ -2584,14 +2584,16 @@ static void nextFloor(void) {
 
 #if DEBUG_CHEATS
 // ---- Debug cheat menu (ZL) ----
-enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, CH_SHARDS, CH_BOSSWORLD, NUM_CHEATS };
+enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, CH_SHARDS, CH_BOSSWORLD, CH_PICKS, NUM_CHEATS };
 static const char* const CHEAT_NAMES[NUM_CHEATS] = {
     "+$100,000", "Next floor", "+10 floors", "Skip to floor 100",
     "Spawn Rebirth Portals", "Unlock all worlds", "+20 potion ingredients", "Clock +1 minute",
     "Spawn treasure chest", "+1,000 pet XP", "Start a weather event", "Bring the merchant now", "Golden floor",
     "Unlock all looks", "Go to the next boss floor", "Boss clock: 5 seconds left",
-    "Get the rebirth key", "+20 Star Shards", "Boss fight: next world's mechanic",
+    "Get the rebirth key", "+20 Star Shards", "Boss fight: next world's mechanic", "Tool grants ($+ores)",
 };
+// CH_PICKS sub-list: which tool's money+ores to grant (-1 = show the main list)
+static int cheatPickSel = -1;
 
 static void cheatJumpFloor(int f) {
     if (f > maxFloor()) f = maxFloor();
@@ -2603,9 +2605,22 @@ static void cheatJumpFloor(int f) {
     saveDirty = true;
 }
 
+// Tool-grant cheat (chase #63 follow-up): the money + ores to forge one specific tool, so any
+// world's forge can be tested without grinding its bank first. Grant only - you still craft it.
+static void cheatGrantPick(int tier) {
+    if (tier < 0 || tier >= NUM_PICKS) return;
+    if (PICK_COST[tier] > 0) addMoney(PICK_COST[tier]);
+    int n = 0;
+    for (int j = 0; j < 3; j++)
+        if (PICKS[tier].ing[j][1] > 0) { inventory[PICKS[tier].ing[j][0]] += PICKS[tier].ing[j][1]; n += PICKS[tier].ing[j][1]; }
+    setToast("Debug: +%s and %d ores toward the %s", moneyStr(PICK_COST[tier]), n, PICKS[tier].name);
+    saveDirty = true;
+}
+
 static void runCheat(int id) {
     switch (id) {
         case CH_MONEY:    addMoney(100000); setToast("Debug: +$100,000"); break;
+        case CH_PICKS:    cheatPickSel = 0; break;   // open the tool-grant sub-list
         case CH_NEXT:
             if (floorNum < maxFloor()) nextFloor();
             else { generateFloor(); setToast("Digging floor %d again", floorNum); }
@@ -6003,13 +6018,21 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (kDown & KEY_ZL) {                         // ZL toggles the cheat menu from anywhere
         if (menu == MENU_CHEAT) menu = MENU_NONE;
         else { menu = MENU_CHEAT; menuSel = 0; invOpen = false; roomPrompt = PROMPT_NONE; }
+        cheatPickSel = -1;                        // always start back on the main list
         goto done;
     }
     if (menu == MENU_CHEAT) {
-        if (kDown & KEY_DUP)   menuSel = (menuSel + NUM_CHEATS - 1) % NUM_CHEATS;
-        if (kDown & KEY_DDOWN) menuSel = (menuSel + 1) % NUM_CHEATS;
-        if (kDown & KEY_B)     menu = MENU_NONE;
-        else if (kDown & KEY_A) runCheat(menuSel);
+        if (cheatPickSel >= 0) {                  // tool-grant sub-list: pick a tool, A grants it
+            if (kDown & KEY_DUP)   cheatPickSel = (cheatPickSel + NUM_PICKS - 1) % NUM_PICKS;
+            if (kDown & KEY_DDOWN) cheatPickSel = (cheatPickSel + 1) % NUM_PICKS;
+            if (kDown & KEY_B)     cheatPickSel = -1;                    // back to the main list
+            else if (kDown & KEY_A) cheatGrantPick(cheatPickSel);
+        } else {
+            if (kDown & KEY_DUP)   menuSel = (menuSel + NUM_CHEATS - 1) % NUM_CHEATS;
+            if (kDown & KEY_DDOWN) menuSel = (menuSel + 1) % NUM_CHEATS;
+            if (kDown & KEY_B)     menu = MENU_NONE;
+            else if (kDown & KEY_A) runCheat(menuSel);
+        }
         goto done;
     }
 #endif
@@ -7348,7 +7371,42 @@ static void drawCaves(void) {
 }
 
 #if DEBUG_CHEATS
+// CH_PICKS sub-list: pick which tool's money+ores to grant (A). Same chrome/rows as the main list.
+static void drawToolGrantPanel(void) {
+    rect(16, 14, 368, 212, 8, 8, 14, 250);
+    rect(16, 14, 368, 24, 60, 20, 28, 255);                       // header bar
+    rect(16, 38, 368, 1, 255, 110, 110, 255);
+    drawTextf(AL_LEFT, 26, 17, 0.55f, C2D_Color32(255, 140, 140, 255), "TOOL GRANTS");
+    drawTextf(AL_RIGHT, 374, 20, 0.42f, white(), "A: grant   B: back");
+
+    const int VIS = 8, ROW_H = 19;
+    int first = cheatPickSel - VIS / 2;                            // keep the pick centered while scrolling
+    if (first > NUM_PICKS - VIS) first = NUM_PICKS - VIS;
+    if (first < 0) first = 0;
+    for (int r = 0; r < VIS && first + r < NUM_PICKS; r++) {
+        int i = first + r;
+        float y = 42 + r * ROW_H;
+        bool sel = (i == cheatPickSel);
+        if (sel) {
+            rect(20, y, 354, ROW_H - 1, 80, 34, 44, 255);
+            rect(20, y, 3, ROW_H - 1, 255, 120, 120, 255);
+            drawTextf(AL_LEFT, 28, y + 2, 0.46f, C2D_Color32(255, 200, 120, 255), ">");
+        } else if (r > 0 && i - 1 != cheatPickSel) {
+            rect(36, y - 1, 332, 1, 40, 36, 52, 255);              // divider
+        }
+        drawTextf(AL_LEFT, 40, y + 2, 0.46f, sel ? white() : grey(), "%2d. %s", i + 1, PICKS[i].name);
+        if (PICK_COST[i] > 0)                                       // the price tag this cheat will grant
+            drawTextf(AL_RIGHT, 368, y + 3, 0.34f, sel ? C2D_Color32(255, 200, 120, 255) : grey(), "$%s", moneyStr(PICK_COST[i]));
+    }
+    rect(377, 42, 3, VIS * ROW_H - 1, 40, 36, 52, 255);              // scrollbar track
+    { int track = VIS * ROW_H - 1, thumb = track * VIS / NUM_PICKS;
+      rect(377, 42 + (track - thumb) * first / (NUM_PICKS - VIS), 3, thumb, 255, 120, 120, 255); }
+    rect(16, 204, 368, 1, 255, 110, 110, 255);
+    drawTextf(AL_CENTER, 200, 208, 0.4f, grey(), "Up/Down: pick a tool   A: grant money+ores   B: back");
+}
+
 static void drawCheatMenu(void) {
+    if (cheatPickSel >= 0) { drawToolGrantPanel(); return; }      // CH_PICKS takes over the screen
     // panel
     rect(16, 14, 368, 212, 8, 8, 14, 250);
     rect(16, 14, 368, 24, 60, 20, 28, 255);                     // header bar
