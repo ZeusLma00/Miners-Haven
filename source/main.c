@@ -1764,6 +1764,7 @@ static void generateFloor(void) {
     } else {
         rollFloor(floorNum, newSeed(), grid, &goldenFloor, &goldenOre);
     }
+    if (goldenFloor) questEvent(Q_GOLDEN, -1, 1);   // V1.7 daily: you landed on a golden floor
     if (!nextReady()) { nextSeed = newSeed(); rollNext(); }   // (digging a floor again keeps the same next floor)
 
     // Health + objective: clear every block
@@ -2820,6 +2821,7 @@ static void petGainXp(int id, int xp) {
         else
             setToast("%s reached Lv %d!", PETS[id].name, after);
         playSfx(SFX_POTION);
+        questEvent(Q_PETLVL, -1, 1);   // V1.7 daily: a pet leveled up
         saveDirty = true;
     }
 }
@@ -2967,6 +2969,7 @@ static bool hitBoss(int dmg, bool canCrit, bool quiet) {
     }
     if (crit) { d *= critMult(); statCrits++; questEvent(Q_CRITS, -1, 1); critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
     if (coopActive()) coopLocalBossHit(&d, quiet); else bossHp -= d;   // co-op: shared boss health
+    questEvent(Q_MECH, -1, 1);                                          // V1.7 daily: every hit that lands counts
     if (bossFlash < 6) bossFlash = quiet ? 3 : 6;
     if (bossHp <= 0) { defeatBoss(); return true; }
     if (!quiet) playMineHit();
@@ -4763,6 +4766,7 @@ static void landFish(void) {
     dripNew = false;
     if (fishDrip) {
         statDrip++;
+        questEvent(Q_DRIP, -1, 1);   // V1.7 daily: a Drip version landed
         dripNew = dripCaught[fishType] == 0;
         if (dripCaught[fishType] < 2000000000) dripCaught[fishType]++;
     }
