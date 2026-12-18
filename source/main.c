@@ -397,10 +397,14 @@ static int rateTenthsAt(int lv) {                                       // taps/
 // ===================================================================
 //  Potions (crafted at the Alchemist from ores in your backpack)
 // ===================================================================
-enum { PK_FAST, PK_MONEY, PK_LUCK, NUM_PKINDS };
-enum { POT_FAST2, POT_MONEY2, POT_LUCK2, POT_FAST3, POT_MONEY3, POT_LUCK3,
-       POT_FAST4, POT_MONEY4, POT_LUCK4, POT_FAST5, POT_MONEY5, POT_LUCK5, NUM_POTIONS };
-#define NUM_CRAFTABLE 6        // potions 0-5 are brewed; the x4 / x5 ones are only sold by the traveling merchant
+enum { PK_FAST, PK_MONEY, PK_LUCK,                                            // one per potion family: the save keys and boost panels index by these
+       PK_EMBER, PK_FROST, PK_SPORE, PK_STAR, NUM_PKINDS };                    // V1.7 World Brews (Hermes): tail-appended — save keys never move
+enum { POT_FAST2, POT_MONEY2, POT_LUCK2, POT_FAST3, POT_MONEY3, POT_LUCK3,    // brewable in the Alchemist
+       POT_EMBER, POT_FROST, POT_SPORE, POT_STAR,                             // V1.7 World Brews (Hermes): also brewable
+       POT_FAST4, POT_MONEY4, POT_LUCK4, POT_FAST5, POT_MONEY5, POT_LUCK5, NUM_POTIONS };  // x4 / x5: merchant-only
+#define NUM_CRAFTABLE 10      // everything you can brew: the six classics + the World Brews; x4/x5 stay merchant-only
+#define NUM_CLASSIC_KINDS 3   // Fast Clicks / Money / Luck families only — each brew kind is one fixed strength
+#define FROST_CHILL_PCT 15    // Frost Draught (V1.7): each mult step past x1 chills combo drain by 15% of its rate
 
 typedef struct {
     const char* name;
@@ -409,8 +413,8 @@ typedef struct {
     int ing[4][2];     // { ore, count } - unused slots have count 0
 } Recipe;
 
-static const char* KIND_NAMES[NUM_PKINDS] = { "Fast Clicks", "Money", "Luck" };   // save keys: never rename
-static const char* KIND_LABELS[NUM_PKINDS] = { "Fast Clicks", "Sell Value", "Luck" }; // what the effect is called on screen
+static const char* KIND_NAMES[NUM_PKINDS] = { "Fast Clicks", "Money", "Luck", "Ember", "Frost", "Spore", "Stardust" };   // save keys: never rename; V1.7 brews tail-appended
+static const char* KIND_LABELS[NUM_PKINDS] = { "Fast Clicks", "Sell Value", "Luck", "Boss Damage", "Combo Chill", "Pet XP", "Chest Chance" }; // what the effect is called on screen
 
 static const Recipe RECIPES[NUM_POTIONS] = {
     // Doubles use the ores of floors 26-50
@@ -421,6 +425,14 @@ static const Recipe RECIPES[NUM_POTIONS] = {
     { "Triple Fast Clicks Potion", PK_FAST,  3, {{TITANIUM, 20}, {OSMIUM, 12}, {URANIUM,  6}, {DRACONIUM, 2}} },
     { "Triple Money Potion",       PK_MONEY, 3, {{TITANIUM, 14}, {OSMIUM, 16}, {URANIUM,  8}, {DRACONIUM, 3}} },
     { "Triple Luck Potion",        PK_LUCK,  3, {{TITANIUM, 16}, {OSMIUM, 10}, {URANIUM, 10}, {DRACONIUM, 4}} },
+
+    // V1.7 World Brews (Hermes): one per rebirth world, brewed from that world's own ores —
+    // gives the late-game bands a use besides selling and forging. Co-op: they boost your
+    // own player only, like the world-only upgrades.
+    { "Ember Tonic",            PK_EMBER, 2, {{TITANIUM, 18}, {OSMIUM, 14}, {URANIUM, 10}, {DRACONIUM, 6}} },   // boss damage x2 while active
+    { "Frost Draught",          PK_FROST, 3, {{FROSTITE, 16}, {GLACIUM, 12}, {CRYOLITE, 9}, {RIMESTEEL, 5}} },     // combo drains slower per mult step
+    { "Spore Tea",              PK_SPORE, 2, {{MYCELITE, 14}, {SPORITE, 10}, {VENOMITE, 8}, {LUMINITE, 5}} },        // pet XP x2 while active
+    { "Stardust Elixir",        PK_STAR,  2, {{ASTRALITE, 12}, {SOLARIUM, 9}, {LUNARITE, 7}, {CELESTIUM, 4}} },      // treasure chests twice as likely while active
     // Traveling merchant only (no recipe)
     { "Quadruple Fast Clicks Potion", PK_FAST,  4, {{0, 0}} },
     { "Quadruple Money Potion",       PK_MONEY, 4, {{0, 0}} },
@@ -1585,6 +1597,7 @@ static void audioUpdate(int track) {
 static void placeChest(bool force) {
     chestX = chestY = -1;
     int pct = (CHEST_FLOOR_PCT + CHEST_UP_PCT * upgradeLevel[UP_CHEST]) * (petAbilityActive(PAB_CHESTS) ? 2 : 1);
+    pct = pct * potionMultOf(PK_STAR);               // Stardust Elixir (V1.7 Hermes): World Brew doubles the chest roll
     pct = pct * floorRows() / STD_ROWS;              // longer floors: as many chests per minute as before
     if (!force && rand() % 100 >= pct) return;
     int n = 0;
@@ -2175,11 +2188,14 @@ static const char* const V3_ORES[23] = {
 static const char* const V3_UPGRADES[6] = {
     "Backpack", "Click Damage", "Fast Clicks", "Fast Click Damage", "Crit Chance", "Ore Value",
 };
-static const char* const V3_POTIONS[6] = {
+static const char* const V3_POTIONS[NUM_POTIONS] = {   // save keys, must match RECIPES[p].name exactly (V1.7: brews + x4/x5 ride too)
     "Double Fast Clicks Potion", "Double Money Potion", "Double Luck Potion",
     "Triple Fast Clicks Potion", "Triple Money Potion", "Triple Luck Potion",
+    "Ember Tonic", "Frost Draught", "Spore Tea", "Stardust Elixir",
+    "Quadruple Fast Clicks Potion", "Quadruple Money Potion", "Quadruple Luck Potion",
+    "Quintuple Fast Clicks Potion", "Quintuple Money Potion", "Quintuple Luck Potion",
 };
-static const char* const V3_KINDS[3] = { "Fast Clicks", "Money", "Luck" };
+static const char* const V3_KINDS[NUM_PKINDS] = { "Fast Clicks", "Money", "Luck", "Ember", "Frost", "Spore", "Stardust" };   // save keys, same as KIND_NAMES
 static const char* const V3_CAVES[2] = { "Normal Cave", "Rebirth Cave 1" };
 
 typedef struct {
@@ -2188,8 +2204,8 @@ typedef struct {
     int money, rebirths, rebirthUnlocked;
     int inventory[23];
     int upgradeLevel[6];
-    int potions[6];
-    int potMult[3], potFrames[3];
+    int potions[NUM_POTIONS];   // V1.7: brews included (named keys, so old coop saves still load)
+    int potMult[NUM_PKINDS], potFrames[NUM_PKINDS];   // V1.7 brews ride along with the classics (save keys are named, so old saves load fine)
     int grid[15][14], hp[15][14], maxHp[15][14];
     float playerX;
     u32 checksum;
@@ -2229,8 +2245,8 @@ static bool convertOldSave(const char* path) {
     }
     for (int t = 1; t < 23; t++) putNamed("inv", V3_ORES[t], s.inventory[t]);
     for (int u = 0; u < 6; u++)  putNamed("up", V3_UPGRADES[u], s.upgradeLevel[u]);
-    for (int i = 0; i < 6; i++)  putNamed("potion", V3_POTIONS[i], s.potions[i]);
-    for (int k = 0; k < 3; k++) {
+    for (int i = 0; i < NUM_POTIONS; i++)  putNamed("potion", V3_POTIONS[i], s.potions[i]);   // V1.7: carry the brews to guests too
+    for (int k = 0; k < NUM_PKINDS; k++) {   // V1.7: coop saves carry the World Brews too
         putNamed("potMult", V3_KINDS[k], s.potMult[k]);
         putNamed("potFrames", V3_KINDS[k], s.potFrames[k]);
     }
@@ -2816,6 +2832,7 @@ static int luckyPermille(void) {
 static void petGainXp(int id, int xp) {
     if (id < 0 || id >= NUM_PETS || xp <= 0) return;
     xp = (int)((long long)xp * runModPct(MOD_PETS) / 100);          // Pet Pals (rebirth modifier)
+    xp = xp * potionMultOf(PK_SPORE);                              // Spore Tea (V1.7 Hermes): World Brew doubles pet XP
     int before = petLevel(id);
     long long v = (long long)petXp[id] + xp, cap = petXpFor(PET_MAX_LEVEL);
     petXp[id] = (int)(v > cap ? cap : v);
@@ -2970,6 +2987,7 @@ static bool hitBoss(int dmg, bool canCrit, bool quiet) {
         d = d * pct / 100 * runModPct(MOD_BOSS) / 100;
         d = d * (100 + METEOR_PCT * worldUp(UP_METEOR)) / 100;             // Meteor Hammer (Celestial)
         d = d * (100 + SLAYER_PCT * upgradeLevel[UP_SLAYER]) / 100;        // Giant Slayer
+        d = d * potionMultOf(PK_EMBER);                                    // Ember Tonic (V1.7 Hermes): World Brew doubles boss damage
         if (d < 1) d = 1;
     }
     if (crit) { d *= critMult(); statCrits++; questEvent(Q_CRITS, -1, 1); critCount = critFlash > 0 ? critCount + 1 : 1; critFlash = 90; }
@@ -3135,7 +3153,7 @@ static void rollQuestReward(Quest* q, bool ingredients) {
     if (curCave != 0) ingredients = false;     // (chase #58: potion ingredients are Haven ores; other worlds pay in their own cash)
     if (ingredients) {
         bool deep = rebirths > 0 || deepestAny() >= 76;           // triple potions use floor 76-100 ores
-        q->recipe = (deep ? NUM_CRAFTABLE / 2 : 0) + rand() % (NUM_CRAFTABLE / 2);
+        q->recipe = deep ? NUM_CLASSIC_KINDS + rand() % (NUM_CRAFTABLE - NUM_CLASSIC_KINDS) : rand() % NUM_CLASSIC_KINDS;   // V1.7: deep runs now hand out World Brew ingredients too
     } else {
         long long c = floorWorth() * QUEST_CASH_FLOORS;
         if (c < 200) c = 200;
@@ -3520,7 +3538,8 @@ static void comboHit(int cx, int cy, int weightPct) {
 static void comboTick(void) {
     if (floorCleared || fxTimer > 0) return;         // the "Next Floor" screen doesn't break your combo
     int steady = upgradeLevel[UP_STEADY];                                   // Steady Hands: slower drain, longer grace
-    comboMeter -= comboMeter / COMBO_TAU * (100 - STEADY_PCT * steady) / 100;
+    int frostMult = potionMultOf(PK_FROST);                                // Frost Draught (V1.7 Hermes): each step past x1 chills the drain further
+    comboMeter -= comboMeter / COMBO_TAU * (100 - STEADY_PCT * steady) * 100 / (100 + FROST_CHILL_PCT * (frostMult - 1));
     if (++comboIdle >= COMBO_RESET_FRAMES + STEADY_WAIT * steady) comboMeter = 0;
 }
 
@@ -5142,7 +5161,7 @@ static int menuRowCount(void) {
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
     if (menu == MENU_QUEST) return NUM_QUESTS + 1;      // the three dailies plus the weekly Big Job (V1.7 Hermes)
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
-    if (menu == MENU_ALCH) return NUM_CRAFTABLE;              // per tab
+    if (menu == MENU_ALCH) return alchTab == 0 ? NUM_CRAFTABLE : NUM_POTIONS - NUM_CRAFTABLE;   // per tab: brews + classics vs the x4/x5 merchant tier
     if (menu == MENU_MERCHANT) return MERCHANT_SLOTS;
     if (menu == MENU_SELL) { int n = sellRowCount(); return n > 0 ? n : 1; }
     if (menu == MENU_CAVES) {
@@ -7435,7 +7454,7 @@ static void drawAlchemy(void) {
     drawTabs(tabs, 2, alchTab);
     if (alchTab == 1) {                    // x4 / x5 potions: bought from the traveling merchant, drink here
         drawTextf(AL_RIGHT, 372, 20, 0.4f, grey(), "Sold by the traveling merchant");
-        for (int r = 0; r < NUM_CRAFTABLE; r++) {
+        for (int r = 0; r < NUM_POTIONS - NUM_CRAFTABLE; r++) {   // V1.7: the x4/x5 tier is NUM_POTIONS - NUM_CRAFTABLE rows, not NUM_CRAFTABLE
             int i = NUM_CRAFTABLE + r;
             float y = 42 + r * 28;
             rect(24, y - 2, 352, 26, r == menuSel ? 70 : 32, r == menuSel ? 45 : 28, r == menuSel ? 110 : 50, 255);
