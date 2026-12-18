@@ -895,6 +895,7 @@ static int   dripSpecies(void);         // Drip species caught (Riverside sectio
 static int   merchantNight = -1;       // night (sceneryDayNumber) the merchant's stock belongs to
 static int   merchantBought;           // sold-out slots of that night (bit mask)
 static int   merchantRolled = -1;      // night the deals[] array was filled for (not saved)
+static int   bossBait;                 // V1.7: Boss Bait charges from the merchant (+50% payout on a boss win)
 static int   merchantForced = -1;      // debug cheat: the merchant comes this night
 static int   statsTab;                 // 0 stats, 1 achievements (Trophy Hall), 2 ores
 static bool  resetConfirm;             // "wipe your save?" box is open on the Stats Board
@@ -1906,6 +1907,7 @@ static bool buildSave(void) {
     for (int i = 0; i < FISH_SPECIES; i++) if (dripCaught[i]) putNamed("driplog", fishName(i), dripCaught[i]);
     putInt("merchant.night", merchantNight);
     putInt("merchant.bought", merchantBought);
+    putInt("merchant.bait", bossBait);        // V1.7: Boss Bait charges survive nights and saves
     for (int c = 0; c < NUM_CAVES; c++) {
         putNamed("caveFloor", CAVES[c].name, caveFloor[c]);
         putNamed("deepest", CAVES[c].name, deepest[c]);
@@ -2305,6 +2307,7 @@ static void applySave(void) {
     merchantNight = (int)clampLL(getInt("merchant.night", -1), -1, 2000000000);
     merchantBought = (int)clampLL(getInt("merchant.bought", 0), 0, 255);
     merchantRolled = -1;
+    bossBait        = (int)clampLL(getInt("merchant.bait", 0), 0, 3);   // V1.7: Boss Bait charges (old saves: 0)
     petTopX = playerX - 18.0f;
 
     for (int t = 0; t < NUM_TYPES; t++) {
@@ -2946,6 +2949,13 @@ static void defeatBoss(void) {
     addMoney(bossPayout);
     statEarned += bossPayout;
     statBosses++;
+    long long baitBonus = 0;                            // V1.7: Boss Bait - one charge spent per win
+    if (bossBait > 0) {
+        bossBait--;
+        baitBonus = bossPayout / 2;                    // +50% of the purse for this kill
+        addMoney(baitBonus);
+        statEarned += baitBonus;
+    }
     questEvent(Q_BOSS, -1, 1);
     petGainXp(petActive, BOSS_PET_XP);
     petGainXp(petActive2, BOSS_PET_XP);
@@ -2954,8 +2964,9 @@ static void defeatBoss(void) {
     targetsLeft = 0;
     playExplosion();
     playSfx(SFX_SELL);
-    if (timed) setToast("BOSS DEFEATED with %ds to spare! +$%s", left, moneyStr(bossPayout));
-    else setToast("BOSS DEFEATED! +$%s", moneyStr(bossPayout));
+    if (baitBonus > 0)                                 setToast("BOSS DEFEATED! Boss Bait paid +$%s", moneyStr(baitBonus));
+    else if (timed)                                    setToast("BOSS DEFEATED with %ds to spare! +$%s", left, moneyStr(bossPayout));
+    else                                               setToast("BOSS DEFEATED! +$%s", moneyStr(bossPayout));
     if (floorNum >= maxFloor()) {               // the world's final boss drops its key (co-op: everyone gets one)
         bossKeyWorld = curCave;
         if (worldKey[curCave] != KEY_HELD) {
@@ -4975,6 +4986,7 @@ static void worldMoveToPlaza(void) {
     int spot = coopMyDockSpot();                // player color 0..3: stand side by side, not inside each other
     if (spot >= 0) c3p.x = (spot - 1.5f) * 1.3f;
     townArea = 0;
+    merchantRolled = -1;                        // V1.7: changing worlds re-stocks the merchant for tonight
     saveDirty = true;
 }
 
@@ -4987,7 +4999,12 @@ static void worldMoveToPlaza(void) {
 #define DEAL_TREAT_MINUTES  2
 #define DEAL_LURE_MINUTES   1
 #define DEAL_TREAT_XP       1500 // Pet Treat: XP for each pet following you
-enum { DEAL_POTION, DEAL_CRATE, DEAL_TREAT, DEAL_LURE, NUM_DEAL_KINDS };
+#define DEAL_BREW_MINUTES   4    // V1.7: World Brew Bundle costs this many income minutes (two doses of your world's brew)
+#define DEAL_BAIT_MINUTES   2    // V1.7: Boss Bait is about a treat's price
+#define STAR_CACHE_STARS    6    // V1.7: Star Cache price in Star Shards (the Haggler discounts it too)
+enum { DEAL_POTION, DEAL_CRATE, DEAL_TREAT, DEAL_LURE, DEAL_BREW, DEAL_SHARD, DEAL_BOSSBAIT, NUM_DEAL_KINDS };
+// V1.7: stock follows your world - rebirth caves (curCave 1-4) also carry their brew bundle and Boss Bait;
+// Haven nights keep the classic pool. Star Caches are priced in Star Shards, everything else in money.
 typedef struct { int kind, potion; long long price; } Deal;
 static Deal deals[MERCHANT_SLOTS];
 
@@ -5011,20 +5028,32 @@ static void merchantRoll(void) {                // stock for tonight (same every
     bool five = (h >> 8) % 100 < 55;
     deals[0].kind = DEAL_POTION; deals[0].potion = POT_FAST4 + k1;
     deals[1].kind = DEAL_POTION; deals[1].potion = (five ? POT_FAST5 : POT_FAST4) + k2;
-    int d1 = 1 + (h >> 12) % 3, d2 = 1 + ((h >> 12) % 3 + 1 + (h >> 16) % 2) % 3;   // two different deals
+    int pool = curCave > 0 ? 4 : 2;   // V1.7: rebirth caves widen the evening's pool with the brew bundle + Boss Bait
+    int d1 = 1 + (h >> 12) % (pool + 1), d2 = 1 + ((h >> 12) % (pool + 1) + 1 + (h >> 16) % 2) % (pool + 1);   // two different deals
     deals[2].kind = d1; deals[2].potion = -1;
     deals[3].kind = d2; deals[3].potion = -1;
+    if ((h >> 24) % 100 < 30) deals[2 + ((h >> 28) & 1)].kind = DEAL_SHARD;   // V1.7: ~30% of nights one slot is a Star Cache
     for (int i = 0; i < MERCHANT_SLOTS; i++) {
         int m = deals[i].kind == DEAL_POTION ? (RECIPES[deals[i].potion].mult >= 5 ? DEAL_POT5_MINUTES : DEAL_POT4_MINUTES)
-              : deals[i].kind == DEAL_CRATE ? DEAL_CRATE_MINUTES : deals[i].kind == DEAL_TREAT ? DEAL_TREAT_MINUTES : DEAL_LURE_MINUTES;
-        deals[i].price = dealPrice(m);
+              : deals[i].kind == DEAL_CRATE ? DEAL_CRATE_MINUTES : deals[i].kind == DEAL_TREAT ? DEAL_TREAT_MINUTES
+              : deals[i].kind == DEAL_LURE  ? DEAL_LURE_MINUTES  : deals[i].kind == DEAL_BREW ? DEAL_BREW_MINUTES : DEAL_BAIT_MINUTES;
+        deals[i].price = deals[i].kind == DEAL_SHARD ? 0 : dealPrice(m);   // V1.7: Star Caches ignore money - they cost shards
     }
+}
+#define BREW_POT_BASE   6    // V1.7: RECIPES rows - classics 0-5, then Ember..Stardust start at 6, one per world
+static int brewPotionOf(int cave) { return cave > 0 && cave < NUM_CAVES ? BREW_POT_BASE + cave : -1; }  // Haven: none
+static int starCachePrice(void) {                                  // V1.7: Star Caches pay in Star Shards, Haggler discounts them too
+    long long p = (long long)STAR_CACHE_STARS * (100 - HAGGLE_PCT * upgradeLevel[UP_HAGGLE]) / 100;
+    return p < 1 ? 1 : (int)p;
 }
 static const char* dealName(int i) {
     switch (deals[i].kind) {
     case DEAL_POTION: return RECIPES[deals[i].potion].name;
     case DEAL_CRATE:  return "Ingredient Crate";
     case DEAL_TREAT:  return "Pet Treat";
+    case DEAL_BREW:   return "World Brew Bundle";      // V1.7
+    case DEAL_SHARD:  return "Star Cache";             // V1.7
+    case DEAL_BOSSBAIT: return "Boss Bait";            // V1.7
     default:          return "Golden Lure";
     }
 }
@@ -5034,6 +5063,9 @@ static void dealInfo(int i, char* out, size_t n) {
                                (potionFrames() + 3599) / 3600); break;
     case DEAL_CRATE:  snprintf(out, n, "Ingredients for 2 Triple potions"); break;
     case DEAL_TREAT:  snprintf(out, n, "+%d XP for each pet following you", DEAL_TREAT_XP); break;
+    case DEAL_BREW:   snprintf(out, n, "Two doses of %s", curCave > 0 ? RECIPES[brewPotionOf(curCave)].name : "a world brew"); break;
+    case DEAL_SHARD:  snprintf(out, n, "World brew + ore bundles, for %d Star Shards", starCachePrice()); break;
+    case DEAL_BOSSBAIT: snprintf(out, n, "Your next boss win pays +50%% (hold up to 3)"); break;
     default:          snprintf(out, n, "Next %d fish: rare fish 3x as likely", FISH_LURE_CASTS); break;
     }
 }
@@ -5044,7 +5076,9 @@ static long long dealCost(int i) {      // tonight's price - Haggler
 static void buyDeal(int i) {
     if (i < 0 || i >= MERCHANT_SLOTS) return;
     if (merchantBought & (1 << i)) { setToast("Sold out! Come back another night"); playSfx(SFX_DENY); return; }
-    if (money < dealCost(i))       { setToast("Not enough money"); playSfx(SFX_DENY); return; }
+    int scost = deals[i].kind == DEAL_SHARD ? starCachePrice() : 0;     // V1.7: Star Caches pay in Star Shards
+    if (scost > 0) { if (starShards < scost) { setToast("Not enough Star Shards (%d needed)", scost); playSfx(SFX_DENY); return; } }
+    else if (money < dealCost(i)) { setToast("Not enough money"); playSfx(SFX_DENY); return; }
     switch (deals[i].kind) {
     case DEAL_POTION:
         potions[deals[i].potion]++;
@@ -5065,12 +5099,33 @@ static void buyDeal(int i) {
         setToast("Your pets loved the treat! +%d XP", DEAL_TREAT_XP);
         break;
     }
+    case DEAL_BREW: {                                   // V1.7: two doses of this world's brew
+        int bp = brewPotionOf(curCave);
+        if (bp < 0) { setToast("The Haven has no brew - come back to a rebirth cave"); playSfx(SFX_DENY); return; }
+        potions[bp] += 2;
+        setToast("Double bottles of %s banked at the Alchemist", RECIPES[bp].name);
+        break;
+    }
+    case DEAL_SHARD: {                                  // V1.7: Star Cache - your world's brew plus two ingredient bundles
+        if (curCave > 0) potions[brewPotionOf(curCave)]++;
+        int a = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2), b = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2);
+        addRecipeIngredients(a);
+        addRecipeIngredients(b);
+        setToast("Star Cache cracked open! %s + %s ingredients", KIND_NAMES[RECIPES[a].kind], KIND_NAMES[RECIPES[b].kind]);
+        break;
+    }
+    case DEAL_BOSSBAIT: {                              // V1.7: charges that fatten the next boss payout
+        if (bossBait >= 3) { setToast("Your bait pack is full - go ring the Gong!"); playSfx(SFX_DENY); return; }
+        bossBait++;
+        setToast("Boss Bait armed (%d): your next boss win pays +50%%", bossBait);
+        break;
+    }
     default:
         fishLure += FISH_LURE_CASTS;
         setToast("Golden Lure: rare fish bite more for %d casts", fishLure);
         break;
     }
-    money -= dealCost(i);
+    if (scost > 0) starShards -= scost; else money -= dealCost(i);
     merchantBought |= 1 << i;
     playSfx(SFX_BUY);
     saveDirty = true;
@@ -7875,6 +7930,9 @@ static void drawMerchantMenu(void) {
             int k = RECIPES[deals[i].potion].kind;
             r = k == PK_MONEY ? 255 : k == PK_FAST ? 120 : 120; g = k == PK_MONEY ? 210 : k == PK_FAST ? 230 : 255; b = k == PK_MONEY ? 60 : k == PK_FAST ? 255 : 140;
         }
+        else if (deals[i].kind == DEAL_BREW)     { r = 170; g = 100; b = 235; }   // V1.7 swatch colors
+        else if (deals[i].kind == DEAL_SHARD)    { r = 255; g = 214; b = 70; }
+        else if (deals[i].kind == DEAL_BOSSBAIT) { r = 255; g = 150; b = 60; }
         rect(30, y + 4, 8, 12, r, g, b, 255);                       // a little bottle / item swatch
         rect(32, y + 1, 4, 3, 200, 190, 170, 255);
         drawTextf(AL_LEFT, 46, y - 1, 0.48f, sold ? grey() : white(), "%s", dealName(i));
@@ -7882,6 +7940,8 @@ static void drawMerchantMenu(void) {
         dealInfo(i, d, sizeof(d));
         drawTextf(AL_LEFT, 46, y + 14, 0.37f, sold ? grey() : purple(), "%s", d);
         if (sold) drawTextf(AL_RIGHT, 368, y + 6, 0.48f, grey(), "SOLD OUT");
+        else if (deals[i].kind == DEAL_SHARD)    // V1.7: Star Caches price in Star Shards (gold), not money
+            drawTextf(AL_RIGHT, 368, y + 6, 0.48f, starShards >= starCachePrice() ? gold() : red(), "%d", starCachePrice());
         else drawTextf(AL_RIGHT, 368, y + 6, 0.48f, money >= dealCost(i) ? green() : red(), "$%s", moneyStr(dealCost(i)));
     }
     drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: select   A: buy   B: close");
