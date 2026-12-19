@@ -104,7 +104,7 @@ typedef struct {
     float sky[3];              // horizon color (outdoor fog)
     float weatherKind;         // 0 none, 1 embers, 2 snow, 3 spores, 4 stardust
     unsigned char weatherRgb[3];
-    int   townEvent;           // town weather event: 0 none, 1 Gold Rush, 2 Meteor Shower (riverside.h TOWNWX_*)
+    int   townEvent;           // town weather event: 0 none, 1 Gold Rush, 2 Meteor Shower, 3-7 Ember/Aurora/Spore/Starfall/Market (riverside.h TOWNWX_*)
     float townEventStr;        // its fade, 0..1 (amb3d.c amb3dEventMotes + scenery.c sky)
     // co-op teammates (draw only): mate[] by slot. partner* = a summary for the
     // one-cart code: partner = any teammate here, partnerX/Z/Yaw/Anim = the one
@@ -223,3 +223,4 @@ void  c3Build(const C3State* s, const C3Camera* cam, const void* facRects);
 
 // Ore texture coordinates in the blockart atlas (also used by the preview)
 void  c3OreUV(int slot, float uv[4][2]);
+
