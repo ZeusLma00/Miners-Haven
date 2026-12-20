@@ -13,7 +13,16 @@
 #define DECO_LOD_DIST 15.0f       // past this (world units) models use their half-resolution copy
 
 // The models anyone can place (deco3dPlace)
-enum { DECO_PROP0, DECO_PROP1, DECO_PROP2, DECO_TREE_BIG, DECO_TREE, DECO_TREE_SMALL, DECO_BUSH, DECO_LAMP };
+enum { DECO_PROP0, DECO_PROP1, DECO_PROP2, DECO_TREE_BIG, DECO_TREE, DECO_TREE_SMALL, DECO_BUSH, DECO_LAMP,
+       // V1.7 Hermes idea 7: the trophy shelf (Hall of Fame). Keep parallel with the M_* enum in deco3d.c.
+       DECO_SHELF, DECO_TBOSS0, DECO_TBOSS1, DECO_TBOSS2, DECO_TBOSS3, DECO_TBOSS4, DECO_TKEY, DECO_TDRIP };
+
+// What sits in a shelf slot (main.c stores the assignments; deco3d.c renders them)
+enum { TROPHY_NONE = -1, TROPHY_BOSS, TROPHY_KEY, TROPHY_DRIP, TROPHY_TOOL };
+#define DECO_SHELF_SLOTS 8
+// Push this frame's shelf state: kind[DECO_SHELF_SLOTS] (TROPHY_*) + idx[DECO_SHELF_SLOTS]
+// (world / fish index / pick tier; -1 or TROPHY_NONE = empty slot). Call once per frame.
+void deco3dSetShelf(const int* kind, const int* idx, int n);
 
 // Paints the medallion into pix (DECO_ATLAS^2, 0xRRGGBBAA) and builds this world's voxel models.
 // Call when the world changes.

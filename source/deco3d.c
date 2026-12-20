@@ -11,7 +11,9 @@
 // their own TEX_VOXW batch. The plaza medallion stays a painted ground decal (TEX_DECO).
 #include "deco3d.h"
 #include "mesh3d.h"
+#include "c3parts.h"          // V1.7 Hermes idea 7: c3pLight for the tool trophy
 #include "places3d.h"
+#include "wardrobe3d.h"      // V1.7 Hermes idea 7: the tool trophy uses the real pickaxe models
 #include "vox3d.h"
 #include <math.h>
 #include <string.h>
@@ -54,6 +56,13 @@ static int colDN(int r, int g, int b, int nr, int ng, int nb) {
     palDay[nPal] = d; palNight[nPal] = n;
     return nPal++;
 }
+
+// ============ V1.7 Hermes idea 7: trophy shelf runtime state ============
+// main.c owns the assignments and pushes them every frame via deco3dSetShelf;
+// the shelf is drawn at the front of the Hall of Fame (FAC_TROPHY) below.
+static const int* shKind = NULL;
+static const int* shIdx = NULL;
+static int shN = 0;
 
 // ===================================================================
 //  Shapes on vox3d's scratch grid (voxel coordinates, floats = centers)
@@ -116,7 +125,9 @@ static void litSide(int from, int to, int w, int h, int d) {
 // ===================================================================
 //  Models
 // ===================================================================
-enum { M_PROP0, M_PROP1, M_PROP2, M_TREE_BIG, M_TREE, M_TREE_SMALL, M_BUSH, M_LAMP, NUM_MODELS };
+enum { M_PROP0, M_PROP1, M_PROP2, M_TREE_BIG, M_TREE, M_TREE_SMALL, M_BUSH, M_LAMP,
+       // V1.7 Hermes idea 7: trophy shelf (keep parallel with the DECO enum in deco3d.h)
+       M_SHELF, M_TBOSS0, M_TBOSS1, M_TBOSS2, M_TBOSS3, M_TBOSS4, M_TKEY, M_TDRIP, NUM_MODELS };
 typedef struct { int q[3], n[3]; float half, height; } Model;   // quads [q, q + n) per detail level (full, half, quarter resolution)
 #define MAX_VQ 7000
 static VoxQuad quadPool[MAX_VQ];
@@ -542,6 +553,8 @@ static void celestialProps(void) {
     finish(M_PROP2);
 }
 
+static void trophyShelf(void);   // V1.7 Hermes idea 7: built every world; main.c assigns what sits where
+
 static void buildModels(int world) {
     MESH.n = 0; nPal = 1;
     const TreeLook* t = &TL[world < 0 || world > 4 ? 0 : world];
@@ -576,8 +589,90 @@ static void buildModels(int world) {
     }
     begin(12, 5, 10, 0.18f); bush(t, world * 13 + 1); finish(M_BUSH);
     begin(8, 34, 8, 0.12f); lamp(); finish(M_LAMP);
+    trophyShelf();                                           // V1.7 Hermes idea 7: shelf + trophies
     bakedWorld = world;
 }
+
+// ---------------- V1.7 Hermes idea 7: trophy shelf models ----------------
+
+void deco3dSetShelf(const int* kind, const int* idx, int n) {
+    shKind = kind; shIdx = idx; shN = n < 0 ? 0 : (n > DECO_SHELF_SLOTS ? DECO_SHELF_SLOTS : n);
+}
+
+// The tool trophy: the real pickaxe model, built once and rebuilt when a different tier is placed
+static VoxMesh sToolMesh;
+static VoxCol  sToolPal[W3_PAL];
+static int     sToolTier = -1;
+static bool shelfToolModel(int tier) {
+    if (tier < 0 || tier >= W3_PICK_TIERS) return false;
+    if (!sToolMesh.q) {                                    // one buffer for the session
+        sToolMesh.q = (VoxQuad*)malloc(sizeof(VoxQuad) * W3_TOOL_MAX_QUADS);
+        sToolMesh.n = 0; sToolMesh.cap = sToolMesh.q ? W3_TOOL_MAX_QUADS : 0;
+    }
+    if (!sToolMesh.q) return false;                        // out of memory: no tool trophy this session
+    if (sToolTier != tier) {                              // a different tool got placed: rebuild
+        sToolTier = tier;
+        sToolMesh.n = 0;
+        if (!wardrobe3dToolMesh(tier, &sToolMesh, sToolPal)) return false;
+    }
+    return true;
+}
+
+static void trophyShelf(void) {
+    int stone = col(122, 118, 110, G_NONE), wood = col(110, 74, 42, G_NONE), woodDk = col(78, 52, 30, G_NONE);
+    // The plinth every trophy stands on: foot slab, shaft, stone cap (M_SHELF)
+    begin(7, 5, 6, 0.16f);
+    voxBox(0, 0, 0, 7, 1, 6, woodDk);
+    voxBox(2, 1, 1, 5, 4, 5, wood);
+    voxBox(1, 4, 0, 6, 5, 6, stone);
+    finish(M_SHELF);
+    // Five boss statues: a stone base with a crystal spire in that world's ore colour
+    // (the same palette the plaza medallion uses, so each reads as "this world")
+    static const unsigned char TBOSS_COL[5][3] = {
+        { 240, 200, 60 }, { 214, 44, 60 }, { 110, 200, 245 }, { 120, 210, 90 }, { 170, 120, 255 },
+    };
+    for (int w = 0; w < 5; w++) {
+        begin(6, 10, 6, 0.16f);
+        voxBox(0, 0, 0, 6, 3, 6, stone);
+        int cr = col(TBOSS_COL[w][0], TBOSS_COL[w][1], TBOSS_COL[w][2], G_NONE);
+        int bright = colDN(TBOSS_COL[w][0] * 4 / 3 > 255 ? 255 : TBOSS_COL[w][0] * 4 / 3,
+                           TBOSS_COL[w][1] * 4 / 3 > 255 ? 255 : TBOSS_COL[w][1] * 4 / 3,
+                           TBOSS_COL[w][2] * 4 / 3 > 255 ? 255 : TBOSS_COL[w][2] * 4 / 3,
+                           TBOSS_COL[w][0], TBOSS_COL[w][1], TBOSS_COL[w][2]);
+        for (int y = 3; y < 10; y++) {                       // tapering diamond spire
+            float r = 2.3f * (1.0f - (float)(y - 3) / 7.0f) + 0.5f;
+            for (int z = 0; z < 6; z++) for (int x = 0; x < 6; x++)
+                if (fabsf(x + 0.5f - 3.0f) + fabsf(z + 0.5f - 3.0f) <= r) voxSet(x, y, z, cr);
+        }
+        litSide(cr, bright, GW_, GH_, GD_);
+        voxSet(3, 9, 3, col(255, 255, 255, G_ALWAYS));       // the tip catches the light
+        finish(M_TBOSS0 + w);
+    }
+    // The world key trophy: a stone base with a chunky golden key standing on it
+    begin(6, 8, 6, 0.15f);
+    voxBox(0, 0, 0, 6, 2, 6, stone);
+    int gold = col(240, 200, 90, G_NONE), goldHi = colDN(255, 230, 140, 200, 150, 60);
+    voxBox(2, 3, 2, 4, 7, 4, gold);                           // the shaft
+    voxSet(1, 7, 3, gold); voxSet(5, 7, 3, gold);             // the bow (a cross reads as a ring at this size)
+    voxSet(3, 7, 1, gold); voxSet(3, 7, 5, gold);
+    voxBox(4, 3, 2, 6, 5, 4, gold);                           // the teeth
+    litSide(gold, goldHi, GW_, GH_, GD_);
+    finish(M_TKEY);
+    // The Drip trophy: a wooden plaque with a golden fish extruded on its front face
+    begin(8, 5, 4, 0.14f);
+    voxBox(0, 0, 0, 8, 5, 4, wood);
+    voxBox(1, 1, 2, 7, 4, 3, col(64, 60, 54, G_NONE));        // the recessed panel (back half)
+    int fish = col(240, 180, 80, G_NONE);
+    for (int y = 1; y < 4; y++) for (int x = 1; x < 7; x++) { // the body: an ellipse on the front face
+        float dx = (x - 3.5f) / 2.2f, dy = (y - 2.0f) / 1.2f;
+        if (dx * dx + dy * dy <= 1.0f) { voxSet(x, y, 1, fish); voxSet(x, y, 0, fish); }
+    }
+    voxSet(6, 1, 0, fish); voxSet(7, 2, 0, fish); voxSet(6, 3, 0, fish);   // the tail fin
+    voxSet(3, 3, 0, col(40, 40, 44, G_NONE));                 // the eye
+    voxSet(4, 4, 0, colDN(150, 200, 250, 60, 130, 220));      // a water droplet above (glows at night)
+    finish(M_TDRIP);
+}
+
 // ---------------- plaza medallion ----------------
 static void medallion(int world) {
     static const uint8_t ore[5][3] = { { 240, 200, 60 }, { 214, 44, 60 }, { 110, 200, 245 }, { 120, 210, 90 }, { 170, 120, 255 } };
@@ -753,6 +848,39 @@ void deco3dBuildPart(const C3State* s, const float eye[3], int part) {
     }
     // voxel lamp posts (the glass lights up at night)
     if (stat) for (int i = 0; i < 8; i++) deco3dPlace(M_LAMP, LAMP[i][0], 0, LAMP[i][1], 1.0f, i * 1.5708f);
+
+    // ---- V1.7 Hermes idea 7: the trophy shelf along the Hall of Fame's front ----
+    // Eight fixed slots on open ground in front of FAC_TROPHY; plinths are cached like
+    // props (decoPlace still=true), so assigning a trophy never costs a re-mesh.
+    if (shKind) {
+        for (int i = 0; i < shN && i < DECO_SHELF_SLOTS; i++) {
+            float px = 5.0f + i * 1.25f, pz = 36.0f;
+            decoPlace(M_SHELF, px, 0.0f, pz, 1.0f, 0.0f, true);          // the plinth (cached)
+            int k = shKind[i];
+            if (k == TROPHY_NONE) continue;
+            float ty = MOD[M_SHELF].height - 0.08f;                      // trophy feet, sunk into the cap
+            int idx = shIdx ? shIdx[i] : -1;
+            if (k == TROPHY_BOSS && idx >= 0)
+                decoPlace(M_TBOSS0 + idx, px, ty, pz, 1.0f, 0.0f, true);   // out-of-range idx falls through the NUM_MODELS guard
+            else if (k == TROPHY_KEY && idx >= 0)
+                decoPlace(M_TKEY, px, ty, pz, 1.0f, 0.0f, true);
+            else if (k == TROPHY_DRIP && idx >= 0)
+                decoPlace(M_TDRIP, px, ty, pz - 0.25f, 1.0f, 0.0f, true);  // plaque pushed forward: the fish faces the plaza
+            else if (k == TROPHY_TOOL && shelfToolModel(idx)) {           // the real pickaxe model, hanging on its handle
+                VoxXf xf;
+                voxXfIdent(&xf);
+                voxXfTrans(&xf, px, ty + 0.30f, pz - 0.30f);
+                voxXfRotY(&xf, (float)M_PI * 0.5f);                      // its icon side turns to face the plaza (-z)
+                voxXfRotZ(&xf, -(float)M_PI * 0.5f);                     // head / bit up
+                voxXfScale(&xf, 0.8f);
+                float light[3];
+                c3pLight(px, ty + 0.4f, pz - 0.3f, 1.0f, light);
+                voxSetBatch(TEX_VOXW);
+                voxDraw(&sToolMesh, 0, sToolMesh.n, &xf, sToolPal, light);
+                voxSetBatch(TEX_MISC);
+            }
+        }
+    }
 }
 
 bool deco3dSolid(int world, float x, float z) {

@@ -32,6 +32,7 @@
 #endif
 #endif
 #include "fish3d.h"
+#include "deco3d.h"          // V1.7 Hermes idea 7: shelf kinds, slots + the setter
 #include "cave3d.h"
 #include "actors3d.h"       // 3D miner, partner and pets (voxel models)
 #include "cart3d.h"         // the Mine Cart as one 3D cart on rails (shared in co-op)
@@ -496,7 +497,8 @@ static int  clearTimer;
 static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current floor
 
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
-       MENU_WARDROBE, MENU_PETS, MENU_TALK, MENU_FORGE };   // FORGE = the Shop's tool wall (touch GUI on the bottom screen)   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
+       MENU_WARDROBE, MENU_PETS, MENU_TALK, MENU_FORGE,
+      MENU_SHELF };                       // V1.7 Hermes idea 7: trophy shelf (Y at the Hall of Fame)   // FORGE = the Shop's tool wall (touch GUI on the bottom screen)   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
 enum { SCENE_TOWN, SCENE_ROOM };
 enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
@@ -1892,6 +1894,52 @@ static bool writeFile(const char* path, const void* data, size_t len) {
 }
 
 // Fills saveBuf with the save text (fast, no SD card access)
+// ---- V1.7 Hermes idea 7: trophy shelf (Y next to the Hall of Fame) ----
+// Eight fixed slots; any unlocked trophy can go anywhere. The pickaxe counts once per save:
+// placing a newer forged tool frees the slot the older one held.
+static int trophyKind[DECO_SHELF_SLOTS];        // TROPHY_* ; -1 = empty slot
+static int trophyIdx[DECO_SHELF_SLOTS];         // world / fish index / pick tier, per kind
+static int shelfStage;                          // 0 = slot list, 1 = candidate list for the open slot
+static int shelfSlot = -1;                      // which slot stage 1 fills
+static int shelfCand;                           // highlighted candidate (menuSel moves it)
+static struct { int kind, idx; } shelfCands[48];
+static int shelfCandN;
+
+static void shelfRebuild(void) {                // refreshed every time the menu opens
+    shelfCandN = 0;
+    for (int c = 0; c < NUM_CAVES; c++) if (worldKey[c] >= KEY_HELD) {
+        shelfCands[shelfCandN].kind = TROPHY_BOSS; shelfCands[shelfCandN].idx = c; shelfCandN++;
+    }
+    for (int c = 0; c < NUM_CAVES; c++) if (worldKey[c] >= KEY_HELD) {
+        shelfCands[shelfCandN].kind = TROPHY_KEY; shelfCands[shelfCandN].idx = c; shelfCandN++;
+    }
+    for (int i = 0; i < FISH_SPECIES; i++) if (dripCaught[i] > 0) {
+        shelfCands[shelfCandN].kind = TROPHY_DRIP; shelfCands[shelfCandN].idx = i; shelfCandN++;
+    }
+    shelfCands[shelfCandN].kind = TROPHY_TOOL; shelfCands[shelfCandN].idx = pickTier < 0 ? 0 : pickTier;
+    shelfCandN++;                               // the best forged tool is always placeable
+}
+
+static void shelfAssign(int slot, int cand) {
+    if (slot < 0 || slot >= DECO_SHELF_SLOTS || cand < 0 || cand >= shelfCandN) return;
+    trophyKind[slot] = shelfCands[cand].kind;
+    trophyIdx[slot] = shelfCands[cand].idx;
+    if (trophyKind[slot] == TROPHY_TOOL)        // one tool at a time: clear the other slot's tool
+        for (int i = 0; i < DECO_SHELF_SLOTS; i++)
+            if (i != slot && trophyKind[i] == TROPHY_TOOL) { trophyKind[i] = TROPHY_NONE; trophyIdx[i] = -1; }
+    saveDirty = true;
+    playSfx(SFX_BUY);
+}
+
+static void shelfClear(int slot) {
+    if (slot < 0 || slot >= DECO_SHELF_SLOTS) return;
+    if (trophyKind[slot] == TROPHY_NONE) { playSfx(SFX_DENY); return; }
+    trophyKind[slot] = TROPHY_NONE; trophyIdx[slot] = -1;
+    saveDirty = true;
+    playSfx(SFX_BREAK);
+}
+
+
 static bool buildSave(void) {
     caveFloor[curCave] = floorNum;
     saveLen = 0;
@@ -1957,6 +2005,10 @@ static bool buildSave(void) {
     putInt("chestY", chestY);
     putLine("chestRarity=%s\n", CHEST_RARITY[chestRarity].name);
     for (int i = 0; i < NUM_ACH; i++) if (achDone[i]) putNamed("ach", ACHS[i].id, 1);
+
+    int shelfEnc[DECO_SHELF_SLOTS * 2];                          // V1.7 Hermes idea 7: one row, kind,idx pairs
+    for (int i = 0; i < DECO_SHELF_SLOTS; i++) { shelfEnc[i * 2] = trophyKind[i]; shelfEnc[i * 2 + 1] = trophyIdx[i]; }
+    putRow("shelf", 0, shelfEnc, DECO_SHELF_SLOTS * 2);
 
     putInt("stat.blocks", statBlocks);
     putInt("stat.earned", statEarned);
@@ -2489,6 +2541,20 @@ static void applySave(void) {
             generateFloor();
         }
     }
+    // V1.7 Hermes idea 7: trophy shelf slots (kind,idx pairs; old saves and coop guests have
+    // no row = an empty shelf; revalidate against the current state so a stale slot degrades)
+    for (int i = 0; i < DECO_SHELF_SLOTS; i++) { trophyKind[i] = TROPHY_NONE; trophyIdx[i] = -1; }
+    int shelfRaw[DECO_SHELF_SLOTS * 2];
+    if (getRow("shelf", 0, shelfRaw, DECO_SHELF_SLOTS * 2)) {
+        for (int i = 0; i < DECO_SHELF_SLOTS; i++) {
+            int k = (int)clampLL(shelfRaw[i * 2], -1, TROPHY_TOOL);
+            int x = (int)clampLL(shelfRaw[i * 2 + 1], -1, NUM_PICKS);
+            if (k == TROPHY_TOOL) { trophyKind[i] = TROPHY_TOOL; trophyIdx[i] = x < 0 ? 0 : x; }
+            else if ((k == TROPHY_BOSS || k == TROPHY_KEY) && x >= 0 && x < NUM_CAVES && worldKey[x] >= KEY_HELD) { trophyKind[i] = k; trophyIdx[i] = x; }
+            else if (k == TROPHY_DRIP && x >= 0 && x < FISH_SPECIES && dripCaught[x] > 0) { trophyKind[i] = k; trophyIdx[i] = x; }
+        }
+    }
+
     // A boss knocked you back: the gong waits in front of the floor before it (the clock waits until you walk up)
     bossBackCave = (int)getInt("bossBack.cave", -1);
     bossBackFloor = (int)clampLL(getInt("bossBack.floor", 0), 0, 1000000);
@@ -5301,6 +5367,7 @@ static int menuRowCount(void) {
     if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
     if (menu == MENU_FORGE) return pickWorldCount(curCave);                  // the tool wall: the same set
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
+    if (menu == MENU_SHELF) return shelfStage == 0 ? DECO_SHELF_SLOTS : (shelfCandN > 0 ? shelfCandN : 1);
     if (menu == MENU_QUEST) return NUM_QUESTS + 1;      // the three dailies plus the weekly Big Job (V1.7 Hermes)
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
     if (menu == MENU_ALCH) return alchTab == 0 ? NUM_CRAFTABLE : NUM_POTIONS - NUM_CRAFTABLE;   // per tab: brews + classics vs the x4/x5 merchant tier
@@ -5840,6 +5907,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
 
     if (kDown & KEY_R) invOpen = !invOpen;
     spot3 = c3Spot(&g3);
+    deco3dSetShelf(trophyKind, trophyIdx, DECO_SHELF_SLOTS);   // V1.7 Hermes idea 7: keep the shelf drawn
 
     // ---- aim ----
     aim3Cx = aim3Cy = -1;
@@ -5904,6 +5972,10 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
                 sellQty = inventory[sellRowType(0)];
                 playSfx(SFX_TAB);
             }
+        }
+        else if (nearTrophies()) {                                    // V1.7 Hermes idea 7: arrange the shelf
+            menu = MENU_SHELF; shelfStage = 0; shelfSlot = -1; shelfCand = 0; menuSel = 0; invOpen = false;
+            shelfRebuild(); playSfx(SFX_TAB);
         }
     }
 
@@ -6396,6 +6468,24 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
                 else if (!keeperIntroSeen()) { shopIntroWorlds |= 1 << curCave; saveDirty = true; }
                 openShopMenu();                   // the intro ends at the counter
             }
+        }
+        goto done;
+    }
+    // V1.7 Hermes idea 7: trophy shelf — stage 0 lists the slots, stage 1 lists that slot's
+    // unlocked trophies. A fills, X clears a slot, B closes (or backs out of a stage).
+    if (menu == MENU_SHELF) {
+        int rows = shelfStage == 0 ? DECO_SHELF_SLOTS : shelfCandN;
+        if (rows > 0 && menuSel >= rows) menuSel = rows - 1;
+        if (kDown & KEY_DUP)   menuSel = (menuSel + rows - 1) % rows;
+        if (kDown & KEY_DDOWN) menuSel = (menuSel + 1) % rows;
+        if ((kDown & (KEY_DUP | KEY_DDOWN)) && rows > 1) playSfx(SFX_CURSOR);
+        if (shelfStage == 0) {
+            if (kDown & KEY_A && rows > 0)       { shelfSlot = menuSel; shelfCand = 0; shelfStage = 1; menuSel = 0; playSfx(SFX_TAB); }
+            else if (kDown & KEY_X)              shelfClear(menuSel);
+            else if (kDown & KEY_B)              menu = MENU_NONE;
+        } else {
+            if (kDown & KEY_A && rows > 0)       shelfAssign(shelfSlot, menuSel);   // place the highlighted candidate
+            else if (kDown & (KEY_B | KEY_X)) { shelfStage = 0; menuSel = shelfSlot >= 0 ? shelfSlot : 0; playSfx(SFX_CURSOR); }
         }
         goto done;
     }
@@ -8100,7 +8190,7 @@ static void drawTownScene(void) {
     else if (nearPortal()) { hint = "X: Choose a world"; hintCol = white(); }
     else if (nearDoor())   { hint = "X: Enter the Rebirth Room"; hintCol = purple(); }
     else if (nearBoard())    { hint = "A: Read the Stats Board"; hintCol = white(); }
-    else if (nearTrophies()) { hint = "A: Look at your trophies"; hintCol = gold(); }
+    else if (nearTrophies()) { hint = "A: Trophies   Y: Arrange shelf"; hintCol = gold(); }
     else if (nearQuestBoard()) { hint = anyQuestReady() ? "A: Claim your quest reward!" : "A: Read the Quest Board"; hintCol = anyQuestReady() ? gold() : white(); }
     else if (nearFishSpot()) { hint = "A: Fish    Y: Fish Log"; hintCol = C2D_Color32(140, 200, 255, 255); }
     else if (nearMerchant()) { hint = merchantHere() ? "A: See the merchant's wares" : "A traveling merchant camps here on some nights"; hintCol = merchantHere() ? purple() : grey(); }
@@ -8207,6 +8297,8 @@ static void drawBossHud3(void) {
     drawTextf(AL_CENTER, 200, 70, 0.4f, mc, "%s", ml);
 }
 
+static void drawShelfMenu(void);          // V1.7 Hermes idea 7 (defined with the other menu drawers)
+
 static void drawTownHud(void) {
     bool full = backpackCount() >= backpackCap();
 
@@ -8289,11 +8381,78 @@ static void drawTownHud(void) {
     if (menu == MENU_CAVES)  drawCaves();
     if (menu == MENU_STATS)  drawStats();
     if (menu == MENU_STATS && resetConfirm) drawResetConfirm();
+    if (menu == MENU_SHELF) drawShelfMenu();          // V1.7 Hermes idea 7
     if (menu == MENU_QUEST)  drawQuests();
     if (menu == MENU_MERCHANT) drawMerchantMenu();   // (fishing + Fish Log are on the bottom screen: 3D fishing is on top)
 
     if (toastTimer > 0)
         drawTextf(AL_CENTER, 200, (menu != MENU_NONE && menu != MENU_CAVES) ? 2 : 76, 0.55f, gold(), "%s", toastText);
+}
+
+// V1.7 Hermes idea 7: the trophy shelf menu (top screen). Stage 0 lists the eight slots;
+// stage 1 lists the unlocked candidates for the open slot. Icons mirror the 3D shelf.
+static void drawShelfMenu(void) {
+    rect(16, 14, 368, 224, 12, 14, 26, 247);
+    drawTextf(AL_LEFT, 28, 18, 0.55f, gold(), "TROPHY SHELF");
+    int filled = 0;
+    for (int i = 0; i < DECO_SHELF_SLOTS; i++) if (trophyKind[i] >= 0) filled++;
+    drawTextf(AL_RIGHT, 372, 20, 0.4f, green(), "%d/%d placed", filled, DECO_SHELF_SLOTS);
+
+    char label[64];
+    int n = shelfStage == 0 ? DECO_SHELF_SLOTS : shelfCandN;
+    if (n <= 0) { drawTextf(AL_CENTER, 200, 120, 0.5f, grey(), "Nothing unlocked yet"); goto shelf_foot; }
+
+    // stage 1 scrolls when the list is long (drips alone can run to 20 entries)
+    int off = 0, vis = n <= 8 ? n : 8;
+    if (shelfStage == 1) {
+        off = menuSel - 3;
+        if (off > n - vis) off = n - vis;
+        if (off < 0) off = 0;
+        drawTextf(AL_LEFT, 28, 34, 0.4f, grey(), "Filling slot %d", shelfSlot + 1);
+    }
+
+    for (int r = 0; r < vis; r++) {
+        int row = shelfStage == 0 ? r : off + r;
+        if (row >= n) break;
+        float y = (shelfStage == 1 ? 52 : 44) + r * 21;
+        bool sel = row == menuSel;
+        if (sel) rect(24, (int)y - 3, 352, 20, 46, 72, 110, 220);
+
+        int kind, idx;
+        if (shelfStage == 0) { kind = trophyKind[row]; idx = trophyIdx[row]; }
+        else { kind = shelfCands[row].kind; idx = shelfCands[row].idx; }
+
+        // icon column, mirroring what the 3D shelf shows
+        float ix = 32;
+        if (kind == TROPHY_BOSS) {                        // stone base + this world's crystal colour
+            rect((int)ix, (int)y + 2, 10, 6, 122, 118, 110, 255);
+            static const int BC[5][3] = { { 240, 200, 60 }, { 214, 44, 60 }, { 110, 200, 245 }, { 120, 210, 90 }, { 170, 120, 255 } };
+            int c = idx >= 0 && idx < 5 ? idx : 0;
+            rect((int)ix + 3, (int)y - 4, 4, 6, BC[c][0], BC[c][1], BC[c][2], 255);
+        } else if (kind == TROPHY_KEY && idx >= 0 && idx < NUM_CAVES) {
+            drawWorldKey(ix + 2, y - 2, 0.7f, idx, worldKey[idx] != KEY_HELD);
+        } else if (kind == TROPHY_DRIP && idx >= 0 && idx < FISH_SPECIES) {
+            drawFishIcon((int)ix - 2, (int)y + 1, 2, FISH[idx].r, FISH[idx].g, FISH[idx].b, false);
+        } else if (kind == TROPHY_TOOL && idx >= 0 && idx < NUM_PICKS) {
+            drawToolIcon((int)ix - 4, (int)y - 2, &PICKS[idx]);
+        } else if (shelfStage == 0) {                     // an empty plinth
+            rect((int)ix + 1, (int)y + 3, 8, 5, 78, 52, 30, 255);
+            rect((int)ix + 2, (int)y + 1, 6, 2, 122, 118, 110, 255);
+        }
+
+        // label
+        const char* name = "[empty]";
+        if (kind == TROPHY_BOSS && idx >= 0 && idx < NUM_CAVES) { snprintf(label, sizeof label, "%s statue", CAVES[idx].name); name = label; }
+        else if (kind == TROPHY_KEY && idx >= 0 && idx < NUM_CAVES) { snprintf(label, sizeof label, "%s key", KEY_NAMES[idx]); name = label; }
+        else if (kind == TROPHY_DRIP && idx >= 0 && idx < FISH_SPECIES) name = dripName(idx);
+        else if (kind == TROPHY_TOOL && idx >= 0 && idx < NUM_PICKS) { snprintf(label, sizeof label, "%s pickaxe", PICKS[idx].name); name = label; }
+        drawTextf(AL_LEFT, (int)ix + 16, (int)y - 1, 0.42f, kind >= 0 ? white() : grey(),
+                  shelfStage == 0 ? "Slot %d: %s" : "%s", row + 1, name);
+    }
+
+shelf_foot:
+    if (shelfStage == 0) drawTextf(AL_CENTER, 200, 224, 0.45f, gold(), "A: fill slot   X: clear   B: close");
+    else                 drawTextf(AL_CENTER, 200, 224, 0.45f, gold(), "A: place   B / X: back");
 }
 
 static void drawFx(float cx, float cy);
@@ -8334,6 +8493,7 @@ static u32 spotColor3(int sp) {
     if (sp == SPOT_QUEST && anyQuestReady()) return gold();
     if (sp == SPOT_FISH) return C2D_Color32(140, 200, 255, 255);
     if (sp == SPOT_COOP) return C2D_Color32(140, 230, 255, 255);
+    if (sp == SPOT_TROPHY) return gold();                            // V1.7 Hermes idea 7
     if (sp == SPOT_WARDROBE || sp == SPOT_SHOPKEEP || sp == SPOT_TOOLWALL) return gold();
     if (sp == SPOT_PETS) return C2D_Color32(255, 190, 150, 255);
     return white();
@@ -8353,7 +8513,7 @@ static void hint3d(char* out, size_t n, u32* col) {
     else if (nearPortal()) { snprintf(out, n, "X: Choose a world"); *col = white(); }
     else if (nearDoor())   { snprintf(out, n, "X: Enter the Rebirth Room"); *col = purple(); }
     else if (nearBoard())    { snprintf(out, n, "A: Ore collection + more stats"); *col = white(); }
-    else if (nearTrophies()) { snprintf(out, n, "A: Look at your trophies"); *col = gold(); }
+    else if (nearTrophies()) { snprintf(out, n, "A: Trophies   Y: Arrange shelf"); *col = gold(); }
     else if (nearQuestBoard()) { snprintf(out, n, anyQuestReady() ? "A: Claim your quest reward!" : "A: Open the Quest Board"); *col = anyQuestReady() ? gold() : white(); }
     else if (nearFishSpot()) { snprintf(out, n, "A: Fish    Y: Fish Log"); *col = C2D_Color32(140, 200, 255, 255); }
     else if (nearMerchant()) { snprintf(out, n, merchantHere() ? "A: See the merchant's wares" : "A traveling merchant camps here on some nights"); *col = merchantHere() ? purple() : grey(); }
