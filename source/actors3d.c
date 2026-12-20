@@ -311,11 +311,11 @@ static bool petFlies(int pet) { return pets3dFlies(pet); }
 bool actors3dPetFlies(int pet) { return pets3dFlies(pet); }
 
 void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
-                     const float light[3], const float camEye[3]) {
+                     int acc, int trick, int trickT, const float light[3], const float camEye[3]) {
     if (pet < 0 || pet >= N_PETS) return;
     if (!meshBoxView(x - 1.6f, y - 0.4f, z - 1.6f, x + 1.6f, y + 2.0f, z + 1.6f)) return;   // off screen: skip the whole model
     voxFrame(camEye);
-    pets3dDraw(pet, x, y, z, yaw, walk, strike, frame, light, camEye);
+    pets3dDraw(pet, x, y, z, yaw, walk, strike, frame, acc, trick, trickT, light, camEye);
 }
 
 // ===================================================================
@@ -398,6 +398,8 @@ typedef struct {
     int stuck;                 // frames it couldn't get on (blocks in the way)
     int call;                  // frames left of "come here!" (Pets tab Call): hurries to you
     int hop;                   // frames left of a happy hop (it reached you after a call)
+    int idleT, trickCd;        // V1.7 Hermes idea 9: idle timer / cooldown between tricks
+    int trick, trickT;         // >= 0 = playing TRICK_* for trickT frames left of TRICK_LEN
 } Pet3;
 static Pet3 pets3[2];
 
@@ -571,6 +573,24 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
         }
         if (p->hop > 0) p->hop--;
 
+        // V1.7 Hermes idea 9: idle tricks — town only, nothing else going on, and a cooldown so they
+        // don't fire every second. Generic transforms in pets3dDraw(); all pet anim()s untouched.
+        bool town = s->room == 0 && !c3InCave();
+        if (p->trick >= 0) {
+            if (--p->trickT <= 0 || !town || moved > 0.004f || p->strike > 0) p->trick = -1;   // interrupted: done
+        } else if (p->trickCd > 0) {
+            p->trickCd--;
+        } else if (town && moved < 0.004f && p->strike == 0 && p->call == 0 && p->hop == 0) {
+            if (++p->idleT >= 150) {                            // stands still ~2.5s first, no tricks mid-walk
+                p->idleT = 0;
+                p->trick = (int)((s->frame + k * 13) % TRICK_N);   // staggers across pets, cycles the four
+                p->trickT = TRICK_LEN;
+                p->trickCd = 240 + (int)((s->frame >> 5) % 180);  // 4-7s of nothing between tricks
+            }
+        } else {
+            p->idleT = 0;                                         // walking / busy: the clock restarts
+        }
+
         // draw (skip when it's off in the fog)
         float ex = p->x - cam->eye[0], ez = p->z - cam->eye[2];
         if (ex * ex + ez * ez > (cam->fogFar + 3) * (cam->fogFar + 3)) continue;
@@ -580,7 +600,8 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
         float hop = 0;
         if (p->strike > 0 && p->jump > 0) hop = p->jump * sinf((1.0f - p->strike / 14.0f) * M_PI);
         if (p->hop > 0) hop += 0.28f * sinf((1.0f - p->hop / 22.0f) * M_PI);
-        actors3dDrawPet(id, p->x, p->y + hop, p->z, p->yaw, moved > 0.004f ? p->walk : 0.0f, p->strike, s->frame + k * 37, L, cam->eye);
+        actors3dDrawPet(id, p->x, p->y + hop, p->z, p->yaw, moved > 0.004f ? p->walk : 0.0f, p->strike, s->frame + k * 37,
+                        s->petAcc[k], p->trick, p->trickT, L, cam->eye);
     }
 }
 

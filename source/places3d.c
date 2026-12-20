@@ -917,14 +917,14 @@ static void buildPetCorner(const C3State* s) {
             float y = flies ? 0.75f : 0.0f, L[3];
             c3pLight(pen[i].x, y + 0.3f, pen[i].z, 1.0f, L);
             bool moving = pen[i].wait <= 0 || fabsf(pen[i].tx - pen[i].x) + fabsf(pen[i].tz - pen[i].z) > 0.05f;
-            actors3dDrawPet(pet, pen[i].x, y, pen[i].z, pen[i].yaw, moving ? pen[i].walk + 0.001f : 0.0f, 0, s->frame, L, eye);
+            actors3dDrawPet(pet, pen[i].x, y, pen[i].z, pen[i].yaw, moving ? pen[i].walk + 0.001f : 0.0f, 0, s->frame, ACC_NONE, -1, 0, L, eye);
         }
         if (adopt.phase != AD_NONE && adopt.phase != AD_ARRIVED) {   // the pet you just adopted, on its way out to you
             float L[3];
             c3pLight(adopt.x, adopt.y + 0.3f, adopt.z, 1.0f, L);
             for (int k = 0; k < 3; k++) if (L[k] < 0.32f) L[k] = 0.32f;
             float hop = adopt.hop > 0 ? 0.3f * sinf((1.0f - adopt.hop / 22.0f) * (float)M_PI) : 0.0f;
-            actors3dDrawPet(adopt.pet, adopt.x, adopt.y + hop, adopt.z, adopt.yaw, adopt.walk + 0.001f, 0, s->frame, L, eye);
+            actors3dDrawPet(adopt.pet, adopt.x, adopt.y + hop, adopt.z, adopt.yaw, adopt.walk + 0.001f, 0, s->frame, ACC_NONE, -1, 0, L, eye);
         }
     }
     // Willow's stall: crate seat, table, sign arch, lantern

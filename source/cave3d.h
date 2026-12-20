@@ -97,6 +97,7 @@ typedef struct {
     bool portalOpen, templeOpen, merchantHere, questReady, hasCart;
     float walkMul;             // Walk Speed upgrade: walk + sprint x this (1.0 = base, 0 = unset, treated as 1.0)
     int  pets[2];              // -1 = none
+    int  petAcc[2];            // V1.7 Hermes idea 9: accessory worn by each following pet (pet3d enum)
     int  targetCx, targetCy;   // block under the crosshair (-1 = none)
     int  partnerCx, partnerCy; // first nearby teammate's aimed block (-1 = none); every one is in mate[]
     bool night;                // lamps glow

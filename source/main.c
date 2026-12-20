@@ -35,6 +35,7 @@
 #include "deco3d.h"          // V1.7 Hermes idea 7: shelf kinds, slots + the setter
 #include "cave3d.h"
 #include "actors3d.h"       // 3D miner, partner and pets (voxel models)
+#include "pets3d.h"         // V1.7 Hermes idea 9: accessory/trick enums shared with the pet renderer
 #include "cart3d.h"         // the Mine Cart as one 3D cart on rails (shared in co-op)
 #include "boss3d.h"         // boss floors in 3D: the giant boss ore + the Boss Gong
 #include "bossmech.h"       // each world's boss fights its own way (chase #49)
@@ -1065,6 +1066,8 @@ static int  lookSel[NUM_LOOK_SLOTS];       // what you wear (saved as look.*)
 static int  wardBrowse[NUM_LOOK_SLOTS];    // what the Wardrobe shows (can be a locked try-on)
 static u32  lookSeen[NUM_LOOK_SLOTS];      // bit per item: already announced (saved)
 static bool looksCheat;                    // debug: every look unlocked (not saved)
+static int  accSel[NUM_PETS];              // V1.7 Hermes idea 9: what each pet wears (ACC_* in pets3d.h)
+static u32  accSeen;                       // bit per accessory kind: already announced (saved)
 
 // ===================================================================
 //  Helpers
@@ -2028,6 +2031,9 @@ static bool buildSave(void) {
         snprintf(k, sizeof(k), "lookSeen.%d", i);
         putInt(k, lookSeen[i]);
     }
+    // V1.7 Hermes idea 9: accessories (only non-default ones are stored; accSel defaults to none)
+    for (int i = 0; i < NUM_PETS; i++) if (accSel[i] > ACC_NONE) putNamed("acc", PETS[i].name, accSel[i]);
+    putInt("accseen", accSeen);
     putInt("stat.runTimed", runTimed);
     putInt("stat.bosses", statBosses);
     putInt("mod.run", runMod);
@@ -2455,6 +2461,13 @@ static void applySave(void) {
         snprintf(k, sizeof(k), "lookSeen.%d", i);
         lookSeen[i] = (u32)clampLL(getInt(k, 0), 0, 0xFFFFFFFFLL);
     }
+    // V1.7 Hermes idea 9: accessories — default none; stale/garbage values clamp into range
+    for (int i = 0; i < NUM_PETS; i++) accSel[i] = ACC_NONE;
+    for (int i = 0; i < NUM_PETS; i++) {
+        long long v = getNamed("acc", PETS[i].name, -1);
+        accSel[i] = (v >= 0) ? (int)clampLL(v, ACC_NONE, ACC_N - 1) : ACC_NONE;
+    }
+    accSeen = (u32)clampLL(getInt("accseen", 0), 0, 0xFFFFFFFFLL);
     statGolden        = (int)clampLL(getInt("stat.golden", 0), 0, 2000000000);
     statQuests        = (int)clampLL(getInt("stat.quests", 0), 0, 2000000000);
     statCoopFloors    = (int)clampLL(getInt("stat.coopFloors", 0), 0, 2000000000);
@@ -4478,6 +4491,44 @@ static void wardrobeStep(int slot, int dir) {          // Wardrobe: show the nex
     if (lookUnlocked(slot, wardBrowse[slot])) { lookSel[slot] = wardBrowse[slot]; saveDirty = true; playSfx(SFX_TAB); }
     else playSfx(SFX_CURSOR);
 }
+// ===================================================================
+//  V1.7 Hermes idea 9: pet accessories — little hats and such that follow the pets.
+//  One slot per pet, cycled with D-LEFT/D-RIGHT in Willow's Pet Corner. Unlocks are
+//  milestone-based; each newly-unlocked kind gets announced exactly once (accSeen).
+//  Co-op: local only — the partner's following pet always wears ACC_NONE.
+// ===================================================================
+static const char* accName(int k) {
+    static const char* names[ACC_N] = { "nothing", "Bandana", "Little Crown", "Party Cone", "World Hat" };
+    return (k >= 0 && k < ACC_N) ? names[k] : "?";
+}
+static bool accUnlocked(int k) {
+    switch (k) {
+        case ACC_BANDANA: return petsOwned() >= 1;                       // freebie: own any pet
+        case ACC_CROWN: {                                               // two pets at max level
+            int n = 0; for (int p = 0; p < NUM_PETS; p++) if (petOwned[p] && petLevel(p) >= PET_MAX_LEVEL) n++;
+            return n >= 2;
+        }
+        case ACC_PARTY:    return petsOwned() >= 6;                      // a full stable of six
+        case ACC_WORLDHAT: {                                           // one from every world + three maxed
+            int seen[5] = {0}, maxed = 0;
+            for (int p = 0; p < NUM_PETS; p++) if (petOwned[p]) { seen[p / PETS_PER_WORLD] = 1; if (petLevel(p) >= PET_MAX_LEVEL) maxed++; }
+            int worlds = 0; for (int w = 0; w < 5; w++) worlds += seen[w];
+            return worlds >= 5 && maxed >= 3;
+        }
+        default: return true;                                            // ACC_NONE is always there
+    }
+}
+static void accsTick(void) {              // announce each new unlock once, same pacing as looksTick
+    for (int k = 1; k < ACC_N; k++) {
+        if ((accSeen >> k) & 1 || !accUnlocked(k)) continue;
+        accSeen |= 1u << k;
+        saveDirty = true;
+        setToast("New pet accessory: %s! Equip it at Willow's Pet Corner (D-LEFT/D-RIGHT)", accName(k));
+        playSfx(SFX_BUY);
+        return;                            // one toast per frame, like the look toasts
+    }
+}
+
 static void looksTick(void) {                          // every frame: tell the art what you wear, announce new looks
     bool inWardrobe = menu == MENU_WARDROBE;
     for (int s = 0; s < NUM_LOOK_SLOTS; s++) {
@@ -5301,6 +5352,7 @@ static void extrasTick(void) {
     cartTick();                                   // Mine Cart: sells a full backpack
     if (frameCount % 30 == 0 || toastTimer == 0) checkAchievements();
     looksTick();                                  // Wardrobe: what the miner wears + new-look toasts
+    accsTick();                                   // V1.7 Hermes idea 9: pet-accessory unlock toasts
     if (frameCount % 300 == 1) questCheckDay(questDay >= 0);   // new quests every real day
     riversideTick();                                           // weather, merchant, income estimate
     if (bossFlash > 0) bossFlash--;
@@ -5478,6 +5530,10 @@ static void fill3d(void) {
     s->walkMul = (walkTenthsAt(upgradeLevel[UP_WALK]) + SKATES_TENTHS * worldUp(UP_SKATES)) / (PLAYER_SPEED * 10);   // + Ice Skates (Frost)   // Walk Speed upgrade: 1.0 at 3.0 .. 2.67 at 8.0
     s->pets[0] = petActive;
     s->pets[1] = petSlot2 ? petActive2 : -1;
+    // V1.7 Hermes idea 9: what each following pet wears (partner slot: partner's own list, not ours)
+    int pa = petActive >= 0 ? petActive : 0, pb = petSlot2 && petActive2 >= 0 ? petActive2 : 0;
+    s->petAcc[0] = (petActive < 0 || !petOwned[pa]) ? ACC_NONE : accSel[pa];
+    s->petAcc[1] = (!petSlot2 || petActive2 < 0 || !petOwned[pb]) ? ACC_NONE : accSel[pb];
     s->targetCx = aim3Cx; s->targetCy = aim3Cy;
     s->room = c3Room();                                // inside the Shop (places3d.c)
     if (bossActive) {                                  // the giant boss ore (boss3d.c), in this world's tint
@@ -6518,7 +6574,14 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             int step = (kDown & (KEY_A | KEY_R)) ? 1 : (kDown & (KEY_Y | KEY_L)) ? -1 : 0;
             if (step) wardrobeStep(menuSel, step);
         } else if (menu == MENU_PETS) {                      // Willow's Pet Corner
-            if (kDown & KEY_A) petAction(menuSel < PETS_PER_WORLD ? petWorldFirst(curCave) + menuSel : NUM_PETS);
+            int pet = menuSel < PETS_PER_WORLD ? petWorldFirst(curCave) + menuSel : -1;
+            if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {           // V1.7 Hermes idea 9: cycle this pet's accessory
+                if (pet >= 0) {
+                    int dir = (kDown & KEY_DRIGHT) ? 1 : -1, k2 = accSel[pet];
+                    do { k2 = (k2 + dir + ACC_N) % ACC_N; } while (!accUnlocked(k2));   // skip locked kinds
+                    if (k2 != accSel[pet]) { accSel[pet] = k2; saveDirty = true; playSfx(SFX_CURSOR); }
+                }
+            } else if (kDown & KEY_A) petAction(pet >= 0 ? pet : NUM_PETS);
         } else if (menu == MENU_STATS) {
             if ((kDown & (KEY_DLEFT | KEY_DRIGHT)) && statsTab != 1) {   // board: stats <-> ores
                 statsTab = statsTab == 0 ? 2 : 0;
@@ -7403,6 +7466,9 @@ static void drawPetTab(void) {
                 rect(x2 + 8, y + 15, 50.0f * (petXp[i] - lo) / (hi - lo), 4, 120, 200, 255, 255);
                 drawTextf(AL_LEFT, x2 + 62, y + 11, 0.34f, grey(), "%d/%d XP", petXp[i], hi);
             }
+            // V1.7 Hermes idea 9: what this pet wears, bottom-right of the row (right under FOLLOWING/RESTING)
+            if (accSel[i] > ACC_NONE)
+                drawTextf(AL_RIGHT, 368, y + 15, 0.34f, C2D_Color32(210, 175, 255, 255), "%s", accName(accSel[i]));
         } else
             drawTextf(AL_LEFT, 52, y + 11, 0.37f, grey(), "Mines every %d.%ds for %d%% of your tap damage%s",
                       p->interval / 60, p->interval % 60 / 6, p->dmgPct, p->canCrit ? ", can crit" : "");

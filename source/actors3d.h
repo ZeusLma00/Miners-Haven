@@ -44,4 +44,4 @@ void actors3dDrawArm(const Miner3dPose* p, const float eye[3], float yaw, float 
 // pet = PETS[] index (0 Mole, 1 Bat, 2 Rock Golem, 3 Baby Dragon, 4 Crystal Fox).
 // walk = distance moved (0 = idle), strike = frames left of an attack animation (0 = none, start at 14).
 void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
-                     const float light[3], const float camEye[3]);
+                     int acc, int trick, int trickT, const float light[3], const float camEye[3]);

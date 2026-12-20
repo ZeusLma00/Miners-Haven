@@ -1232,6 +1232,91 @@ static void buildPhoenix(PetModel* P) {
 typedef struct { float st, atk, ph, mv; int strike, frame; const float* L; bool lo; } PetAnim;
 static PetModel* AM;
 static const PetAnim* AA;
+
+// ===================================================================
+//  V1.7 Hermes idea 9: pet accessories. One small mesh per kind, baked lazily
+//  (same OOM-safe pattern as the pets). Each pet has an anchor part (+ a lift so
+//  the thing sits ONTOP); meshes are built around their own origin so one bake
+//  fits every pet. Hats ride the generic body transform — they bob/walk/lunge with
+//  the pet but don't follow individual anim quirks. Deliberately chunky: it has to
+//  read at 1/28 scale and across the fog.
+// ===================================================================
+
+static void accBuildBandana(PetModel* P) {    // a cloth band around the head + two hanging tails
+    pc(0, 200, 54, 60, 0);                     // crimson cloth
+    pc(1, 150, 38, 44, 0);                     // darker fold / knot
+    partBegin(-7, -5, -7, 7, 5, 7);            // generous window: shapes clamp inside it
+    RBox(-5.0f,  0.0f, -5.0f,  5.0f, 2.5f, 5.0f, 1.0f, 0);   // the band itself
+    RBox(-5.0f, -4.0f,  3.5f, -3.5f, 0.5f, 5.0f, 0.5f, 1);   // left tail
+    RBox( 3.5f, -3.0f,  3.5f,  5.0f, 0.5f, 5.0f, 0.5f, 1);   // right tail (shorter = wind-blown feel)
+    V(0, 2, 4, 1);                                               // the knot at the front
+    partEnd(&P->part[0], 0, 0, 0);           // pivot at the anchor point: every pet lines up
+}
+
+static void accBuildCrown(PetModel* P) {      // a little gold crown with one gem
+    pc(0, 255, 214, 84, 40);                   // warm gold (slight glow so it shines indoors)
+    pc(1, 60, 190, 230, 60);                    // the gem: cold blue
+    partBegin(-6, -1, -6, 6, 7, 6);
+    RBox(-4.0f, 0.0f, -4.0f, 4.0f, 2.0f, 4.0f, 1.5f, 0);        // ring base
+    for (int s = 0; s < 4; s++) {            // four spikes at the corners
+        float sx = (s & 1) ? 3.0f : -3.0f, sz = (s & 2) ? 3.0f : -3.0f;
+        RBox(sx - 0.8f, 2.0f, sz - 0.8f, sx + 0.8f, 4.5f, sz + 0.8f, 0.4f, 0);
+    }
+    V(0, 3, 3, 1);                                                 // gem on the front face
+    partEnd(&P->part[0], 0, 0, 0);
+}
+
+static void accBuildParty(PetModel* P) {      // a striped party cone with a pom
+    pc(0, 250, 90, 140, 0);                   // pink tiers
+    pc(1, 250, 250, 250, 0);                   // white tier / pom
+    pc(2, 60, 170, 240, 30);                    // blue tip
+    partBegin(-5, -1, -5, 5, 9, 5);
+    RBox(-3.0f, 0.0f, -3.0f, 3.0f, 2.0f, 3.0f, 1.0f, 0);         // wide brim band
+    RBox(-2.0f, 2.0f, -2.0f, 2.0f, 4.0f, 2.0f, 0.5f, 1);         // white middle tier
+    RBox(-1.0f, 4.0f, -1.0f, 1.0f, 6.0f, 1.0f, 0.4f, 2);         // blue tip tier
+    V( 0, 7, 0, 1); V( 1, 7, 0, 1); V(-1, 7, 0, 1); V(0, 7, 1, 1); V(0, 8, 0, 1);   // the pom
+    partEnd(&P->part[0], 0, 0, 0);
+}
+
+static void accBuildWorldHat(PetModel* P) {   // a wide-brimmed explorer hat
+    pc(0, 120, 84, 52, 0);                      // worn leather brown
+    pc(1, 90, 62, 38, 0);                        // darker band
+    partBegin(-9, -1, -9, 9, 7, 9);
+    RBox(-7.0f,  0.0f, -7.0f,  7.0f, 1.0f,  7.0f, 2.0f, 0);     // the brim: flat and wide
+    RBoxC(-3.0f, 1.0f, -3.0f,  3.0f, 5.0f,  3.0f, 2.0f, 1, 0); // rounded crown
+    RBox(-3.0f,  1.0f, -3.0f,  3.0f, 2.0f,  3.0f, 1.0f, 1);     // band around the crown base
+    partEnd(&P->part[0], 0, 0, 0);
+}
+
+static const void* builds[ACC_N] = { NULL, accBuildBandana, accBuildCrown, accBuildParty, accBuildWorldHat };
+static PetModel accModels[ACC_N];             // one per kind; ACC_NONE's slot is never touched
+
+// Where each pet wears things: anchor part + lift so it sits on top (bodies/heads differ). Values are
+// first guesses — adjust per-pet here after seeing them on hardware or in the deco3d preview.
+static const struct { int part; float dy; } ACC_ANC[PETS3D_N] = {
+    { MO_HEAD,  4.0f }, { BA_BODY,  9.0f }, { GO_HEAD,  5.0f }, { DR_HEAD,  5.0f }, { FX_HEAD,  4.0f },
+    { CR_BODY,  7.0f }, { IM_BODY, 10.0f }, { YE_HEAD,  4.0f }, { OW_HEAD,  4.0f }, { SH_CAP,   3.0f },
+    { TO_BODY,  6.0f }, { MT_BODY,  5.0f }, { RB_HEAD,  4.0f }, { WH_BODY,  6.0f }, { PH_HEAD,  4.0f },
+};
+
+// Bake one accessory kind — mirrors model()'s flow exactly: windowed shapes into a scratch buffer,
+// then one malloc. On OOM we mark it built with n=0 and simply never draw it (no retries, no crash).
+static PetModel* accM(int kind) {
+    if (kind <= ACC_NONE || kind >= ACC_N) return NULL;
+    PetModel* P = &accModels[kind];
+    if (P->built) return P;
+    memset(P, 0, sizeof *P);
+    static VoxQuad scratch[PET_QUADS];
+    P->mesh.q = scratch; P->mesh.n = 0; P->mesh.cap = PET_QUADS;
+    CUR = P; MIR = false;
+    ((void (*)(PetModel*))builds[kind])(P);                        // fills pal[] and P->part[0] (via partEnd)
+    P->quads = (VoxQuad*)malloc(sizeof(VoxQuad) * (P->mesh.n ? P->mesh.n : 1));
+    if (!P->quads) { P->mesh.n = 0; P->quads = scratch; }       // out of memory: draw nothing rather than crash
+    else memcpy(P->quads, scratch, sizeof(VoxQuad) * P->mesh.n);
+    P->mesh.q = P->quads; P->mesh.cap = P->mesh.n;
+    P->built = true;
+    return P;
+}
 static void drawP(int i, const VoxXf* xf) {
     const PPart* p = &AM->part[i];
     if (AA->lo) voxDraw(&AM->mesh, p->l0, p->l1, xf, AM->pal, AA->L);
@@ -1538,7 +1623,7 @@ float pets3dReach(int pet) {
 int pets3dQuads(int pet, bool lo) { if (!okPet(pet)) return 0; PetModel* P = model(pet); return lo ? P->loQuads : P->hiQuads; }
 
 void pets3dDraw(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
-                const float light[3], const float camEye[3]) {
+                int acc, int trick, int trickT, const float light[3], const float camEye[3]) {
     if (!okPet(pet)) return;
     PetModel* P = model(pet);
     const PetDef* D = &DEFS[pet];
@@ -1552,6 +1637,47 @@ void pets3dDraw(int pet, float x, float y, float z, float yaw, float walk, int s
     a.lo = dx * dx + dy * dy + dz * dz > LOD_DIST * LOD_DIST;
     VoxXf base; voxXfIdent(&base);
     voxXfTrans(&base, x, y, z); voxXfRotY(&base, yaw); voxXfScale(&base, VPX * D->scale);
+
+    // V1.7 Hermes idea 9: idle tricks — generic full-body transforms appended to the base matrix, so
+    // all four work on every pet without touching any anim(). Offsets are in model voxels (pre-scale):
+    // a hop lifts ~5 voxels ≈ a fifth of a block — plenty visible at this scale.
+    if (trick >= 0 && trick < TRICK_N && trickT > 0) {
+        float tp = 1.0f - clampf((float)trickT / (float)TRICK_LEN, 0.0f, 1.0f);   // 0 -> 1 as it plays out
+        float arc = sinf(tp * M_PI);                                               // up and back down again
+        switch (trick) {
+            case TRICK_HOPSPIN:
+                voxXfTrans(&base, 0, arc * 5.0f, 0);
+                voxXfRotY(&base, tp * M_PI * 2.0f);                    // one full spin in the air
+                break;
+            case TRICK_BOW:
+                voxXfRotX(&base, arc * 0.55f);                        // tip forward and back up
+                voxXfTrans(&base, 0, -arc * 1.5f, 0);
+                break;
+            case TRICK_HEADSHAKE:
+                voxXfRotY(&base, sinf(tp * M_PI * 4.0f) * 0.38f);      // quick no-no shakes
+                break;
+            default:                                                        // TRICK_BACKFLIP
+                voxXfTrans(&base, 0, arc * 7.0f, 0);
+                voxXfRotX(&base, -tp * M_PI * 2.0f);              // a full flip, feet-first out and back
+                break;
+        }
+    }
+
     AM = P; AA = &a;
     D->anim(&base, &a);
+
+    // V1.7 Hermes idea 9: the worn accessory rides the pet's anchor part, with a generic bob/lunge
+    // match so it moves like the body does. Tiny meshes — baked once per kind, lazily (NULL on OOM).
+    if (acc > ACC_NONE && acc < ACC_N) {
+        PetModel* A = accM(acc);
+        const int anc = ACC_ANC[pet].part;
+        if (A && A->built && anc >= 0 && A->mesh.n) {
+            VoxXf xf = base;                                          // pop/spin carries the hat along
+            voxXfTrans(&xf, P->part[anc].pv[0],
+                           P->part[anc].pv[1] + ACC_ANC[pet].dy + fabsf(sinf(a.ph)) * 1.6f * a.mv,  // walk bob
+                           P->part[anc].pv[2] - a.atk * 3);                                       // attack lunge
+            AM = A;                                                       // drawP reuses the pet's anim flags
+            drawP(0, &xf);                                                  // single-part mesh lives at index 0
+        }
+    }
 }

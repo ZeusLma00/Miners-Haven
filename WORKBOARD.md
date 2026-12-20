@@ -13,7 +13,7 @@ with a local model, branches `hermes/*`).
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
 | Items 55, 56, 57 + code review bugs 1-4 + agent setup | claude | V1.6.0 |
-| Content batch: ideas 3✓ 10✓ 2✓ 1✓ 4✓ 7✓ done — remaining 9, 5 from `claude-ideas.md` (6 & 8 already done on branch) | hermes | hermes/perf-3ds (linear superset of v17-batch) | source/main.c, fish3d*, scenery.c, pets3d.c, places3d.c, deco3d.h, npcui.c | V1.7.0 |
+| Content batch: ideas 3✓ 10✓ 2✓ 1✓ 4✓ 7✓ 9✓ done — remaining 5 from `claude-ideas.md` (6 & 8 already done on branch) | hermes | hermes/perf-3ds (linear superset of v17-batch) | source/main.c, fish3d*, scenery.c, pets3d.c, places3d.c, deco3d.h, npcui.c | V1.7.0 |
 
 ## Up next (unclaimed)
 

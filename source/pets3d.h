@@ -24,6 +24,13 @@ float pets3dReach(int pet);        // how far the model reaches in front of its 
                                    // claws, half its lunge), blocks: it stands this far from the block's face
 // walk = distance moved (0 = idle), strike = frames left of an attack (0 = none, starts at 14).
 // Call voxFrame(camEye) first. Far from camEye the low-detail mesh is drawn.
+// V1.7 Hermes idea 9: acc = worn accessory (ACC_* below, ACC_NONE draws nothing); trick >= 0 plays a
+// one-shot idle trick for trickT frames left of TRICK_LEN (see actors3d.c). Generic transforms only —
+// every pet's anim() is untouched. Co-op: partner pets always draw with ACC_NONE/TRICK_-1.
+enum { ACC_NONE = 0, ACC_BANDANA, ACC_CROWN, ACC_PARTY, ACC_WORLDHAT, ACC_N };
+enum { TRICK_HOPSPIN = 0, TRICK_BOW, TRICK_HEADSHAKE, TRICK_BACKFLIP, TRICK_N };
+#define TRICK_LEN 45            // frames a trick takes; actors3d.c counts down from here
+
 void  pets3dDraw(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
-                 const float light[3], const float camEye[3]);
+                int acc, int trick, int trickT, const float light[3], const float camEye[3]);
 int   pets3dQuads(int pet, bool lowDetail);   // quads built (previews / budgets)
