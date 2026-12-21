@@ -9,7 +9,8 @@ enum { TX_GRASS, TX_PATH, TX_ROCK, TX_PLANK, TX_WATER, TX_DARKWOOD, TX_MISC,
        TX_WALL, TX_STONE, TX_ROOF,      // building outsides: timber-framed plaster, dressed stone, roof slates
        NUM_TX };
 #define TX_SIZE       64      // the repeating textures are 64x64
-#define TX_MISC_SIZE  128     // misc atlas: 8x8 tiles of 16x16
+#define TX_MISC_SIZE  256     // misc atlas: 8x8 tiles of 16x16 in the top-left 128x128, the tool materials
+                              // (toolmat3d.c, 32x32 tiles) to the right of and below them
 
 // Misc atlas tiles
 enum {
@@ -22,6 +23,8 @@ enum {
     MT_LEAF = 21, MT_FLAKE = 22, MT_WING = 23, MT_FLUFF = 24, MT_ORB = 25, MT_PETAL = 26,
     // town weather events (amb3d.c amb3dEventMotes): a gold coin, in its own colors
     MT_COIN = 27,
+    // a pickaxe's swing trail (actors3d.c): white, see-through (alpha 250 at u = 0 down to a dither at u = 1)
+    MT_TRAIL = 28,
 };
 
 typedef struct {

@@ -32,7 +32,8 @@ typedef struct {
     float walk;                // distance walked (drives the leg cycle; keep adding while moving)
     float stride;              // 0 = standing still .. 1 = full walk cycle (ease it, so legs settle when stopping)
     bool  air;                 // jumping / falling pose
-    float swing;               // 0 = idle, 0..1 = pickaxe swing progress (0.55 = the hit)
+    float swing;               // 0 = idle, 0..1 = swing progress (pickaxes land at 0.36, drill pushes peak at 0.55)
+    float swingFrom;           // the swing that this one cut short (its progress then; 0 = none): eases out of it
     float busy;                // 0..1: mining right now (eased). Drills hold up, thrust and spin their bit with it
     int   look[4];             // character, hat, outfit, pickaxe code (wardrobe3d.h: -1 = empty hands, e.g. NPCs; -(2+tier) = crafted; 1.. = skin)
     float light[3];            // lighting multiplier (c3LightAt, or 1,1,1 for full light)
@@ -40,6 +41,7 @@ typedef struct {
     int   frame;               // for idle breathing / prism colors
     bool  fishing;             // holding a fishing rod: no pickaxe, both hands reach to the rod's grip
                                // (fish3d_types.h F3_HAND_*; fish3d.c draws the rod itself)
+    float spin;                // drills: the bit's angle (radians; actors3d keeps it turning for you and teammates)
 } Miner3dPose;
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]);
 // First-person view: just the right arm + pickaxe of p->look, held in the corner of a camera at eye/yaw/pitch

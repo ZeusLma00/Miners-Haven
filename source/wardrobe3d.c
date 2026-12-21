@@ -6,6 +6,7 @@
 // head for every pickaxe. Colors that glow (gems, stars, robot eyes) ignore
 // night and cave darkness.
 #include "wardrobe3d.h"
+#include "toolmat3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -1569,7 +1570,7 @@ static void buildDrillBody(int style) {
     for (int y = 4; y < 10; y++) for (int x = -3; x < 3; x++) DV(x, y, 4, 5);           // back cap
     for (int y = 5; y < 9; y++) for (int x = -2; x < 2; x++) DV(x, y, 5, 5);
     // the chuck: a stepped collar round the axis
-    for (int z = -12; z < -9; z++) dRing(z, 0, z == -11 ? 2.9f : 3.2f, 5);      // (its lip is on the rotor)
+    for (int z = -11; z < -9; z++) dRing(z, 0, z == -11 ? 2.9f : 3.2f, 5);      // (its lip is on the rotor; the bit starts at -12)
     // trimmings (housing: x -4..3, y 3..10, z -9..3; its top is y 10, its sides x -5 / 4)
     switch (style) {
     case DS_MYCELITE:
@@ -1784,12 +1785,52 @@ static void buildPick(int pk) {
             int y = HYc + 9 - r, z = c - PICK_HAND;
             for (int x = -w / 2; x < w - w / 2; x++) V(HX + x, y, z, KP(idx));
         }
-    if (pk == 7)                                          // Eternium: a glowing ring floats round the head
-        for (int i = 0; i < 24; i++) {
-            float a = i * 0.2618f;
-            int y = (int)floorf(cosf(a) * 6.5f), x = (int)floorf(sinf(a) * 4.5f);
-            if (abs(y) > 2 || abs(x) > 2) V(HX + x, HYc + y, -18, KP(7));
+}
+#define RING_Z (-18)                                      // the Eternium ring: round the head's middle
+static void buildPickRing(int pk) {                       // Eternium: a glowing ring floats round the head
+    if (pk != 7) return;
+    for (int i = 0; i < 24; i++) {
+        float a = i * 0.2618f;
+        int y = (int)floorf(cosf(a) * 6.5f), x = (int)floorf(sinf(a) * 4.5f);
+        if (abs(y) > 2 || abs(x) > 2) V(HX + x, HYc + y, RING_Z, KP(7));
+    }
+}
+// The trail / spark color of each tool: the crafted ones, then the skins
+static const unsigned char TRAIL[W3_NUM_PICKS][3] = {
+    { 230, 200, 150 }, { 255, 170, 90 }, { 255, 110, 70 }, { 150, 240, 255 }, { 255, 110, 220 }, { 170, 210, 255 },
+    { 190, 110, 255 }, { 170, 245, 255 }, { 170, 230, 255 }, { 140, 255, 200 }, { 130, 180, 255 },
+    { 255, 210, 140 }, { 150, 255, 90 }, { 255, 150, 215 }, { 200, 180, 255 }, { 255, 130, 230 }, { 255, 240, 170 }, { 255, 160, 60 },
+    // Golden, Candy Cane, Crystal, Flame, Bone, Eternium Edge, Starfall, Prism, Fishbone, Skeleton Key, Couture
+    { 255, 214, 90 }, { 255, 120, 130 }, { 140, 235, 255 }, { 255, 150, 50 }, { 236, 230, 212 }, { 200, 140, 255 },
+    { 255, 226, 120 }, { 235, 235, 255 }, { 150, 220, 225 }, { 255, 214, 100 }, { 255, 140, 200 } };
+// The head's top and bottom tips (model voxels, the hand at HX, HYc)
+static void pickTips(int pk, float a[3], float b[3]) {
+    const PickDef* d = pickDefOf(pk);
+    a[0] = b[0] = (float)HX; a[1] = b[1] = (float)HYc; a[2] = b[2] = -18.0f;
+    if (!d) return;
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < PICK_ROWS; k++) {
+            int r = pass ? PICK_ROWS - 1 - k : k;
+            int c0 = -1, c1 = -1;
+            for (int c = 0; c < 8; c++) { char ch = pickAt(d, r, c); if (ch != '.' && ch && ch != ' ') { if (c0 < 0) c0 = c; c1 = c; } }
+            if (c0 < 0) continue;
+            float* o = pass ? b : a;
+            o[0] = (float)HX; o[1] = HYc + 9 - r + (pass ? 0.0f : 1.0f); o[2] = (c0 + c1 + 1) * 0.5f - PICK_HAND;
+            break;
         }
+}
+
+// A tool's palette keys, with their materials (toolmat3d.c)
+_Static_assert(W3_NUM_PICKS == TM_TOOLS, "toolmat3d.c needs a row of materials per tool model");
+static void toolPalette(int pk) {
+    const PickDef* pd = pickDefOf(pk);
+    const unsigned char (*cc)[3] = pd ? pd->c : DRILLDEF[pk - W3_FIRST_DRILL].c;
+    unsigned short gl = pd ? pd->glow : DRILLDEF[pk - W3_FIRST_DRILL].glow;
+    for (int i = 0; i < 12; i++) {
+        int g = (gl >> i) & 1;
+        g = toolmat3dGlow(pk, i, g);
+        pc(KP(i), cc[i][0], cc[i][1], cc[i][2], g);
+    }
 }
 
 // ===================================================================
@@ -1863,12 +1904,7 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     };
     for (int i = 0; i < 6; i++) pc(KH(i), HATDEF[HAT].c[i][0], HATDEF[HAT].c[i][1], HATDEF[HAT].c[i][2], (HATDEF[HAT].glow >> i) & 1);
     if (HAT == 8) { pc(KH(5), 250, 246, 236, 0); pc(KH(6), 90, 170, 255, 1); }   // Crown: pearls, and a blue gem
-    if (pk >= 0) {
-        const PickDef* pd = pickDefOf(pk);
-        const unsigned char (*cc)[3] = pd ? pd->c : DRILLDEF[pk - W3_FIRST_DRILL].c;
-        unsigned short gl = pd ? pd->glow : DRILLDEF[pk - W3_FIRST_DRILL].glow;
-        for (int i = 0; i < 12; i++) pc(KP(i), cc[i][0], cc[i][1], cc[i][2], (gl >> i) & 1);
-    }
+    if (pk >= 0) toolPalette(pk);
     if (pk == W3_PICK_PRISM) { o->prismKeys[0] = KP(2); o->prismKeys[1] = KP(3); o->prismKeys[2] = KP(4); }
 
     // ---- head (pivot at the neck) ----
@@ -1901,10 +1937,14 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
         partEnd(&o->part[s ? MP_ARM_R : MP_ARM_L], s ? TW + 2.0f : -TW - 2.0f, NECK - 2.0f, 0);
     }
     HX = TW + 2; HYc = HIP + 1;
+    voxMeshCell(16, PAL);                         // a material's tile repeats every 16 voxels: keep quads inside one
     o->part[MP_BIT].q0 = o->part[MP_BIT].q1 = m->n;
     o->part[MP_ROTOR].q0 = o->part[MP_ROTOR].q1 = m->n;
     o->drillStyle = -1; o->glowKey = 0;
+    o->tool = pk;
     o->drill = pk >= W3_FIRST_DRILL && pk < W3_PICK_TIERS;
+    o->handY = (float)HYc - (NECK - 2.0f);
+    if (pk >= 0 && pk < W3_NUM_PICKS) memcpy(o->trailRgb, TRAIL[pk], 3);
     if (o->drill) {
         int st = pk - W3_FIRST_DRILL;
         partBegin(HX - 7, HYc - 6, -15, HX + 7, HYc + 17, 7);
@@ -1931,7 +1971,15 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
         partBegin(HX - 5, HYc - 11, -PICK_HAND - 1, HX + 5, HYc + 11, PICK_COLS - PICK_HAND + 1);
         buildPick(pk);
         partEnd(&o->part[MP_PICK], TW + 2.0f, NECK - 2.0f, 0);
+        partBegin(HX - 6, HYc - 8, RING_Z - 1, HX + 6, HYc + 8, RING_Z + 2);
+        buildPickRing(pk);                        // (its own part, so it can orbit the head)
+        partEnd(&o->part[MP_ROTOR], TW + 2.0f, NECK - 2.0f, 0);
+        float a[3], b[3];
+        pickTips(pk, a, b);
+        for (int i = 0; i < 3; i++) { o->headA[i] = a[i] - (i == 0 ? TW + 2.0f : i == 1 ? NECK - 2.0f : 0.0f); o->headB[i] = b[i] - (i == 0 ? TW + 2.0f : i == 1 ? NECK - 2.0f : 0.0f); }
+        o->rotorZ = (float)RING_Z;
     } else { o->part[MP_PICK].q0 = o->part[MP_PICK].q1 = m->n; }
+    voxMeshCell(0, NULL);
     // ---- legs (pivot at the hips) ----
     for (int s = 0; s < 2; s++) {
         partBegin(-LW - 2, 0, -6, LW + 2, HIP + 2, 5);
@@ -1958,7 +2006,7 @@ bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]) {
     for (int i = 0; i < 12; i++) pc(KP(i), cc[i][0], cc[i][1], cc[i][2], 0);
     HX = 0; HYc = 0; PX0 = PY0 = PZ0 = 0;
     CAPX = cx; CAPK = ck;
-    if (pd) buildPick(tool);
+    if (pd) { buildPick(tool); buildPickRing(tool); }
     else { int st = tool - W3_FIRST_DRILL; buildDrillBody(st); buildDrillRotor(st); buildDrillBit(st); }
     CAPX = NULL; CAPK = NULL;
     for (int y = 0; y < W3_ICON_H; y++) for (int x = 0; x < W3_ICON_W; x++) {
@@ -1973,21 +2021,21 @@ bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]) {
 }
 
 // ===================================================================
-//  A crafted tool alone (the Shop's wall racks): same voxels as in your hand
+//  A tool alone (the Shop's wall racks): same voxels as in your hand
 // ===================================================================
 bool wardrobe3dToolMesh(int tool, VoxMesh* m, VoxCol pal[W3_PAL]) {
-    if (tool < 0 || tool >= W3_PICK_TIERS) return false;
+    if (tool < 0 || tool >= W3_NUM_PICKS) return false;
     PAL = pal; memset(pal, 0, sizeof(VoxCol) * W3_PAL);
     const PickDef* pd = pickDefOf(tool);
-    const unsigned char (*cc)[3] = pd ? pd->c : DRILLDEF[tool - W3_FIRST_DRILL].c;
-    unsigned short gl = pd ? pd->glow : DRILLDEF[tool - W3_FIRST_DRILL].glow;
-    for (int i = 0; i < 12; i++) pc(KP(i), cc[i][0], cc[i][1], cc[i][2], (gl >> i) & 1);
+    toolPalette(tool);
     MM = m; full = false;
     HX = 0; HYc = 0;
+    voxMeshCell(16, PAL);
     W3Part part;
     if (pd) {
-        partBegin(-5, -11, -PICK_HAND - 1, 5, 11, PICK_COLS - PICK_HAND + 1);
+        partBegin(-6, -11, -PICK_HAND - 1, 6, 11, PICK_COLS - PICK_HAND + 1);
         buildPick(tool);
+        buildPickRing(tool);
         partEnd(&part, 0, 0, 0);
     } else {
         int st = tool - W3_FIRST_DRILL;
@@ -2001,5 +2049,6 @@ bool wardrobe3dToolMesh(int tool, VoxMesh* m, VoxCol pal[W3_PAL]) {
         buildDrillRotor(st);
         partEnd(&part, 0, 0, 0);
     }
+    voxMeshCell(0, NULL);
     return !full;
 }

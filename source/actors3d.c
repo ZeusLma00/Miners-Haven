@@ -14,6 +14,7 @@
 #include "wardrobe3d.h"
 #include "fish3d_types.h"
 #include "pets3d.h"
+#include "tex3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -39,16 +40,31 @@ typedef struct {
     VoxQuad quads[W3_MAX_QUADS];
     VoxMesh mesh;
     W3Model w;
+    float sweepLo, sweepHi;     // the tool along its glint's path (model voxels): where the glint starts and ends
 } MinerModel;
 #define MINER_CACHE 6
 static MinerModel minerCache[MINER_CACHE];
 static unsigned cacheClock;
 
+// the way a tool's glint runs (model space): pickaxes from the grip up through the head, drills to the tip
+static const float SWEEP_PICK[3] = { 0.0f, 0.55f, -0.83f }, SWEEP_DRILL[3] = { 0.0f, 0.25f, -0.97f };
 static void buildMiner(MinerModel* M, const int look[4]) {
     memcpy(M->look, look, sizeof M->look);
     M->mesh.q = M->quads; M->mesh.n = 0; M->mesh.cap = W3_MAX_QUADS;
     wardrobe3dBuild(&M->mesh, &M->w, look);
     M->used = true;
+    const float* d = M->w.drill ? SWEEP_DRILL : SWEEP_PICK;
+    M->sweepLo = 1e9f; M->sweepHi = -1e9f;
+    static const int PARTS[3] = { MP_PICK, MP_BIT, MP_ROTOR };
+    for (int k = 0; k < 3; k++)
+        for (int q = M->w.part[PARTS[k]].q0; q < M->w.part[PARTS[k]].q1; q++)
+            for (int c = 0; c < 4; c++) {
+                const float* v = M->quads[q].p[c];
+                float t = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+                if (t < M->sweepLo) M->sweepLo = t;
+                if (t > M->sweepHi) M->sweepHi = t;
+            }
+    if (M->sweepLo > M->sweepHi) M->sweepLo = M->sweepHi = 0;
 }
 
 static MinerModel* minerFor(const int look[4]) {
@@ -63,12 +79,90 @@ static MinerModel* minerFor(const int look[4]) {
     return oldest;
 }
 
-// Right arm angle (radians, + raises it forward) through a pickaxe swing
-static float swingArm(float sw, float rest, float pitch) {
-    float up = 2.7f, hit = 0.12f + clampf(pitch, -0.3f, 0.9f) * 1.0f;
-    if (sw < 0.38f) return lerpf(rest, up, smooth01(sw / 0.38f));
-    if (sw < 0.55f) return lerpf(up, hit, smooth01((sw - 0.38f) / 0.17f));
-    return lerpf(hit, rest, smooth01((sw - 0.55f) / 0.45f));
+// ===================================================================
+//  The pickaxe swing: a short wind-up, a strike that lands on the block
+//  3 frames after the tap that hit it, a bounce off it with the head
+//  ringing, and back. While mining, the pick waits raised over the
+//  shoulder; a tap that comes before the swing is over starts the next
+//  one from wherever the arm has got to, so fast mining never jumps.
+// ===================================================================
+#define SW_STEP     (1.0f / 11.0f)   // walkerStep moves a swing on this much a frame
+#define PICK_HIT    0.36f            // where in the swing the head lands
+#define PICK_STRIKE 0.16f            // the strike itself, up to the hit: under 2 frames
+#define PICK_BOUNCE 0.14f            // the head bouncing off the rock
+#define PICK_READY  1.80f            // the arm while mining, between swings: raised, the pick over the shoulder
+#define TRAIL_FADE  0.22f            // the swing trail fades for this long after the hit
+#define DRILL_PEAK  0.55f            // drills: where a push is all the way in
+
+// One swing's key angles: the arm (radians, + raises it forward) and the wrist (+ cocks the head back)
+typedef struct { float ready, up, hit, w0, a0, wr0; } PickArc;
+static void pickAt(const PickArc* k, float sw, float* arm, float* wrist) {
+    const float tu = PICK_HIT - PICK_STRIKE, tb = PICK_HIT + PICK_BOUNCE;
+    if (sw < tu) { float t = smooth01(sw / tu); *arm = lerpf(k->a0, k->up, t); *wrist = lerpf(k->wr0, 0.55f, t); }
+    else if (sw < PICK_HIT) { float t = (sw - tu) / PICK_STRIKE; t *= t; *arm = lerpf(k->up, k->hit, t); *wrist = lerpf(0.55f, -0.25f, t); }
+    else if (sw < tb) {                                            // the bounce, the head ringing
+        float t = (sw - PICK_HIT) / PICK_BOUNCE;
+        *arm = k->hit + 0.22f * sinf(t * (float)M_PI);
+        *wrist = -0.25f + 0.35f * t + 0.12f * sinf(t * (float)M_PI * 3.0f) * (1.0f - t);
+    } else { float t = smooth01((sw - tb) / (1.0f - tb)); *arm = lerpf(k->hit, k->ready, t); *wrist = lerpf(0.10f, k->w0, t); }
+}
+// ready = the arm between swings, up / hit = wound up / on the block, w0 = the wrist between
+// swings, from = the swing phase that this one cut short (0 = none: it starts from ready)
+static void pickArc(PickArc* k, float ready, float up, float hit, float w0, float from) {
+    k->ready = ready; k->up = up; k->hit = hit; k->w0 = w0;
+    k->a0 = ready; k->wr0 = w0;
+    if (from > 0) { PickArc p = *k; pickAt(&p, from, &k->a0, &k->wr0); }
+}
+// The body behind a swing: -1 wound up .. +1 thrown into the strike (from: as pickArc)
+static float pickBodyAt(float sw) {
+    const float tu = PICK_HIT - PICK_STRIKE;
+    if (sw <= 0) return 0;
+    if (sw < tu) return -smooth01(sw / tu);
+    if (sw < PICK_HIT) return lerpf(-1.0f, 1.0f, (sw - tu) / PICK_STRIKE);
+    return 1.0f - smooth01((sw - PICK_HIT) / 0.45f);
+}
+static float pickBody(float sw, float from) {
+    const float tu = PICK_HIT - PICK_STRIKE;
+    float w = pickBodyAt(sw);
+    if (from > 0 && sw < tu) w += pickBodyAt(from) * (1.0f - smooth01(sw / tu));   // eases out of the last one
+    return w;
+}
+
+// First person: where the right shoulder sits in front of the camera (x right, y up, -z ahead),
+// how the arm is turned (yaw: round to show the tool's side) and the model's size. A pickaxe rests
+// upright at the right, winds up over the shoulder and strikes down at the crosshair, the hand
+// reaching in as it comes down (FP_R*, model voxels) and drawing back as it winds up (FP_P*);
+// it sinks FP_DROP voxels when you're not mining.
+#define FP_X       0.64f
+#define FP_Y      -0.22f
+#define FP_Z      -0.62f
+#define FP_YAW     1.25f
+#define FP_SCALE   0.60f
+#define FP_REST    1.45f
+#define FP_READY   1.55f
+#define FP_UP      2.05f
+#define FP_HIT     1.10f
+#define FP_RY      2.0f
+#define FP_RZ      8.0f
+#define FP_PY      2.0f
+#define FP_PZ      1.0f
+#define FP_DROP    4.0f
+#define FPD_X      0.30f    // drills: held low on the right, the bit just under the crosshair
+#define FPD_Y     -0.30f
+#define FPD_Z     -0.50f
+#define FPD_YAW    0.35f
+#define FPD_SCALE  0.72f
+#define FPD_AIM    0.20f    // (pitched up this much while digging)
+
+// A pickaxe swing as drawn: its angles, the arm's spread, and first person's reach (fp)
+typedef struct { PickArc k; float spread; bool fp; float drop; } PickRig;
+static void pickArmXf(VoxXf* x, const VoxXf* shoulder, const PickRig* g, float arm) {
+    *x = *shoulder;
+    if (g->fp) {
+        float r = smooth01((FP_READY - arm) / (FP_READY - FP_HIT)), u = arm > FP_READY ? smooth01((arm - FP_READY) / (FP_UP - FP_READY)) : 0.0f;
+        voxXfTrans(x, 0, r * FP_RY + u * FP_PY - g->drop, -r * FP_RZ + u * FP_PZ);
+    }
+    voxXfRotX(x, arm); voxXfRotZ(x, g->spread);
 }
 
 // Fishing pose: the rotations (forward = rotX, out to the side = rotZ) that point an arm
@@ -97,9 +191,155 @@ static void minerAt(VoxXf* out, const VoxXf* parent, const MinerModel* M, int pa
     *out = *parent; voxXfTrans(out, M->w.part[part].pv[0], M->w.part[part].pv[1], M->w.part[part].pv[2]);
 }
 
+static float sparkEye[3];                  // the camera, for the sparks that face it
 static void addSpark(const float p[3], const float v[3], int life, float size, float grav, float r, float g, float b);
+static void addStreak(const float p[3], const float v[3], int life, float size, float grav, float r, float g, float b, float streak);
 static unsigned drillRng = 12345u;
 static float drnd(void) { drillRng = drillRng * 1664525u + 1013904223u; return (float)(drillRng >> 8) / 16777216.0f; }   // 0..1
+
+// ===================================================================
+//  Tools in hand: the materials' animation, the wrist, the swing trail
+//  and the sparks where the head lands
+// ===================================================================
+// The tool's materials (vox3d.h VoxMatFx): glows breathe with the frame, and every few seconds a
+// glint runs along the tool. Low graphics detail: softer tiles, shine worked out per face.
+static void toolFx(const MinerModel* M, int frame) {
+    VoxMatFx fx;
+    memset(&fx, 0, sizeof fx);
+    fx.time = (float)frame;
+    memcpy(fx.sweepDir, M->w.drill ? SWEEP_DRILL : SWEEP_PICK, sizeof fx.sweepDir);
+    int ph = frame % 170;
+    if (ph < 30) {
+        fx.sweepW = 4.0f;
+        fx.sweepPos = M->sweepLo - 4.0f + (M->sweepHi - M->sweepLo + 8.0f) * (ph / 30.0f);
+    }
+    fx.detail = c3Detail == C3_DETAIL_LOW ? 1 : 2;
+    voxMatFx(&fx);
+}
+// the tool turned at the wrist (round the grip)
+static void wristXf(VoxXf* x, const MinerModel* M, float wrist) {
+    if (wrist == 0.0f) return;
+    voxXfTrans(x, 0, M->w.handY, 0); voxXfRotX(x, wrist); voxXfTrans(x, 0, -M->w.handY, 0);
+}
+// The swing trail: the striking tip of the head traced back along the strike, a see-through
+// ribbon in the tool's color that fades after the hit. shoulder = the arm's pivot, before it turns.
+static void pickTrail(const MinerModel* M, const VoxXf* shoulder, const PickRig* g, float sw) {
+    const float tu = PICK_HIT - PICK_STRIKE;
+    if (sw < tu + 0.03f || sw > PICK_HIT + TRAIL_FADE) return;
+    float t1 = sw < PICK_HIT ? sw : PICK_HIT, t0 = tu - 0.06f;
+    float age = sw > PICK_HIT ? (sw - PICK_HIT) / TRAIL_FADE : 0.0f;
+    enum { N = 6 };
+    float A[N + 1][3], B[N + 1][3], in[3], wd = 0.38f * (1.0f - 0.6f * age);   // (it thins as it fades)
+    for (int i = 0; i < 3; i++) in[i] = M->w.headB[i] + (M->w.headA[i] - M->w.headB[i]) * wd;   // the ribbon's inner edge
+    for (int i = 0; i <= N; i++) {
+        float arm, wr;
+        pickAt(&g->k, t1 + (t0 - t1) * i / N, &arm, &wr);           // i = 0: where the head is now
+        VoxXf x;
+        pickArmXf(&x, shoulder, g, arm); wristXf(&x, M, wr);
+        voxXfApply(&x, in, A[i]); voxXfApply(&x, M->w.headB, B[i]);
+    }
+    float u0, v0, u1, v1;
+    tex3dMiscUV(MT_TRAIL, &u0, &v0, &u1, &v1);
+    float col[3] = { M->w.trailRgb[0] * (1.1f / 255.0f), M->w.trailRgb[1] * (1.1f / 255.0f), M->w.trailRgb[2] * (1.1f / 255.0f) };
+    for (int i = 0; i < N; i++) {
+        float ua = u0 + (u1 - u0) * (age + (1.0f - age) * i / N), ub = u0 + (u1 - u0) * (age + (1.0f - age) * (i + 1) / N);
+        float q[4][3], uv[4][2] = { { ua, v0 }, { ua, v1 }, { ub, v1 }, { ub, v0 } };
+        memcpy(q[0], A[i], sizeof q[0]); memcpy(q[1], B[i], sizeof q[1]); memcpy(q[2], B[i + 1], sizeof q[2]); memcpy(q[3], A[i + 1], sizeof q[3]);
+        meshQuad(TEX_MISC, q, uv, col);
+    }
+}
+// What flies off where a pickaxe lands, per crafted pickaxe
+enum { IK_SPARK, IK_CHIP, IK_MOTE, IK_GLINT, IK_SHARD };
+typedef struct { unsigned char a[3], b[3]; signed char grav; unsigned char n, life, kind; } ImpactFx;
+static const ImpactFx IMPACT[W3_FIRST_DRILL] = {
+    { { 150, 105, 62 },  { 214, 170, 112 }, 25, 5, 16, IK_CHIP },    // Wooden: wood chips
+    { { 255, 165, 70 },  { 255, 228, 150 }, 18, 6, 12, IK_SPARK },   // Copper: orange sparks
+    { { 255, 92, 44 },   { 255, 206, 110 }, 18, 7, 12, IK_SPARK },   // Ardite: red-hot sparks
+    { { 140, 240, 255 }, { 255, 255, 255 }, 4, 6, 16, IK_GLINT },    // Diamond: cyan glints
+    { { 255, 80, 200 },  { 255, 196, 90 },  -6, 6, 22, IK_MOTE },    // Draconium: embers, rising
+    { { 160, 205, 255 }, { 255, 255, 255 }, 6, 6, 14, IK_GLINT },    // Mithril: blue-white sparkles
+    { { 176, 84, 255 },  { 255, 200, 255 }, -3, 7, 22, IK_MOTE },    // Voidsteel: violet motes
+    { { 170, 245, 255 }, { 255, 255, 255 }, 4, 7, 16, IK_GLINT },    // Eternium: rainbow sparkles
+    { { 210, 245, 255 }, { 120, 200, 255 }, 22, 6, 18, IK_SHARD },   // Frostite: ice shards
+    { { 210, 240, 255 }, { 110, 255, 190 }, 8, 6, 18, IK_SHARD },    // Rimesteel: rime and aurora
+    { { 120, 170, 255 }, { 225, 242, 255 }, 6, 7, 16, IK_SPARK },    // Everfrost: frost-rune sparks
+};
+// ... and per Wardrobe skin (models W3_SKIN0 + 1..11)
+static const ImpactFx SKIN_IMPACT[W3_NUM_PICKS - W3_PICK_TIERS] = {
+    { { 255, 200, 70 },  { 255, 250, 200 }, 4, 6, 16, IK_GLINT },    // Golden: gold glints
+    { { 235, 50, 60 },   { 255, 255, 255 }, 25, 6, 16, IK_CHIP },    // Candy Cane: candy bits
+    { { 120, 235, 255 }, { 230, 255, 255 }, 22, 6, 18, IK_SHARD },   // Crystal: crystal shards
+    { { 255, 110, 30 },  { 255, 230, 120 }, -6, 7, 22, IK_MOTE },    // Flame: embers, rising
+    { { 230, 222, 200 }, { 255, 255, 248 }, 25, 5, 16, IK_CHIP },    // Bone: bone chips
+    { { 180, 110, 255 }, { 255, 220, 255 }, 4, 6, 16, IK_GLINT },    // Eternium Edge: violet glints
+    { { 255, 220, 110 }, { 170, 200, 255 }, 4, 7, 18, IK_GLINT },    // Starfall: gold and blue stars
+    { { 255, 255, 255 }, { 255, 255, 255 }, 4, 7, 16, IK_GLINT },    // Prism: every color
+    { { 150, 220, 235 }, { 235, 250, 255 }, -4, 6, 20, IK_MOTE },    // Fishbone: bubbles, rising
+    { { 255, 210, 90 },  { 140, 225, 255 }, 6, 6, 14, IK_GLINT },    // Skeleton Key: gold and gem-blue glints
+    { { 255, 130, 200 }, { 255, 255, 255 }, 6, 6, 16, IK_GLINT },    // Couture: pink sparkles
+};
+static void pickImpactFx(const MinerModel* M, const float at[3], const float back[3], int frame, float scale) {
+    int t = M->w.tool;
+    ImpactFx f;
+    if (t >= 0 && t < W3_FIRST_DRILL) f = IMPACT[t];
+    else if (t >= W3_PICK_TIERS && t < W3_NUM_PICKS) f = SKIN_IMPACT[t - W3_PICK_TIERS];
+    else {                                                         // (anything else: sparks in the trail color)
+        memcpy(f.a, M->w.trailRgb, 3); f.b[0] = f.b[1] = f.b[2] = 255; f.grav = 18; f.n = 5; f.life = 12; f.kind = IK_SPARK;
+    }
+    int n = f.n;
+    if (c3Detail == C3_DETAIL_LOW) n = (n + 1) / 2;
+    for (int i = 0; i < n; i++) {
+        float v[3], spd = f.kind == IK_MOTE ? 0.010f : f.kind == IK_SPARK || f.kind == IK_GLINT ? 0.038f : 0.026f;
+        for (int k = 0; k < 3; k++) v[k] = (drnd() - 0.5f) * 2.0f * spd + back[k] * spd * 0.8f;
+        v[1] += f.kind == IK_MOTE ? 0.004f : 0.018f;
+        for (int k = 0; k < 3; k++) v[k] *= scale;
+        float m = drnd();
+        float c[3] = { (f.a[0] + (f.b[0] - f.a[0]) * m) / 255.0f, (f.a[1] + (f.b[1] - f.a[1]) * m) / 255.0f, (f.a[2] + (f.b[2] - f.a[2]) * m) / 255.0f };
+        if (t == 7 || t == W3_PICK_PRISM) {                        // Eternium, Prism: every color
+            float h = (frame * 0.05f + i * 0.9f) - floorf((frame * 0.05f + i * 0.9f) / 6.0f) * 6.0f;
+            c[0] = 0.55f + 0.45f * clampf(fabsf(h - 3) - 1, 0, 1); c[1] = 0.55f + 0.45f * clampf(2 - fabsf(h - 2), 0, 1); c[2] = 0.55f + 0.45f * clampf(2 - fabsf(h - 4), 0, 1);
+        }
+        int life = f.life - 3 + (int)(drnd() * 7);
+        float g = f.grav * 0.0001f * scale;
+        switch (f.kind) {
+        case IK_SPARK: addStreak(at, v, life, 0.016f * scale, g, c[0], c[1], c[2], 2.2f); break;
+        case IK_GLINT: addStreak(at, v, life, 0.055f * scale, g, c[0], c[1], c[2], -1.0f); break;   // a twinkling star
+        case IK_MOTE:  addStreak(at, v, life, 0.030f * scale, g, c[0], c[1], c[2], 0.0f); break;    // a glowing mote
+        case IK_CHIP:  addSpark(at, v, life, 0.018f * scale, g, c[0] * 0.8f, c[1] * 0.8f, c[2] * 0.8f); break;
+        default:       addSpark(at, v, life, 0.015f * scale, g, c[0], c[1], c[2]); break;        // ice shards
+        }
+    }
+}
+// A pickaxe in the right hand (shoulder = the arm's pivot before it turns, arm / wrist = the
+// swing's angles now): the tool, the Eternium ring orbiting its head, the trail while it strikes
+// and the sparks when it lands (fx: particles and the trail, scale: their size)
+static void drawPick(MinerModel* M, const VoxXf* shoulder, const PickRig* g, const Miner3dPose* p,
+                     float arm, float wrist, bool fx, float scale, const float L[3]) {
+    VoxXf t;
+    pickArmXf(&t, shoulder, g, arm);
+    wristXf(&t, M, wrist);
+    toolFx(M, p->frame);
+    minerPart(M, MP_PICK, &t, L);
+    if (M->w.part[MP_ROTOR].q1 > M->w.part[MP_ROTOR].q0) {        // Eternium: the ring turns round the head and tilts
+        VoxXf r = t;
+        voxXfTrans(&r, 0, M->w.handY, M->w.rotorZ);
+        voxXfRotY(&r, p->frame * 0.045f); voxXfRotX(&r, 0.35f * sinf(p->frame * 0.021f));
+        voxXfTrans(&r, 0, -M->w.handY, -M->w.rotorZ);
+        minerPart(M, MP_ROTOR, &r, L);
+    }
+    voxMatFx(NULL);
+    float sw = p->swing;
+    if (!fx || sw <= 0) return;
+    pickTrail(M, shoulder, g, sw);
+    if (sw >= PICK_HIT && sw - SW_STEP < PICK_HIT) {                // it just landed: on the striking tip
+        float at[3], sh[3];
+        voxXfApply(&t, M->w.headB, at);
+        voxXfApply(shoulder, (const float[3]){ 0, 0, 0 }, sh);
+        float back[3] = { sh[0] - at[0], 0.0f, sh[2] - at[2] }, bl = sqrtf(back[0] * back[0] + back[2] * back[2]);
+        if (bl > 1e-5f) { back[0] /= bl; back[2] /= bl; }
+        pickImpactFx(M, at, back, p->frame, scale);
+    }
+}
 
 // A drill in the right hand (arm = the arm's transform): pitched at the grip, pushed along its
 // own axis, shaken, the bit turned round its axis and the rotor ring with it (each style turns its
@@ -113,13 +353,14 @@ static void drawDrill(MinerModel* M, const VoxXf* arm, float pitch, float thrust
     voxXfRotX(&t, pitch);
     voxXfTrans(&t, 0, -M->w.handY, -thrust);
     int st = M->w.drillStyle;
-    if (M->w.glowKey) {                                          // the glow: slow breathing, revs up while digging
-        float k = lerpf(0.72f + 0.22f * sinf(frame * 0.07f), 1.0f + 0.12f * sinf(frame * 0.9f), busy);
+    if (M->w.glowKey) {                                          // the glow (its material breathes): revs up while digging
+        float k = lerpf(0.90f, 1.04f + 0.10f * sinf(frame * 0.9f), busy);
         if (st == W3_DS_ASTRAL || st == W3_DS_CELESTIUM) k += 0.12f * sinf(frame * 0.23f) * sinf(frame * 0.037f);   // twinkle
         VoxCol* c = &M->w.pal[M->w.glowKey];
         int add = (int)(60 * busy * push);                       // white-hot on each push
         for (int i = 0; i < 3; i++) { int v = (int)(M->w.glowRgb[i] * k) + add; (&c->r)[i] = (unsigned char)(v > 255 ? 255 : v < 0 ? 0 : v); }
     }
+    toolFx(M, frame);
     minerPart(M, MP_PICK, &t, L);
     float ay = M->w.bitAxisY;
     b = t;
@@ -135,6 +376,7 @@ static void drawDrill(MinerModel* M, const VoxXf* arm, float pitch, float thrust
     if (st == W3_DS_CELESTIUM) voxXfScale(&r, 1.0f + 0.04f * sinf(frame * 0.08f));                                    // the halo breathes
     voxXfTrans(&r, 0, -ay, -M->w.rotorZ);
     minerPart(M, MP_ROTOR, &r, L);
+    voxMatFx(NULL);
     if (!fx || st < 0) return;
     // ---- particles (world space) ----
     float tip[3], back[3], tb[3] = { M->w.tip[0], M->w.tip[1], M->w.tip[2] + 6.0f };
@@ -190,7 +432,19 @@ static void drawDrill(MinerModel* M, const VoxXf* arm, float pitch, float thrust
     addSpark(w, wv, life, sz * fxScale, g * fxScale, col[0], col[1], col[2]);
 }
 
-// One figure. armOnly: just the right arm + pickaxe (first-person view), with base = camera space
+// How far a drill push is in (0..1); from = the push that this one cut short
+static float drillPushAt(float sw) {
+    if (sw <= 0) return 0;
+    if (sw < DRILL_PEAK) return sinf(sw / DRILL_PEAK * (float)M_PI * 0.5f);
+    return 1.0f - smooth01((sw - DRILL_PEAK) / (1.0f - DRILL_PEAK));
+}
+static float drillPush(float sw, float from) {
+    float k = drillPushAt(sw);
+    if (from > 0 && sw < DRILL_PEAK) { float k0 = drillPushAt(from); k = k0 + (1.0f - k0) * k; }
+    return k;
+}
+
+// One figure. armOnly: just the right arm + its tool (first-person view), with base = camera space
 static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bool armOnly) {
     for (int i = 0; i < 3; i++) if (M->w.prismKeys[i]) hueRgb(p->frame * 0.05f + i * 2.0f, &M->w.pal[M->w.prismKeys[i]]);
     float st = clampf(p->stride, 0, 1);
@@ -199,11 +453,13 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     bool hasPick = M->look[3] != -1;
     bool drill = M->w.drill;
     float restR = hasPick ? (drill ? 0.25f : 0.55f) : 0.0f;
-    float toolP = 0, thrust = 0, jx = 0, jy = 0, spin = 0, dBusy = 0;   // drills: tool pitch at the grip, push, shake, bit angle, rev
+    float toolP = 0, thrust = 0, jx = 0, jy = 0, dBusy = 0, push = 0;   // drills: tool pitch at the grip, push, shake, rev
     float armR = restR + legA * 0.35f, armL = -legA * 0.8f, spreadL = -0.08f, spreadR = 0.08f;
     float bob = 2.0f * (fabsf(sinf(ph)) * 0.7f * st + sinf(p->frame * 0.05f) * 0.25f * (1 - st));
-    float twist = 0, lean = 0;
+    float twist = 0, lean = 0, wrist = 0;
     float legL = legA, legR = -legA;
+    PickRig rig;
+    memset(&rig, 0, sizeof rig);
     if (p->air) { legL = 0.55f; legR = -0.35f; armL = 0.9f; armR = restR + 0.6f; spreadL = -0.35f; spreadR = 0.35f; }
     if (p->fishing) {                                            // both hands on the rod, standing still
         hasPick = false;
@@ -215,32 +471,44 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     } else if (drill && hasPick) {
         // a drill: held level at the hip; mining, it's raised to point where you look, shakes,
         // pushes in on every tap and the bit spins (the left hand comes up to steady it)
-        float b = smooth01(p->busy), sw = p->swing;
-        float up = 1.2f, aim = clampf(p->headPitch * 2.0f, -0.55f, 0.8f);
+        float b = smooth01(p->busy);
+        float up = 1.2f, aim = armOnly ? FPD_AIM : clampf(p->headPitch * 2.0f, -0.55f, 0.8f);
         armR = lerpf(armR, up, b);
         toolP = lerpf(-restR - 0.12f, aim - up, b);
-        thrust = sw > 0 ? 3.2f * sinf(clampf(sw / 0.55f, 0, 1) * (float)M_PI * 0.5f) * (sw < 0.55f ? 1.0f : 1.0f - smooth01((sw - 0.55f) / 0.45f)) : 0;
-        jx = b * 0.35f * sinf(p->frame * 2.7f); jy = b * 0.3f * sinf(p->frame * 3.9f + 1.0f);
-        spin = p->frame * (0.05f + 0.75f * b);
+        push = drillPush(p->swing, p->swingFrom);
+        thrust = 3.2f * push;
+        float buzz = b * (0.6f + 0.4f * push);                     // it shakes harder as it bites
+        jx = buzz * 0.35f * sinf(p->frame * 2.7f); jy = buzz * 0.3f * sinf(p->frame * 3.9f + 1.0f);
+        armR -= 0.10f * push * b;                                  // the arm takes the kick
         dBusy = b;
         armL = lerpf(armL, 0.95f, b); spreadL = lerpf(spreadL, 0.35f, b);
-        twist = -0.12f * b; lean = 0.06f * b;
-    } else if (p->swing > 0 && hasPick) {
-        float sw = p->swing;
-        armR = swingArm(sw, restR, p->headPitch * 2.0f);
-        float w = sw < 0.38f ? smooth01(sw / 0.38f) : sw < 0.55f ? 1 - 1.8f * smooth01((sw - 0.38f) / 0.17f) : -0.8f * (1 - smooth01((sw - 0.55f) / 0.45f));
-        twist = -0.28f * w;
-        lean = sw > 0.38f ? 0.18f * sinf(clampf((sw - 0.38f) / 0.62f, 0, 1) * M_PI) : 0;
-        armL = 0.35f + 0.3f * w;
+        twist = -0.12f * b; lean = 0.06f * b + 0.03f * push;
+    } else if (hasPick) {
+        // a pickaxe: raised over the shoulder while mining (ready), wound up, struck down where you look
+        float b = smooth01(p->busy), w0 = 0.25f * b;
+        pickArc(&rig.k, lerpf(armR, PICK_READY, b), lerpf(2.75f, 2.55f, b), 0.12f + clampf(p->headPitch * 2.0f, -0.3f, 0.9f), w0, p->swingFrom);
+        if (p->swing > 0) pickAt(&rig.k, p->swing, &armR, &wrist); else { armR = rig.k.ready; wrist = w0; }
+        float w = pickBody(p->swing, p->swingFrom), wound = w < 0 ? -w : 0, thrown = w > 0 ? w : 0;
+        twist = -0.06f * b - 0.24f * wound + 0.20f * thrown;      // the shoulders turn back, then throw into it
+        lean = 0.03f * b - 0.04f * wound + 0.16f * thrown;
+        armL = lerpf(armL, 0.45f, b) + 0.25f * wound - 0.15f * thrown;
     }
     const float* L = p->light;
-    VoxXf xf, upper;
+    VoxXf xf, upper, sh;
     if (armOnly) {
-        minerAt(&xf, base, M, MP_ARM_R);
-        voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
+        minerAt(&sh, base, M, MP_ARM_R);
+        if (hasPick && !drill) {                                   // first person: its own swing, aimed at the crosshair
+            float b = smooth01(p->busy), w0 = 0.15f * b;
+            pickArc(&rig.k, lerpf(FP_REST, FP_READY, b) + 0.02f * sinf(p->frame * 0.05f), FP_UP, FP_HIT, w0, p->swingFrom);
+            if (p->swing > 0) pickAt(&rig.k, p->swing, &armR, &wrist); else { armR = rig.k.ready; wrist = w0; }
+            rig.fp = true; rig.drop = (1.0f - b) * FP_DROP;
+            spreadR = 0;
+        }
+        rig.spread = spreadR;
+        pickArmXf(&xf, &sh, &rig, armR);
         minerPart(M, MP_ARM_R, &xf, L);
-        if (drill) drawDrill(M, &xf, toolP, thrust, jx, jy, spin, dBusy, thrust / 3.2f, p->frame, true, 0.45f, L);
-        else minerPart(M, MP_PICK, &xf, L);
+        if (drill) drawDrill(M, &xf, toolP, thrust, jx, jy, p->spin, dBusy, push, p->frame, true, 0.45f, L);
+        else if (hasPick) drawPick(M, &sh, &rig, p, armR, wrist, true, 0.45f, L);
         return;
     }
     // legs
@@ -269,35 +537,39 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     } else minerPart(M, MP_HAT, &xf, L);
     minerAt(&xf, &upper, M, MP_ARM_L); voxXfRotX(&xf, armL); voxXfRotZ(&xf, spreadL);
     minerPart(M, MP_ARM_L, &xf, L);
-    minerAt(&xf, &upper, M, MP_ARM_R); voxXfRotX(&xf, armR); voxXfRotZ(&xf, spreadR);
+    minerAt(&sh, &upper, M, MP_ARM_R);
+    rig.spread = spreadR;
+    pickArmXf(&xf, &sh, &rig, armR);
     minerPart(M, MP_ARM_R, &xf, L);
-    if (hasPick && drill) drawDrill(M, &xf, toolP, thrust, jx, jy, spin, dBusy, thrust / 3.2f, p->frame, true, 1.0f, L);
-    else if (hasPick) minerPart(M, MP_PICK, &xf, L);             // put away while fishing
+    if (hasPick && drill) drawDrill(M, &xf, toolP, thrust, jx, jy, p->spin, dBusy, push, p->frame, true, 1.0f, L);
+    else if (hasPick) drawPick(M, &sh, &rig, p, armR, wrist, true, 1.0f, L);   // (put away while fishing)
 }
 
-// First person: the right arm and pickaxe in the corner of the screen (bob = up/down sway while walking)
+// First person: the right arm and its tool in the corner of the screen (bob = up/down sway while walking)
 void actors3dDrawArm(const Miner3dPose* p, const float eye[3], float yaw, float pitch, float bob) {
     voxFrame(eye);
+    memcpy(sparkEye, eye, sizeof sparkEye);
     MinerModel* M = minerFor(p->look);
     VoxXf base; voxXfIdent(&base);
-    voxXfTrans(&base, eye[0], eye[1], eye[2]);
+    voxXfTrans(&base, eye[0], eye[1] + bob, eye[2]);
     voxXfRotY(&base, yaw); voxXfRotX(&base, pitch);
-    bool drill = M->w.drill;                      // a drill points at the crosshair, a pickaxe angles in from the side
-    voxXfTrans(&base, drill ? 0.34f : 0.36f, drill ? -0.38f : -0.31f, drill ? -0.52f : -0.46f);
-    voxXfRotY(&base, drill ? 0.72f : 0.85f);
-    voxXfScale(&base, W3_PX * 0.72f);
+    if (M->w.drill) {                             // a drill points at the crosshair, a pickaxe stands at the side
+        voxXfTrans(&base, FPD_X, FPD_Y, FPD_Z); voxXfRotY(&base, FPD_YAW); voxXfScale(&base, W3_PX * FPD_SCALE);
+    } else {
+        voxXfTrans(&base, FP_X, FP_Y, FP_Z); voxXfRotY(&base, FP_YAW); voxXfScale(&base, W3_PX * FP_SCALE);
+    }
     voxXfTrans(&base, -M->w.part[MP_ARM_R].pv[0], -M->w.part[MP_ARM_R].pv[1], -M->w.part[MP_ARM_R].pv[2]);
     Miner3dPose vp = *p;
     vp.stride = 0;
     vp.headPitch = 0;
     if (M->w.drill && vp.busy < 0.6f) vp.busy = 0.6f;   // a drill stays up in view, half raised, between digs
-    base.t[1] += bob;
     minerDraw(M, &vp, &base, true);
 }
 
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]) {
     if (!meshBoxView(p->x - 1.5f, p->y - 0.3f, p->z - 1.5f, p->x + 1.5f, p->y + 2.6f, p->z + 1.5f)) return;   // off screen
     voxFrame(camEye);
+    memcpy(sparkEye, camEye, sizeof sparkEye);
     MinerModel* M = minerFor(p->look);
     VoxXf base; voxXfIdent(&base);
     voxXfTrans(&base, p->x, p->y, p->z); voxXfRotY(&base, p->yaw); voxXfScale(&base, W3_PX);
@@ -319,22 +591,78 @@ void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, 
 }
 
 // ===================================================================
-//  Sparks (pet poofs, dragon fire, golem dust)
+//  Sparks (pet poofs, dragon fire, golem dust, tool sparks and glints)
 // ===================================================================
-#define MAX_SPARK 96
-typedef struct { float p[3], v[3]; int life, max; float size, grav; float rgb[3]; } Spark;
+#define MAX_SPARK 128
+enum { SK_CUBE, SK_STREAK, SK_STAR, SK_DOT };
+typedef struct { float p[3], v[3]; int life, max; float size, grav, streak; float rgb[3]; unsigned char kind; } Spark;
 static Spark spk[MAX_SPARK];
 static int spkNext;
-static void addSpark(const float p[3], const float v[3], int life, float size, float grav, float r, float g, float b) {
+static Spark* newSpark(const float p[3], const float v[3], int life, float size, float grav, float r, float g, float b) {
     Spark* s = &spk[spkNext]; spkNext = (spkNext + 1) % MAX_SPARK;
     memcpy(s->p, p, sizeof s->p); memcpy(s->v, v, sizeof s->v);
     s->life = s->max = life; s->size = size; s->grav = grav; s->rgb[0] = r; s->rgb[1] = g; s->rgb[2] = b;
+    s->kind = SK_CUBE; s->streak = 0;
+    return s;
+}
+static void addSpark(const float p[3], const float v[3], int life, float size, float grav, float r, float g, float b) {
+    newSpark(p, v, life, size, grav, r, g, b);
+}
+// streak > 0: a glowing streak, streak frames of movement long; < 0: a twinkling star; 0: a soft glowing dot
+static void addStreak(const float p[3], const float v[3], int life, float size, float grav, float r, float g, float b, float streak) {
+    Spark* s = newSpark(p, v, life, size, grav, r, g, b);
+    s->kind = streak > 0 ? SK_STREAK : streak < 0 ? SK_STAR : SK_DOT; s->streak = fabsf(streak);
 }
 static void poof(const float p[3], float r, float g, float b) {
     for (int i = 0; i < 8; i++) {
         float a = i * 0.785f, c[3] = { p[0], p[1] + 0.35f, p[2] }, v[3] = { cosf(a) * 0.03f, 0.02f + (i & 1) * 0.015f, sinf(a) * 0.03f };
         addSpark(c, v, 24, 0.06f, 0.0f, r, g, b);
     }
+}
+static void cross3(const float a[3], const float b[3], float o[3]) {
+    o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0];
+}
+// A camera-facing glow: a streak from its tail to its head, a turning star (MT_SPARK) or a dot (MT_GLOW)
+static void sparkSprite(const Spark* s, float k) {
+    float e[3] = { s->p[0] - sparkEye[0], s->p[1] - sparkEye[1], s->p[2] - sparkEye[2] };
+    float u0, v0, u1, v1, q[4][3];
+    float col[3] = { s->rgb[0] * 1.6f, s->rgb[1] * 1.6f, s->rgb[2] * 1.6f };   // (glows: up to 2x)
+    if (s->kind == SK_STREAK) {
+        float d[3] = { s->v[0] * s->streak, s->v[1] * s->streak, s->v[2] * s->streak }, x[3];
+        cross3(d, e, x);
+        float xl = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+        if (xl < 1e-7f) return;
+        float w = s->size * k / xl;
+        for (int i = 0; i < 3; i++) { x[i] *= w; d[i] += d[i] > 0 ? s->size * 0.5f : -s->size * 0.5f; }
+        tex3dMiscUV(MT_GLOW, &u0, &v0, &u1, &v1);
+        for (int i = 0; i < 3; i++) {
+            float h = s->p[i] + d[i] * 0.15f, t = s->p[i] - d[i];  // head a little ahead, tail behind
+            q[0][i] = t - x[i]; q[1][i] = h - x[i]; q[2][i] = h + x[i]; q[3][i] = t + x[i];
+        }
+    } else {
+        float up[3] = { 0, 1, 0 }, r[3], u[3];
+        cross3(e, up, r);
+        float rl = sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+        if (rl < 1e-7f) return;
+        for (int i = 0; i < 3; i++) r[i] /= rl;
+        cross3(r, e, u);
+        float ul = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+        for (int i = 0; i < 3; i++) u[i] /= ul;
+        float z = s->size * k, ca = 1.0f, sa = 0.0f;
+        if (s->kind == SK_STAR) {                                  // it twinkles as it turns
+            float a = s->life * 0.35f;
+            ca = cosf(a); sa = sinf(a); z *= 0.75f + 0.25f * sinf(s->life * 1.9f);
+        }
+        float ax[3], ay[3];
+        for (int i = 0; i < 3; i++) { ax[i] = (r[i] * ca + u[i] * sa) * z; ay[i] = (u[i] * ca - r[i] * sa) * z; }
+        tex3dMiscUV(s->kind == SK_STAR ? MT_SPARK : MT_GLOW, &u0, &v0, &u1, &v1);
+        for (int i = 0; i < 3; i++) {
+            q[0][i] = s->p[i] - ax[i] - ay[i]; q[1][i] = s->p[i] + ax[i] - ay[i];
+            q[2][i] = s->p[i] + ax[i] + ay[i]; q[3][i] = s->p[i] - ax[i] + ay[i];
+        }
+    }
+    float uv[4][2] = { { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 } };
+    meshQuad(TEX_MISC, q, uv, col);
 }
 static void sparksTickDraw(void) {
     for (int i = 0; i < MAX_SPARK; i++) {
@@ -343,7 +671,9 @@ static void sparksTickDraw(void) {
         s->life--;
         for (int k = 0; k < 3; k++) s->p[k] += s->v[k];
         s->v[1] -= s->grav;
-        voxGlowCube(s->p, s->size * (0.4f + 0.6f * s->life / (float)s->max), s->rgb);
+        float k = 0.4f + 0.6f * s->life / (float)s->max;
+        if (s->kind == SK_CUBE) voxGlowCube(s->p, s->size * k, s->rgb);
+        else sparkSprite(s, k);
     }
 }
 
@@ -362,19 +692,29 @@ void actors3dSetLook(const int look[4], const int partnerLook[4]) {
     if (partnerLook) memcpy(lookPartner, partnerLook, sizeof lookPartner);
 }
 
-typedef struct { float yaw, stride, swing, busy, lastX, lastZ; int lastSwing, sinceSwing; bool init; } Walker;
+typedef struct { float yaw, stride, swing, busy, lastX, lastZ, from, spin; int lastSwing, sinceSwing; bool init; } Walker;
 static Walker you, mate[C3_MATES];
+static bool lookDrill(const int look[4]) { int t = wardrobe3dPickModel(look[3]); return t >= W3_FIRST_DRILL && t < W3_PICK_TIERS; }
 
 // faceCam: first-person view, the body always turns with the camera (chase: the
 // player model must follow the character in FPV, for you and for teammates)
-static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing, bool faceCam, float* moved) {
+// A tap starts a swing; one that comes after the last swing landed (a drill: pushed all the way
+// in) starts the next from wherever it had got to. drill: look's tool is a drill
+static void walkerStep(Walker* w, float x, float z, float camYaw, bool newSwing, bool faceCam, bool drill, float* moved) {
     float dx = x - w->lastX, dz = z - w->lastZ, d = sqrtf(dx * dx + dz * dz);
     if (!w->init || d > 1.2f) { w->init = true; w->yaw = camYaw; d = 0; }
     w->lastX = x; w->lastZ = z;
-    if (newSwing && (w->swing <= 0 || w->swing >= 0.55f)) w->swing = 0.001f;
-    if (w->swing > 0) { w->swing += 1.0f / 11.0f; if (w->swing >= 1.0f) w->swing = 0; }
+    if (newSwing) {
+        if (w->swing <= 0) { w->swing = 0.001f; w->from = 0; }
+        else if (w->swing >= (drill ? DRILL_PEAK : PICK_HIT)) { w->from = w->swing; w->swing = 0.001f; }
+    }
+    if (w->swing > 0) { w->swing += SW_STEP; if (w->swing >= 1.0f) { w->swing = 0; w->from = 0; } }
     if (newSwing) w->sinceSwing = 0; else if (w->sinceSwing < 999) w->sinceSwing++;
     w->busy += ((w->sinceSwing < 30 ? 1.0f : 0.0f) - w->busy) * (w->sinceSwing < 30 ? 0.3f : 0.08f);
+    // a drill's bit: idles slowly, revs up while mining and winds down after (turned on, never reset,
+    // so it never jumps; 40 pi = whole turns of the bit and of every rotor, which turn at 0.15..0.6x)
+    w->spin += 0.05f + 0.75f * smooth01(w->busy);
+    if (w->spin > 40.0f * (float)M_PI) w->spin -= 40.0f * (float)M_PI;
     float want = w->yaw;
     if (faceCam || w->sinceSwing < 40) want = camYaw;           // FPV / mining: face where you look
     else if (d > 0.004f) want = atan2f(-dx, -dz);               // walking: face the way you go
@@ -746,14 +1086,14 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     float moved;
     bool newSwing = c3p.swing > you.lastSwing;
     you.lastSwing = c3p.swing;
-    walkerStep(&you, c3p.x, c3p.z, c3p.yaw, newSwing, !c3p.thirdPerson && !c3p.riding, &moved);
+    walkerStep(&you, c3p.x, c3p.z, c3p.yaw, newSwing, !c3p.thirdPerson && !c3p.riding, lookDrill(lookYou), &moved);
     Miner3dPose pose;
     memset(&pose, 0, sizeof pose);
     pose.x = c3p.x; pose.y = c3p.y + cart3dLift(0) + c3DeckLift(s, c3p.x, c3p.z); pose.z = c3p.z; pose.yaw = you.yaw;   // riding: stands in the Mine Cart
     pose.walk = c3p.walk; pose.stride = c3p.riding ? 0 : you.stride; pose.air = !c3p.ground;
     pose.fishing = s->fishing;                                     // the rod in both hands, the pickaxe put away
     if (pose.fishing) { pose.stride = 0; pose.air = false; pose.yaw = c3p.yaw; pose.swing = 0; }
-    pose.swing = you.swing; pose.busy = you.busy;
+    pose.swing = you.swing; pose.swingFrom = you.from; pose.busy = you.busy; pose.spin = you.spin;
     memcpy(pose.look, lookYou, sizeof pose.look);
     pose.headPitch = c3p.pitch * 0.5f;
     pose.frame = s->frame;
@@ -780,7 +1120,7 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
         int anim = m->anim & 3;
         bool ns = (anim == 2 && w->lastSwing != 2);
         w->lastSwing = anim;
-        walkerStep(w, m->x, m->z, m->yaw, ns, (m->anim & C3_ANIM_FPV) && !m->riding, &moved);
+        walkerStep(w, m->x, m->z, m->yaw, ns, (m->anim & C3_ANIM_FPV) && !m->riding, lookDrill(m->look), &moved);
         static float mateWalk[C3_MATES];
         mateWalk[i] += moved;
         float dx = m->x - cam->eye[0], dz = m->z - cam->eye[2];
@@ -788,7 +1128,8 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
             Miner3dPose mp;
             memset(&mp, 0, sizeof mp);
             mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : m->y + c3DeckLift(s, m->x, m->z); mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
-            mp.walk = mateWalk[i]; mp.stride = m->riding ? 0 : w->stride; mp.swing = w->swing; mp.busy = w->busy;
+            mp.walk = mateWalk[i]; mp.stride = m->riding ? 0 : w->stride; mp.swing = w->swing; mp.swingFrom = w->from; mp.busy = w->busy;
+            mp.spin = w->spin;
             if (m->fishing) { mp.fishing = true; mp.stride = 0; mp.swing = 0; mp.busy = 0; mp.yaw = m->yaw; }   // fishing off their dock spot
             memcpy(mp.look, m->look, sizeof mp.look);
             mp.frame = s->frame + 50 + i * 23;
@@ -799,5 +1140,6 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
 
     petsUpdate(s, cam);
     voxFrame(cam->eye);
+    memcpy(sparkEye, cam->eye, sizeof sparkEye);
     sparksTickDraw();
 }

@@ -28,7 +28,8 @@
 #define W3_PICK_PRISM  (W3_SKIN0 + 8)          // skins 9..11 (V1.4.0) come after it
 
 enum { MP_TORSO, MP_HEAD, MP_HAT, MP_ARM_L, MP_ARM_R, MP_PICK, MP_LEG_L, MP_LEG_R, MP_BACK, MP_BIT, MP_ROTOR, NUM_MP };
-// MP_BIT: a drill's bit (spins); MP_ROTOR: a drill's ring round the chuck (orbit ring, halo, gear, petals: turns)
+// MP_BIT: a drill's bit (spins); MP_ROTOR: a drill's ring round the chuck (orbit ring, halo, gear, petals: turns),
+// or the Eternium Pickaxe's floating ring (orbits the head)
 typedef struct { int q0, q1; float pv[3]; } W3Part;     // quads [q0, q1) of the mesh, pivot in model voxels
 
 enum { W3_BACK_NONE, W3_BACK_CAPE, W3_BACK_TAIL, W3_BACK_SCARF };
@@ -43,7 +44,10 @@ typedef struct {
     bool   hatFloats;       // the Halo bobs over the head
     int    prismKeys[3];    // palette keys the Prism pick cycles through (0 = unused)
     bool   drill;           // the tool is a drill: MP_PICK = grip + motor, MP_BIT = the bit
-    float  handY;           // drills: the grip, relative to the MP_PICK / MP_BIT pivot (model voxels, y)
+    int    tool;            // the tool's model (wardrobe3dPickModel: 0..17 crafted, then skins; -1 = none)
+    float  handY;           // the grip, relative to the MP_PICK / MP_BIT pivot (model voxels, y)
+    float  headA[3], headB[3];  // pickaxes: the head's two tips, same space (swing trail, impact sparks)
+    unsigned char trailRgb[3];  // the color of the tool's swing trail and impact sparks
     float  bitAxisY;        // drills: the bit's spin axis (runs along z), same space
     int    drillStyle;      // drills: W3_DS_* (which trimmings / particles), -1 = not a drill
     float  rotorZ;          // drills: where the rotor ring sits on the axis (z, same space)
@@ -69,8 +73,8 @@ int  wardrobe3dPickModel(int pickCode);      // look[3] -> pickaxe model (-1 = n
 #define W3_ICON_Y1 19
 bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]);
 
-// Crafted tool t (0..17) on its own, exactly as it's held: appended to m in model voxels
-// (1 unit = 1 voxel, the hand at 0,0,0, the head / bit toward -z), its palette in pal.
-// Drills come whole (body + rotor + bit, not spinning). For the Shop's wall racks.
+// Tool model t on its own (0..17 crafted, then the skins), exactly as it's held: appended to m
+// in model voxels (1 unit = 1 voxel, the hand at 0,0,0, the head / bit toward -z), its palette
+// in pal. Drills come whole (body + rotor + bit, not spinning). For the Shop's wall racks.
 #define W3_TOOL_MAX_QUADS 1400
 bool wardrobe3dToolMesh(int tool, VoxMesh* m, VoxCol pal[W3_PAL]);
