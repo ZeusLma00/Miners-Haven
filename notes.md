@@ -41,6 +41,10 @@ testing, the PR into `3D`, and (optional) the still-unclaimed bugs in WORKBOARD 
 
 ---
 
+> **Dec 21 update:** chase decided against idea 5. The traveler (NPC, deliveries, save key, achievements and
+> her 5 hats) was removed on `claude/project-thread-hc54wo`; only the 3D models for world hats 14-17 were kept.
+> Section 3 below is history.
+
 ## 3. Idea 5 deep-dive — the traveler NPC (what you inherit)
 
 One wandering NPC (`NPC_VISITOR`) per world with a distinct persona: **Gramps Cutter** (Haven),

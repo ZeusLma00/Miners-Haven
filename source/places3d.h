@@ -8,9 +8,7 @@
 #include <stdbool.h>
 #include "cave3d.h"
 
-// The traveler: one persona per world (townWorld), a PenPet-style wanderer.
-// V1.7 idea 5 — see Temp/claude-ideas.md #5.
-enum { NPC_BARNABY, NPC_WILLOW, NPC_VISITOR, NUM_NPCS };
+enum { NPC_BARNABY, NPC_WILLOW, NUM_NPCS };
 
 // ---- hooks called by cave3d.c ----
 bool  places3dTownSolid(const C3State* s, float x, float z);   // Wardrobe + Pet Corner collision
@@ -39,8 +37,6 @@ int   places3dRackSlot(void);
 // A speech bubble over an NPC's head: false if they're quiet. pos = world point above the head.
 bool  places3dBubble(int npc, float pos[3], const char** text, int* age);
 void  places3dSay(int npc, const char* text);  // pop a bubble now
-// V1.7 Hermes idea 5: where the Traveler stands in this world's town (shared by the spot ring and her talk logic)
-void places3dVisitorXZ(float* x, float* z);
 // A pet bought at the Pet Corner walks out of the pen (gate opens) and over to you (chase #26).
 // actors3d.c: state 1 = still walking (don't show it as a follower yet), 2 = it reached you:
 // take it over from (x, y, z, yaw) and call places3dAdoptDone(). 0 = nothing going on for that pet.

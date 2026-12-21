@@ -109,9 +109,6 @@ int places3dTownSpot(const C3State* s, int best, float bestD2) {
         float d = (x - c3p.x) * (x - c3p.x) + (z - c3p.z) * (z - c3p.z);
         if (d < bestD2 && d < 6.25f) { bestD2 = d; best = sp; }
     }
-    float vx, vz; places3dVisitorXZ(&vx, &vz);   // V1.7 Hermes idea 5: she wanders, so track her live spot
-    float dv = (vx - c3p.x) * (vx - c3p.x) + (vz - c3p.z) * (vz - c3p.z);
-    if (dv < bestD2 && dv < 6.25f) { bestD2 = dv; best = SPOT_VISITOR; }
     return best;
 }
 int places3dRoomSpot(const C3State* s) {
@@ -135,7 +132,6 @@ void places3dSpotLabel(int spot, float out[3]) {
     case SPOT_SHOPKEEP: out[0] = 0.0f;          out[1] = 2.45f; out[2] = BARNABY_Z; return;
     case SPOT_SHOPDOOR: out[0] = 0.0f;          out[1] = 2.7f;  out[2] = SHOP_Z1 - 0.1f; return;
     case SPOT_TOOLWALL: out[0] = SHOP_HX - 0.5f; out[1] = 2.75f; out[2] = RACK_ZMID; return;
-    case SPOT_VISITOR: { float vx, vz; places3dVisitorXZ(&vx, &vz); out[0] = vx; out[1] = 2.6f; out[2] = vz; return; }   // V1.7 Hermes idea 5
     default: out[0] = out[1] = out[2] = 0; return;
     }
 }
@@ -153,7 +149,6 @@ const char* places3dSpotName(int spot) {
     }
     case SPOT_SHOPDOOR: return "EXIT";
     case SPOT_TOOLWALL: return "TOOL WALL";
-    case SPOT_VISITOR:  return places3dNpcName(NPC_VISITOR);   // V1.7 Hermes idea 5: her persona name per world
     default:            return "";
     }
 }
@@ -239,7 +234,7 @@ enum { PC_NONE, PC_SKIN, PC_GREYHAIR, PC_SHIRT, PC_APRON, PC_POCKET, PC_PANTS, P
        PC_BOWTIE, PC_NOSE, PC_WHITE, PC_AUBURN, PC_OVERALL, PC_BLUESHIRT, PC_STRAW, PC_BAND, PC_BLUSH, PC_MOUTH,
        PC_FLOWER, PC_STRAP, PC_SOLE, PC_CAPDARK,
        PC_COAT, PC_HAT, PC_BEARD, PC_POT1, PC_GOLD, PC_COATDARK, PC_TAN, PC_POT2, PC_POT3, PC_HATBAND, PC_FEATHER,
-       PC_SATCHEL, PC_VIS1, PC_VIS2, PC_VIS3, PC_VIS4, PC_VIS5, PC_VISHAT, PC_PROPMET, NUM_PC };   // + the traveler (V1.7 idea 5: one persona per world)
+       PC_SATCHEL, NUM_PC };   // + the traveling merchant (Dec 11 redesign: a feathered-hat peddler)
 static const VoxCol PAL[NUM_PC] = {
     { 0, 0, 0, 0 }, { 238, 190, 150, 0 }, { 196, 196, 204, 0 }, { 228, 216, 188, 0 }, { 128, 84, 48, 0 },
     { 96, 62, 36, 0 }, { 74, 56, 46, 0 }, { 54, 40, 30, 0 }, { 62, 96, 74, 0 }, { 38, 30, 34, 0 },
@@ -249,17 +244,11 @@ static const VoxCol PAL[NUM_PC] = {
     { 38, 124, 118, 0 }, { 128, 34, 44, 0 }, { 92, 54, 34, 0 }, { 120, 230, 255, 1 }, { 230, 190, 90, 0 }, { 24, 86, 84, 0 },
     { 214, 160, 118, 0 }, { 255, 110, 200, 1 }, { 130, 255, 140, 1 }, { 236, 196, 90, 0 }, { 70, 170, 210, 0 },
     { 140, 92, 52, 0 },
-    { 150, 110, 60, 0 }, { 190, 80, 50, 0 }, { 90, 140, 190, 0 }, { 70, 150, 100, 0 }, { 120, 90, 180, 0 },
-    { 60, 52, 60, 0 }, { 140, 140, 150, 0 },   // the traveler: per-world coat colors, hat band, tool metal
 };
 static const char* const FACE_B[8] = {           // Barnaby: grey hair, kind eyes, big grey moustache
     "HHHHHHHH", "HH....HH", "H......H", ".WE..EW.", "...NN...", ".MMMMMM.", "MM.MM.MM", "........" };
 static const char* const FACE_W[8] = {           // Willow: auburn fringe, freckles, smile
-    "AAAAAAAA", "AAAAAAAA", "A......A", ".WE..EW.", ".F....F.", "...mm...", "........", "........"};
-static const char* const VIS_HELLO[3] = {        // the traveler's wave-aways (she has no first meeting here)
-    "Hey there again!", "Back so soon?", "All business today?"};
-static const char* const FACE_V[8] = {           // the traveler: cap, dot eyes — her hat is baked into the model
-    "........", "........", "..E..E..", "........", "...mm...", "........", "........", "........"};
+    "AAAAAAAA", "AAAAAAAA", "A......A", ".WE..EW.", ".F....F.", "...mm...", "........", "........" };
 static int palOf(char c) {
     switch (c) {
     case 'H': return PC_GREYHAIR; case 'W': return PC_WHITE; case 'E': return PC_EYE; case 'N': return PC_NOSE;
@@ -280,32 +269,9 @@ static void paintFront(const char* const* rows, int nRows, int x0, int yTop, int
 
 static VoxQuad quadBuf[1800];
 static VoxMesh M = { quadBuf, 0, 1800 };
-
-// ===================================================================
-//  The traveler (V1.7 idea 5): one wandering NPC, a distinct persona per
-//  world. Same PenPet-style waypoint wanderer as Willow's pen pets: idle
-//  pauses between short walks so she reads as a person, not a patrol.
-// ===================================================================
-static const int VIS_SHIRT[5] = { PC_VIS1, PC_VIS2, PC_VIS3, PC_VIS4, PC_VIS5 };   // Gramps/Vera/Ingrid/Doc/Orion
-// Waypoint rings (one per world): she strolls between these and pauses at them
-static const float VIS_RING[5][6][2] = {
-    { { 0.9f, -14.5f }, { 8.3f, -8.7f }, { 5.1f, -17.2f }, { -6.8f, -11.2f } },              // Haven: by the wagon, under the tree
-    { { 13.9f, -4.6f }, { 20.2f, 0.4f }, { 17.5f, -9.1f }, { 11.4f, 2.8f } },                 // Crimson: around the shelf
-    { { -13.9f, 3.6f }, { -20.1f, -1.4f }, { -17.6f, 8.2f }, { -11.5f, -5.8f } },             // Frost: by the ice wall
-    { { -3.6f, 19.8f }, { 2.1f, 24.7f }, { 6.4f, 17.2f }, { -8.3f, 21.5f } },                 // Fungal: near the spores
-    { { 18.7f, 12.9f }, { 22.4f, 6.1f }, { 14.2f, 15.3f }, { 10.8f, 7.4f } },                 // Celestial: above the stars
-};
-
-typedef struct { float x, z, tx, tz, yaw, walk; int wait, wp; bool moving; } Visitor;
-static Visitor vis;
-static bool visInit;
-
-static int visShirt(void) { return VIS_SHIRT[townWorld]; }
-
-void places3dVisitorXZ(float* x, float* z) { *x = vis.x; *z = vis.z; }
 typedef struct { int q0, q1; } Part;
 enum { BP_BODY, BP_ARM_L, BP_ARM_R, BP_HEAD, WP_BODY, WP_SHIN_L, WP_SHIN_R, WP_ARM_L, WP_ARM_R, WP_HEAD,
-       MC_BODY, MC_ARM_L, MC_ARM_R, MC_HEAD, VST_BODY, VST_ARM_L, VST_ARM_R, VST_HEAD, VST_PROP, NUM_PARTS };
+       MC_BODY, MC_ARM_L, MC_ARM_R, MC_HEAD, NUM_PARTS };
 static Part parts[NUM_PARTS];
 static bool modelsBuilt;
 
@@ -448,70 +414,6 @@ static void buildModels(void) {
     voxSet(12, 12, 7, PC_WHITE);
     voxMesh(&M, -8, 0, -8, 1);
     partEnd(MC_HEAD);
-
-    // ---- The traveler (V1.7 idea 5): persona colors baked for this world;
-    //      places3dSetWorld() forces a rebuild when townWorld changes ----
-    {
-        int shirt = visShirt();                             // per-world coat color
-        partBegin(VST_BODY);                                // legs + tunic, origin at the feet
-        voxBegin(8, 13, 5);
-        voxBox(0, 0, 0, 8, 3, 5, PC_PANTS);
-        voxBox(0, 3, 0, 8, 13, 5, shirt);                   // the tunic IS her coat
-        voxMesh(&M, -4, 0, -2.5f, 1);
-        partEnd(VST_BODY);
-        for (int k = 0; k < 2; k++) {                       // arms: pivot at the shoulder top
-            partBegin(k ? VST_ARM_R : VST_ARM_L);
-            voxBegin(3, 8, 3);
-            voxBox(0, 0, 0, 3, 4, 3, shirt);                // sleeve
-            voxBox(0, 4, 0, 3, 8, 3, PC_SKIN);              // forearm + hand
-            voxMesh(&M, -1.5f, -8, -1.5f, 1);
-            partEnd(k ? VST_ARM_R : VST_ARM_L);
-        }
-        partBegin(VST_HEAD);                                // head: pivot at the neck; a cap in her colors
-        voxBegin(10, 12, 10);
-        voxBox(1, 0, 1, 9, 8, 8, PC_SKIN);
-        voxSet(2, 4, 8, PC_EYE); voxSet(7, 4, 8, PC_EYE);   // two dot eyes on the front plane
-        voxBox(3, 2, 8, 6, 3, 9, PC_MOUTH);                 // a small smile
-        voxBox(0, 8, 0, 10, 10, 10, PC_VISHAT);             // cap body
-        voxBox(1, 10, 1, 9, 11, 8, shirt);                  // crown in her colors
-        voxBox(2, 8, 8, 8, 9, 10, shirt);                   // brim
-        voxMesh(&M, -5, 0, -4.5f, 1);
-        partEnd(VST_HEAD);
-        partBegin(VST_PROP);                                // one prop per persona, held at her side
-        switch (townWorld) {
-        case 0:                                             // Gramps Cutter: a well-worn pick
-            voxBegin(9, 12, 3);
-            voxBox(4, 0, 1, 5, 9, 2, PC_TAN);                // handle
-            voxBox(1, 8, 1, 8, 10, 2, PC_PROPMET);           // head
-            voxMesh(&M, -4.5f, -12, -1.5f, 1);
-            break;
-        case 1:                                             // Vera Ash: a forging hammer
-            voxBegin(7, 11, 3);
-            voxBox(3, 0, 1, 4, 7, 2, PC_TAN);
-            voxBox(1, 7, 1, 6, 10, 2, PC_PROPMET);           // head up top
-            voxMesh(&M, -3.5f, -11, -1.5f, 1);
-            break;
-        case 2:                                             // Ingrid Frost: an ice pick
-            voxBegin(6, 10, 3);
-            voxBox(2, 0, 1, 3, 6, 2, PC_TAN);
-            voxBox(1, 6, 1, 5, 8, 2, PC_PROPMET);            // angular head
-            voxMesh(&M, -3.0f, -10, -1.5f, 1);
-            break;
-        case 3:                                             // Doc Spore: a net laid across his shoulder
-            voxBegin(9, 4, 3);
-            voxBox(0, 2, 1, 8, 3, 2, PC_TAN);                // handle
-            voxBox(5, 0, 0, 9, 3, 3, PC_BLUESHIRT);          // the net bag
-            voxMesh(&M, -4.5f, -4, -1.5f, 1);
-            break;
-        default:                                             // Orion Vex: a star chart under his arm
-            voxBegin(6, 8, 2);
-            voxBox(0, 0, 0, 5, 7, 1, PC_BLUESHIRT);          // the chart roll
-            voxBox(1, 2, 0, 4, 5, 1, PC_GOLD);               // its gilt edge
-            voxMesh(&M, -3.0f, -8, -1.0f, 1);
-            break;
-        }
-        partEnd(VST_PROP);
-    }
     modelsBuilt = true;
 }
 
@@ -592,38 +494,6 @@ static void drawWillow(float x, float z, float yaw) {
     voxXfRotY(&p, n->headYaw);
     voxXfRotZ(&p, 0.06f * sinf(frameNow * 0.03f));          // a little head tilt
     drawPart(WP_HEAD, &p, light);
-}
-
-static void drawVisitor(void) {                            // the traveler: her own little walk cycle (V1.7 idea 5)
-    const Npc* n = &npc[NPC_VISITOR];
-    float light[3];
-    c3pLight(vis.x, 1.2f, vis.z, 1.0f, light);
-    float breath = sinf(frameNow * 0.05f + 2) * 0.15f;
-    VoxXf b, p;
-    baseXf(&b, vis.x, 0, vis.z, vis.yaw);
-    voxXfTrans(&b, 0, breath, 0);
-    drawPart(VST_BODY, &b, light);
-    for (int k = 0; k < 2; k++) {                            // arms swing when she walks, rest idle
-        p = b;
-        voxXfTrans(&p, k ? -5.0f : 5.0f, 13 + breath, 0);
-        float roll = k ? -0.08f : 0.08f;
-        float pitch = 0.04f * sinf(frameNow * 0.04f + k);
-        if (vis.moving) {                                    // a stroll, arms pumping slightly
-            roll += (k ? 1 : -1) * 0.30f * sinf(frameNow * 0.22f);
-        } else if (n->wave > 0 && k == 1) { pitch = -2.6f; roll = 0.4f * sinf(frameNow * 0.35f); }
-        voxXfRotZ(&p, roll);
-        voxXfRotX(&p, pitch);
-        drawPart(k ? VST_ARM_R : VST_ARM_L, &p, light);
-    }
-    p = b;
-    voxXfTrans(&p, 0, 13 + breath, 0);
-    voxXfRotY(&p, n->headYaw);
-    if (n->talking) voxXfRotX(&p, 0.06f * sinf(frameNow * 0.25f));
-    drawPart(VST_HEAD, &p, light);
-    p = b;                                                    // the prop rides her right side
-    voxXfTrans(&p, 5.5f, 10 + breath, -3.5f);
-    voxXfRotY(&p, 0.4f);
-    drawPart(VST_PROP, &p, light);
 }
 
 // ---- tick: heads turn to you, waves, bubbles ----
@@ -806,59 +676,20 @@ void places3dTick(const C3State* s) {
                 p->yaw = atan2f(-dx, -dz);
             }
         }
-        // ---- The traveler: waypoint wander + a wave when you come near (V1.7 idea 5) ----
-        Npc* v = &npc[NPC_VISITOR];
-        if (!visInit) {
-            vis.x = VIS_RING[townWorld][0][0]; vis.z = VIS_RING[townWorld][0][1];
-            vis.wp = 1; vis.tx = VIS_RING[townWorld][1][0]; vis.tz = VIS_RING[townWorld][1][1];
-            vis.wait = 90; vis.yaw = 0.6f; visInit = true;
-        }
-        {
-            float dx = vis.tx - vis.x, dz = vis.tz - vis.z, d = sqrtf(dx * dx + dz * dz);
-            if (d < 0.25f) {                                 // reached a waypoint: pause sometimes, then move on
-                unsigned h = hsh((unsigned)(s->frame * 13 + 77));
-                vis.wp++; if (vis.wp >= 4) vis.wp = 0;
-                vis.tx = VIS_RING[townWorld][vis.wp][0]; vis.tz = VIS_RING[townWorld][vis.wp][1];
-                vis.wait = (h % 10 < 3) ? 60 + (int)(h % 90) : 8;   // ~30% longer idle pauses
-                vis.moving = false;
-            } else if (--vis.wait <= 0) {
-                float sp = 0.020f;                           // a stroll, not a patrol
-                if (sp > d) sp = d;
-                vis.x += dx / d * sp; vis.z += dz / d * sp;
-                vis.walk += sp;
-                vis.yaw = atan2f(-dx, -dz);
-                vis.moving = true;
-            }
-            float pvx = c3p.x - vis.x, pvz = c3p.z - vis.z;
-            bool nearV = pvx * pvx + pvz * pvz < 36.0f;
-            if (nearV && !v->near && v->bubbleAge > 600) {   // she notices you: wave and say hi
-                v->wave = 80;
-                places3dSay(NPC_VISITOR, VIS_HELLO[(hsh((unsigned)s->frame) >> 3) % 3]);
-            }
-            v->near = nearV;
-            npcLook(v, vis.x, vis.z, vis.yaw, 1.0f);  // V1.7 idea 5: she looks at you when you're close
-        }
     }
 }
 
 bool places3dBubble(int who, float pos[3], const char** text, int* age) {
     if (who < 0 || who >= NUM_NPCS || !npc[who].bubble[0] || npc[who].bubbleAge > 240) return false;
     if (who == NPC_BARNABY) { pos[0] = 0; pos[1] = 2.75f; pos[2] = BARNABY_Z; }
-    else if (who == NPC_VISITOR) { pos[0] = vis.x; pos[1] = 2.45f; pos[2] = vis.z; }   // rides her live position
     else                    { pos[0] = WILLOW_X; pos[1] = 2.55f; pos[2] = ALLEY_Z; }
     *text = npc[who].bubble;
     *age = npc[who].bubbleAge;
     return true;
 }
-
-void places3dSetWorld(int world) {
-    int w = world < 0 || world > 4 ? 0 : world;
-    // V1.7 idea 5: a world switch re-bakes the traveler's persona colors and respawns her at that world's spot
-    if (w != townWorld) { townWorld = w; modelsBuilt = false; visInit = false; }
-}
+void places3dSetWorld(int world) { townWorld = world < 0 || world > 4 ? 0 : world; }
 const char* const* places3dFace(int who) {
     if (who == NPC_BARNABY && townWorld > 0) return shopkeep3dFace(townWorld);
-    if (who == NPC_VISITOR) return FACE_V;        // the traveler: cap + dot eyes, no painted face per persona (yet)
     return who == NPC_WILLOW ? FACE_W : FACE_B;
 }
 bool places3dFaceColor(int who, char c, unsigned char rgb[3]) {
@@ -872,10 +703,6 @@ bool places3dFaceColor(int who, char c, unsigned char rgb[3]) {
 }
 const char* places3dNpcName(int who) {
     if (who == NPC_BARNABY) return shopkeep3dName(townWorld);
-    if (who == NPC_VISITOR) {                                            // V1.7 Hermes idea 5: one persona per world
-        static const char* const names[] = { "Gramps Cutter", "Vera Ash", "Ingrid Frost", "Doc Spore", "Orion Vex" };
-        return names[townWorld];
-    }
     return "Willow";
 }
 
@@ -1402,9 +1229,6 @@ void places3dBuildTownPart(const C3State* s, int part) {
     if (dp < 60.0f * 60.0f) buildPetCorner(s);
     float dm = (eye[0] - 18.4f) * (eye[0] - 18.4f) + (eye[2] - 30.0f) * (eye[2] - 30.0f);
     if (dm < 60.0f * 60.0f) buildWagon(s);
-    // the traveler strolls everywhere in the plaza, so her cull radius is generous (V1.7 idea 5)
-    float dv = (eye[0] - vis.x) * (eye[0] - vis.x) + (eye[2] - vis.z) * (eye[2] - vis.z);
-    if (!s->room && visInit && dv < 80.0f * 80.0f) drawVisitor();
 }
 
 // ===================================================================

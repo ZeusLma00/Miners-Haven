@@ -13,7 +13,8 @@ with a local model, branches `hermes/*`).
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
 | Items 55, 56, 57 + code review bugs 1-4 + agent setup | claude | V1.6.0 |
-| Content batch: ALL 10 ideas code-complete — idea 5 (traveler NPC) pushed, pending on-device test + PR. Handoff notes: `notes.md` | hermes → claude | hermes/perf-3ds (linear superset of v17-batch) | source/main.c, places3d.c/h, wardrobe3d.c/h, scenery.c/h, cave3d.h + docs/ | V1.7.0 |
+| V1.7: idea 5 (traveler NPC) removed at chase's request; ideas 1, 2, 10 (fish, World Brews, Merchant) improved | claude | claude/project-thread-hc54wo (on top of hermes/perf-3ds) | main.c (fishing, potions, Merchant), fish3d*, places3d.c | Dec 21 |
+| V1.7 content batch by Hermes (ideas 1-4, 6-10). Handoff notes: `notes.md` | hermes -> claude | hermes/perf-3ds | source/ + docs/ | V1.7.0 |
 
 ## Up next (unclaimed)
 

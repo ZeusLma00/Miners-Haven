@@ -551,7 +551,7 @@ static void buildHat(void) {
         }
         V(-3, T - 7, 11, KH(2)); V(2, T - 6, 11, KH(2));
         break; }
-    // ---- V1.7 worlds + traveler hats (ideas 5 and the rebirths) --------------------------------
+    // ---- V1.7 rebirth-world hats --------------------------------
     case 14: {   // Ember Visor: gunmetal band across the eyes, glowing ember lenses front and back
         for (int y = T - 3; y < T - 1; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) if (Gt(x, y, z)) V(x, y, z, KH(0));
         B(-6, T - 3, 9, -4, T - 2, 10, KH(1));  B(4, T - 3, 9, 6, T - 2, 10, KH(1));
@@ -573,31 +573,6 @@ static void buildHat(void) {
         B(-9, T - 3, -2, -8, T - 1, 2, KH(1));  B(8, T - 3, -2, 9, T - 1, 2, KH(1));      // side plates
         V(0, T - 3, 10, KH(2));  V(-4, T - 3, 7, KH(3));  V(4, T - 3, 7, KH(3));           // star + gems
         break; }
-    case 18: {   // Gramps' Cap: brown flat cap with a gold thread patch on the front
-        for (int y = T - 4; y < T - 2; y++) for (int z = -9; z < 9; z++) for (int x = -9; x < 9; x++) if (Gt(x, y, z)) V(x, y, z, KH(0));
-        B(-8, T - 4, -8, 8, T - 3, 8, KH(1));                                            // dark brim ring
-        V(0, T - 2, 9, KH(2));  V(-2, T - 2, 7, KH(2));  V(2, T - 3, 6, KH(2));            // stitched patch
-        break; }
-    case 19: {   // Forge Goggles: leather strap around the head with two glowing brass lenses
-        for (int y = T - 3; y < T - 1; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) if (Gt(x, y, z)) V(x, y, z, KH(0));
-        B(-7, T - 3, 8, -5, T - 2, 10, KH(1));  B(5, T - 3, 8, 7, T - 2, 10, KH(1));        // lenses front
-        V(-6, T - 4, 9, KH(2));  V(6, T - 4, 9, KH(2));                                     // brass rivets
-        break; }
-    case 20: {   // Ingrid's Hood: fur-lined hood ring with a bright ice trim at face and back
-        for (int y = T - 5; y < T; y++) for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) if (Gt(x, y, z)) V(x, y, z, KH(0));
-        B(-9, T - 4, 7, 9, T - 1, 9, KH(1));  B(-9, T - 4, -9, 9, T - 3, -8, KH(1));         // trim front + back
-        break; }
-    case 21: {   // Fungi Fedora: pinched purple crown, a wide brim and glow spore spots
-        for (int y = T - 5; y < T - 2; y++) for (int z = -8; z < 8; z++) for (int x = -8; x < 8; x++) if (Gt(x, y, z)) V(x, y, z, KH(0));
-        B(-10, T - 4, -10, 10, T - 3, 10, KH(1));                                          // wide brim
-        V(-5, T - 2, 5, KH(2));  V(4, T - 2, -4, KH(2));                                    // glow spots
-        break; }
-    case 22: {   // Orion's Helm: dark steel dome with a gold star plume and constellation studs
-        for (int y = T - 5; y < T - 1; y++) for (int z = -9; z < 9; z++) for (int x = -9; x < 9; x++) if (Gt(x, y, z)) V(x, y, z, KH(0));
-        B(-2, T, -2, 2, T + 1, 2, KH(2));                                                   // gold star plume
-        V(-6, T - 3, 7, KH(3));  V(6, T - 3, 7, KH(3));  V(0, T - 4, -8, KH(3));             // constellation studs
-        break; }
-
     }
 }
 
@@ -1885,13 +1860,6 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
         { { {120, 190, 240}, {180, 230, 255}, {235, 250, 255} }, 2 | 8 },                              // Frost Crown
         { { {236, 96, 128}, {178, 62, 94}, {122, 182, 96}, {170, 255, 120} }, 4 | 1 },                  // Spore Cap
         { { {250, 205, 70}, {255, 240, 160}, {80, 160, 255}, {255, 255, 255} }, 4 | 2 | 8 },             // Star Diadem
-        // V1.7 Hermes idea 5: the traveler's hat per world
-        { { {139, 97, 56}, {100, 70, 40}, {200, 160, 70} }, 8 | 2 },                                     // Gramps' Cap
-        { { {60, 48, 40}, {255, 170, 80}, {185, 130, 60} }, 8 | 1 },                                      // Forge Goggles
-        { { {120, 130, 150}, {235, 240, 245} }, 1 | 2 },                                                  // Ingrid's Hood
-        { { {150, 90, 160}, {170, 255, 120}, {110, 60, 120} }, 8 | 4 },                                    // Fungi Fedora
-        { { {70, 75, 95}, {45, 50, 65}, {255, 215, 80}, {150, 190, 255} }, 8 | 1 | 2 },                     // Orion's Helm
-
     };
     for (int i = 0; i < 6; i++) pc(KH(i), HATDEF[HAT].c[i][0], HATDEF[HAT].c[i][1], HATDEF[HAT].c[i][2], (HATDEF[HAT].glow >> i) & 1);
     if (HAT == 8) { pc(KH(5), 250, 246, 236, 0); pc(KH(6), 90, 170, 255, 1); }   // Crown: pearls, and a blue gem
@@ -1907,7 +1875,7 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     partBegin(-15, HY0 - 18, -13, 15, HY0 + 25, 17);
     buildHead();
     if (hatCoversTop()) {               // the hat hides the top of the head: clear it so hair can't poke through
-        static const signed char CUT[W3_NUM_HATS] = { -4, 0, -3, -4, -4, -3, 0, -3, -3, 0, -3, -4, -4, -4, -3, -3, -4, -3, -4, -3, -3, -3, -4 };
+        static const signed char CUT[W3_NUM_HATS] = { -4, 0, -3, -4, -4, -3, 0, -3, -3, 0, -3, -4, -4, -4, -3, -3, -4, -3 };
         for (int y = HTOP + CUT[HAT]; y < HY0 + 25; y++) for (int z = -13; z < 17; z++) for (int x = -15; x < 15; x++)
             if ((x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f) <= 11.6f * 11.6f) V(x, y, z, 0);
     }

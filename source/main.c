@@ -497,52 +497,9 @@ static bool floorCleared;
 static int  clearTimer;
 static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current floor
 
-// ===================================================================
-//  V1.7 Hermes idea 5: the Traveler - one delivery round per world.
-//  She asks for ore, a fish and a brew in turn; deliver all three and
-//  she pays gold and gifts her hat (LOOK_HATS 18-22). Her stage per
-//  world lives in visSt[] and is saved as "vis".
-// ===================================================================
-enum { VIS_NEW = 0, VIS_WAIT_A, VIS_WAIT_B, VIS_WAIT_C, VIS_READY, VIS_DONE };   // V1.7 Hermes idea 5 fix: WAIT_C so the brew ask is actually consumed
-
-static int visSt[NUM_CAVES];            // V1.7 Hermes idea 5: her round stage per world (0 new, 1-3 = asked/delivered stages, 4 ready, 5 done)
-static bool nearVisitor(void);         // forward declarations - the interaction dispatch and talk page use these
-static void talkToVisitor(void);
-static void visitorAct(void);
-static void drawVisitorMenu(void);
-static const int VIS_ORE[5]   = { COPPER, MITHRIL, FROSTITE, MYCELITE, ASTRALITE };          // her first ask per world
-static const int VIS_FISH[5]  = { 0, 12, 14, 16, 18 };                                         // Pebble Perch, Ember Chub, Rimefin Smelt, Sporecap Carp, Nebula Guppy
-static const int VIS_POT[5]   = { POT_FAST2, POT_EMBER, POT_FROST, POT_SPORE, POT_STAR };       // Double Fast + the four World Brews
-static const int VIS_AMT[5][3] = {                                                          // [A ore, B fish, C brew] amounts per world
-    {  8, 3, 2 }, { 10, 4, 2 }, { 12, 5, 2 }, { 14, 6, 2 }, { 18, 7, 2 } };
-static const int VIS_CASH[5] = { 900, 1400, 2200, 3400, 5200 };                               // her purse per world
-static const char* const VIS_ITEMN[5][3] = {                                                 // item names for her list (labels only)
-    { "Copper",         "Pebble Perch",    "Double Fast Clicks" },
-    { "Mithril",        "Ember Chub",      "Ember Tonic" },
-    { "Frostite",       "Rimefin Smelt",   "Frost Draught" },
-    { "Mycelite",       "Sporecap Carp",   "Spore Tea" },
-    { "Astralite",      "Nebula Guppy",    "Stardust Elixir" } };
-static const char* const VIS_INTRO[5][3] = {                                                 // first-meeting pages, per world
-    { "Well met. Forty years I've hauled goods between these worlds.",
-      "My rounds are simple: ore, a fish, and a brew from the shelf.",
-      "Bring what I ask and my purse pays you double." },
-    { "The forge is hot and so am I - name your price?",
-      "I need Mithril before the next shift, mind you.",
-      "Deliver it and I won't forget your name." },
-    { "Brr. You'd think twice if you'd been out there.",
-      "Frostite first, then the Rimefin - they bite at dusk.",
-      "My coin runs deep here. Bring me a load." },
-    { "Fascinating! You're exactly the specimen I needed.",
-      "Mycelite for my analysis - and a cup of Spore Tea later?",
-      "A fair trade keeps this garden growing." },
-    { "The stars told me to wait here. They were right.",
-      "Astralite, a Nebula Guppy, and stardust in a cup.",
-      "When the round is done, the sky remembers your name." } };
-
-
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
        MENU_WARDROBE, MENU_PETS, MENU_TALK, MENU_FORGE,
-      MENU_SHELF, MENU_VISITOR };    // MENU_VISITOR = V1.7 Hermes idea 5: traveler deliveries                       // V1.7 Hermes idea 7: trophy shelf (Y at the Hall of Fame)   // FORGE = the Shop's tool wall (touch GUI on the bottom screen)   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
+      MENU_SHELF };                       // V1.7 Hermes idea 7: trophy shelf (Y at the Hall of Fame)   // FORGE = the Shop's tool wall (touch GUI on the bottom screen)   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
 enum { SCENE_TOWN, SCENE_ROOM };
 enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
@@ -802,9 +759,7 @@ enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
        ACH_TOOL,                                                             // ACH_TOOL: own PICKS[param]
        // V1.7.0 (Hermes): see each rebirth world for yourself - param = cave index (CAVES[] order),
        // value = the deepest display floor reached IN that world (deepest[])
-       ACH_CAVEFLOOR,
-       // V1.7 Hermes idea 5: finish a traveler's delivery round (param = world index)
-       ACH_VISITOR };
+       ACH_CAVEFLOOR };
 // chase (Dec 11): achievements add at most +50% ore value. The 50% is shared out over the solo
 // achievements (about +1.1% each); co-op ones count too, so a co-op player reaches 50% sooner.
 #define ACH_BONUS_MAX_PCT     50
@@ -875,13 +830,6 @@ static const AchInfo ACHS[] = {
     { "frost_75",     "Frostfoot",            "Reach Frost World floor 75",       ACH_CAVEFLOOR, 75,  2 },
     { "fungal_100",   "Spore Delver",         "Reach Fungal World floor 100",     ACH_CAVEFLOOR, 100, 3 },
     { "celestial_150","Starlit Strider",      "Reach Celestial World floor 150",  ACH_CAVEFLOOR, 150, 4 },
-    // V1.7 Hermes idea 5: each traveler's round - done when all three asks are delivered
-    { "traveler_haven",     "Gramps' Round",      "Finish Gramps Cutter's deliveries", ACH_VISITOR, 4, 0 },
-    { "traveler_crimson",   "Vera's Round",       "Finish Vera Ash's deliveries",      ACH_VISITOR, 4, 1 },
-    { "traveler_frost",     "Ingrid's Round",     "Finish Ingrid Frost's deliveries",  ACH_VISITOR, 4, 2 },
-    { "traveler_fungal",    "Doc's Round",        "Finish Doc Spore's deliveries",     ACH_VISITOR, 4, 3 },
-    { "traveler_celestial", "Orion's Round",      "Finish Orion Vex's deliveries",     ACH_VISITOR, 4, 4 },
-
     // V1.7.0 (Hermes): per-world ore achievements - the old table only covered Diamond/Draconium/
     // Eternium/Celestium; each rebirth world now has two of its own (oreMined[] is lifetime).
     { "ore_mithril",      "Ember Vein",          "Mine 40 Mithril",               ACH_ORE,        40, MITHRIL },
@@ -1080,13 +1028,6 @@ static const LookInfo LOOK_HATS[NUM_HATS] = {
     { "Frost Crown",   UL_ACH,    "frost_75",      0, "Reach Frost World floor 75" },
     { "Spore Cap",     UL_ACH,    "fungal_100",    0, "Reach Fungal World floor 100" },
     { "Star Diadem",   UL_ACH,    "celestial_150", 0, "Reach Celestial World floor 150" },
-    // V1.7 Hermes idea 5 - each traveler gifts her hat when her round is done
-    { "Gramps' Cap",   UL_ACH, "traveler_haven",     0, "Finish Gramps Cutter's deliveries" },
-    { "Forge Goggles", UL_ACH, "traveler_crimson",   0, "Finish Vera Ash's deliveries" },
-    { "Ingrid's Hood", UL_ACH, "traveler_frost",     0, "Finish Ingrid Frost's deliveries" },
-    { "Fungi Fedora",  UL_ACH, "traveler_fungal",    0, "Finish Doc Spore's deliveries" },
-    { "Orion's Helm",  UL_ACH, "traveler_celestial", 0, "Finish Orion Vex's deliveries" },
-
 };
 static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Classic Overalls",  UL_FREE,   0, 0, "" },
@@ -2122,8 +2063,6 @@ static bool buildSave(void) {
     }
     // Daily quests
     putInt("quest.day", questDay);
-    int visPacked = 0; for (int w = 0; w < NUM_CAVES; w++) visPacked |= (visSt[w] & 7) << (w * 3);   // V1.7 Hermes idea 5
-    putInt("vis", visPacked);
     for (int i = 0; i < NUM_QUESTS; i++) {
         char k[24];
         snprintf(k, sizeof(k), "quest%d.kind", i);   putInt(k, quests[i].kind);
@@ -2537,13 +2476,6 @@ static void applySave(void) {
     depthAuto         = getInt("depthAuto", 1) != 0;
 
     questDay = getInt("quest.day", -1);
-    {
-        int visPacked = getInt("vis", -1);                                    // V1.7 Hermes idea 5: decode her stages
-        for (int w = 0; w < NUM_CAVES && visPacked >= 0; w++) {
-            int st = (visPacked >> (w * 3)) & 7;
-            visSt[w] = (st > VIS_DONE) ? VIS_NEW : st;
-        }
-    }
     for (int i = 0; i < NUM_QUESTS && questDay >= 0; i++) {
         char k[24];
         Quest* q = &quests[i];
@@ -4524,7 +4456,6 @@ static long long achValue(int i) {
         case ACH_TRADES:   return statTrades;
         case ACH_LOOKS:    return looksCheat ? 0 : looksUnlockedCount();   // the debug "unlock all looks" cheat doesn't count
         case ACH_QUESTS:   return statQuests;
-        case ACH_VISITOR: return visSt[ACHS[i].param];   // V1.7 Hermes idea 5: her delivery stage in that world
     }
     return 0;
 }
@@ -5490,7 +5421,6 @@ static int menuRowCount(void) {
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
     if (menu == MENU_SHELF) return shelfStage == 0 ? DECO_SHELF_SLOTS : (shelfCandN > 0 ? shelfCandN : 1);
     if (menu == MENU_QUEST) return NUM_QUESTS + 1;      // the three dailies plus the weekly Big Job (V1.7 Hermes)
-    if (menu == MENU_VISITOR) return 1;            // V1.7 Hermes idea 5: one A action - deliver the next ask or claim
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
     if (menu == MENU_ALCH) return alchTab == 0 ? NUM_CRAFTABLE : NUM_POTIONS - NUM_CRAFTABLE;   // per tab: brews + classics vs the x4/x5 merchant tier
     if (menu == MENU_MERCHANT) return MERCHANT_SLOTS;
@@ -6049,7 +5979,6 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         else if (spot3 == SPOT_SHOPKEEP) talkToBarnaby();
         else if (spot3 == SPOT_SHOPDOOR) leaveShop3();
         else if (spot3 == SPOT_TOOLWALL) openToolWall();
-        else if (nearVisitor())     talkToVisitor();                              // V1.7 Hermes idea 5: her delivery board
         else if (spot3 == SPOT_WARDROBE) { menu = MENU_WARDROBE; menuSel = 0; invOpen = false; playSfx(SFX_TAB); }
         else if (spot3 == SPOT_PETS) {
             invOpen = false;
@@ -6590,8 +6519,6 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             if (who == NPC_WILLOW) {              // Willow's intro ends at her pet menu
                 if (!petIntroSeen) { petIntroSeen = true; saveDirty = true; }
                 menu = MENU_PETS; menuSel = 0; playSfx(SFX_SHOP_OPEN);
-            } else if (who == NPC_VISITOR) {   // V1.7 Hermes idea 5: her intro ends at the list
-                menu = MENU_VISITOR; menuSel = 0;
             } else {
                 if (curCave == 0) { if (!shopIntroSeen) { shopIntroSeen = true; saveDirty = true; } }
                 else if (!keeperIntroSeen()) { shopIntroWorlds |= 1 << curCave; saveDirty = true; }
@@ -6600,12 +6527,6 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         }
         goto done;
     }
-    if (menu == MENU_VISITOR) {                    // V1.7 Hermes idea 5: A delivers or claims, B/X closes
-        if (kDown & KEY_A) visitorAct();
-        else if (kDown & (KEY_B | KEY_X)) menu = MENU_NONE;
-        goto done;
-    }
-
     // V1.7 Hermes idea 7: trophy shelf — stage 0 lists the slots, stage 1 lists that slot's
     // unlocked trophies. A fills, X clears a slot, B closes (or backs out of a stage).
     if (menu == MENU_SHELF) {
@@ -7780,70 +7701,6 @@ static void drawPlacePanel(const char* title, u32 col) {
     drawTextf(AL_LEFT, 26, 17, 0.55f, col, "%s", title);
     drawTextf(AL_RIGHT, 372, 18, 0.55f, green(), "$%s", moneyStr(money));
 }
-static bool nearVisitor(void) { return spot3 == SPOT_VISITOR; }   // V1.7 Hermes idea 5: her board is a spot like any other
-
-static void talkToVisitor(void) {
-    int w = curCave;
-    invOpen = false;
-    if (visSt[w] == VIS_NEW) {                                     // first meeting: her intro, then the round opens
-        visSt[w] = VIS_WAIT_A; saveDirty = true;
-        menu = MENU_TALK;
-        npcuiOpen(NPC_VISITOR, VIS_INTRO[w], 3);
-        playSfx(SFX_TAB);
-        return;
-    }
-    menu = MENU_VISITOR; menuSel = 0;                              // any later meeting jumps straight to the list
-    playSfx(SFX_SHOP_OPEN);
-}
-
-static void visitorAct(void) {                                     // A on her list: deliver or claim
-    int w = curCave; int st = visSt[w];
-    if (st == VIS_NEW)  { talkToVisitor(); return; }               // safety net: intro never taken
-    if (st >= VIS_DONE) { setToast("%s waves goodbye - round complete!", places3dNpcName(NPC_VISITOR)); return; }
-    if (st == VIS_READY) {                                         // all three delivered: gold + her hat unlock
-        money += VIS_CASH[w]; visSt[w] = VIS_DONE; saveDirty = true;
-        setToast("%s pays you %lld gold and gifts her hat!", places3dNpcName(NPC_VISITOR), (long long)VIS_CASH[w]);
-        playSfx(SFX_BUY);
-        return;
-    }
-    int step = st - 1;                                             // 0 = ore, 1 = fish, 2 = brew
-    int amt = VIS_AMT[w][step];
-    long long have; const char* item = VIS_ITEMN[w][step];
-    if (step == 0)      { have = inventory[VIS_ORE[w]]; }
-    else if (step == 1) { have = fishCaught[VIS_FISH[w]]; }
-    else                { have = potions[VIS_POT[w]]; }
-    if (have >= amt) {                                             // deliver it: the round advances one stop
-        if (step == 0)      inventory[VIS_ORE[w]] -= amt;
-        else if (step == 1) fishCaught[VIS_FISH[w]] -= amt;
-        else                potions[VIS_POT[w]] -= amt;
-        visSt[w] = st + 1; saveDirty = true;
-        setToast("Delivered! %s moves to her next ask.", places3dNpcName(NPC_VISITOR));
-        playSfx(SFX_BUY);
-        if (st + 1 == VIS_READY) places3dSay(NPC_VISITOR, "That's everything. My purse is yours.");
-        return;
-    }
-    setToast("You need %lld more %s", (long long)(amt - have), item);   // V1.7 Hermes idea 5 shortfall
-}
-
-static void drawVisitorMenu(void) {                                // V1.7 Hermes idea 5: her delivery list
-    int w = curCave; int st = visSt[w];
-    rect(16, 14, 368, 224, 12, 14, 26, 247);
-    drawTextf(AL_LEFT, 28, 18, 0.55f, gold(), "%s", places3dNpcName(NPC_VISITOR));
-    drawTextf(AL_RIGHT, 372, 20, 0.4f, grey(), "DELIVERIES");
-    for (int s = 0; s < 3; s++) {                                  // one row per ask: amount + done marker
-        int have, need = VIS_AMT[w][s];
-        if (s == 0)      have = inventory[VIS_ORE[w]];
-        else if (s == 1) have = fishCaught[VIS_FISH[w]];
-        else             have = potions[VIS_POT[w]];
-        bool done = st > s + 1 || st >= VIS_DONE;
-        u32 c = done ? white() : grey();
-        drawTextf(AL_LEFT, 28, 50 + s * 46, 0.5f, c, "%s x%d/%d%s", have < need ? have : need, need, VIS_ITEMN[w][s], done ? " - done" : "");
-    }
-    if (st == VIS_READY)        { drawTextf(AL_CENTER, 200, 212, 0.5f, white(), "[A] Claim %lld gold + her hat", (long long)VIS_CASH[w]); }
-    else if (st >= VIS_DONE)    { drawTextf(AL_CENTER, 200, 212, 0.5f, grey(), "Round complete - see you around"); }
-    else                        { drawTextf(AL_CENTER, 200, 212, 0.5f, grey(), "[A] Deliver what she asks for"); }
-}
-
 static void drawWardrobeMenu(void) { drawPlacePanel("WARDROBE", gold()); drawWardrobeTab(); }
 static void drawPetMenu(void)      { drawPlacePanel("WILLOW'S PET CORNER", C2D_Color32(255, 190, 150, 255)); drawPetTab(); }
 
@@ -8394,7 +8251,6 @@ static void drawTownScene(void) {
     const char* hint = "D-Pad / Circle Pad: walk    B: jump";
     u32 hintCol = C2D_Color32(200, 225, 200, 255);
     if (nearSeller())      { hint = "A: Sell everything    Y: Choose what to sell"; hintCol = white(); }
-    else if (spot3 == SPOT_VISITOR) { hint = "A: Deliveries"; hintCol = white(); }   // V1.7 Hermes idea 5
     else if (nearShop())   { hint = "A: Open shop"; hintCol = white(); }
     else if (nearAlch())   { hint = "A: Alchemist"; hintCol = white(); }
     else if (nearPortal()) { hint = "X: Choose a world"; hintCol = white(); }
@@ -8592,7 +8448,6 @@ static void drawTownHud(void) {
     if (menu == MENU_STATS)  drawStats();
     if (menu == MENU_STATS && resetConfirm) drawResetConfirm();
     if (menu == MENU_SHELF) drawShelfMenu();          // V1.7 Hermes idea 7
-    if (menu == MENU_VISITOR) drawVisitorMenu();   // V1.7 Hermes idea 5: her delivery list
     if (menu == MENU_QUEST)  drawQuests();
     if (menu == MENU_MERCHANT) drawMerchantMenu();   // (fishing + Fish Log are on the bottom screen: 3D fishing is on top)
 
@@ -8703,7 +8558,6 @@ static u32 spotColor3(int sp) {
     if (sp == SPOT_TEMPLE || sp == SPOT_MERCHANT) return purple();
     if (sp == SPOT_QUEST && anyQuestReady()) return gold();
     if (sp == SPOT_FISH) return C2D_Color32(140, 200, 255, 255);
-    if (sp == SPOT_VISITOR) return gold();                            // V1.7 Hermes idea 5: her round
     if (sp == SPOT_COOP) return C2D_Color32(140, 230, 255, 255);
     if (sp == SPOT_TROPHY) return gold();                            // V1.7 Hermes idea 7
     if (sp == SPOT_WARDROBE || sp == SPOT_SHOPKEEP || sp == SPOT_TOOLWALL) return gold();
@@ -8715,7 +8569,6 @@ static u32 spotColor3(int sp) {
 static void hint3d(char* out, size_t n, u32* col) {
     *col = C2D_Color32(200, 225, 200, 255);
     if (nearSeller())      { snprintf(out, n, "A: Sell everything    Y: Choose what to sell"); *col = white(); }
-    else if (spot3 == SPOT_VISITOR) { snprintf(out, n, "A: Deliveries - %s", places3dNpcName(NPC_VISITOR)); *col = white(); }   // V1.7 Hermes idea 5
     else if (nearShop())   { snprintf(out, n, "A: Go into the Shop"); *col = white(); }
     else if (spot3 == SPOT_SHOPKEEP) { snprintf(out, n, keeperIntroSeen() ? "A: Shop with %s" : "A: Talk to %s", places3dNpcName(NPC_BARNABY)); *col = gold(); }
     else if (spot3 == SPOT_SHOPDOOR) { snprintf(out, n, "A: Leave the Shop"); *col = white(); }

@@ -55,9 +55,7 @@ static inline int c3Row(int y, int z) { return z * CHUNK_H + (CHUNK_H - 1 - y); 
 enum { SPOT_NONE, SPOT_MARKET, SPOT_SHOP, SPOT_ALCH, SPOT_PORTAL, SPOT_TEMPLE, SPOT_COOP,
        SPOT_QUEST, SPOT_STATS, SPOT_TROPHY, SPOT_FISH, SPOT_MERCHANT, SPOT_CART, NUM_SPOTS };
 // More places, handled by places3d.c (Wardrobe, Pet Corner, inside the Shop)
-enum { SPOT_WARDROBE = NUM_SPOTS, SPOT_PETS, SPOT_SHOPKEEP, SPOT_SHOPDOOR, SPOT_TOOLWALL,
-       SPOT_VISITOR,        // V1.7 Hermes idea 5: the Traveler's delivery board
-       NUM_SPOTS_ALL };   // TOOLWALL = the Shop's rack; VISITOR = her spot by the forge
+enum { SPOT_WARDROBE = NUM_SPOTS, SPOT_PETS, SPOT_SHOPKEEP, SPOT_SHOPDOOR, SPOT_TOOLWALL, NUM_SPOTS_ALL };   // TOOLWALL = the Shop's rack
 
 // Rooms you walk into (the Shop, the Rebirth Room...). Each is its own little
 // 3D scene at its own coordinates far from the town (z >= 200), so nothing
