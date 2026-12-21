@@ -11,6 +11,7 @@
 #include "boards3d.h"
 #include "wall3d.h"
 #include "amb3d.h"
+#include "wx3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -179,6 +180,7 @@ static bool townSolid(const C3State* s, float x, float z) {
     }
     if (places3dTownSolid(s, x, z)) return true;                   // Wardrobe, Pet Corner (places3d.c)
     if (deco3dSolid(s->cave, x, z)) return true;                   // each world's bigger decorations (deco3d.c)
+    if (wx3dSolid(x, z)) return true;                              // what a weather event grew (wx3d.c)
     return false;
 }
 // Block collision: the body spans heights [y + STEP_EPS, y + PLAYER_H). STEP_EPS lets
@@ -1559,6 +1561,7 @@ static void buildTownDynamic(void) {
     {   // voxel props, lamp posts + plaza medallion (deco3d.c: placed models are cached in world space)
         float eye[3] = { camX, camY, camZ };
         deco3dBuild(s, eye);
+        wx3dBuild(s, eye, c3p.x, c3p.z);                          // the weather event's props (wx3d.c)
     }
     buildTrees();
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
@@ -1613,12 +1616,13 @@ static void buildWeather(const C3Camera* cam) {
         if (c3Detail == C3_DETAIL_MED) n = n * 2 / 3;              // fewer particles on lower detail
         else if (c3Detail == C3_DETAIL_LOW) n = n / 3;
         for (int i = 0; i < n; i++) spriteMiscEx(m[i].tile, m[i].x, m[i].y, m[i].z, m[i].w, m[i].h, m[i].rot, m[i].col);
-        // town weather events: Gold Rush coins / Meteor Shower meteorites (amb3d.c), in town only
+        // the town weather event's particles (amb3d.c), in town only
         if (s->townEvent && s->townEventStr > 0.01f) {
             static AmbMote ev[AMB3D_EV_MAX];
             int ne = amb3dEventMotes(s->townEvent, s->townEventStr, s->frame, s->outside, cam->eye,
                                      -sinf(cam->yaw), -cosf(cam->yaw), 0.8f, evBlocked, ev);
-            if (c3Detail == C3_DETAIL_LOW) ne = ne / 2;
+            if (c3Detail == C3_DETAIL_MED) ne = ne * 3 / 4;
+            else if (c3Detail == C3_DETAIL_LOW) ne = ne / 2;
             for (int i = 0; i < ne; i++) {
                 if (ev[i].flat) spriteFlat(ev[i].tile, ev[i].x, ev[i].y, ev[i].z, ev[i].w, ev[i].h, ev[i].rot, ev[i].col);
                 else spriteMiscEx(ev[i].tile, ev[i].x, ev[i].y, ev[i].z, ev[i].w, ev[i].h, ev[i].rot, ev[i].col);

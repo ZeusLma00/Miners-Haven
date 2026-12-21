@@ -31,6 +31,29 @@ void voxBox(int x0, int y0, int z0, int x1, int y1, int z1, int col) {
             for (int x = x0; x < x1; x++) voxSet(x, y, z, col);
 }
 
+// In place: a cell is always written before (or at) the voxels it was made from
+void voxHalve(int* w, int* h, int* d) {
+    int W = GW, H = GH, D = GD, w2 = (W + 1) / 2, h2 = (H + 1) / 2, d2 = (D + 1) / 2, out = 0;
+    for (int y = 0; y < h2; y++) for (int z = 0; z < d2; z++) for (int x = 0; x < w2; x++) {
+        int cs[8], n = 0;
+        for (int k = 0; k < 8; k++) {
+            int c = voxGet(x * 2 + (k & 1), y * 2 + ((k >> 1) & 1), z * 2 + (k >> 2));
+            if (c) cs[n++] = c;
+        }
+        int best = 0, bestN = 0;
+        if (n >= 3)
+            for (int i = 0; i < n; i++) {
+                int cnt = 0;
+                for (int j = 0; j < n; j++) cnt += cs[j] == cs[i];
+                if (cnt > bestN) { bestN = cnt; best = cs[i]; }
+            }
+        G[out++] = (unsigned char)best;
+    }
+    memset(G + out, 0, sizeof G - out);
+    GW = w2; GH = h2; GD = d2;
+    *w = w2; *h = h2; *d = d2;
+}
+
 // Greedy meshing: for each of the 6 directions and each slice, the faces
 // between a solid voxel and air form a 2D mask of colors; same-colored
 // rectangles in the mask become one quad.

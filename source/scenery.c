@@ -3767,7 +3767,7 @@ static void drawSpiralAt(float x, float y, int frame) {
 
 // ---- town weather events in the 3D sky (V1.1.2): Meteor Shower / Gold Rush ----
 // (the 3D world part, falling coins and landing meteorites, is in amb3d.c)
-static int s3Ev;            // 0 none, 1 Gold Rush, 2 Meteor Shower (riverside.h TOWNWX_*)
+static int s3Ev;            // riverside.h TOWNWX_* (0 none)
 static float s3EvStr;
 void scenerySetTownEvent(int kind, float strength) {
     s3Ev = kind; s3EvStr = strength < 0 ? 0 : strength > 1 ? 1 : strength;
@@ -3866,10 +3866,208 @@ static void skyGoldRush(int frame, float s, float horizon) {
         E(sx, sy, 1, 1, 255, 255, 230, a);
     }
 }
+// ---- the worlds' signature events (V1.7) ----
+// Ember Storm (Crimson): the horizon burns, black smoke rolls over it lit from below, embers stream up
+static void skyEmberStorm(int frame, float s) {
+    float sx, sy, yawDeg = -s3Yaw * 180.0f / (float)M_PI;
+    E(0, 0, 400, 240, 90, 20, 10, (int)(70 * s));                                          // the sky goes dark red
+    float az0 = floorf(yawDeg / 20.0f) * 20.0f;
+    for (int k = -4; k <= 4; k++) {                                                        // firelight flickering along the horizon
+        float az = az0 + k * 20.0f, fl = 0.7f + 0.3f * sinf(frame * 0.09f + az * 0.7f) * sinf(frame * 0.041f + az);
+        if (!skyAt(az, 3, &sx, &sy)) continue;
+        haze(sx, sy, 120, 74, 255, 92, 26, (int)(88 * s * fl));
+        haze(sx, sy + 8, 84, 34, 255, 190, 70, (int)(76 * s * fl));
+    }
+    for (int i = 0; i < 14; i++) {                                                         // smoke banks, their bellies glowing
+        u32 h = hash32((u32)i * 61u + 17u);
+        float az = i * 25.7f + (h % 12) + frame * 0.035f;
+        if (!skyAt(az, 16 + (h >> 7) % 26, &sx, &sy)) continue;
+        float w = 78 + (h >> 12) % 60, hh = 16 + (h >> 18) % 12;
+        int a = (int)(96 * s);
+        haze(sx, sy, w, hh * 1.5f, 34, 14, 16, a);
+        haze(sx + w * 0.22f, sy - hh * 0.35f, w * 0.6f, hh, 52, 24, 24, a);
+        E(sx - w * 0.3f, sy + hh * 0.42f, w * 0.6f, 2, 255, 110, 40, (int)(80 * s));
+    }
+    for (int i = 0; i < 46; i++) {                                                         // embers streaming up and across
+        u32 h = hash32((u32)i * 37u + 5u);
+        float t = fmodf(frame * (0.10f + (h % 9) * 0.012f) + (h >> 5) % 55, 55.0f);
+        if (!skyAt(yawDeg - 60 + fmodf((h % 1200) / 10.0f + t * 1.3f - yawDeg + 7200.0f, 120.0f), 3 + t * 0.9f + 2.0f * sinf(t * 0.4f + i), &sx, &sy)) continue;
+        float f = 1 - t / 55.0f;
+        int a = (int)(255 * s * (f > 0.25f ? 1 : f * 4)), z = i % 5 == 0 ? 3 : 2;
+        E(sx - 4, sy + 2, 4, 1, 255, 90, 20, a / 2);
+        E(sx, sy, z, z, 255, 120 + (int)(110 * f), 40, a);
+    }
+}
+// Aurora Night (Frost): whatever the hour, polar night falls and tall curtains of light hang all round
+static void skyAuroraNight(int frame, float s, float n) {
+    float sx, sy, yawDeg = -s3Yaw * 180.0f / (float)M_PI;
+    E(0, 0, 400, 240, 10, 16, 48, (int)(178 * s * (1.0f - 0.75f * n)));                    // the day dims away
+    for (int i = 0; i < 70; i++) {                                                         // stars come out
+        u32 h = hash32((u32)i * 23u + 71u);
+        if (!skyAt((h % 3600) / 10.0f, 8 + ((h >> 13) % 700) / 10.0f, &sx, &sy)) continue;
+        int a = (int)((130 + 90 * sinf(frame * 0.05f + i * 1.7f)) * s);
+        E(sx, sy, i % 6 == 0 ? 2 : 1, i % 6 == 0 ? 2 : 1, 225, 240, 255, a);
+    }
+    static const u8 LO[3][3] = { { 90, 255, 160 }, { 70, 230, 235 }, { 150, 120, 255 } };  // bottom edge of each curtain...
+    static const u8 HI[3][3] = { { 60, 150, 255 }, { 170, 90, 255 }, { 255, 90, 190 } };   // ...fading up into this
+    static const float H[5] = { 3.0f, 6.0f, 8.0f, 9.0f, 10.0f };                           // strip heights (degrees): dense low, thin high
+    float az0 = floorf(yawDeg / 3.0f) * 3.0f;
+    for (int c = 0; c < 3; c++) {
+        float base = 15.0f + c * 11.0f, sp = 0.010f - c * 0.002f;
+        for (int k = -17; k <= 17; k++) {
+            float az = az0 + k * 3.0f;
+            float fold = sinf(az * 0.045f + frame * sp + c * 2.1f) * 6.0f + sinf(az * 0.12f - frame * sp * 1.6f + c) * 2.6f;
+            float ray = 0.45f + 0.35f * sinf(az * 0.31f + frame * 0.035f + c * 1.3f) + 0.2f * sinf(az * 0.83f - frame * 0.05f);
+            if (ray < 0.12f) continue;
+            float el = base + fold, top = 0;
+            for (int q = 0; q < 5; q++) {
+                float x2, y2;
+                if (!skyAt(az, el + top, &sx, &sy)) break;
+                top += H[q] * (0.7f + 0.5f * ray);
+                if (!skyAt(az, el + top, &x2, &y2)) y2 = sy - 20;
+                if (sy <= y2) break;
+                float f = q / 4.0f;
+                int a = (int)((q == 0 ? 120 : 92 * (1.0f - f * 0.82f)) * ray * s) * (c == 0 ? 10 : 8) / 10;
+                E(sx - 7, y2, 14, sy - y2 + 0.5f, lerpi(LO[c][0], HI[c][0], f), lerpi(LO[c][1], HI[c][1], f), lerpi(LO[c][2], HI[c][2], f), a);
+            }
+            if (skyAt(az, el, &sx, &sy)) E(sx - 7, sy - 1, 14, 2, 225, 255, 235, (int)(70 * ray * s));   // the bright hem
+        }
+    }
+}
+// Spore Bloom (Fungal): a green-pink fog on the horizon, glowing spore clouds and strings of spores rising
+static void skySporeBloom(int frame, float s, float n) {
+    static const u8 SC[4][3] = { { 140, 255, 180 }, { 255, 150, 230 }, { 240, 250, 140 }, { 120, 230, 255 } };
+    float sx, sy, yawDeg = -s3Yaw * 180.0f / (float)M_PI;
+    E(0, 0, 400, 240, 60, 160, 110, (int)(34 * s));
+    float az0 = floorf(yawDeg / 24.0f) * 24.0f;
+    for (int k = -4; k <= 4; k++) {
+        float az = az0 + k * 24.0f;
+        const u8* c = SC[((int)((az + 7200) / 24)) & 1];
+        if (skyAt(az, 5 + 2 * sinf(frame * 0.01f + az), &sx, &sy)) haze(sx, sy, 130, 60, c[0], c[1], c[2], (int)(62 * s));
+    }
+    for (int i = 0; i < 10; i++) {                                                         // drifting blooms: soft round clouds of light
+        u32 h = hash32((u32)i * 71u + 9u);
+        const u8* c = SC[i & 3];
+        if (!skyAt(i * 36.0f + (h % 20) + frame * 0.012f, 20 + (h >> 8) % 30 + 2 * sinf(frame * 0.013f + i), &sx, &sy)) continue;
+        float pulse = 0.75f + 0.25f * sinf(frame * 0.035f + i * 1.9f), r = 26 + (h >> 15) % 22;
+        haze(sx, sy, r * 2.2f, r * 1.7f, c[0], c[1], c[2], (int)((58 + 34 * n) * s * pulse));
+        discE(sx, sy, (int)(r * 0.16f), 255, 255, 240, (int)(120 * s * pulse));
+        for (int q = 0; q < 6; q++) {
+            float a = q * 1.047f + frame * 0.012f + i, rr = r * (0.55f + 0.2f * sinf(frame * 0.03f + q));
+            E(sx + cosf(a) * rr, sy + sinf(a) * rr * 0.8f, 2, 2, c[0], c[1], c[2], (int)(210 * s));
+        }
+    }
+    for (int i = 0; i < 40; i++) {                                                         // spores rising
+        u32 h = hash32((u32)i * 43u + 3u);
+        const u8* c = SC[(h >> 4) & 3];
+        float t = fmodf(frame * (0.035f + (h % 8) * 0.005f) + (h >> 6) % 60, 60.0f);
+        if (!skyAt((h % 3600) / 10.0f + 5 * sinf(t * 0.15f + i), 3 + t, &sx, &sy)) continue;
+        int a = (int)(240 * s * (1 - t / 60.0f));
+        E(sx - 1, sy - 1, 4, 4, c[0], c[1], c[2], a / 3);
+        E(sx, sy, 2, 2, 255, 255, 235, a);
+    }
+}
+// Starfall (Celestial): hundreds of stars let go of the sky and sink slowly, straight down, with soft tails
+static void skyStarfall(int frame, float s) {
+    static const u8 SC[3][3] = { { 255, 236, 150 }, { 170, 210, 255 }, { 245, 180, 255 } };
+    float sx, sy, yawDeg = -s3Yaw * 180.0f / (float)M_PI;
+    E(0, 0, 400, 240, 40, 30, 110, (int)(44 * s));
+    for (int k = -2; k <= 2; k++) {                                                        // pale light pooling on the horizon
+        float az = floorf(yawDeg / 45.0f) * 45.0f + k * 45.0f;
+        if (skyAt(az, 4, &sx, &sy)) haze(sx, sy, 190, 56, 150, 170, 255, (int)(56 * s));
+    }
+    for (int i = 0; i < 64; i++) {
+        u32 h = hash32((u32)i * 59u + 13u);
+        int per = 260 + (int)(h % 200u), tt = frame + (int)((h >> 9) % 997u), k = tt / per;
+        float t = (float)(tt % per) / per;
+        u32 q = hash32(h + (u32)k * 131u);
+        float az = yawDeg - 52 + fmodf((q % 1040) / 10.0f - yawDeg + 7200.0f, 104.0f);     // always some where you look
+        float el = 62 - t * (58 + (q >> 12) % 6) + 0.0f;
+        float fade = t < 0.1f ? t * 10 : t > 0.8f ? (1 - t) * 5 : 1;
+        const u8* c = SC[(q >> 5) % 3];
+        bool big = i % 6 == 0;
+        int a = (int)(250 * fade * s * (0.8f + 0.2f * sinf(frame * 0.2f + i)));
+        if (a < 6) continue;
+        int tail = big ? 6 : 4;
+        for (int j = tail; j >= 1; j--)
+            if (skyAt(az + 0.5f * sinf((t - j * 0.012f) * 14 + i), el + j * (big ? 1.6f : 1.1f), &sx, &sy))
+                E(sx, sy, j < 3 ? 2 : 1, 3, c[0], c[1], c[2], a * (tail + 1 - j) / (tail * 2));
+        if (!skyAt(az + 0.5f * sinf(t * 14 + i), el, &sx, &sy)) continue;
+        if (big) {                                                                         // a proper star: four points and a halo
+            glow(sx, sy, 6, c[0], c[1], c[2], a / 4);
+            E(sx - 5, sy, 11, 1, c[0], c[1], c[2], a); E(sx, sy - 5, 1, 11, c[0], c[1], c[2], a);
+            E(sx - 2, sy - 1, 5, 3, c[0], c[1], c[2], a); E(sx - 1, sy - 2, 3, 5, c[0], c[1], c[2], a);
+            E(sx - 1, sy - 1, 3, 3, 255, 255, 255, a);
+        } else {
+            E(sx - 1, sy, 3, 1, c[0], c[1], c[2], a); E(sx, sy - 1, 1, 3, c[0], c[1], c[2], a);
+            E(sx, sy, 1, 1, 255, 255, 255, a);
+        }
+    }
+}
+// Market Day (Haven): striped hot-air balloons drift over the market, fireworks pop above them
+static void skyMarketDay(int frame, float s, float n) {
+    static const u8 BC[6][2][3] = { { { 226, 74, 74 }, { 250, 236, 214 } }, { { 246, 196, 70 }, { 236, 110, 60 } }, { { 72, 150, 214 }, { 240, 244, 250 } },
+                                    { { 92, 176, 104 }, { 248, 226, 130 } }, { { 236, 128, 180 }, { 252, 236, 240 } }, { { 140, 104, 204 }, { 246, 200, 90 } } };
+    float sx, sy, yawDeg = -s3Yaw * 180.0f / (float)M_PI;
+    for (int k = -2; k <= 2; k++)                                                          // a warm glow over the rooftops
+        if (skyAt(floorf(yawDeg / 45.0f) * 45.0f + k * 45.0f, 4, &sx, &sy)) haze(sx, sy, 190, 60, 255, 190, 120, (int)(50 * s));
+    for (int i = 0; i < 8; i++) {
+        u32 h = hash32((u32)i * 47u + 21u);
+        float el = 15 + (h >> 6) % 24 - (1 - s) * 30;                                      // they lift off as the market opens
+        if (el < 2 || !skyAt(i * 45.0f + (h % 18) + frame * 0.012f, el + 1.2f * sinf(frame * 0.012f + i), &sx, &sy)) continue;
+        int r = 9 + (int)((h >> 14) % 7);
+        const u8 (*c)[3] = BC[i % 6];
+        for (int dy = -r; dy < r * 3 / 2; dy++) {                                          // the envelope: round on top, tapering to the mouth
+            float hw = dy <= 0 ? sqrtf((float)(r * r - dy * dy)) : r * (1.0f - 0.75f * (float)dy / (r * 1.5f)) ;
+            if (dy > 0) { float o = r * cosf(dy * 0.75f / r); if (o < hw) hw = o; }
+            if (hw < 1) continue;
+            for (int g = 0; g < 6; g++) {                                                  // gores, narrower toward the rim
+                float a0 = sinf((g - 3) * 0.5236f), a1 = sinf((g - 2) * 0.5236f);
+                const u8* k = c[g & 1];
+                int sh = g < 2 ? 112 : g < 4 ? 100 : 82;
+                float l = (0.55f + 0.45f * (1 - n)) * sh / 100.0f;
+                int cr = (int)(k[0] * l), cg = (int)(k[1] * l), cb = (int)(k[2] * l);
+                E(sx + a0 * hw, sy + dy, (a1 - a0) * hw + 0.6f, 1, cr > 255 ? 255 : cr, cg > 255 ? 255 : cg, cb > 255 ? 255 : cb, 255);
+            }
+        }
+        int by = (int)(r * 1.5f);
+        E(sx - 2, sy + by, 1, 4, 90, 70, 50, 255); E(sx + 2, sy + by, 1, 4, 90, 70, 50, 255);
+        E(sx - 3, sy + by + 4, 7, 4, 150, 104, 60, 255); E(sx - 3, sy + by + 4, 7, 1, 196, 146, 90, 255);
+        int fl = (frame + i * 37) % 160;                                                   // the burner lights it up now and then
+        if (fl < 26 || n > 0.5f) glow(sx, sy + 2, r, 255, 200, 110, (int)((fl < 26 ? 90 : 40) * s));
+    }
+    for (int i = 0; i < 7; i++) {                                                          // fireworks: a rocket, then a burst that droops
+        int per = 190 + i * 23, tt = frame + i * 101, p = tt % per;
+        u32 q = hash32((u32)(tt / per) * 31u + (u32)i * 7u);
+        float az = i * 51.4f + (q % 30), el = 26 + (q >> 8) % 20;
+        const u8* c = BC[(q >> 4) % 6][(q >> 9) & 1];
+        if (p < 34) {
+            if (skyAt(az, 4 + (el - 4) * p / 34.0f, &sx, &sy)) { E(sx, sy, 2, 3, 255, 240, 190, (int)(230 * s)); E(sx, sy + 3, 1, 5, 255, 180, 90, (int)(130 * s)); }
+        } else if (p < 96 && skyAt(az, el, &sx, &sy)) {
+            float f = (p - 34) / 62.0f, r = 30.0f * sqrtf(f);
+            int a = (int)(255 * (1 - f) * s);
+            if (p < 40) glow(sx, sy, 10, 255, 250, 220, (int)(150 * s));
+            for (int k = 0; k < 14; k++) {
+                float an = k * 0.4488f, rr = r * ((k & 1) ? 1.0f : 0.62f);
+                float x = sx + cosf(an) * rr, y = sy + sinf(an) * rr + 14 * f * f;
+                E(x - 1, y - 1, 2, 2, (k & 1) ? c[0] : 255, (k & 1) ? c[1] : 244, (k & 1) ? c[2] : 200, a);
+                E(x - cosf(an) * 4, y - sinf(an) * 4 - 1, 1, 1, c[0], c[1], c[2], a / 2);
+            }
+        }
+    }
+}
 static void skyTownEvent(int frame, float n, float horizon) {
     if (s3EvStr <= 0.01f) return;
-    if (s3Ev == 2) skyMeteorShower(frame, s3EvStr, n);
-    if (s3Ev == 1) skyGoldRush(frame, s3EvStr, horizon);
+    switch (s3Ev) {
+    case 1: skyGoldRush(frame, s3EvStr, horizon);   break;
+    case 2: skyMeteorShower(frame, s3EvStr, n);     break;
+    case 3: skyEmberStorm(frame, s3EvStr); break;
+    case 4: skyAuroraNight(frame, s3EvStr, n);      break;
+    case 5: skySporeBloom(frame, s3EvStr, n);       break;
+    case 6: skyStarfall(frame, s3EvStr);            break;
+    case 7: skyMarketDay(frame, s3EvStr, n);        break;
+    default: break;
+    }
 }
 
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
@@ -4127,6 +4325,6 @@ void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
             drawBalloonAt(sx, sy, frame);
         break;
     }
-    skyTownEvent(frame, n, horizon);           // Meteor Shower / Gold Rush on top of everything
+    skyTownEvent(frame, n, horizon);           // the town's weather event on top of everything
 }
 #endif

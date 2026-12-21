@@ -43,6 +43,7 @@
 #include "gfx3d.h"
 #include "room3d.h"         // the 3D Rebirth Room (room3d.c) and its GPU side
 #include "room3d_gpu.h"
+#include "wx3d.h"            // weather event props + the color they cast
 #include "places3d.h"       // Shop room + Barnaby, Wardrobe, Pet Corner, board writing
 #include "boards3d.h"
 #include "shops3d.h"        // every world's own Shop: name, room, keeper (shopkeep3d.c)
@@ -1079,34 +1080,41 @@ static int maxFloor(void)      { return cave()->maxFloor; }
 static int backpackCap(void)   { return packCapAt(upgradeLevel[UP_PACK]) + FURPACK_PER * worldUp(UP_FURPACK)      // + Fur-Lined Pack (Frost)
                                        + NEBULA_PER * worldUp(UP_NEBULA); }                                  // + Nebula Pouch (Celestial)
 // ===================================================================
-//  Town weather events (V1.7 Hermes): Gold Rush and Meteor Shower can land on
-//  any world; from V1.7.0 each world also has its own signature event, and new
-//  events lean toward whatever world you are currently mining in.
+//  Town weather events: Gold Rush and Meteor Shower can come to any world, and
+//  since V1.7.0 every world has a signature event of its own. A signature event
+//  only happens in its world: leave while it's on and it isn't there where you
+//  went (wxNow), come back in time and it still is.
 #define WX_GOLD_PCT      150    // Gold Rush: ore sells for +50%...
 #define WX_GOLD_SECS     180    // ...for 3 minutes
 #define WX_METEOR_PCT    200    // Meteor Shower: ore sells for double...
 #define WX_METEOR_SECS   90     // ...for 90 seconds
 #define WX_GAP_MIN_SECS  720    // the next event comes 12-24 minutes of play after the last one
 #define WX_GAP_MAX_SECS  1440   // (about +7% income on average if you sell during them)
-#define WX_EMBER_CRIT     20    // Ember Storm (Crimson): crit chance +20 percentage points
+#define WX_EMBER_CRIT    200    // Ember Storm (Crimson): crit chance +20 percentage points (permille)
 #define WX_EMBER_SECS    120    // ...for 2 minutes
 #define WX_AURORA_DRIP    6     // Aurora Night (Frost): drip-fish bite chance goes up by this much
 #define WX_AURORA_SECS   150
 #define WX_SPORE_XP_MULT   2    // Spore Bloom (Fungal): pet XP from mining is doubled
 #define WX_SPORE_SECS     120
-#define WX_STARFALL_PCT   50    // Starfall (Celestial): floor chest chance +50% (relative)
+#define WX_STARFALL_PCT   50    // Starfall (Celestial): new floors hide a chest +50% as often (relative)
 #define WX_STARFALL_SECS  150
-#define WX_MARKET_PCT     25    // Market Day (Haven): tonight's merchant deals cost -25%
+#define WX_MARKET_PCT     25    // Market Day (Haven): the Merchant comes, day or night, and his deals cost -25%
 #define WX_MARKET_SECS   240
 // Haven..Celestial -> that world's signature event (V1.7 Hermes)
 static const int WX_WORLD[NUM_CAVES] = { TOWNWX_MARKET, TOWNWX_EMBER, TOWNWX_AURORA, TOWNWX_SPORE, TOWNWX_STARFALL };
 static int wxKind, wxFrames, wxTotal, wxGap;
+// The event that's on where you are now (TOWNWX_NONE: clear sky)
+static int wxNow(void) {
+    if (wxFrames <= 0) return TOWNWX_NONE;
+    if (wxKind >= TOWNWX_EMBER && WX_WORLD[curCave] != wxKind) return TOWNWX_NONE;   // another world's own event
+    return wxKind;
+}
 static int critPermille(void)  {
     return critAt(upgradeLevel[UP_CRIT]) + (hasPerk(PERK_CRIT) ? CRIT_PERK_PERMILLE : 0)
          + (hasPerk(PERK_MASTER) ? MASTER_CRIT_PERMILLE : 0) + (hasPerk(PERK_PERMAFROST) ? PERMAFROST_PERMILLE : 0)
          + (petAbilityActive(PAB_KEEN) ? PET_OWL_PERMILLE : 0) + runModCrit()    // + Lucky Strike
          + STARCHART_PERMILLE * worldUp(UP_STARCHART)                         // + Star Chart (Celestial)
-         + (wxFrames > 0 && wxKind == TOWNWX_EMBER ? WX_EMBER_CRIT : 0);      // + Ember Storm (V1.7 Hermes)
+         + (wxNow() == TOWNWX_EMBER ? WX_EMBER_CRIT : 0);                      // + Ember Storm
 }
 
 static int critMult(void) {
@@ -1156,10 +1164,11 @@ static int moneyPct(void) {            // permanent rebirth bonus, 100 = no bonu
 // Town weather events (drawn in riverside.c, run in the Riverside section): ore sells for more for a while
 static void startWeather(int kind);
 static int weatherValuePct(void) {
-    if (wxFrames <= 0) return 100;
-    if (wxKind == TOWNWX_GOLDRUSH) return WX_GOLD_PCT;
-    if (wxKind == TOWNWX_METEORS)  return WX_METEOR_PCT;
-    return 100;   // V1.7 Hermes: Ember/Aurora/Spore/Starfall/Market do not boost ore selling
+    switch (wxNow()) {
+    case TOWNWX_GOLDRUSH: return WX_GOLD_PCT;
+    case TOWNWX_METEORS:  return WX_METEOR_PCT;
+    default:              return 100;       // the worlds' own events help with other things
+    }
 }
 // Money potions and Gold Rush / Meteor Shower boost SELLING ore only (x100, 100 = none).
 // Chest cash, boss payouts, quest goals/rewards and merchant prices use baseValuePermille(),
@@ -1623,7 +1632,7 @@ static void placeChest(bool force) {
     chestX = chestY = -1;
     int pct = (CHEST_FLOOR_PCT + CHEST_UP_PCT * upgradeLevel[UP_CHEST]) * (petAbilityActive(PAB_CHESTS) ? 2 : 1);
     pct = pct * potionMultOf(PK_STAR);               // Stardust Elixir (V1.7 Hermes): World Brew doubles the chest roll
-    if (wxFrames > 0 && wxKind == TOWNWX_STARFALL) pct = pct * (100 + WX_STARFALL_PCT) / 100;   // V1.7 Hermes: Starfall brings more chests
+    if (wxNow() == TOWNWX_STARFALL) pct = pct * (100 + WX_STARFALL_PCT) / 100;   // V1.7 Hermes: Starfall brings more chests
     pct = pct * floorRows() / STD_ROWS;              // longer floors: as many chests per minute as before
     if (!force && rand() % 100 >= pct) return;
     int n = 0;
@@ -2342,6 +2351,7 @@ static bool convertOldSave(const char* path) {
 
 // Copies the parsed key/value pairs into the game
 static void applySave(void) {
+    wxFrames = wxGap = 0;                     // the weather isn't saved: a loaded game starts under a clear sky
     const char* cs = getStr("curCave");
     curCave = 0;
     for (int c = 0; c < NUM_CAVES; c++)
@@ -2889,9 +2899,11 @@ static void runCheat(int id) {
             petGainXp(petActive, 1000);
             petGainXp(petActive2, 1000);
             break;
-        case CH_WEATHER:                       // V1.7 Hermes: cycles through every event kind (debug)
-            startWeather(wxFrames > 0 ? (wxKind + 1) % NUM_TOWNWX : TOWNWX_GOLDRUSH);
+        case CH_WEATHER: {                     // this world's own event, then Gold Rush, then Meteor Shower
+            int now = wxNow();
+            startWeather(now == TOWNWX_GOLDRUSH ? TOWNWX_METEORS : now >= TOWNWX_EMBER ? TOWNWX_GOLDRUSH : WX_WORLD[curCave]);
             break;
+        }
         case CH_MERCHANT:
             if (!sceneryIsNight()) sceneryAddTime(scenerySecsToSwitch() + 1);   // skip to nightfall
             merchantForced = sceneryDayNumber();
@@ -2935,7 +2947,7 @@ static void petGainXp(int id, int xp) {
     if (id < 0 || id >= NUM_PETS || xp <= 0) return;
     xp = (int)((long long)xp * runModPct(MOD_PETS) / 100);          // Pet Pals (rebirth modifier)
     xp = xp * potionMultOf(PK_SPORE);                              // Spore Tea (V1.7 Hermes): World Brew doubles pet XP
-    xp = xp * (wxFrames > 0 && wxKind == TOWNWX_SPORE ? WX_SPORE_XP_MULT * 100 : 100) / 100;   // Spore Bloom (V1.7 Hermes): double pet XP while it lasts
+    if (wxNow() == TOWNWX_SPORE) xp *= WX_SPORE_XP_MULT;           // Spore Bloom: double while it lasts
     int before = petLevel(id);
     long long v = (long long)petXp[id] + xp, cap = petXpFor(PET_MAX_LEVEL);
     petXp[id] = (int)(v > cap ? cap : v);
@@ -4743,9 +4755,21 @@ static const char* wxEventName(int kind) {    // V1.7 Hermes: every event has a 
     default:              return "Market Day";
     }
 }
-static int wxPickKind(void) {                 // V1.7 Hermes: new weather leans toward your current world's event
-    if (rand() % 100 < 60 && curCave >= 0 && curCave < NUM_CAVES) return WX_WORLD[curCave];
-    return rand() % (NUM_TOWNWX - 1) + 1;     // otherwise any event is equally likely
+// What it does, in a word or two, and its color (HUD, Home page)
+static const char* wxTag(int kind, u32* col) {
+    switch (kind) {
+    case TOWNWX_GOLDRUSH: *col = C2D_Color32(255, 220,  90, 255); return "Ore +50%";
+    case TOWNWX_METEORS:  *col = C2D_Color32(255, 170, 120, 255); return "Ore x2";
+    case TOWNWX_EMBER:    *col = C2D_Color32(255, 120,  70, 255); return "Crits +20%";
+    case TOWNWX_AURORA:   *col = C2D_Color32(130, 240, 190, 255); return "Drip fish up";
+    case TOWNWX_SPORE:    *col = C2D_Color32(150, 230, 130, 255); return "Pet XP x2";
+    case TOWNWX_STARFALL: *col = C2D_Color32(170, 190, 255, 255); return "More chests";
+    default:              *col = C2D_Color32(255, 180, 220, 255); return "Merchant -25%";
+    }
+}
+static int wxPickKind(void) {                 // half the time your world's own event, otherwise one that sells ore
+    if (rand() % 100 < 50) return WX_WORLD[curCave];
+    return rand() % 2 ? TOWNWX_GOLDRUSH : TOWNWX_METEORS;
 }
 static void startWeather(int kind) {
     wxKind = kind;
@@ -4753,24 +4777,24 @@ static void startWeather(int kind) {
     switch (kind) {
     case TOWNWX_GOLDRUSH: setToast("GOLD RUSH! Ore sells for +50%% for 3 minutes"); playSfx(SFX_SELL); break;
     case TOWNWX_METEORS:  setToast("METEOR SHOWER! Ore sells for double for 90s"); playSfx(SFX_ALCH_OPEN); break;
-    case TOWNWX_EMBER:    setToast("EMBER STORM! Mining crits are extra likely"); playSfx(SFX_PORTAL); break;      // V1.7 Hermes
-    case TOWNWX_AURORA:   setToast("AURORA NIGHT! Drip fish bite much more often"); playSfx(SFX_TAB); break;          // V1.7 Hermes
-    case TOWNWX_SPORE:    setToast("SPORE BLOOM! Your pets earn double XP"); playSfx(SFX_POTION); break;              // V1.7 Hermes
-    case TOWNWX_STARFALL: setToast("STARFALL! This floor is thick with treasure chests"); playSfx(SFX_ALCH_OPEN); break; // V1.7 Hermes
-    default:              setToast("MARKET DAY! Merchant deals are 25%% off tonight"); playSfx(SFX_SHOP_OPEN); break;  // V1.7 Hermes
+    case TOWNWX_EMBER:    setToast("EMBER STORM! +20%% crit chance for 2 minutes"); playSfx(SFX_PORTAL); break;
+    case TOWNWX_AURORA:   setToast("AURORA NIGHT! Drip fish are biting"); playSfx(SFX_TAB); break;
+    case TOWNWX_SPORE:    setToast("SPORE BLOOM! Pets earn double XP for 2 minutes"); playSfx(SFX_POTION); break;
+    case TOWNWX_STARFALL: setToast("STARFALL! New floors hide more treasure chests"); playSfx(SFX_ALCH_OPEN); break;
+    default:              setToast("MARKET DAY! The Merchant is here, 25%% off"); playSfx(SFX_SHOP_OPEN); break;
     }
 }
 static void weatherTick(void) {
     if (wxFrames > 0) {
+        int was = wxNow();
         if (--wxFrames == 0) {
-            char msg[64]; snprintf(msg, sizeof msg, "%s has passed", wxEventName(wxKind));   // V1.7 Hermes: works for every event kind
-            setToast("%s", msg);
+            if (was != TOWNWX_NONE) setToast("%s has passed", wxEventName(was));
             wxGap = 60 * (WX_GAP_MIN_SECS + rand() % (WX_GAP_MAX_SECS - WX_GAP_MIN_SECS + 1));
         }
         return;
     }
     if (wxGap <= 0) wxGap = 60 * (WX_GAP_MIN_SECS + rand() % (WX_GAP_MAX_SECS - WX_GAP_MIN_SECS + 1));
-    if (--wxGap == 0) startWeather(wxPickKind());   // V1.7 Hermes: leans toward your world's event
+    if (--wxGap == 0) startWeather(wxPickKind());
 }
 static float wxStrength(void) {             // fades the sky effect in and out
     if (wxFrames <= 0) return 0;
@@ -4918,9 +4942,9 @@ const char* mhcFishName(int species, bool drip) {
 
 static bool fishCanBite(int i) {
     switch (FISH[i].cond) {
-    case FC_NIGHT:    return sceneryIsNight();
-    case FC_GOLDRUSH: return wxFrames > 0 && wxKind == TOWNWX_GOLDRUSH;
-    case FC_METEORS:  return wxFrames > 0 && wxKind == TOWNWX_METEORS;
+    case FC_NIGHT:    return sceneryIsNight() || wxNow() == TOWNWX_AURORA;
+    case FC_GOLDRUSH: return wxNow() == TOWNWX_GOLDRUSH;
+    case FC_METEORS:  return wxNow() == TOWNWX_METEORS;
     default:          return true;
     }
 }
@@ -5115,7 +5139,7 @@ static void fishTickInner(u32 kDown, u32 kHeld) {
     case FS_BITE:
         if (a) {
             fishType = rollFish();
-            fishDrip = rand() % 100 < (fishLure > 0 ? DRIP_PCT_LURE : DRIP_PCT) + (wxFrames > 0 && wxKind == TOWNWX_AURORA ? WX_AURORA_DRIP : 0);   // V1.7 Hermes: Aurora Night raises drip odds
+            fishDrip = rand() % 100 < (fishLure > 0 ? DRIP_PCT_LURE : DRIP_PCT) + (wxNow() == TOWNWX_AURORA ? WX_AURORA_DRIP : 0);   // Aurora Night raises the odds
             if (fishLure > 0) fishLure--;
             fishState = FS_REEL;
             fishPos = 0.5f; fishVel = 0; fishGoal = (rand() % 100) / 100.0f;
@@ -5213,7 +5237,7 @@ static Deal deals[MERCHANT_SLOTS];
 static bool merchantComesOn(int night) {
     return night == merchantForced || (int)(mixHash((u32)night * 2654435761u + 77u) % 100) < MERCHANT_NIGHT_PCT;
 }
-static bool merchantHere(void) { return sceneryIsNight() && merchantComesOn(sceneryDayNumber()); }
+static bool merchantHere(void) { return (sceneryIsNight() && merchantComesOn(sceneryDayNumber())) || wxNow() == TOWNWX_MARKET; }   // some nights, and every Market Day
 
 static long long dealPrice(int minutes) {
     long long p = incomePerMinute() * minutes;
@@ -5246,7 +5270,7 @@ static void merchantRoll(void) {                // stock for tonight (same every
 static int brewPotionOf(int cave) { return cave > 0 && cave < NUM_CAVES ? BREW_POT_BASE + cave : -1; }  // Haven: none
 static int starCachePrice(void) {                                  // V1.7: Star Caches pay in Star Shards, Haggler discounts them too
     long long p = (long long)STAR_CACHE_STARS * (100 - HAGGLE_PCT * upgradeLevel[UP_HAGGLE]) / 100;
-    if (wxFrames > 0 && wxKind == TOWNWX_MARKET) p = p * (100 - WX_MARKET_PCT) / 100;   // V1.7 Hermes: Market Day discounts the cache too
+    if (wxNow() == TOWNWX_MARKET) p = p * (100 - WX_MARKET_PCT) / 100;   // Market Day discounts the cache too
     return p < 1 ? 1 : (int)p;
 }
 static const char* dealName(int i) {
@@ -5274,7 +5298,7 @@ static void dealInfo(int i, char* out, size_t n) {
 }
 static long long dealCost(int i) {      // tonight's price - Haggler (- Market Day, V1.7 Hermes)
     long long p = deals[i].price * (100 - HAGGLE_PCT * upgradeLevel[UP_HAGGLE]) / 100;
-    if (wxFrames > 0 && wxKind == TOWNWX_MARKET) p = p * (100 - WX_MARKET_PCT) / 100;   // V1.7 Hermes: Market Day also discounts the deals
+    if (wxNow() == TOWNWX_MARKET) p = p * (100 - WX_MARKET_PCT) / 100;   // Market Day
     return p < 1 ? 1 : p;
 }
 static void buyDeal(int i) {
@@ -5338,7 +5362,7 @@ static void buyDeal(int i) {
 static void riversideTick(void) {
     incomeTick();
     weatherTick();
-    if (menu == MENU_MERCHANT && !merchantHere()) { menu = MENU_NONE; setToast("The merchant packed up at sunrise"); }
+    if (menu == MENU_MERCHANT && !merchantHere()) { menu = MENU_NONE; setToast("The merchant has packed up"); }
 }
 
 static void bossClockTick(void);
@@ -5558,20 +5582,12 @@ static void fill3d(void) {
     sceneryWorldColors(&sc);
     s->weatherKind = (float)sc.weather;
     memcpy(s->weatherRgb, sc.fly, 3);
-    // town weather events (V1.1.2): coins / meteorites in 3D (amb3d.c), sunbeams / meteors in the sky
-    // (scenery.c), and a gold or violet cast over the outdoor light and the fog
-    s->townEvent = wxFrames > 0 ? wxKind : TOWNWX_NONE;
+    // town weather events: particles in 3D (amb3d.c), props round the plaza (wx3d.c), the sky (scenery.c)
+    // and a color cast over the outdoor light and the fog
+    s->townEvent = wxNow();
     s->townEventStr = wxStrength();
     scenerySetTownEvent(s->townEvent, s->townEventStr);
-    if (s->townEvent != TOWNWX_NONE) {
-        static const float GOLD[3] = { 1.0f, 0.82f, 0.42f }, VIOLET[3] = { 0.62f, 0.42f, 1.0f };
-        const float* tc = s->townEvent == TOWNWX_GOLDRUSH ? GOLD : VIOLET;
-        float k = s->townEventStr;
-        for (int i = 0; i < 3; i++) {
-            s->sky[i] += (tc[i] - s->sky[i]) * 0.28f * k;
-            s->outside[i] *= 1.0f + (tc[i] - 0.8f) * 0.18f * k;
-        }
-    }
+    wx3dTint(s->townEvent, s->townEventStr, s->sky, s->outside);
 
     // co-op teammates (up to 3; each only when they're in the same place as you)
     s->partner = false;
@@ -8031,7 +8047,7 @@ static void drawFishing(void) {
     switch (fishState) {
     case FS_READY:
         drawTextf(AL_CENTER, 160, 70, 0.7f, white(), "A: Cast your line");
-        if (wxFrames > 0)          drawTextf(AL_CENTER, 160, 100, 0.4f, gold(), "Weather fish are biting right now!");
+        if (wxNow() == TOWNWX_GOLDRUSH || wxNow() == TOWNWX_METEORS) drawTextf(AL_CENTER, 160, 100, 0.4f, gold(), "Weather fish are biting right now!");
         else if (sceneryIsNight()) drawTextf(AL_CENTER, 160, 100, 0.4f, C2D_Color32(175, 195, 255, 255), "Night fish are biting!");
         else                       drawTextf(AL_CENTER, 160, 100, 0.4f, grey(), "Fish bring up potion ingredients");
         drawTextf(AL_CENTER, 160, 118, 0.38f, purple(), "Watch for DRIP fish: rare, flashy, 3x the rewards");
@@ -8231,7 +8247,7 @@ static void drawTownScene(void) {
     if (townArea == 1)      drawHallFront(frameCount);
     else if (townArea == 2) drawRiversideFront(curCave, frameCount);
     else                    drawOutsideFront(frameCount);               // lamp posts, fireflies
-    drawTownWeather(wxKind, frameCount, wxStrength());                  // meteor shower / gold rush
+    drawTownWeather(wxNow(), frameCount, wxStrength());
 
     // Building labels
     if (townArea == 1) drawHallLabels();
@@ -8396,18 +8412,12 @@ static void drawTownHud(void) {
 
     // HUD
     // Floor and world name live on the bottom screen; the top-left corner holds weather events
-    if (wxFrames > 0) {
+    if (wxNow() != TOWNWX_NONE) {
         int secs = wxFrames / 60;
-        u32 col = C2D_Color32(255, 220, 90, 255);                                   // V1.7 Hermes: each event gets its own color
-        const char* tag = "Ore +50%";
-        if (wxKind == TOWNWX_METEORS)   { col = C2D_Color32(255, 170, 120, 255); tag = "Ore x2"; }
-        else if (wxKind == TOWNWX_EMBER)    { col = C2D_Color32(255, 110, 60, 255);  tag = "Crit up!"; }
-        else if (wxKind == TOWNWX_AURORA)   { col = C2D_Color32(130, 240, 190, 255); tag = "Drip fish up!"; }
-        else if (wxKind == TOWNWX_SPORE)    { col = C2D_Color32(150, 230, 130, 255); tag = "Pets x2 XP"; }
-        else if (wxKind == TOWNWX_STARFALL) { col = C2D_Color32(170, 190, 255, 255); tag = "More chests!"; }
-        else if (wxKind == TOWNWX_MARKET)   { col = C2D_Color32(255, 180, 220, 255); tag = "Merchant -25%"; }
-        char lbl[64]; snprintf(lbl, sizeof lbl, "%s  %s  %d:%02d", wxEventName(wxKind), tag, secs / 60, secs % 60);
-        drawTextf(AL_LEFT, 8, 6, 0.45f, col, "%s", lbl);
+        u32 col;
+        const char* tag = wxTag(wxNow(), &col);
+        drawTextf(AL_LEFT, 8, 6, 0.45f, col, "%s", wxEventName(wxNow()));
+        drawTextf(AL_LEFT, 8, 19, 0.36f, white(), "%s  %d:%02d", tag, secs / 60, secs % 60);
     }
     drawTextf(AL_CENTER, 200, 4, 0.6f, green(), "$%s", moneyStr(money));
     drawTextf(AL_RIGHT,  392, 4, 0.6f, full ? C2D_Color32(255, 160, 60, 255) : white(), "Backpack %d/%d", backpackCount(), backpackCap());
@@ -9493,11 +9503,12 @@ static void drawMineStats(void) {
         drawTextf(AL_CENTER, x0 + w / 2, 5, 0.34f, purple(), "REBIRTH");
         drawTextf(AL_CENTER, x0 + w / 2, 17, 0.5f, white(), "%d", rebirths);
     }
-    if (wxFrames > 0) {                    // town weather event: sell while it lasts
+    if (wxNow() != TOWNWX_NONE) {          // town weather event: what it does, and how long it lasts
         int secs = wxFrames / 60;
-        bool gold = wxKind == TOWNWX_GOLDRUSH;
-        rect(2, 40, FIELD_X - 4, 34, gold ? 60 : 50, gold ? 44 : 20, gold ? 0 : 60, 190);
-        drawTextf(AL_CENTER, FIELD_X / 2, 42, 0.32f, gold ? C2D_Color32(255, 220, 90, 255) : C2D_Color32(255, 170, 120, 255), gold ? "ORE +50%%" : "ORE x2");
+        u32 col;
+        const char* tag = wxTag(wxNow(), &col);
+        rect(2, 40, FIELD_X - 4, 34, 40, 34, 52, 190);
+        drawTextf(AL_CENTER, FIELD_X / 2, 42, 0.32f, col, "%s", tag);
         drawTextf(AL_CENTER, FIELD_X / 2, 55, 0.42f, white(), "%d:%02d", secs / 60, secs % 60);
     }
 }
@@ -9639,8 +9650,10 @@ static void drawHomePage(void) {
         drawTextf(AL_RIGHT, 176, 146 + line * 12, 0.3f, white(), "%d:%02d", secs / 60, secs % 60);
         line++;
     }
-    if (wxFrames > 0 && 146 + line * 12 < bottom - 30) {
-        drawTextf(AL_LEFT, 97, 146 + line * 12, 0.3f, C2D_Color32(255, 220, 90, 255), "%s", wxEventName(wxKind));
+    if (wxNow() != TOWNWX_NONE && 146 + line * 12 < bottom - 30) {
+        u32 wc;
+        wxTag(wxNow(), &wc);
+        drawTextf(AL_LEFT, 97, 146 + line * 12, 0.3f, wc, "%s", wxEventName(wxNow()));
         line++;
     }
     if (line == 0) drawTextf(AL_LEFT, 97, 146, 0.3f, grey(), "No potions");

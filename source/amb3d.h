@@ -30,6 +30,13 @@ int amb3dMotes(int world, int frame, float daylight, const float light[3],
 //                           golden shimmer rising, sparkles on the cobbles
 //   Meteor Shower (kind 2): meteorites streak down into town, flash, throw sparks, leave a
 //                           glowing rock that cools and smokes on a scorch mark; star sparkles fall
+// and one signature event per world (V1.7):
+//   Ember Storm (3, Crimson):  sparks torn sideways by the wind, burning flakes landing and glowing out
+//   Aurora Night (4, Frost):   colored light flecks hanging in waves, frost stars opening on the ground
+//   Spore Bloom (5, Fungal):   puffs swelling on the ground, floating up and bursting into spores
+//   Starfall (6, Celestial):   little stars drifting down with a dotted trail, twinkling out on the ground
+//   Market Day (7, Haven):     paper confetti tumbling over the plaza
+// (their voxel props around the plaza are in wx3d.c)
 // strength 0..1 fades it in/out. blocked(x, z) = a building / the river there (no impact), may be NULL.
 // The sky part (meteors streaking from a radiant, golden sunbeams) is scenery.c drawSky3D.
 #define AMB3D_EV_MAX 128

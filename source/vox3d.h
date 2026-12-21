@@ -19,6 +19,9 @@ void voxBegin(int w, int h, int d);                       // empty grid
 void voxSet(int x, int y, int z, int col);                // col 0 = empty; outside the grid is ignored
 int  voxGet(int x, int y, int z);                         // 0 outside the grid
 void voxBox(int x0, int y0, int z0, int x1, int y1, int z1, int col);     // half-open box
+// Halves the grid (w, h, d in/out), for a far-away copy: each 2x2x2 block becomes its most common
+// color (empty unless at least 3 of the 8 are filled). Mesh it with twice the scale.
+void voxHalve(int* w, int* h, int* d);
 // Greedy-meshes the grid and appends the quads to m. Voxel (0,0,0)'s min
 // corner lands at (ox, oy, oz); each voxel is `scale` model units. Returns quads added.
 int  voxMesh(VoxMesh* m, float ox, float oy, float oz, float scale);

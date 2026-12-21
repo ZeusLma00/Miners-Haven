@@ -443,10 +443,188 @@ static void meteorShower(int frame, float str, const float eye[3], float minZ, b
     }
 }
 
+// ---- one signature event per world (V1.7): Ember Storm, Aurora Night, Spore Bloom, Starfall, Market Day ----
+// One slot's particle right now: where it is, how old (0..1), its hash for this round. False = not in view.
+typedef struct { unsigned h; float x, z, e, age; int t, per; } EvSlot;
+static bool evSlot(int ci, int i, unsigned base, int per0, int perR, int frame, float minZ, EvSlot* o) {
+    unsigned salt = base + (unsigned)i * 97u + cellSalt(evCells[ci].cx, evCells[ci].cz) * 7u;
+    o->per = per0 + (int)(ahash(salt) % (unsigned)perR);
+    int tt = frame + (int)(ahash(salt + 1) % (unsigned)o->per);
+    o->t = tt % o->per;
+    o->age = (float)o->t / o->per;
+    o->h = ahash(salt * 31u + (unsigned)(tt / o->per) * 2654435u);
+    return evSpot(ci, o->h, RANGE, &o->x, &o->z, &o->e) && o->z >= minZ;
+}
+// grows in, holds, shrinks away
+static float evLife(float age) { float k = sinf(age * 3.14159f) * 3.0f; return k > 1 ? 1 : k; }
+
+// Ember Storm (Crimson): sparks torn sideways off the ground by the wind, burning flakes tumbling
+// down that leave a glowing patch where they land
+static void emberStorm(int frame, float str, float minZ, bool (*blocked)(float, float)) {
+    float T = (float)frame, gust = 0.75f + 0.45f * sinf(T * 0.011f) + 0.2f * sinf(T * 0.047f);
+    EvSlot s;
+    for (int ci = 0; ci < evNC; ci++) {
+        for (int i = 0, n = EV_PER_CELL(26 * str, ci, 31u); i < n; i++) {              // wind-blown sparks
+            if (!evSlot(ci, i, 71001u, 90, 80, frame, minZ, &s)) continue;
+            float k = evLife(s.age) * s.e;
+            if (k < 0.15f) continue;
+            float lift = 0.15f + s.age * (1.6f + af(s.h + 2) * 3.4f), sway = 0.35f * sinf(s.age * 11.0f + af(s.h + 3) * 6.3f);
+            float x = s.x + (s.age - 0.5f) * 5.0f * gust, y = lift + sway, z = s.z + 0.8f * sinf(s.age * 5.0f + af(s.h + 4) * 6.3f);
+            float hot = 1.0f - s.age, sz = (0.09f + 0.08f * af(s.h + 5)) * k;
+            evPut(MT_SPARK, x, y, z, sz, sz, T * 0.2f + i, 1.6f, 0.5f + 0.8f * hot, 0.12f + 0.3f * hot * hot, false, 0);
+            if (i & 1) evPut(MT_DOT, x - 0.22f * gust, y - 0.07f, z, sz * 0.55f, sz * 0.55f, 0, 1.4f, 0.4f, 0.1f, false, 0);   // its trail
+        }
+        for (int i = 0, n = EV_PER_CELL(13 * str, ci, 32u); i < n; i++) {              // burning flakes coming down
+            if (!evSlot(ci, i, 72001u, 230, 120, frame, minZ, &s)) continue;
+            if (s.e < 0.2f || (blocked && blocked(s.x, s.z))) continue;
+            const float LAND = 0.72f;
+            if (s.age < LAND) {
+                float f = s.age / LAND, y = 0.06f + 6.2f * (1.0f - f);
+                float x = s.x - (1.0f - f) * 3.0f * gust + 0.4f * sinf(f * 9.0f + af(s.h + 2) * 6.3f) * (1.0f - f), sz = 0.2f * s.e;
+                float fl = 0.8f + 0.2f * sinf(T * 0.5f + i * 2.0f);
+                evPut(MT_LEAF, x, y, s.z, sz * (0.35f + 0.65f * fabsf(cosf(f * 17.0f + i))), sz, f * 12.0f, 1.5f * fl, 0.55f * fl, 0.16f, false, 0);
+                evPut(MT_DOT, x + 0.05f, y + 0.16f, s.z, 0.07f * s.e, 0.07f * s.e, 0, 1.6f, 1.2f, 0.4f, false, 0);        // a lick of flame on it
+                evPut(MT_DOT, x - 0.07f * gust, y + 0.3f, s.z, 0.05f * s.e, 0.05f * s.e, 0, 0.5f, 0.42f, 0.4f, false, 0);   // and a wisp of smoke
+            } else {                                                                     // glows out on the cobbles
+                float f = (s.age - LAND) / (1.0f - LAND), g = (0.34f + 0.5f * f) * s.e;
+                evPut(MT_GLOW, s.x, 0.04f, s.z, g, g, 0, 1.5f * (1 - f), 0.5f * (1 - f) * (1 - f), 0.1f * (1 - f), false, 1);
+                if (f < 0.5f) evPut(MT_SPARK, s.x, 0.08f + f * 0.5f, s.z, 0.16f * (1 - 2 * f), 0.16f * (1 - 2 * f), f * 6, 1.6f, 1.0f, 0.3f, false, 0);
+            }
+        }
+    }
+}
+
+// the colors sweeping through the aurora at a spot: green, teal, violet, pink
+static void auroraCol(float x, float z, float t, float* c) {
+    static const float K[4][3] = { { 0.45f, 1.5f, 0.8f }, { 0.4f, 1.25f, 1.45f }, { 0.95f, 0.65f, 1.6f }, { 1.5f, 0.7f, 1.2f } };
+    float p = fmodf(x * 0.11f + z * 0.07f + t * 0.006f + 400.0f, 4.0f);
+    int a = (int)p & 3, b = (a + 1) & 3; float f = p - (int)p;
+    for (int q = 0; q < 3; q++) c[q] = K[a][q] + (K[b][q] - K[a][q]) * f;
+}
+// Aurora Night (Frost): the curtains' light comes down as glittering flecks that hang and turn in
+// waves; frost stars flash open on the ground
+static void auroraNight(int frame, float str, float minZ, bool (*blocked)(float, float)) {
+    float T = (float)frame, c[3];
+    EvSlot s;
+    for (int ci = 0; ci < evNC; ci++) {
+        for (int i = 0, n = EV_PER_CELL(44 * str, ci, 41u); i < n; i++) {
+            if (!evSlot(ci, i, 73001u, 240, 160, frame, minZ, &s)) continue;
+            float k = evLife(s.age) * s.e, tw = 0.55f + 0.45f * sinf(T * 0.13f + af(s.h + 2) * 40.0f);
+            if (k < 0.15f) continue;
+            float y = 0.3f + af(s.h + 3) * 1.2f + (1.0f - s.age) * 3.6f + 0.35f * sinf(s.x * 0.8f + T * 0.03f);     // rolls like a curtain
+            float x = s.x + 0.5f * sinf(s.z * 0.6f + T * 0.02f);
+            auroraCol(x, s.z, T, c);
+            float sz = (i % 3 == 0 ? 0.2f : 0.12f) * k * tw;
+            evPut(i % 3 == 0 ? MT_FLAKE : MT_SPARK, x, y, s.z, sz, sz, s.age * 5.0f, c[0], c[1], c[2], false, 0);
+        }
+        for (int i = 0, n = EV_PER_CELL(12 * str, ci, 42u); i < n; i++) {              // frost stars on the ground
+            if (!evSlot(ci, i, 74001u, 170, 120, frame, minZ, &s)) continue;
+            if (blocked && blocked(s.x, s.z)) continue;
+            float k = sinf(s.age * 3.14159f) * s.e;
+            auroraCol(s.x, s.z, T + 60, c);
+            evPut(MT_FLAKE, s.x, 0.05f, s.z, 0.65f * k, 0.65f * k, af(s.h + 2) * 6.3f + s.age, c[0], c[1], c[2], false, 1);
+        }
+    }
+}
+
+// Spore Bloom (Fungal): fat glowing puffs swell on the ground, let go, bob upwards and burst into
+// a ring of little spores
+static void sporeBloom(int frame, float str, float minZ, bool (*blocked)(float, float)) {
+    static const float SC[4][3] = { { 0.6f, 1.5f, 0.85f }, { 1.45f, 0.75f, 1.35f }, { 1.35f, 1.4f, 0.6f }, { 0.55f, 1.25f, 1.45f } };
+    float T = (float)frame;
+    EvSlot s;
+    for (int ci = 0; ci < evNC; ci++) {
+        for (int i = 0, n = EV_PER_CELL(17 * str, ci, 51u); i < n; i++) {
+            if (!evSlot(ci, i, 75001u, 260, 140, frame, minZ, &s)) continue;
+            if (s.e < 0.15f || (blocked && blocked(s.x, s.z))) continue;
+            const float* c = SC[s.h % 4u];
+            float top = 2.0f + af(s.h + 2) * 2.2f;
+            if (s.age < 0.22f) {                                                         // swelling, with a glow round it
+                float f = s.age / 0.22f, sz = (0.08f + 0.24f * f) * s.e;
+                evPut(MT_GLOW, s.x, 0.04f, s.z, 0.9f * f * s.e, 0.9f * f * s.e, 0, c[0] * 0.7f, c[1] * 0.7f, c[2] * 0.7f, false, 1);
+                evPut(MT_ORB, s.x, sz * 0.5f, s.z, sz * (1.0f + 0.08f * sinf(T * 0.3f)), sz, 0, c[0], c[1], c[2], false, 0);
+            } else if (s.age < 0.78f) {                                                  // up it goes
+                float f = (s.age - 0.22f) / 0.56f, sq = 0.05f * sinf(T * 0.12f + i);
+                float x = s.x + 0.45f * sinf(f * 7.0f + af(s.h + 3) * 6.3f) * f, y = 0.16f + f * top, sz = 0.32f * s.e;
+                evPut(MT_ORB, x, y, s.z, sz * (1 + sq), sz * (1 - sq), 0, c[0], c[1], c[2], false, 0);
+                evPut(MT_DOT, x - sz * 0.18f, y + sz * 0.2f, s.z - 0.0f, sz * 0.24f, sz * 0.24f, 0, 1.7f, 1.7f, 1.6f, false, 0);   // a shine
+                evPut(MT_DOT, x + 0.1f * sinf(T * 0.08f + i), y - 0.3f, s.z, 0.05f * s.e, 0.05f * s.e, 0, c[0], c[1], c[2], false, 0);
+            } else {                                                                     // pop: a ring of spores
+                float f = (s.age - 0.78f) / 0.22f, x = s.x + 0.45f * sinf(7.0f + af(s.h + 3) * 6.3f), y = 0.16f + top;
+                for (int q = 0; q < 6; q++) {
+                    float a = q * 1.0472f + af(s.h + 5), r = 0.15f + 0.75f * sqrtf(f), sz = 0.11f * (1.0f - f) * s.e;
+                    evPut(MT_SPARK, x + cosf(a) * r, y + 0.15f * sinf(a * 2) - f * f * 0.6f, s.z + sinf(a) * r, sz, sz, a + f * 3, c[0], c[1], c[2], false, 0);
+                }
+            }
+        }
+        for (int i = 0, n = EV_PER_CELL(20 * str, ci, 52u); i < n; i++) {              // fine spores everywhere
+            if (!evSlot(ci, i, 76001u, 200, 160, frame, minZ, &s)) continue;
+            float k = evLife(s.age) * s.e;
+            const float* c = SC[(s.h >> 3) % 4u];
+            float sz = 0.07f * k * (0.75f + 0.25f * sinf(T * 0.2f + i));
+            if (sz < 0.02f) continue;
+            evPut(MT_GLOW, s.x + 0.6f * sinf(s.age * 5 + i), 0.2f + s.age * 3.4f, s.z, sz, sz, 0, c[0], c[1], c[2], false, 0);
+        }
+    }
+}
+
+// Starfall (Celestial): small stars float down like feathers, turning, each with a dotted trail;
+// they settle on the ground and twinkle out
+static void starfall(int frame, float str, float minZ, bool (*blocked)(float, float)) {
+    static const float SC[3][3] = { { 1.6f, 1.45f, 0.7f }, { 0.95f, 1.25f, 1.7f }, { 1.55f, 1.05f, 1.65f } };
+    float T = (float)frame;
+    EvSlot s;
+    for (int ci = 0; ci < evNC; ci++)
+        for (int i = 0, n = EV_PER_CELL(24 * str, ci, 61u); i < n; i++) {
+            if (!evSlot(ci, i, 77001u, 300, 160, frame, minZ, &s)) continue;
+            if (s.e < 0.15f || (blocked && blocked(s.x, s.z))) continue;
+            const float* c = SC[s.h % 3u];
+            const float LAND = 0.7f;
+            if (s.age < LAND) {
+                float f = s.age / LAND, grow = f * 8 > 1 ? 1 : f * 8, ph = af(s.h + 2) * 6.3f;
+                float sz = (0.3f + 0.12f * af(s.h + 3)) * s.e * grow;
+                for (int j = 0; j < 4; j++) {                                            // the star, then its trail
+                    float g = f - j * 0.028f;
+                    if (g < 0) break;
+                    float x = s.x + 0.9f * sinf(g * 7.0f + ph) * (1.0f - g), y = 0.1f + 6.0f * (1.0f - g), d = sz * (j ? 0.26f - 0.05f * j : 1.0f);
+                    if (j == 0) evPut(MT_SPARK, x, y, s.z, d, d, 0.5f * sinf(g * 9.0f + ph), c[0], c[1], c[2], false, 0);
+                    else        evPut(MT_DOT, x, y, s.z, d, d, 0, c[0] * (1 - j * 0.2f), c[1] * (1 - j * 0.2f), c[2] * (1 - j * 0.2f), false, 0);
+                }
+            } else {
+                float f = (s.age - LAND) / (1.0f - LAND), tw = (0.65f + 0.35f * sinf(T * 0.25f + i * 1.9f)) * (1.0f - f) * s.e;
+                evPut(MT_SPARK, s.x, 0.14f, s.z, 0.42f * tw, 0.42f * tw, 0, c[0], c[1], c[2], false, 0);
+                evPut(MT_GLOW, s.x, 0.04f, s.z, 0.7f * tw, 0.7f * tw, 0, c[0] * 0.6f, c[1] * 0.6f, c[2] * 0.6f, false, 1);
+            }
+        }
+}
+
+// Market Day (Haven): bright paper confetti tumbling over the plaza, some of it lying about
+static void marketDay(int frame, float str, float minZ, bool (*blocked)(float, float)) {
+    static const float SC[6][3] = { { 1.0f, 0.35f, 0.4f }, { 1.0f, 0.85f, 0.3f }, { 0.4f, 0.85f, 0.45f }, { 0.4f, 0.7f, 1.0f }, { 1.0f, 0.6f, 0.85f }, { 1.0f, 0.97f, 0.9f } };
+    EvSlot s;
+    for (int ci = 0; ci < evNC; ci++)
+        for (int i = 0, n = EV_PER_CELL(44 * str, ci, 81u); i < n; i++) {
+            if (!evSlot(ci, i, 78001u, 280, 200, frame, minZ, &s)) continue;
+            if (s.e < 0.15f) continue;
+            const float* c = SC[s.h % 6u];
+            const float LAND = 0.68f;
+            float w = (0.13f + 0.05f * af(s.h + 4)) * s.e;
+            if (s.age < LAND) {
+                float f = s.age / LAND, ph = af(s.h + 2) * 6.3f, turn = f * (26.0f + 14.0f * af(s.h + 5)) + ph;
+                float x = s.x + 0.7f * sinf(f * 8.0f + ph) * (1.0f - f), y = 0.05f + 5.6f * (1.0f - f);
+                float shade = 0.75f + 0.45f * fabsf(cosf(turn));                          // flashes as it turns over
+                evPut(MT_WHITE, x, y, s.z, w * (0.2f + 0.8f * fabsf(cosf(turn))), w * 0.62f, 0.8f * sinf(turn * 0.37f), c[0] * shade, c[1] * shade, c[2] * shade, true, 0);
+            } else if (!(blocked && blocked(s.x, s.z))) {
+                float f = (s.age - LAND) / (1.0f - LAND), k = f > 0.8f ? (1.0f - f) / 0.2f : 1.0f;
+                evPut(MT_WHITE, s.x, 0.045f, s.z, w * k, w * 0.62f * k, af(s.h + 6) * 6.3f, c[0], c[1], c[2], true, 1);
+            }
+        }
+}
+
 int amb3dEventMotes(int kind, float strength, int frame, const float light[3],
                     const float eye[3], float fwdX, float fwdZ, float minZ,
                     bool (*blocked)(float x, float z), AmbMote* out) {
-    if (strength <= 0.01f || (kind != 1 && kind != 2)) return 0;
+    if (strength <= 0.01f || kind < 1 || kind > 7) return 0;
     if (strength > 1) strength = 1;
     evOut = out; evN = 0;
     for (int q = 0; q < 3; q++) evLight[q] = light[q];
@@ -455,7 +633,14 @@ int amb3dEventMotes(int kind, float strength, int frame, const float light[3],
     evFx = fwdX / fl; evFz = fwdZ / fl;
     evEye[0] = eye[0]; evEye[1] = eye[1]; evEye[2] = eye[2];
     evNC = gatherCells(eye, evFx, evFz, RANGE, evCells, 64);
-    if (kind == 1) goldRush(frame, strength, minZ, blocked);
-    else meteorShower(frame, strength, eye, minZ, blocked);
+    switch (kind) {                             // riverside.h TOWNWX_*
+    case 1:  goldRush(frame, strength, minZ, blocked);          break;
+    case 2:  meteorShower(frame, strength, eye, minZ, blocked); break;
+    case 3:  emberStorm(frame, strength, minZ, blocked);        break;
+    case 4:  auroraNight(frame, strength, minZ, blocked);       break;
+    case 5:  sporeBloom(frame, strength, minZ, blocked);        break;
+    case 6:  starfall(frame, strength, minZ, blocked);          break;
+    default: marketDay(frame, strength, minZ, blocked);         break;
+    }
     return evN;
 }
