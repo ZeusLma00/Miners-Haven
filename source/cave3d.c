@@ -381,6 +381,16 @@ bool c3OutsidePos(float* x, float* z, float* yaw) {
 void c3ForgetRoom(void) { inRoom = false; curRoom = ROOM_NONE; }
 // After the floor changed under you (co-op host, new world): never stand inside rock
 void c3KeepOut(const C3State* s) {
+    if ((c3p.z >= 0.0f || inRoom) && blocked(s, c3p.x, c3p.z)) {     // town, rooms: the nearest free spot around you
+        for (float r = 0.25f; r < 8.0f; r += 0.25f)
+            for (int i = 0; i < 16; i++) {
+                float x = c3p.x + sinf(i * 0.3927f) * r, z = c3p.z + cosf(i * 0.3927f) * r;
+                if ((!inRoom && z < 0.0f) || blocked(s, x, z)) continue;
+                c3p.x = x; c3p.z = z;
+                return;
+            }
+        if (!inRoom) { c3p.x = 0.0f; c3p.z = 22.0f; return; }        // none (a spot from another version's town): the plaza
+    }
     for (int i = 0; i < 400 && blocked(s, c3p.x, c3p.z); i++) {
         c3p.z += 0.25f;
         if (c3p.z < 0.0f && fabsf(c3p.x) > ENTRY_HALF_W - 0.4f && c3p.z > -ENTRY_LEN) c3p.x *= 0.8f;
