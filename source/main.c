@@ -32,6 +32,7 @@
 #endif
 #endif
 #include "fish3d.h"
+#include "itemart.h"
 #include "deco3d.h"          // V1.7 Hermes idea 7: shelf kinds, slots + the setter
 #include "cave3d.h"
 #include "actors3d.h"       // 3D miner, partner and pets (voxel models)
@@ -406,7 +407,12 @@ enum { POT_FAST2, POT_MONEY2, POT_LUCK2, POT_FAST3, POT_MONEY3, POT_LUCK3,    //
        POT_FAST4, POT_MONEY4, POT_LUCK4, POT_FAST5, POT_MONEY5, POT_LUCK5, NUM_POTIONS };  // x4 / x5: merchant-only
 #define NUM_CRAFTABLE 10      // everything you can brew: the six classics + the World Brews; x4/x5 stay merchant-only
 #define NUM_CLASSIC_KINDS 3   // Fast Clicks / Money / Luck families only — each brew kind is one fixed strength
-#define FROST_CHILL_PCT 15    // Frost Draught (V1.7): each mult step past x1 chills combo drain by 15% of its rate
+#define NUM_CLASSICS 6        // POT_FAST2 .. POT_LUCK3: three Doubles, then three Triples (Haven's ores)
+#define NUM_BREWS (NUM_CRAFTABLE - NUM_CLASSICS)
+#define SPORE_PET_PCT 50      // Spore Tea: pets also hit this much harder
+static int randDouble(void) { return POT_FAST2 + rand() % NUM_CLASSIC_KINDS; }
+static int randTriple(void) { return POT_FAST3 + rand() % NUM_CLASSIC_KINDS; }
+static int brewPotionOf(int world) { return world > 0 && world <= NUM_BREWS ? POT_EMBER + world - 1 : -1; }   // Haven: none
 
 typedef struct {
     const char* name;
@@ -416,7 +422,15 @@ typedef struct {
 } Recipe;
 
 static const char* KIND_NAMES[NUM_PKINDS] = { "Fast Clicks", "Money", "Luck", "Ember", "Frost", "Spore", "Stardust" };   // save keys: never rename; V1.7 brews tail-appended
-static const char* KIND_LABELS[NUM_PKINDS] = { "Fast Clicks", "Sell Value", "Luck", "Boss Damage", "Combo Chill", "Pet XP", "Chest Chance" }; // what the effect is called on screen
+static const char* KIND_LABELS[NUM_PKINDS] = { "Fast Clicks", "Sell Value", "Luck", "Boss Damage", "Combo Time", "Pet XP", "Chest Chance" }; // what the effect is called on screen
+
+// What each World Brew does, in full (Alchemist, Merchant)
+static const char* const BREW_INFO[4] = {
+    "Double damage to bosses",
+    "Combo drains half as fast, waits twice as long",
+    "Pets earn double XP and hit 50% harder",
+    "Twice the treasure chests, and rarer ones",
+};
 
 static const Recipe RECIPES[NUM_POTIONS] = {
     // Doubles use the ores of floors 26-50
@@ -431,10 +445,10 @@ static const Recipe RECIPES[NUM_POTIONS] = {
     // V1.7 World Brews (Hermes): one per rebirth world, brewed from that world's own ores —
     // gives the late-game bands a use besides selling and forging. Co-op: they boost your
     // own player only, like the world-only upgrades.
-    { "Ember Tonic",            PK_EMBER, 2, {{TITANIUM, 18}, {OSMIUM, 14}, {URANIUM, 10}, {DRACONIUM, 6}} },   // boss damage x2 while active
-    { "Frost Draught",          PK_FROST, 3, {{FROSTITE, 16}, {GLACIUM, 12}, {CRYOLITE, 9}, {RIMESTEEL, 5}} },     // combo drains slower per mult step
-    { "Spore Tea",              PK_SPORE, 2, {{MYCELITE, 14}, {SPORITE, 10}, {VENOMITE, 8}, {LUMINITE, 5}} },        // pet XP x2 while active
-    { "Stardust Elixir",        PK_STAR,  2, {{ASTRALITE, 12}, {SOLARIUM, 9}, {LUNARITE, 7}, {CELESTIUM, 4}} },      // treasure chests twice as likely while active
+    { "Ember Tonic",            PK_EMBER, 2, {{MITHRIL, 16}, {ADAMANTITE, 12}, {STARMETAL, 7}, {VOIDSTONE, 4}} },   // boss damage x2
+    { "Frost Draught",          PK_FROST, 2, {{FROSTITE, 16}, {GLACIUM, 12}, {CRYOLITE, 9}, {RIMESTEEL, 5}} },     // the combo drains half as fast and waits twice as long
+    { "Spore Tea",              PK_SPORE, 2, {{MYCELITE, 14}, {SPORITE, 10}, {VENOMITE, 8}, {LUMINITE, 5}} },      // pet XP x2, pets hit 50% harder
+    { "Stardust Elixir",        PK_STAR,  2, {{ASTRALITE, 12}, {SOLARIUM, 9}, {LUNARITE, 7}, {CELESTIUM, 4}} },    // chests x2; past "every floor has one", the rest makes them rarer
     // Traveling merchant only (no recipe)
     { "Quadruple Fast Clicks Potion", PK_FAST,  4, {{0, 0}} },
     { "Quadruple Money Potion",       PK_MONEY, 4, {{0, 0}} },
@@ -883,7 +897,7 @@ static int   roomFade;                 // black fade when you walk in or out of 
 static int   alchTab;                  // Alchemist: 0 brew, 1 merchant potions
 static int   statFish;                 // fish caught (Riverside)
 static int   fishLure;                 // Golden Lure casts left
-#define FISH_SPECIES 20          // V1.7: eight more species landed in the other worlds' pools
+#define FISH_SPECIES 24          // 12 that bite anywhere + 3 that live in each rebirth world
 static int   fishCaught[FISH_SPECIES];  // Fish Log: how many of each fish you've landed (FISH[] order)
 static int   fishRewards;               // Fish Log milestone rewards already given (bit mask, FL_* below)
 #define ANGLER_VALUE_PCT 5              // Master Angler (every fish in the log): ore sells for +5% forever
@@ -896,8 +910,9 @@ static int   statDrip;                  // Drip fish caught in total
 #define DRIP_VALUE_PCT 5                // Drip Lord (every Drip fish): ore sells for another +5% forever
 static int   dripSpecies(void);         // Drip species caught (Riverside section)
 static int   merchantNight = -1;       // night (sceneryDayNumber) the merchant's stock belongs to
-static int   merchantBought;           // sold-out slots of that night (bit mask)
-static int   merchantRolled = -1;      // night the deals[] array was filled for (not saved)
+static int   merchantBought;           // sold out tonight (bit mask, MB_* in the Merchant section)
+static int   merchantTab;              // 0 tonight's goods, 1 Star Exchange
+static int   dripCharm;                // Drip Charm casts left: every fish that bites is a Drip fish
 static int   bossBait;                 // V1.7: Boss Bait charges from the merchant (+50% payout on a boss win)
 static int   merchantForced = -1;      // debug cheat: the merchant comes this night
 static int   statsTab;                 // 0 stats, 1 achievements (Trophy Hall), 2 ores
@@ -1625,6 +1640,7 @@ static void placeChest(bool force) {
     pct = pct * potionMultOf(PK_STAR);               // Stardust Elixir (V1.7 Hermes): World Brew doubles the chest roll
     if (wxFrames > 0 && wxKind == TOWNWX_STARFALL) pct = pct * (100 + WX_STARFALL_PCT) / 100;   // V1.7 Hermes: Starfall brings more chests
     pct = pct * floorRows() / STD_ROWS;              // longer floors: as many chests per minute as before
+    int spare = potFrames[PK_STAR] > 0 && pct > 100 ? pct - 100 : 0;      // Stardust Elixir past a sure chest: a better one instead
     if (!force && rand() % 100 >= pct) return;
     int n = 0;
     for (int y = 0; y < ROWS; y++)
@@ -1639,6 +1655,7 @@ static void placeChest(bool force) {
     // V1.7.0 (Hermes): Treasure Seeker can roll this chest one rarity better (never past the best)
     if (runMod == MOD_TREASURE && rand() % 100 < modValue(MOD_TREASURE, modLevel[MOD_TREASURE])
         && chestRarity < NUM_CHEST_RARITIES - 1) chestRarity++;
+    if (rand() % 100 < spare && chestRarity < NUM_CHEST_RARITIES - 1) chestRarity++;
     int k = rand() % n;
     for (int y = 0; y < ROWS; y++)
         for (int x = 0; x < COLS; x++)
@@ -1979,6 +1996,7 @@ static bool buildSave(void) {
     putInt("merchant.night", merchantNight);
     putInt("merchant.bought", merchantBought);
     putInt("merchant.bait", bossBait);        // V1.7: Boss Bait charges survive nights and saves
+    putInt("fish.charm", dripCharm);
     for (int c = 0; c < NUM_CAVES; c++) {
         putNamed("caveFloor", CAVES[c].name, caveFloor[c]);
         putNamed("deepest", CAVES[c].name, deepest[c]);
@@ -2268,14 +2286,11 @@ static const char* const V3_ORES[23] = {
 static const char* const V3_UPGRADES[6] = {
     "Backpack", "Click Damage", "Fast Clicks", "Fast Click Damage", "Crit Chance", "Ore Value",
 };
-static const char* const V3_POTIONS[NUM_POTIONS] = {   // save keys, must match RECIPES[p].name exactly (V1.7: brews + x4/x5 ride too)
+static const char* const V3_POTIONS[6] = {
     "Double Fast Clicks Potion", "Double Money Potion", "Double Luck Potion",
     "Triple Fast Clicks Potion", "Triple Money Potion", "Triple Luck Potion",
-    "Ember Tonic", "Frost Draught", "Spore Tea", "Stardust Elixir",
-    "Quadruple Fast Clicks Potion", "Quadruple Money Potion", "Quadruple Luck Potion",
-    "Quintuple Fast Clicks Potion", "Quintuple Money Potion", "Quintuple Luck Potion",
 };
-static const char* const V3_KINDS[NUM_PKINDS] = { "Fast Clicks", "Money", "Luck", "Ember", "Frost", "Spore", "Stardust" };   // save keys, same as KIND_NAMES
+static const char* const V3_KINDS[3] = { "Fast Clicks", "Money", "Luck" };
 static const char* const V3_CAVES[2] = { "Normal Cave", "Rebirth Cave 1" };
 
 typedef struct {
@@ -2284,8 +2299,8 @@ typedef struct {
     int money, rebirths, rebirthUnlocked;
     int inventory[23];
     int upgradeLevel[6];
-    int potions[NUM_POTIONS];   // V1.7: brews included (named keys, so old coop saves still load)
-    int potMult[NUM_PKINDS], potFrames[NUM_PKINDS];   // V1.7 brews ride along with the classics (save keys are named, so old saves load fine)
+    int potions[6];                    // the v4.2 file's own sizes: never grow them with the game
+    int potMult[3], potFrames[3];
     int grid[15][14], hp[15][14], maxHp[15][14];
     float playerX;
     u32 checksum;
@@ -2325,8 +2340,8 @@ static bool convertOldSave(const char* path) {
     }
     for (int t = 1; t < 23; t++) putNamed("inv", V3_ORES[t], s.inventory[t]);
     for (int u = 0; u < 6; u++)  putNamed("up", V3_UPGRADES[u], s.upgradeLevel[u]);
-    for (int i = 0; i < NUM_POTIONS; i++)  putNamed("potion", V3_POTIONS[i], s.potions[i]);   // V1.7: carry the brews to guests too
-    for (int k = 0; k < NUM_PKINDS; k++) {   // V1.7: coop saves carry the World Brews too
+    for (int i = 0; i < 6; i++)  putNamed("potion", V3_POTIONS[i], s.potions[i]);
+    for (int k = 0; k < 3; k++) {
         putNamed("potMult", V3_KINDS[k], s.potMult[k]);
         putNamed("potFrames", V3_KINDS[k], s.potFrames[k]);
     }
@@ -2377,14 +2392,14 @@ static void applySave(void) {
     petIntroSeen = getInt("petIntro", 0) != 0;
     statFish = (int)clampLL(getInt("fish.caught", 0), 0, 2000000000);
     fishLure = (int)clampLL(getInt("fish.lure", 0), 0, 100000);
-    fishRewards = (int)clampLL(getInt("fish.rewards", 0), 0, 127);   // V1.7: bits now reach the world-pool flags; old saves stay valid
+    dripCharm = (int)clampLL(getInt("fish.charm", 0), 0, 1000);
+    fishRewards = (int)clampLL(getInt("fish.rewards", 0), 0, 127);   // FL_* + one bit per world's own fish
     for (int i = 0; i < FISH_SPECIES; i++) fishCaught[i] = (int)clampLL(getNamed("fishlog", fishName(i), 0), 0, 2000000000);
     statDrip = (int)clampLL(getInt("fish.drip", 0), 0, 2000000000);
     dripRewards = (int)clampLL(getInt("fish.driprewards", 0), 0, 7);
     for (int i = 0; i < FISH_SPECIES; i++) dripCaught[i] = (int)clampLL(getNamed("driplog", fishName(i), 0), 0, 2000000000);
     merchantNight = (int)clampLL(getInt("merchant.night", -1), -1, 2000000000);
-    merchantBought = (int)clampLL(getInt("merchant.bought", 0), 0, 255);
-    merchantRolled = -1;
+    merchantBought = (int)clampLL(getInt("merchant.bought", 0), 0, 0xffff);
     bossBait        = (int)clampLL(getInt("merchant.bait", 0), 0, 3);   // V1.7: Boss Bait charges (old saves: 0)
     petTopX = playerX - 18.0f;
 
@@ -2407,7 +2422,7 @@ static void applySave(void) {
         potions[i] = (int)clampLL(getNamed("potion", RECIPES[i].name, 0), 0, 100000);
     for (int k = 0; k < NUM_PKINDS; k++) {
         potMult[k]   = (int)clampLL(getNamed("potMult", KIND_NAMES[k], 0), 0, 10);
-        potFrames[k] = (int)clampLL(getNamed("potFrames", KIND_NAMES[k], 0), 0, POTION_MAX_FRAMES * 2);   // x2: Long Brew Lv 10
+        potFrames[k] = (int)clampLL(getNamed("potFrames", KIND_NAMES[k], 0), 0, POTION_MAX_FRAMES * 4);   // room for Long Brew + Brewmaster
     }
 
     const char* pk = getStr("pickaxe");
@@ -2895,7 +2910,6 @@ static void runCheat(int id) {
         case CH_MERCHANT:
             if (!sceneryIsNight()) sceneryAddTime(scenerySecsToSwitch() + 1);   // skip to nightfall
             merchantForced = sceneryDayNumber();
-            merchantRolled = -1;
             setToast("Debug: the merchant is at the Riverside tonight");
             break;
     }
@@ -3064,7 +3078,7 @@ static void defeatBoss(void) {
     targetsLeft = 0;
     playExplosion();
     playSfx(SFX_SELL);
-    if (baitBonus > 0)                                 setToast("BOSS DEFEATED! Boss Bait paid +$%s", moneyStr(baitBonus));
+    if (baitBonus > 0)                                 setToast("BOSS DEFEATED! +$%s (Boss Bait +50%%)", moneyStr(bossPayout + baitBonus));
     else if (timed)                                    setToast("BOSS DEFEATED with %ds to spare! +$%s", left, moneyStr(bossPayout));
     else                                               setToast("BOSS DEFEATED! +$%s", moneyStr(bossPayout));
     if (floorNum >= maxFloor()) {               // the world's final boss drops its key (co-op: everyone gets one)
@@ -3264,7 +3278,7 @@ static void rollQuestReward(Quest* q, bool ingredients) {
     if (curCave != 0) ingredients = false;     // (chase #58: potion ingredients are Haven ores; other worlds pay in their own cash)
     if (ingredients) {
         bool deep = rebirths > 0 || deepestAny() >= 76;           // triple potions use floor 76-100 ores
-        q->recipe = deep ? NUM_CLASSIC_KINDS + rand() % (NUM_CRAFTABLE - NUM_CLASSIC_KINDS) : rand() % NUM_CLASSIC_KINDS;   // V1.7: deep runs now hand out World Brew ingredients too
+        q->recipe = deep ? randTriple() : randDouble();           // (World Brews take other worlds' ores: never from Haven's board)
     } else {
         long long c = floorWorth() * QUEST_CASH_FLOORS;
         if (c < 200) c = 200;
@@ -3649,9 +3663,9 @@ static void comboHit(int cx, int cy, int weightPct) {
 static void comboTick(void) {
     if (floorCleared || fxTimer > 0) return;         // the "Next Floor" screen doesn't break your combo
     int steady = upgradeLevel[UP_STEADY];                                   // Steady Hands: slower drain, longer grace
-    int frostMult = potionMultOf(PK_FROST);                                // Frost Draught (V1.7 Hermes): each step past x1 chills the drain further
-    comboMeter -= comboMeter / COMBO_TAU * (100 - STEADY_PCT * steady) * 100 / (100 + FROST_CHILL_PCT * (frostMult - 1));
-    if (++comboIdle >= COMBO_RESET_FRAMES + STEADY_WAIT * steady) comboMeter = 0;
+    int frost = potionMultOf(PK_FROST);                                     // Frost Draught: half the drain, twice the grace
+    comboMeter -= comboMeter / COMBO_TAU * (100 - STEADY_PCT * steady) / 100 / frost;
+    if (++comboIdle >= (COMBO_RESET_FRAMES + STEADY_WAIT * steady) * frost) comboMeter = 0;
 }
 
 // ===================================================================
@@ -4589,6 +4603,7 @@ static void petStrike(int id, int cx, int cy) {
     long long dmg = (long long)tapDamage() * p->dmgPct / 100 * (100 + PET_DMG_PER_LEVEL * (petLevel(id) - 1)) / 100
                     * (100 + PET_TRAIN_PCT * upgradeLevel[UP_PETDMG] + (hasPerk(PERK_STARPULL) ? STARPULL_PET_PCT : 0)
                        + SPOREFEED_PCT * worldUp(UP_SPOREFEED)) / 100                // + Spore Feed (Fungal)
+                    * (potFrames[PK_SPORE] > 0 ? 100 + SPORE_PET_PCT : 100) / 100       // Spore Tea
                     * runModPct(MOD_PETS) / 100;                        // Pet Pals (rebirth modifier)
     bool ab = petAbilityOn(id);
     if (ab && id == PAB_SMASH && ++petHits[id] >= PET_SMASH_EVERY) { petHits[id] = 0; dmg *= PET_SMASH_MULT; }
@@ -4782,77 +4797,88 @@ static float wxStrength(void) {             // fades the sky effect in and out
 // ---- Fishing ----
 #define FISH_LURE_CASTS   20    // Golden Lure: this many fish bite with rare fish 3x as likely
 enum { FS_READY, FS_WAIT, FS_BITE, FS_REEL, FS_DONE };
-enum { FC_ANY, FC_NIGHT, FC_GOLDRUSH, FC_METEORS };         // when a fish bites
-enum { FSP_NONE, FSP_RECIPES, FSP_TRIPLE, FSP_CASH };        // special catches
+enum { FC_ANY, FC_NIGHT, FC_GOLDRUSH, FC_METEORS, FC_HOME };   // when a fish bites (FC_HOME: at night, or during its world's own weather)
+enum { FSP_NONE, FSP_RECIPES, FSP_TRIPLE, FSP_CASH, FSP_BREW };        // special catches
 typedef struct {
     const char* name;
     u8 r, g, b;
     int weight;         // how often it bites (when it can)
-    int zonePct;        // width of the green catch zone (% of the bar): smaller = harder
-    int speed;          // how fast it darts around
+    int zonePct;        // width of the green catch zone (% of the bar): smaller = harder. Steep: 2% less
+    int speed;          // or 2 more speed (how fast it darts) costs about 30 catches in 100. Below 26 or past 18
+                        // the fish outruns the zone and nobody can land it
     int ore1, min1, max1, ore2, min2, max2;   // ingredients it brings up (ore2 = -1: none)
     u8 cond;            // FC_*: any time, night only, Gold Rush only, Meteor Shower only
     u8 special;         // FSP_*
     bool rare;          // the Golden Lure makes it 3x as likely
-    int world;          // V1.7: home cave (CAVES[] index) or -1 for any world
+    int world;          // home world (CAVES[] index), or -1: bites in every world
 } FishInfo;
 #define NUM_FISH FISH_SPECIES
+#define FISH_CLASSICS 12        // the first 12 bite anywhere; then three per rebirth world: common, rare, signature
+#define FISH_PER_WORLD 3
+// Same order as fishart.c's models
 static const FishInfo FISH[NUM_FISH] = {
-    // V1.7: world gates bites by cave; -1 = any world (the original twelve stayed universal)
     { "Pebble Perch",  150, 150, 165, 30, 34, 10, TIN,       3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
     { "Leadfin Loach", 105, 115, 160, 26, 32, 11, LEAD,      3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
-    { "Ruby Minnow",   235,  60,  70, 16, 28, 14, ARDITE,    2, 3, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
-    { "Steel Trout",   170, 185, 210, 12, 26, 16, TITANIUM,  3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
-    { "Glow Eel",      130, 240, 100,  9, 22, 19, OSMIUM,    2, 4, URANIUM, 1, 3, FC_ANY,      FSP_NONE,    true,  -1 },
-    { "Dragon Koi",    230,  70, 180,  5, 18, 23, DRACONIUM, 1, 2, URANIUM, 2, 3, FC_ANY,      FSP_NONE,    true,  -1 },
-    { "Golden Carp",   255, 215,  60,  2, 16, 26, -1,        0, 0, -1,      0, 0, FC_ANY,      FSP_RECIPES, true,  -1 },   // a Double + a Triple recipe
-    { "Moonfin",       175, 195, 255, 10, 26, 15, OSMIUM,    3, 5, URANIUM, 2, 3, FC_NIGHT,    FSP_NONE,    false, -1 },
-    { "Lantern Eel",   255, 220, 110,  5, 20, 21, DRACONIUM, 2, 3, OSMIUM,  2, 3, FC_NIGHT,    FSP_NONE,    true,  -1 },
-    { "Ghost Pike",    215, 230, 245,  2, 16, 25, -1,        0, 0, -1,      0, 0, FC_NIGHT,    FSP_TRIPLE,  true,  -1 },   // a Triple recipe
-    { "Gilded Goby",   255, 195,  40, 12, 24, 17, -1,        0, 0, -1,      0, 0, FC_GOLDRUSH, FSP_CASH,    false, -1 },   // coughs up gold coins
-    { "Starfall Ray",  255, 140, 100, 10, 18, 24, DRACONIUM, 2, 4, URANIUM, 3, 5, FC_METEORS,  FSP_NONE,    true,  -1 },
-    // V1.7: one common + one rare per world outside Haven; they only bite on their home Riverside
-    { "Ember Chub",      214,  82,  45, 20, 30, 14, MITHRIL,   2, 4, -1,    0, 0, FC_ANY, FSP_NONE, false, 1 },
-    { "Magmafin Eel",    235,  75,  60,  8, 24, 17, VOIDSTONE, 1, 3, -1,    0, 0, FC_ANY, FSP_NONE, true,  1 },
-    { "Rimefin Smelt",   195, 230, 250, 20, 30, 15, GLACIUM,   2, 4, -1,    0, 0, FC_ANY, FSP_NONE, false, 2 },
-    { "Aurora Pike",     165, 225, 245,  7, 22, 18, RIMESTEEL, 1, 3, -1,    0, 0, FC_ANY, FSP_NONE, true,  2 },
-    { "Sporecap Carp",   135, 195,  70, 20, 30, 13, SPORITE,   2, 4, -1,    0, 0, FC_ANY, FSP_NONE, false, 3 },
-    { "Venomfin Ray",    160, 215, 100,  7, 24, 16, VENOMITE,  1, 3, -1,    0, 0, FC_ANY, FSP_NONE, true,  3 },
-    { "Nebula Guppy",    205, 205, 250, 20, 30, 14, NEBULITE,  2, 4, -1,    0, 0, FC_ANY, FSP_NONE, false, 4 },
-    { "Stellar Sailfin", 230, 190, 140,  6, 20, 19, SOLARIUM,  1, 3, -1,    0, 0, FC_ANY, FSP_NONE, true,  4 },
+    { "Ruby Minnow",   235,  60,  70, 16, 30, 13, ARDITE,    2, 3, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
+    { "Steel Trout",   170, 185, 210, 12, 29, 13, TITANIUM,  3, 5, -1,      0, 0, FC_ANY,      FSP_NONE,    false, -1 },
+    { "Glow Eel",      130, 240, 100,  9, 28, 14, OSMIUM,    2, 4, URANIUM, 1, 3, FC_ANY,      FSP_NONE,    true,  -1 },
+    { "Dragon Koi",    230,  70, 180,  5, 28, 16, DRACONIUM, 1, 2, URANIUM, 2, 3, FC_ANY,      FSP_NONE,    true,  -1 },
+    { "Golden Carp",   255, 215,  60,  2, 28, 17, -1,        0, 0, -1,      0, 0, FC_ANY,      FSP_RECIPES, true,  -1 },   // a Double + a Triple potion
+    { "Moonfin",       175, 195, 255, 10, 29, 13, OSMIUM,    3, 5, URANIUM, 2, 3, FC_NIGHT,    FSP_NONE,    false, -1 },
+    { "Lantern Eel",   255, 220, 110,  5, 28, 15, DRACONIUM, 2, 3, OSMIUM,  2, 3, FC_NIGHT,    FSP_NONE,    true,  -1 },
+    { "Ghost Pike",    215, 230, 245,  2, 28, 16, -1,        0, 0, -1,      0, 0, FC_NIGHT,    FSP_TRIPLE,  true,  -1 },   // a Triple potion
+    { "Gilded Goby",   255, 195,  40, 12, 29, 14, -1,        0, 0, -1,      0, 0, FC_GOLDRUSH, FSP_CASH,    false, -1 },   // coughs up gold coins
+    { "Starfall Ray",  255, 140, 100, 10, 28, 16, DRACONIUM, 2, 4, URANIUM, 3, 5, FC_METEORS,  FSP_NONE,    true,  -1 },
+    // Crimson
+    { "Ember Chub",       214,  82,  45, 34, 32, 12, MITHRIL,   3, 5, -1,         0, 0, FC_ANY,  FSP_NONE, false, 1 },
+    { "Magmafin Eel",     235,  75,  60, 11, 29, 14, STARMETAL, 1, 3, VOIDSTONE,  1, 2, FC_ANY,  FSP_NONE, true,  1 },
+    { "Cinder Lionfish",  226,  80,  52,  7, 28, 15, -1,        0, 0, -1,         0, 0, FC_HOME, FSP_BREW, true,  1 },   // a bottle of its world's brew
+    // Frost
+    { "Rimefin Smelt",    195, 230, 250, 34, 31, 12, GLACIUM,   3, 5, -1,         0, 0, FC_ANY,  FSP_NONE, false, 2 },
+    { "Aurora Pike",      110, 255, 190, 11, 29, 14, CRYOLITE,  1, 3, RIMESTEEL,  1, 2, FC_ANY,  FSP_NONE, true,  2 },
+    { "Crystal Sturgeon", 130, 190, 255,  7, 28, 15, -1,        0, 0, -1,         0, 0, FC_HOME, FSP_BREW, true,  2 },
+    // Fungal
+    { "Sporecap Carp",    135, 195,  70, 34, 31, 12, SPORITE,   3, 5, -1,         0, 0, FC_ANY,  FSP_NONE, false, 3 },
+    { "Venomfin Ray",     160, 215, 100, 11, 29, 14, VENOMITE,  2, 3, LUMINITE,   1, 2, FC_ANY,  FSP_NONE, true,  3 },
+    { "Puffcap Blowfish", 222,  60,  56,  7, 28, 15, -1,        0, 0, -1,         0, 0, FC_HOME, FSP_BREW, true,  3 },
+    // Celestial
+    { "Nebula Guppy",     176, 168, 240, 34, 31, 13, ASTRALITE, 3, 4, -1,         0, 0, FC_ANY,  FSP_NONE, false, 4 },
+    { "Stellar Sailfin",  230, 190, 140, 11, 28, 14, SOLARIUM,  1, 3, LUNARITE,   1, 2, FC_ANY,  FSP_NONE, true,  4 },
+    { "Comet Angler",     120, 220, 255,  7, 28, 16, -1,        0, 0, -1,         0, 0, FC_HOME, FSP_BREW, true,  4 },
 };
 static const char* fishName(int i) { return FISH[i].name; }
 #define GOBY_CASH_MINUTES 2     // Gilded Goby: cash worth this many minutes of your income
 // Fish Log milestones: species caught -> reward (given once)
 #define FL_LURE_AT    4         // 4 species: a free Golden Lure
 #define FL_POTION_AT  8         // 8 species: a Quintuple Money Potion
-enum { FL_LURE = 1, FL_POTION = 2, FL_ANGLER = 4 };   // all 20 species: Master Angler (+5% ore value, golden rod)
-// V1.7: one bit per world pool — finishing a cave's exclusive species pays Star Shards once.
-#define WPOOL_SHARDS     3      // Star Shards paid for completing a world pool
-static const int FL_WPOOL[5] = { 0, 8, 16, 32, 64 };   // CAVES index -> reward bit (Haven has no exclusive species)
+enum { FL_LURE = 1, FL_POTION = 2, FL_ANGLER = 4 };   // every species: Master Angler (+5% ore value, golden rod)
+// Catching all three of a rebirth world's own fish pays Star Shards, once per world
+#define WPOOL_SHARDS     3
+static const int FL_WPOOL[5] = { 0, 8, 16, 32, 64 };   // CAVES index -> reward bit (Haven has no fish of its own)
 
 // ---- Drip fish: the rare, flashy version of every species ----
 // Shades, a gold chain and shimmering scales. Rarer than the normal fish,
 // a little harder to reel in, and it brings up far more.
 #define DRIP_PCT            6   // chance a bite is the Drip version (about 1 in 17)
 #define DRIP_PCT_LURE      10   // ... with a Golden Lure on
-#define DRIP_ORE_MULT       3   // Drip fish bring up 3x the ingredients / cash (Golden Carp: 2x, 4 potions)
+#define DRIP_ORE_MULT       3   // Drip fish bring up 3x the ingredients / cash (Golden Carp and signature fish: 2x)
 #define DRIP_BLING_MINUTES  1   // plus its gold chain, worth 1 minute of your income
-#define DRIP_ZONE_MINUS     3   // catch zone 3% of the bar narrower
-#define DRIP_SPEED_PLUS     3   // and it darts faster
+#define DRIP_ZONE_MINUS     2   // catch zone 2% of the bar narrower
+#define DRIP_SPEED_PLUS     1   // and it darts faster
 #define DL_LURE_AT          3   // 3 Drip species: 2 Golden Lures (40 casts)
 #define DL_CAP_AT           6   // 6 Drip species: the Drip Cap hat (Wardrobe, UL_DRIP)
 enum { DL_LURE = 1, DL_CAP = 2, DL_LORD = 4 };         // all species: Drip Lord (another +5% ore value, drip rod)
 
 static int   fishState, fishTimer, fishType;   // fishLure, statFish, fishCaught: with the game state (saved)
 static float fishPos, fishVel, fishGoal, zonePos, zoneVel, fishProg, fishBobX;
-static char  fishMsg[72];
+static char  fishMsg[96];
 static bool  fishNew;                           // the fish just landed is new to the log
 static int   fishLogSel;
 static bool  fishLogFromFishing;                // B in the log goes back to fishing
 static bool  fishDrip;                          // the hooked / landed fish is the Drip version
 static bool  dripNew;                           // ... and new to the Drip Log
 static int   fishLogPage;                       // 0 Fish Log, 1 Drip Log (L/R)
+static bool  dripCharmed;                       // the fish on the line came to the Drip Charm
 static float fishCastDist = 5, fishCastSide;    // 3D: where the bobber landed (units out / to the right)
 static int   fishLanded3D, fishLost3D;          // 3D: counters that start the catch leap / escape splash
 
@@ -4892,6 +4918,9 @@ void fishSync3D(void) {
     s->lost     = fishLost3D;
     s->goldRod  = (fishRewards & FL_ANGLER) != 0;
     s->dripRod  = (dripRewards & DL_LORD) != 0;
+    s->showSp   = menu == MENU_FISHLOG && townArea == 2 ? fishLogSel : -1;      // the Fish Log's showcase on the top screen
+    s->showDrip = fishLogPage == 1;
+    s->showDark = (fishLogPage == 1 ? dripCaught[fishLogSel] : fishCaught[fishLogSel]) <= 0;
 }
 
 // Co-op: hands your fishing game to coop.c, which sends it to the teammates so they see
@@ -4921,6 +4950,7 @@ static bool fishCanBite(int i) {
     case FC_NIGHT:    return sceneryIsNight();
     case FC_GOLDRUSH: return wxFrames > 0 && wxKind == TOWNWX_GOLDRUSH;
     case FC_METEORS:  return wxFrames > 0 && wxKind == TOWNWX_METEORS;
+    case FC_HOME:     return sceneryIsNight() || (wxFrames > 0 && wxKind == WX_WORLD[FISH[i].world]);
     default:          return true;
     }
 }
@@ -4931,18 +4961,15 @@ static int fishSpecies(void) {
 }
 static int rollFish(void) {
     int w[NUM_FISH], tot = 0;
-    for (int i = 0; i < NUM_FISH; i++) {                        // V1.7: world-locked fish only join the pool on their home cave
+    for (int i = 0; i < NUM_FISH; i++) {
         bool inWorld = FISH[i].world < 0 || FISH[i].world == curCave;
-        w[i] = (inWorld && fishCanBite(i)) ? FISH[i].weight * (fishLure > 0 && FISH[i].rare ? 3 : 1) : 0;
+        w[i] = (inWorld && fishCanBite(i)) ? FISH[i].weight * 4 * (fishLure > 0 && FISH[i].rare ? 3 : 1) : 0;
+        if (curCave > 0 && FISH[i].world < 0 && !FISH[i].rare && FISH[i].cond == FC_ANY) w[i] /= 4;   // Haven's everyday fish are guests out here: over half the bites are the world's own
         tot += w[i];
     }
     int r = rand() % tot;
     for (int i = 0; i < NUM_FISH; i++) { if (r < w[i]) return i; r -= w[i]; }
     return 0;
-}
-static void addRecipeIngredients(int recipe) {
-    for (int j = 0; j < 4; j++)
-        if (RECIPES[recipe].ing[j][1] > 0) inventory[RECIPES[recipe].ing[j][0]] += RECIPES[recipe].ing[j][1];
 }
 static void fishLogMilestones(void) {
     int n = fishSpecies();
@@ -4956,15 +4983,15 @@ static void fishLogMilestones(void) {
         potions[POT_MONEY5]++;
         setToast("Fish Log %d/%d! Reward: a Quintuple Money Potion", n, NUM_FISH);
     }
-    // V1.7: finishing a world's exclusive pool pays Star Shards (only species with a home count)
+    // all of a world's own fish caught: Star Shards
     for (int w = 0; w < NUM_CAVES; w++) {
-        if (!FL_WPOOL[w]) continue;                            // Haven has no exclusive species
+        if (!FL_WPOOL[w] || (fishRewards & FL_WPOOL[w])) continue;      // no fish of its own, or already paid
         int tot = 0, got = 0;
         for (int i = 0; i < NUM_FISH; i++) if (FISH[i].world == w) { tot++; if (fishCaught[i] > 0) got++; }
         if (tot && got >= tot) {
             fishRewards |= FL_WPOOL[w];
             starShards += WPOOL_SHARDS;
-            setToast("%s pool complete! +%d Star Shards", CAVES[w].name, WPOOL_SHARDS);
+            setToast("All %s fish caught! +%d Star Shards", CAVES[w].name, WPOOL_SHARDS);
         }
     }
     if (n >= NUM_FISH && !(fishRewards & FL_ANGLER)) {   // Master Angler gets the last word when everything lands at once
@@ -4988,6 +5015,17 @@ static void dripLogMilestones(void) {
         setToast("DRIP LORD! Ore sells for another +%d%% forever", DRIP_VALUE_PCT);
     }
 }
+// Fish bring ore up to the backpack; what doesn't fit is sold on the spot. Returns that cash
+static long long fishOre(int ore, int n) {
+    int room = backpackCap() - backpackCount(), fit = n < room ? n : room > 0 ? room : 0;
+    inventory[ore] += fit;
+    if (fit == n) return 0;
+    long long c = baseWorthOf(ore, n - fit);
+    if (c < 1) c = 1;
+    addMoney(c);
+    statEarned += c;
+    return c;
+}
 static void landFish(void) {
     const FishInfo* f = &FISH[fishType];
     const char* nm = hookedName();
@@ -5004,36 +5042,37 @@ static void landFish(void) {
         if (dripCaught[fishType] < 2000000000) dripCaught[fishType]++;
     }
     fishLanded3D++;
+    if (fishLure > 0) fishLure--;             // lures and charms are used up by the fish you land, not the ones that get away
+    if (dripCharmed && dripCharm > 0) dripCharm--;
     playSfx(SFX_BUY);
     if (fishDrip) playSfx(SFX_ALCH_OPEN);
-    if (f->special == FSP_RECIPES) {          // ingredients may overfill the backpack, like quest rewards
-        int n = fishDrip ? 2 : 1;
-        for (int k = 0; k < n; k++) {
-            int d = rand() % (NUM_CRAFTABLE / 2), t = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2);
-            addRecipeIngredients(d);
-            addRecipeIngredients(t);
-        }
-        snprintf(fishMsg, sizeof(fishMsg), "%s! Ingredients for %d potions!", fishDrip ? "DRIP GOLDEN CARP" : "GOLDEN CARP", 2 * n);
+    int two = fishDrip ? 2 : 1;
+    if (f->special == FSP_RECIPES) {
+        for (int k = 0; k < two; k++) { potions[randDouble()]++; potions[randTriple()]++; }
+        snprintf(fishMsg, sizeof(fishMsg), "%s! %d Double + %d Triple potion%s", fishDrip ? "DRIP GOLDEN CARP" : "GOLDEN CARP", two, two, fishDrip ? "s" : "");
     } else if (f->special == FSP_TRIPLE) {
-        int t = 0;
-        for (int k = 0; k < mult; k++) { t = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2); addRecipeIngredients(t); }
-        if (fishDrip) snprintf(fishMsg, sizeof(fishMsg), "DRIP GHOST PIKE! Ingredients for %d Triple potions", mult);
-        else          snprintf(fishMsg, sizeof(fishMsg), "GHOST PIKE! Ingredients for a %s", RECIPES[t].name);
+        int t = randTriple();
+        for (int k = 0; k < mult; k++) potions[k ? randTriple() : t]++;
+        if (fishDrip) snprintf(fishMsg, sizeof(fishMsg), "DRIP GHOST PIKE! %d Triple potions", mult);
+        else          snprintf(fishMsg, sizeof(fishMsg), "GHOST PIKE! A %s", RECIPES[t].name);
+    } else if (f->special == FSP_BREW) {
+        int bp = brewPotionOf(f->world);
+        if (bp >= 0) {
+            potions[bp] += two;
+            snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s", nm, two, RECIPES[bp].name);
+        }
     } else if (f->special == FSP_CASH) {
         long long c = niceRound(incomePerMinute() * GOBY_CASH_MINUTES * mult);
         addMoney(c);
         statEarned += c;
         snprintf(fishMsg, sizeof(fishMsg), "%s! It coughed up $%s", nm, moneyStr(c));
     } else {
-        int a = (f->min1 + rand() % (f->max1 - f->min1 + 1)) * mult;
-        inventory[f->ore1] += a;
-        if (f->ore2 >= 0) {
-            int b = (f->min2 + rand() % (f->max2 - f->min2 + 1)) * mult;
-            inventory[f->ore2] += b;
-            snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s, +%d %s", nm, a, BLOCKS[f->ore1].name, b, BLOCKS[f->ore2].name);
-        } else {
-            snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s", nm, a, BLOCKS[f->ore1].name);
-        }
+        int a = (f->min1 + rand() % (f->max1 - f->min1 + 1)) * mult, b = 0;
+        if (f->ore2 >= 0) b = (f->min2 + rand() % (f->max2 - f->min2 + 1)) * mult;
+        long long sold = fishOre(f->ore1, a) + (b > 0 ? fishOre(f->ore2, b) : 0);
+        int n = b > 0 ? snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s, +%d %s", nm, a, BLOCKS[f->ore1].name, b, BLOCKS[f->ore2].name)
+                      : snprintf(fishMsg, sizeof(fishMsg), "%s! +%d %s", nm, a, BLOCKS[f->ore1].name);
+        if (sold > 0 && n < (int)sizeof(fishMsg)) snprintf(fishMsg + n, sizeof(fishMsg) - n, " (bag full: $%s)", moneyStr(sold));
     }
     if (fishDrip) {                           // the gold chain: a little extra cash on every Drip fish
         long long c = niceRound(incomePerMinute() * DRIP_BLING_MINUTES);
@@ -5048,7 +5087,7 @@ static void landFish(void) {
         setToast("NEW DRIP FISH! %s added to your Drip Log (%d/%d)", nm, dripSpecies(), NUM_FISH);
         dripLogMilestones();
     } else if (fishDrip && !fishNew) {
-        setToast("DRIP! %s landed, %dx rewards + its gold chain", nm, mult);
+        setToast("DRIP! %s landed, %dx rewards + its gold chain", nm, f->special == FSP_RECIPES || f->special == FSP_BREW ? two : mult);
     }
     saveDirty = true;
 }
@@ -5058,24 +5097,36 @@ static void openFishLog(bool fromFishing) {
     invOpen = false;
     playSfx(SFX_TAB);
 }
+#define FL_COLS   6
+#define FL_CELL_W 49
+#define FL_CELL_H 28
+static void fishCell(int i, int* x, int* y) {      // where fish i sits on the Fish Log page
+    int c = i % FL_COLS, r = i / FL_COLS;
+    *x = 6 + c * 51 + (c >= FISH_PER_WORLD ? 4 : 0);
+    *y = 29 + r * 30 + (r >= 2 ? (r - 1) * 12 : 0);
+}
 static void fishLogTick(u32 kDown) {
-    int s0 = fishLogSel;
-    if (kDown & KEY_DUP)    fishLogSel = (fishLogSel + NUM_FISH - 1) % NUM_FISH;
-    if (kDown & KEY_DDOWN)  fishLogSel = (fishLogSel + 1) % NUM_FISH;
-    if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {                                       // V1.7: swap columns within the current page
-        int ps = (fishLogSel / 12) * 12, c = NUM_FISH - ps; if (c > 12) c = 12;
-        int rows = (c + 1) / 2, slot = fishLogSel - ps;
-        fishLogSel = ps + ((slot < rows) ? slot + rows : slot - rows);
-    }
-    if (fishLogSel != s0) playSfx(SFX_CURSOR);
+    // all 24 on one page: 4 rows of 6 (the last two rows are the four worlds' own fish)
+    int s0 = fishLogSel, c = fishLogSel % FL_COLS, r = fishLogSel / FL_COLS, rows = NUM_FISH / FL_COLS;
+    if (kDown & KEY_DUP)    r = (r + rows - 1) % rows;
+    if (kDown & KEY_DDOWN)  r = (r + 1) % rows;
+    if (kDown & KEY_DLEFT)  c = (c + FL_COLS - 1) % FL_COLS;
+    if (kDown & KEY_DRIGHT) c = (c + 1) % FL_COLS;
+    fishLogSel = r * FL_COLS + c;
     if (kDown & (KEY_L | KEY_R)) { fishLogPage ^= 1; playSfx(SFX_TAB); }   // Fish Log <-> Drip Log
-    if (kDown & KEY_TOUCH) {                                               // touch the page tabs at the top
+    if (kDown & KEY_TOUCH) {                                               // touch a page tab or a fish
         touchPosition t;
         hidTouchRead(&t);
         if (t.py < 26) { int p = t.px < 160 ? 0 : 1; if (p != fishLogPage) { fishLogPage = p; playSfx(SFX_TAB); } }
+        for (int i = 0; i < NUM_FISH; i++) {
+            int x, y;
+            fishCell(i, &x, &y);
+            if (t.px >= x && t.px < x + FL_CELL_W && t.py >= y && t.py < y + FL_CELL_H) fishLogSel = i;
+        }
     }
+    if (fishLogSel != s0) playSfx(SFX_CURSOR);
     if (kDown & (KEY_B | KEY_Y)) {
-        if (fishLogFromFishing) { menu = MENU_FISH; fishState = FS_READY; }
+        if (fishLogFromFishing) { menu = MENU_FISH; fishState = FS_READY; fishType = -1; }
         else menu = MENU_NONE;
     }
     fishSync3D();
@@ -5115,8 +5166,8 @@ static void fishTickInner(u32 kDown, u32 kHeld) {
     case FS_BITE:
         if (a) {
             fishType = rollFish();
-            fishDrip = rand() % 100 < (fishLure > 0 ? DRIP_PCT_LURE : DRIP_PCT) + (wxFrames > 0 && wxKind == TOWNWX_AURORA ? WX_AURORA_DRIP : 0);   // V1.7 Hermes: Aurora Night raises drip odds
-            if (fishLure > 0) fishLure--;
+            dripCharmed = dripCharm > 0;
+            fishDrip = dripCharmed || rand() % 100 < (fishLure > 0 ? DRIP_PCT_LURE : DRIP_PCT) + (wxFrames > 0 && wxKind == TOWNWX_AURORA ? WX_AURORA_DRIP : 0);   // V1.7 Hermes: Aurora Night raises drip odds
             fishState = FS_REEL;
             fishPos = 0.5f; fishVel = 0; fishGoal = (rand() % 100) / 100.0f;
             zonePos = 0.5f - fishZonePct(fishType) / 200.0f; zoneVel = 0;
@@ -5145,7 +5196,7 @@ static void fishTickInner(u32 kDown, u32 kHeld) {
         if (fishPos < 0) { fishPos = 0; fishVel = 0; }
         if (fishPos > 1) { fishPos = 1; fishVel = 0; }
         bool inside = fishPos >= zonePos && fishPos <= zonePos + zw;
-        fishProg += inside ? 0.0065f : -0.0042f;
+        fishProg += inside ? 0.0065f : -0.0036f;
         if (fishProg >= 1) { landFish(); fishState = FS_DONE; fishTimer = 130; }
         else if (fishProg <= 0) {
             char m[72];
@@ -5188,7 +5239,6 @@ static void worldMoveToPlaza(void) {
     int spot = coopMyDockSpot();                // player color 0..3: stand side by side, not inside each other
     if (spot >= 0) c3p.x = (spot - 1.5f) * 1.3f;
     townArea = 0;
-    merchantRolled = -1;                        // V1.7: changing worlds re-stocks the merchant for tonight
     saveDirty = true;
 }
 
@@ -5201,14 +5251,24 @@ static void worldMoveToPlaza(void) {
 #define DEAL_TREAT_MINUTES  2
 #define DEAL_LURE_MINUTES   1
 #define DEAL_TREAT_XP       1500 // Pet Treat: XP for each pet following you
-#define DEAL_BREW_MINUTES   4    // V1.7: World Brew Bundle costs this many income minutes (two doses of your world's brew)
-#define DEAL_BAIT_MINUTES   2    // V1.7: Boss Bait is about a treat's price
-#define STAR_CACHE_STARS    6    // V1.7: Star Cache price in Star Shards (the Haggler discounts it too)
-enum { DEAL_POTION, DEAL_CRATE, DEAL_TREAT, DEAL_LURE, DEAL_BREW, DEAL_SHARD, DEAL_BOSSBAIT, NUM_DEAL_KINDS };
-// V1.7: stock follows your world - rebirth caves (curCave 1-4) also carry their brew bundle and Boss Bait;
-// Haven nights keep the classic pool. Star Caches are priced in Star Shards, everything else in money.
+#define DEAL_BREW_MINUTES   4    // two bottles of this world's brew
+#define DEAL_BAIT_MINUTES   2
+#define BAIT_MAX            3
+enum { DEAL_POTION, DEAL_CRATE, DEAL_TREAT, DEAL_LURE, DEAL_BREW, DEAL_BOSSBAIT, NUM_DEAL_KINDS };
+// Slots 0-1: x4 / x5 potions, the same in every world that night. Slots 2-3 belong to the world the
+// wagon is in: Haven gets two of crate / treat / lure, a rebirth world always gets its own brew.
 typedef struct { int kind, potion; long long price; } Deal;
 static Deal deals[MERCHANT_SLOTS];
+
+// The Star Exchange (second tab): paid in Star Shards, each once a night
+enum { SX_CACHE, SX_CHARM, SX_TREAT, SX_TRADE, NUM_SX };
+static const int SX_COST[NUM_SX] = { 4, 3, 3, 0 };
+#define SX_CACHE_BREWS   3       // Star Cache: this many brews of the world (Haven: Triples) + a Quintuple
+#define SX_CHARM_CASTS   3       // Drip Charm: the next 3 fish you land are Drip fish
+#define SX_TRADE_BOTTLES 3       // ... and this many brews (Haven: Triples) trade in for one Star Shard
+// merchantBought bits: slots 0-1, then slots 2-3 per world, then the exchange
+static int mbSlot(int i) { return 1 << (i < 2 ? i : i + 2 * curCave); }
+static int mbStar(int i) { return 1 << (2 + 2 * NUM_CAVES + i); }
 
 static bool merchantComesOn(int night) {
     return night == merchantForced || (int)(mixHash((u32)night * 2654435761u + 77u) % 100) < MERCHANT_NIGHT_PCT;
@@ -5220,55 +5280,53 @@ static long long dealPrice(int minutes) {
     if (p < 250) p = 250;
     return niceRound(p);
 }
-static void merchantRoll(void) {                // stock for tonight (same every time you load this night)
+static void merchantRoll(void) {                // tonight's stock here (the same every time you look), at today's prices
+    static const int MINUTES[NUM_DEAL_KINDS] = { DEAL_POT4_MINUTES, DEAL_CRATE_MINUTES, DEAL_TREAT_MINUTES, DEAL_LURE_MINUTES,
+                                                 DEAL_BREW_MINUTES, DEAL_BAIT_MINUTES };
     int night = sceneryDayNumber();
-    if (merchantRolled == night) return;
-    merchantRolled = night;
     if (merchantNight != night) { merchantNight = night; merchantBought = 0; }
-    u32 h = mixHash((u32)night * 40503u + 991u);
+    u32 h = mixHash((u32)night * 40503u + 991u), hw = mixHash(h + (u32)curCave * 7919u);
     int k1 = h % 3, k2 = (k1 + 1 + (h >> 4) % 2) % 3;
     bool five = (h >> 8) % 100 < 55;
     deals[0].kind = DEAL_POTION; deals[0].potion = POT_FAST4 + k1;
     deals[1].kind = DEAL_POTION; deals[1].potion = (five ? POT_FAST5 : POT_FAST4) + k2;
-    int pool = curCave > 0 ? 4 : 2;   // V1.7: rebirth caves widen the evening's pool with the brew bundle + Boss Bait
-    int d1 = 1 + (h >> 12) % (pool + 1), d2 = 1 + ((h >> 12) % (pool + 1) + 1 + (h >> 16) % 2) % (pool + 1);   // two different deals
-    deals[2].kind = d1; deals[2].potion = -1;
-    deals[3].kind = d2; deals[3].potion = -1;
-    if ((h >> 24) % 100 < 30) deals[2 + ((h >> 28) & 1)].kind = DEAL_SHARD;   // V1.7: ~30% of nights one slot is a Star Cache
-    for (int i = 0; i < MERCHANT_SLOTS; i++) {
-        int m = deals[i].kind == DEAL_POTION ? (RECIPES[deals[i].potion].mult >= 5 ? DEAL_POT5_MINUTES : DEAL_POT4_MINUTES)
-              : deals[i].kind == DEAL_CRATE ? DEAL_CRATE_MINUTES : deals[i].kind == DEAL_TREAT ? DEAL_TREAT_MINUTES
-              : deals[i].kind == DEAL_LURE  ? DEAL_LURE_MINUTES  : deals[i].kind == DEAL_BREW ? DEAL_BREW_MINUTES : DEAL_BAIT_MINUTES;
-        deals[i].price = deals[i].kind == DEAL_SHARD ? 0 : dealPrice(m);   // V1.7: Star Caches ignore money - they cost shards
+    if (curCave > 0) {
+        int r = hw % 100;
+        deals[2].kind = DEAL_BREW;
+        deals[3].kind = r < 40 ? DEAL_BOSSBAIT : r < 65 ? DEAL_CRATE : r < 85 ? DEAL_TREAT : DEAL_LURE;
+    } else {
+        int d = hw % 3;                           // two different ones out of crate, treat and lure
+        deals[2].kind = DEAL_CRATE + d;
+        deals[3].kind = DEAL_CRATE + (d + 1 + (hw >> 8) % 2) % 3;
     }
-}
-#define BREW_POT_BASE   6    // V1.7: RECIPES rows - classics 0-5, then Ember..Stardust start at 6, one per world
-static int brewPotionOf(int cave) { return cave > 0 && cave < NUM_CAVES ? BREW_POT_BASE + cave : -1; }  // Haven: none
-static int starCachePrice(void) {                                  // V1.7: Star Caches pay in Star Shards, Haggler discounts them too
-    long long p = (long long)STAR_CACHE_STARS * (100 - HAGGLE_PCT * upgradeLevel[UP_HAGGLE]) / 100;
-    if (wxFrames > 0 && wxKind == TOWNWX_MARKET) p = p * (100 - WX_MARKET_PCT) / 100;   // V1.7 Hermes: Market Day discounts the cache too
-    return p < 1 ? 1 : (int)p;
+    for (int i = 0; i < MERCHANT_SLOTS; i++) {
+        bool x5 = deals[i].kind == DEAL_POTION && RECIPES[deals[i].potion].mult >= 5;
+        if (deals[i].kind != DEAL_POTION) deals[i].potion = -1;
+        deals[i].price = dealPrice(x5 ? DEAL_POT5_MINUTES : MINUTES[deals[i].kind]);
+    }
 }
 static const char* dealName(int i) {
     switch (deals[i].kind) {
     case DEAL_POTION: return RECIPES[deals[i].potion].name;
-    case DEAL_CRATE:  return "Ingredient Crate";
+    case DEAL_CRATE:  return "Potion Crate";
     case DEAL_TREAT:  return "Pet Treat";
-    case DEAL_BREW:   return "World Brew Bundle";      // V1.7
-    case DEAL_SHARD:  return "Star Cache";             // V1.7
-    case DEAL_BOSSBAIT: return "Boss Bait";            // V1.7
+    case DEAL_BREW: {
+        static char b[40];
+        snprintf(b, sizeof b, "2x %s", curCave > 0 ? RECIPES[brewPotionOf(curCave)].name : "World Brew");
+        return b;
+    }
+    case DEAL_BOSSBAIT: return "Boss Bait";
     default:          return "Golden Lure";
     }
 }
 static void dealInfo(int i, char* out, size_t n) {
+    int mins = (potionFrames() + 3599) / 3600;
     switch (deals[i].kind) {
-    case DEAL_POTION: snprintf(out, n, "%s x%d for %d minutes", KIND_LABELS[RECIPES[deals[i].potion].kind], RECIPES[deals[i].potion].mult,
-                               (potionFrames() + 3599) / 3600); break;
-    case DEAL_CRATE:  snprintf(out, n, "Ingredients for 2 Triple potions"); break;
+    case DEAL_POTION: snprintf(out, n, "%s x%d for %d minutes", KIND_LABELS[RECIPES[deals[i].potion].kind], RECIPES[deals[i].potion].mult, mins); break;
+    case DEAL_CRATE:  snprintf(out, n, "Two surprise Triple potions, ready to drink"); break;
     case DEAL_TREAT:  snprintf(out, n, "+%d XP for each pet following you", DEAL_TREAT_XP); break;
-    case DEAL_BREW:   snprintf(out, n, "Two doses of %s", curCave > 0 ? RECIPES[brewPotionOf(curCave)].name : "a world brew"); break;
-    case DEAL_SHARD:  snprintf(out, n, "World brew + ore bundles, for %d Star Shards", starCachePrice()); break;
-    case DEAL_BOSSBAIT: snprintf(out, n, "Your next boss win pays +50%% (hold up to 3)"); break;
+    case DEAL_BREW:   snprintf(out, n, "%s", curCave > 0 ? BREW_INFO[curCave - 1] : ""); break;
+    case DEAL_BOSSBAIT: snprintf(out, n, "Your next boss pays +50%% (you carry %d of %d)", bossBait, BAIT_MAX); break;
     default:          snprintf(out, n, "Next %d fish: rare fish 3x as likely", FISH_LURE_CASTS); break;
     }
 }
@@ -5277,60 +5335,120 @@ static long long dealCost(int i) {      // tonight's price - Haggler (- Market D
     if (wxFrames > 0 && wxKind == TOWNWX_MARKET) p = p * (100 - WX_MARKET_PCT) / 100;   // V1.7 Hermes: Market Day also discounts the deals
     return p < 1 ? 1 : p;
 }
+static int sxCost(int i) {               // Star Exchange price in Star Shards: Haggler and Market Day count here too (rounded up)
+    int pct = 100 - HAGGLE_PCT * upgradeLevel[UP_HAGGLE];
+    if (wxFrames > 0 && wxKind == TOWNWX_MARKET) pct = pct * (100 - WX_MARKET_PCT) / 100;
+    int c = (SX_COST[i] * pct + 99) / 100;
+    return c < 1 ? 1 : c;
+}
+static bool petCanLevel(int id) { return id >= 0 && petLevel(id) < PET_MAX_LEVEL; }
+static bool petsCanLevel(void) {          // for the two treats: says why not
+    if (petCanLevel(petActive) || petCanLevel(petActive2)) return true;
+    setToast(petActive < 0 ? "Bring a pet along first" : "Your pets are already max level");
+    playSfx(SFX_DENY);
+    return false;
+}
+// How many bottles the shard trade can take here: this world's brew, or (Haven) any Triples
+static int tradeBottles(void) {
+    if (curCave > 0) return potions[brewPotionOf(curCave)];
+    int n = 0;
+    for (int k = 0; k < NUM_CLASSIC_KINDS; k++) n += potions[POT_FAST3 + k];
+    return n;
+}
+static void sxName(int i, char* out, size_t n) {
+    static const char* const NM[NUM_SX] = { "Star Cache", "Drip Charm", "Star Treat", "Trade in for a shard" };
+    snprintf(out, n, "%s", NM[i]);
+}
+static void sxInfo(int i, char* out, size_t n) {
+    const char* what = curCave > 0 ? RECIPES[brewPotionOf(curCave)].name : "Triple potion";
+    switch (i) {
+    case SX_CACHE: snprintf(out, n, "%dx %s and a Quintuple potion", SX_CACHE_BREWS, what); break;
+    case SX_CHARM: snprintf(out, n, "The next %d fish you land are Drip fish", SX_CHARM_CASTS); break;
+    case SX_TREAT: snprintf(out, n, "Every pet following you gains a level"); break;
+    default:       snprintf(out, n, "Give %dx %s (you have %d)", SX_TRADE_BOTTLES, what, tradeBottles()); break;
+    }
+}
+static void buyStar(int i) {
+    if (i < 0 || i >= NUM_SX) return;
+    if (merchantBought & mbStar(i)) { setToast("Once a night! Come back another night"); playSfx(SFX_DENY); return; }
+    if (i == SX_TRADE) {
+        if (tradeBottles() < SX_TRADE_BOTTLES) { setToast("You need %d bottles for that", SX_TRADE_BOTTLES); playSfx(SFX_DENY); return; }
+        if (curCave > 0) potions[brewPotionOf(curCave)] -= SX_TRADE_BOTTLES;
+        else for (int k = 0; k < SX_TRADE_BOTTLES; k++) {                 // from whichever Triple you have most of
+            int best = POT_FAST3;
+            for (int p = POT_FAST3; p < POT_FAST3 + NUM_CLASSIC_KINDS; p++) if (potions[p] > potions[best]) best = p;
+            potions[best]--;
+        }
+        starShards++;
+        setToast("Traded! +1 Star Shard (you have %d)", starShards);
+    } else {
+        int c = sxCost(i);
+        if (starShards < c) { setToast("Not enough Star Shards (%d needed)", c); playSfx(SFX_DENY); return; }
+        if (i == SX_CACHE) {
+            int five = POT_FAST5 + rand() % NUM_CLASSIC_KINDS, bp = brewPotionOf(curCave);
+            for (int k = 0; k < SX_CACHE_BREWS; k++) potions[bp >= 0 ? bp : randTriple()]++;
+            potions[five]++;
+            setToast("Star Cache! %dx %s + a %s", SX_CACHE_BREWS, bp >= 0 ? RECIPES[bp].name : "Triple potions", RECIPES[five].name);
+        } else if (i == SX_CHARM) {
+            dripCharm += SX_CHARM_CASTS;
+            setToast("Drip Charm on: your next %d fish are Drip fish", dripCharm);
+        } else {
+            if (!petsCanLevel()) return;
+            int who[2] = { petActive, petActive2 };
+            for (int k = 0; k < 2; k++) {
+                if (!petCanLevel(who[k])) continue;
+                int up = petXpFor(petLevel(who[k]) + 1);
+                petXp[who[k]] = up - 1;                       // one step short: petGainXp does the level-up (toast, sound, quest)
+                petGainXp(who[k], 1);
+            }
+        }
+        starShards -= c;
+    }
+    merchantBought |= mbStar(i);
+    playSfx(SFX_BUY);
+    saveDirty = true;
+}
 static void buyDeal(int i) {
     if (i < 0 || i >= MERCHANT_SLOTS) return;
-    if (merchantBought & (1 << i)) { setToast("Sold out! Come back another night"); playSfx(SFX_DENY); return; }
-    int scost = deals[i].kind == DEAL_SHARD ? starCachePrice() : 0;     // V1.7: Star Caches pay in Star Shards
-    if (scost > 0) { if (starShards < scost) { setToast("Not enough Star Shards (%d needed)", scost); playSfx(SFX_DENY); return; } }
-    else if (money < dealCost(i)) { setToast("Not enough money"); playSfx(SFX_DENY); return; }
+    if (merchantBought & mbSlot(i)) { setToast("Sold out! Come back another night"); playSfx(SFX_DENY); return; }
+    if (money < dealCost(i)) { setToast("Not enough money"); playSfx(SFX_DENY); return; }
     switch (deals[i].kind) {
     case DEAL_POTION:
         potions[deals[i].potion]++;
         setToast("Bought! Drink it at the Alchemist (Merchant tab)");
         break;
     case DEAL_CRATE: {
-        int a = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2), b = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2);
-        addRecipeIngredients(a);
-        addRecipeIngredients(b);
-        setToast("Ingredients for a %s + %s", KIND_NAMES[RECIPES[a].kind], KIND_NAMES[RECIPES[b].kind]);
+        int a = randTriple(), b = randTriple();
+        potions[a]++; potions[b]++;
+        if (a == b) setToast("In the crate: 2x %s", RECIPES[a].name);
+        else        setToast("In the crate: Triple %s + Triple %s", KIND_NAMES[RECIPES[a].kind], KIND_NAMES[RECIPES[b].kind]);
         break;
     }
-    case DEAL_TREAT: {
-        bool any = (petActive >= 0 && petLevel(petActive) < PET_MAX_LEVEL) || (petActive2 >= 0 && petLevel(petActive2) < PET_MAX_LEVEL);
-        if (!any) { setToast(petActive < 0 ? "Bring a pet along first" : "Your pets are already max level"); playSfx(SFX_DENY); return; }
-        petGainXp(petActive, DEAL_TREAT_XP);
-        petGainXp(petActive2, DEAL_TREAT_XP);
+    case DEAL_TREAT:
+        if (!petsCanLevel()) return;
         setToast("Your pets loved the treat! +%d XP", DEAL_TREAT_XP);
+        petGainXp(petActive, DEAL_TREAT_XP);          // (a level-up toast replaces this one)
+        petGainXp(petActive2, DEAL_TREAT_XP);
         break;
-    }
-    case DEAL_BREW: {                                   // V1.7: two doses of this world's brew
+    case DEAL_BREW: {
         int bp = brewPotionOf(curCave);
-        if (bp < 0) { setToast("The Haven has no brew - come back to a rebirth cave"); playSfx(SFX_DENY); return; }
+        if (bp < 0) return;
         potions[bp] += 2;
-        setToast("Double bottles of %s banked at the Alchemist", RECIPES[bp].name);
+        setToast("Bought 2x %s! Drink them at the Alchemist", RECIPES[bp].name);
         break;
     }
-    case DEAL_SHARD: {                                  // V1.7: Star Cache - your world's brew plus two ingredient bundles
-        if (curCave > 0) potions[brewPotionOf(curCave)]++;
-        int a = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2), b = NUM_CRAFTABLE / 2 + rand() % (NUM_CRAFTABLE / 2);
-        addRecipeIngredients(a);
-        addRecipeIngredients(b);
-        setToast("Star Cache cracked open! %s + %s ingredients", KIND_NAMES[RECIPES[a].kind], KIND_NAMES[RECIPES[b].kind]);
-        break;
-    }
-    case DEAL_BOSSBAIT: {                              // V1.7: charges that fatten the next boss payout
-        if (bossBait >= 3) { setToast("Your bait pack is full - go ring the Gong!"); playSfx(SFX_DENY); return; }
+    case DEAL_BOSSBAIT:
+        if (bossBait >= BAIT_MAX) { setToast("You can't carry more Boss Bait. Go beat a boss!"); playSfx(SFX_DENY); return; }
         bossBait++;
-        setToast("Boss Bait armed (%d): your next boss win pays +50%%", bossBait);
+        setToast("Boss Bait ready (%d): your next boss pays +50%%", bossBait);
         break;
-    }
     default:
         fishLure += FISH_LURE_CASTS;
-        setToast("Golden Lure: rare fish bite more for %d casts", fishLure);
+        setToast("Golden Lure: rare fish bite more for %d fish", fishLure);
         break;
     }
-    if (scost > 0) starShards -= scost; else money -= dealCost(i);
-    merchantBought |= 1 << i;
+    money -= dealCost(i);
+    merchantBought |= mbSlot(i);
     playSfx(SFX_BUY);
     saveDirty = true;
 }
@@ -5413,6 +5531,8 @@ static void enterRoom(void) {
     invOpen = false;
 }
 
+// The Alchemist's three tabs: the classics, the World Brews, the merchant's x4 / x5
+static const int ALCH_FIRST[3] = { 0, NUM_CLASSICS, NUM_CRAFTABLE }, ALCH_ROWS[3] = { NUM_CLASSICS, NUM_BREWS, NUM_POTIONS - NUM_CRAFTABLE };
 static int menuRowCount(void) {
     if (menu == MENU_WARDROBE) return NUM_LOOK_SLOTS;
     if (menu == MENU_PETS) return PETS_PER_WORLD + 1;                // this world's pets + the Second Pet Slot row
@@ -5422,8 +5542,8 @@ static int menuRowCount(void) {
     if (menu == MENU_SHELF) return shelfStage == 0 ? DECO_SHELF_SLOTS : (shelfCandN > 0 ? shelfCandN : 1);
     if (menu == MENU_QUEST) return NUM_QUESTS + 1;      // the three dailies plus the weekly Big Job (V1.7 Hermes)
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
-    if (menu == MENU_ALCH) return alchTab == 0 ? NUM_CRAFTABLE : NUM_POTIONS - NUM_CRAFTABLE;   // per tab: brews + classics vs the x4/x5 merchant tier
-    if (menu == MENU_MERCHANT) return MERCHANT_SLOTS;
+    if (menu == MENU_ALCH) return ALCH_ROWS[alchTab];
+    if (menu == MENU_MERCHANT) return merchantTab ? NUM_SX : MERCHANT_SLOTS;
     if (menu == MENU_SELL) { int n = sellRowCount(); return n > 0 ? n : 1; }
     if (menu == MENU_CAVES) {
         int unlocked = (rebirths < 1 && cavesPortalCheat) ? 1 : rebirths;   // cheat opens Crimson World
@@ -5582,6 +5702,7 @@ static void fill3d(void) {
     int mTrips = 0;
     if (coopActive()) coopMatesCart(&mOwned, &mOn, &mFill, &mTrips, &rider);
     int firstHere = -1;
+    s->brews = (potFrames[PK_EMBER] > 0) | (potFrames[PK_FROST] > 0) << 1 | (potFrames[PK_SPORE] > 0) << 2 | (potFrames[PK_STAR] > 0) << 3;
     s->fishing = fish3dState.active;                   // you hold the rod (actors3d.c)
     s->bigDock = coopActive();                         // co-op: the wide dock end, a fishing spot per player
     for (int i = 0; i < F3_MAX_OTHERS; i++) fish3dOthers[i].s.active = false;
@@ -5601,6 +5722,7 @@ static void fill3d(void) {
             o->x = m->x; o->z = m->z; o->yaw = m->yaw;
             o->y = c3DeckLift(s, m->x, m->z);
             Fish3DState* fs = &o->s;
+            fs->showSp = -1;
             fs->active = true; fs->state = cf.state; fs->timer = cf.timer;
             fs->castDist = cf.castDist; fs->castSide = cf.castSide;
             fs->species = cf.species; fs->r = cf.r; fs->g = cf.g; fs->b = cf.b;
@@ -5755,7 +5877,7 @@ static void fx3d(void) {
 
 // Fishing: the camera moves over your shoulder and fish3d.c draws the scene
 static void fishCam3d(void) {
-    fishView3 = fish3dState.active;
+    fishView3 = fish3dState.active || fish3dState.showSp >= 0;
     // the fishing scene: your spot on the dock (co-op: the one for your player color), the light
     c3DockSpot(coopMyDockSpot(), &fishV3.dockX, &fishV3.dockY, &fishV3.dockZ, &fishV3.yaw);
     fishV3.waterY = -0.25f;
@@ -5997,7 +6119,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         else if (nearQuestBoard()) { questCheckDay(false); menu = MENU_QUEST; menuSel = 0; invOpen = false; playSfx(SFX_TAB); }
         else if (nearFishSpot()) { c3PlaceAtDock(coopMyDockSpot()); townArea = 2; invOpen = false; startFishing(); }   // co-op: your own spot on the wide dock
         else if (nearMerchant()) {
-            if (merchantHere()) { merchantRoll(); menu = MENU_MERCHANT; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
+            if (merchantHere()) { merchantRoll(); merchantTab = 0; menu = MENU_MERCHANT; menuSel = 0; invOpen = false; playSfx(SFX_SHOP_OPEN); }
             else setToast("The merchant only visits on some nights");
         }
         else if (nearGong3()) ringGong();              // the Boss Gong: fight the boss that beat you again
@@ -6620,16 +6742,18 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
                 }
             }
         } else if (menu == MENU_ALCH) {
-            if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {          // Brew <-> Merchant potions
-                alchTab ^= 1;
+            if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {          // Potions / World Brews / Merchant's
+                alchTab = (alchTab + ((kDown & KEY_DRIGHT) ? 1 : 2)) % 3;
+                if (menuSel >= ALCH_ROWS[alchTab]) menuSel = ALCH_ROWS[alchTab] - 1;
                 playSfx(SFX_TAB);
             } else if (kDown & KEY_A) {
-                if (alchTab == 0) craftPotion(menuSel);
+                if (alchTab < 2) craftPotion(ALCH_FIRST[alchTab] + menuSel);
                 else { setToast("Only the traveling merchant sells these"); playSfx(SFX_DENY); }
             }
-            if (kDown & KEY_X) drinkPotion(alchTab * NUM_CRAFTABLE + menuSel);
+            if (kDown & KEY_X) drinkPotion(ALCH_FIRST[alchTab] + menuSel);
         } else if (menu == MENU_MERCHANT) {
-            if (kDown & KEY_A) buyDeal(menuSel);
+            if (kDown & (KEY_DLEFT | KEY_DRIGHT)) { merchantTab ^= 1; playSfx(SFX_TAB); }      // tonight's goods / Star Exchange
+            else if (kDown & KEY_A) { if (merchantTab) buyStar(menuSel); else buyDeal(menuSel); }
         } else if (menu == MENU_QUEST) {
             if (kDown & KEY_A) { if (menuSel < NUM_QUESTS) claimQuest(menuSel); else claimWeeklyJob(); }   // last row = the Big Job
         } else if (menu == MENU_CAVES) {
@@ -7746,44 +7870,69 @@ static void drawShop(void) {            // in that world's look (the Wardrobe / 
     uiShopTheme = 0;
 }
 
+// Text that shrinks until it fits maxW
+static void drawFit(int align, float x, float y, float scale, float maxW, u32 color, const char* fmt, ...) {
+    char buf[128];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    while (scale > 0.24f && fontWidth(buf, scale) > maxW) scale -= 0.01f;
+    drawTextf(align, x, y, scale, color, "%s", buf);
+}
+static int potionPicOf(int id) { return potionPic(RECIPES[id].kind, RECIPES[id].mult); }
+static u32 brewColor(int world) {               // each World Brew's color (menus)
+    static const u8 C[4][3] = { { 255, 160, 80 }, { 150, 220, 255 }, { 170, 235, 120 }, { 215, 170, 255 } };
+    const u8* c = C[(world - 1) & 3];
+    return C2D_Color32(c[0], c[1], c[2], 255);
+}
+static void drawIngredients(int id, float x, float y, float maxW) {
+    float sc = 0.37f, gap = 10;
+    char t[4][40];
+    for (int j = 0; j < 4; j++) {
+        int ore = RECIPES[id].ing[j][0], need = RECIPES[id].ing[j][1];
+        t[j][0] = 0;
+        if (need > 0) snprintf(t[j], sizeof t[j], "%s %d/%d", BLOCKS[ore].name, invFree(ore) < need ? invFree(ore) : need, need);
+    }
+    for (;; sc -= 0.01f) {                         // (the font comes in fixed sizes: measure each one)
+        float w = 0;
+        for (int j = 0; j < 4; j++) if (t[j][0]) w += fontWidth(t[j], sc) + gap;
+        if (w - gap <= maxW) break;
+        if (sc < 0.25f) { gap = 3; break; }
+    }
+    for (int j = 0; j < 4; j++)
+        if (t[j][0]) x += drawTextf(AL_LEFT, x, y, sc, invFree(RECIPES[id].ing[j][0]) >= RECIPES[id].ing[j][1] ? green() : red(), "%s", t[j]) + gap;
+}
 static void drawAlchemy(void) {
     rect(16, 14, 368, 224, 16, 10, 28, 247);
-    static const char* const tabs[2] = { "BREW", "MERCHANT POTIONS" };
-    drawTabs(tabs, 2, alchTab);
-    if (alchTab == 1) {                    // x4 / x5 potions: bought from the traveling merchant, drink here
-        drawTextf(AL_RIGHT, 372, 20, 0.4f, grey(), "Sold by the traveling merchant");
-        for (int r = 0; r < NUM_POTIONS - NUM_CRAFTABLE; r++) {   // V1.7: the x4/x5 tier is NUM_POTIONS - NUM_CRAFTABLE rows, not NUM_CRAFTABLE
-            int i = NUM_CRAFTABLE + r;
-            float y = 42 + r * 28;
-            rect(24, y - 2, 352, 26, r == menuSel ? 70 : 32, r == menuSel ? 45 : 28, r == menuSel ? 110 : 50, 255);
-            drawTextf(AL_LEFT, 32, y - 2, 0.46f, potions[i] > 0 ? white() : grey(), "%s", RECIPES[i].name);
-            drawTextf(AL_RIGHT, 368, y - 2, 0.46f, potions[i] > 0 ? gold() : grey(), "Owned: %d", potions[i]);
-            drawTextf(AL_LEFT, 32, y + 11, 0.37f, purple(), "%s x%d, %d min each (stacks up to %dx)", KIND_LABELS[RECIPES[i].kind], RECIPES[i].mult,
-                      (potionFrames() + 3599) / 3600, POTION_STACK);
-        }
-        drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   X: drink   B: close");
-        return;
-    }
-    drawTextf(AL_RIGHT, 372, 20, 0.4f, grey(), "Ingredients come from your backpack");
-
-    for (int i = 0; i < NUM_CRAFTABLE; i++) {
-        float y = 42 + i * 28;
-        bool sel = (i == menuSel);
-        if (sel) rect(24, y - 2, 352, 26, 70, 45, 110, 255);
-        else     rect(24, y - 2, 352, 26, 32, 28, 50, 255);
-
-        drawTextf(AL_LEFT, 32, y - 2, 0.46f, canCraft(i) ? white() : grey(), "%s", RECIPES[i].name);
-        drawTextf(AL_RIGHT, 368, y - 2, 0.46f, potions[i] > 0 ? gold() : grey(), "Owned: %d", potions[i]);
-
-        float x = 32;
-        for (int j = 0; j < 4; j++) {
-            int ore = RECIPES[i].ing[j][0], need = RECIPES[i].ing[j][1];
-            if (need <= 0) continue;
-            bool ok = inventory[ore] >= need;
-            x += drawTextf(AL_LEFT, x, y + 11, 0.37f, ok ? green() : red(), "%s %d/%d", BLOCKS[ore].name, inventory[ore], need) + 10;
+    rect(16, 14, 368, 2, 170, 110, 240, 255);
+    static const char* const tabs[3] = { "POTIONS", "WORLD BREWS", "MERCHANT'S" };
+    drawTabs(tabs, 3, alchTab);
+    int mins = (potionFrames() + 3599) / 3600;
+    drawTextf(AL_RIGHT, 374, 21, 0.34f, grey(), "%d min each", mins);
+    int rowH = alchTab == 1 ? 42 : 28;
+    for (int r = 0; r < ALCH_ROWS[alchTab]; r++) {
+        int id = ALCH_FIRST[alchTab] + r, k = RECIPES[id].kind;
+        float y = 42 + r * rowH;
+        bool sel = r == menuSel, on = potFrames[k] > 0 && potMult[k] == RECIPES[id].mult;
+        rect(24, y - 2, 352, rowH - 2, sel ? 70 : 32, sel ? 45 : 28, sel ? 110 : 50, 255);
+        if (sel) rect(24, y - 2, 2, rowH - 2, 200, 150, 255, 255);
+        rect(28, y - 1, 24, rowH - 4, 14, 10, 26, 255);
+        drawPotionPic(potionPicOf(id), 31, y + (rowH - 26) / 2, 1, potions[id] <= 0);
+        if (on) drawTextf(AL_RIGHT, 340, y, 0.36f, green(), "Working: %d:%02d", potFrames[k] / 3600, potFrames[k] / 60 % 60);
+        drawTextf(AL_RIGHT, 370, y - 2, 0.46f, potions[id] > 0 ? gold() : grey(), "x%d", potions[id]);
+        if (alchTab == 1) {                                 // a World Brew: name, what it does, its world's ores
+            drawTextf(AL_LEFT, 58, y - 2, 0.48f, canCraft(id) ? white() : grey(), "%s", RECIPES[id].name);
+            drawFit(AL_LEFT, 58, y + 12, 0.38f, 310, brewColor(r + 1), "%s", BREW_INFO[r]);
+            drawIngredients(id, 56, y + 25, 310);
+        } else {
+            drawTextf(AL_LEFT, 58, y - 2, 0.46f, (alchTab == 2 ? potions[id] > 0 : canCraft(id)) ? white() : grey(), "%s", RECIPES[id].name);
+            if (alchTab == 2) drawTextf(AL_LEFT, 58, y + 11, 0.37f, purple(), "%s x%d", KIND_LABELS[k], RECIPES[id].mult);
+            else drawIngredients(id, 56, y + 11, 310);
         }
     }
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: tab   A: craft   X: drink   B: close");
+    drawTextf(AL_CENTER, 200, 217, 0.38f, grey(), alchTab == 2 ? "Left/Right: tab   X: drink (stacks up to %dx)   B: close"
+                                                               : "Left/Right: tab   A: brew   X: drink (stacks %dx)   B: close", POTION_STACK);
 }
 
 static void drawSellMenu(void) {
@@ -8004,14 +8153,6 @@ static void drawInventoryPopup(void) {
 // ---- Riverside: fishing panel + Fish/Drip Log (bottom screen, 320 x 240) ----
 // The 3D view on the top screen shows the cast, the bite and the catch leap;
 // these panels carry the reel bar and the text.
-static void drawDripIcon(float x, float y, int s, int r, int g, int b, bool faceLeft) {
-    drawFishIcon(x, y, s, r, g, b, faceLeft);
-    float ex = faceLeft ? x + 1 * s : x + 4 * s;                 // shades over the eye
-    rect(ex, y + 1 * s, 3 * s, s, 18, 16, 26, 255);
-    rect(faceLeft ? ex + s : ex + 2 * s, y + 1 * s, s > 2 ? s / 2 : 1, s > 2 ? s / 2 : 1, 255, 255, 255, 255);
-    rect(faceLeft ? x + 2 * s : x + 4 * s, y + 3 * s + s / 2, 2 * s, s > 1 ? s / 2 + 1 : 1, 250, 205, 60, 255);   // gold chain
-    if ((frameCount / 8) % 3 == 0) rect(x + (faceLeft ? 0 : 7) * s, y - s, s, s, 255, 240, 160, 255);           // twinkle
-}
 static u32 rainbow(int k) {
     float h = (frameCount + k) * 0.02f;
     int i = (int)h % 6; float f = h - (int)h;
@@ -8026,16 +8167,33 @@ static void drawFishing(void) {
     rect(0, 22, 320, 2, 90, 150, 220, 255);
     drawTextf(AL_LEFT, 8, 3, 0.5f, C2D_Color32(140, 200, 255, 255), "FISHING");
     drawTextf(AL_RIGHT, 312, 5, 0.38f, grey(), "Caught %d   Drip %d", statFish, statDrip);
-    if (fishLure > 0) drawTextf(AL_CENTER, 160, 28, 0.38f, gold(), "Golden Lure: %d casts (more rare + Drip fish)", fishLure);
+    if (dripCharm > 0) {
+        drawItemPic(IT_CHARM, 8, 27, 1, false);
+        drawTextf(AL_LEFT, 30, 31, 0.36f, rainbow(0), "Drip Charm: next %d", dripCharm);
+    }
+    if (fishLure > 0) {
+        drawItemPic(IT_LURE, 294, 27, 1, false);
+        drawTextf(AL_RIGHT, 292, 31, 0.36f, gold(), "Golden Lure: %d fish", fishLure);
+    }
 
     switch (fishState) {
     case FS_READY:
         drawTextf(AL_CENTER, 160, 70, 0.7f, white(), "A: Cast your line");
-        if (wxFrames > 0)          drawTextf(AL_CENTER, 160, 100, 0.4f, gold(), "Weather fish are biting right now!");
+        if (wxFrames > 0 && (wxKind == TOWNWX_GOLDRUSH || wxKind == TOWNWX_METEORS))
+                                   drawTextf(AL_CENTER, 160, 100, 0.4f, gold(), "Weather fish are biting right now!");
+        else if (curCave > 0 && fishCanBite(FISH_CLASSICS + curCave * FISH_PER_WORLD - 1))
+                                   drawTextf(AL_CENTER, 160, 100, 0.4f, brewColor(curCave), "The %s is out there right now!", FISH[FISH_CLASSICS + curCave * FISH_PER_WORLD - 1].name);
         else if (sceneryIsNight()) drawTextf(AL_CENTER, 160, 100, 0.4f, C2D_Color32(175, 195, 255, 255), "Night fish are biting!");
         else                       drawTextf(AL_CENTER, 160, 100, 0.4f, grey(), "Fish bring up potion ingredients");
         drawTextf(AL_CENTER, 160, 118, 0.38f, purple(), "Watch for DRIP fish: rare, flashy, 3x the rewards");
         drawTextf(AL_CENTER, 160, 150, 0.42f, grey(), "Y: Fish Log (%d/%d)   Drip Log (%d/%d)", fishSpecies(), NUM_FISH, dripSpecies(), NUM_FISH);
+        {   // who's out there right now (shapes: not in your log yet)
+            int who[NUM_FISH], n = 0;
+            for (int i = 0; i < NUM_FISH; i++) if ((FISH[i].world < 0 || FISH[i].world == curCave) && fishCanBite(i)) who[n++] = i;
+            drawTextf(AL_CENTER, 160, 174, 0.34f, C2D_Color32(140, 200, 255, 255), "Biting right now");
+            rect(160 - n * 11.5f - 2, 188, n * 23 + 4, 21, 30, 58, 98, 255);
+            for (int i = 0; i < n; i++) drawFishSmall(who[i], 160 - n * 11.5f + i * 23 + 2, 192, false, fishCaught[who[i]] <= 0);
+        }
         break;
     case FS_WAIT: {
         static const char* const dots[4] = { "", ".", "..", "..." };
@@ -8057,15 +8215,14 @@ static void drawFishing(void) {
         } else {
             drawTextf(AL_CENTER, 160, by - 32, 0.48f, white(), "Something's on the line!");
         }
-        drawTextf(AL_CENTER, 160, by - 16, 0.36f, grey(), "Hold A (or touch): green zone right. Let go: it drifts left.");
+        drawTextf(AL_CENTER, 160, by - 16, 0.36f, grey(), "Hold A or touch: zone moves right. Let go: left.");
         rect(bx - 2, by - 2, bw + 4, 24, 30, 50, 80, 255);
         rect(bx, by, bw, 20, 20, 60, 110, 255);
         float zw = fishZonePct(fishType) / 100.0f;
         bool inside = fishPos >= zonePos && fishPos <= zonePos + zw;
         rect(bx + zonePos * bw, by, zw * bw, 20, inside ? 90 : 60, inside ? 230 : 170, inside ? 110 : 90, 200);
-        const FishInfo* f = &FISH[fishType];
-        if (fishDrip) drawDripIcon(bx + fishPos * bw - 8, by + 5, 2, f->r, f->g, f->b, fishVel < 0);
-        else          drawFishIcon(bx + fishPos * bw - 8, by + 5, 2, f->r, f->g, f->b, fishVel < 0);
+        drawFishSmall(fishType, bx + fishPos * (bw - 19), by + 4, fishVel < 0, true);       // a shape in the water: what is it?
+        if (fishDrip && (frameCount / 6) % 2) rect(bx + fishPos * (bw - 19) + 4 + (frameCount / 6) % 5 * 2, by + 3 + (frameCount / 12) % 3 * 4, 2, 2, 255, 240, 160, 255);
         // catch progress
         rect(bx, by + 30, bw, 8, 24, 30, 44, 255);
         rect(bx, by + 30, bw * fishProg, 8, 255, 200, 70, 255);
@@ -8075,18 +8232,15 @@ static void drawFishing(void) {
     case FS_DONE:
         if (fishType >= 0) {
             const FishInfo* f = &FISH[fishType];
-            if (fishDrip) {
-                rect(10, 40, 300, 92, 40, 26, 60, 255);
-                rect(10, 40, 300, 2, 255, 210, 80, 255);
-                drawDripIcon(24, 62, 5, f->r, f->g, f->b, false);
-                drawTextf(AL_LEFT, 74, 48, 0.62f, rainbow(0), "DRIP!");
-            } else {
-                drawFishIcon(24, 62, 5, f->r, f->g, f->b, false);
-            }
-            drawTextf(AL_LEFT, 74, 70, 0.4f, fishDrip ? gold() : (f->rare ? gold() : green()), "%s", fishMsg);
-            if (dripNew)      drawTextf(AL_LEFT, 74, 88, 0.38f, purple(), "New to your Drip Log!");
-            else if (fishNew) drawTextf(AL_LEFT, 74, 88, 0.38f, purple(), "New to your Fish Log!");
-            if (fishDrip)     drawTextf(AL_LEFT, 74, 104, 0.36f, grey(), "%dx rewards + its gold chain", DRIP_ORE_MULT);
+            rect(10, 50, 300, 80, fishDrip ? 40 : 18, fishDrip ? 26 : 34, fishDrip ? 60 : 58, 255);
+            rect(10, 50, 300, 2, fishDrip ? 255 : 90, fishDrip ? 210 : 150, fishDrip ? 80 : 220, 255);
+            drawFishPic(fishType, 16, 62, 2, false, fishDrip, false);
+            drawFit(AL_LEFT, 100, 55, 0.5f, 204, fishDrip ? rainbow(0) : f->rare ? gold() : white(), "%s", hookedName());
+            const char* got = strstr(fishMsg, "! ");                          // what it brought (the name is the headline)
+            drawFit(AL_LEFT, 100, 74, 0.4f, 204, green(), "%s", got ? got + 2 : fishMsg);
+            if (dripNew)      drawTextf(AL_LEFT, 100, 91, 0.38f, purple(), "New to your Drip Log!");
+            else if (fishNew) drawTextf(AL_LEFT, 100, 91, 0.38f, purple(), "New to your Fish Log!");
+            if (fishDrip)     drawTextf(AL_LEFT, 100, 107, 0.36f, grey(), "%dx rewards + its gold chain", f->special == FSP_RECIPES || f->special == FSP_BREW ? 2 : DRIP_ORE_MULT);
         } else {
             drawTextf(AL_CENTER, 160, 80, 0.46f, red(), "%s", fishMsg);
         }
@@ -8109,92 +8263,128 @@ static void drawFishLog(void) {
     }
     rect(0, 24, 320, 2, drip ? 255 : 90, drip ? 210 : 150, drip ? 80 : 220, 255);
 
-    int visBase = (fishLogSel / 12) * 12;                    // V1.7: show 12 entries at a time so all species fit on screen
-    int visCnt = NUM_FISH - visBase; if (visCnt > 12) visCnt = 12;
-    int visRows = (visCnt + 1) / 2;                          // two columns per page, half-height on the last one
-    for (int s = 0; s < visCnt; s++) {
-        int i = visBase + s;
-        const FishInfo* f = &FISH[i];
-        int col = s / visRows, row = s % visRows;
-        float x = 6 + col * 156, y = 30 + row * 22;
-        int n = drip ? dripCaught[i] : fishCaught[i];
-        bool sel = (i == fishLogSel), got = n > 0;
-        rect(x, y, 152, 20, sel ? 40 : 22, sel ? 70 : 36, sel ? 110 : 58, 255);
-        if (got) { if (drip) drawDripIcon(x + 4, y + 5, 2, f->r, f->g, f->b, false); else drawFishIcon(x + 4, y + 5, 2, f->r, f->g, f->b, false); }
-        else drawFishIcon(x + 4, y + 5, 2, 46, 58, 80, false);           // silhouette
-        if (got) {
-            drawTextf(AL_LEFT, x + 24, y + 3, 0.38f, drip ? gold() : (f->rare ? gold() : white()), "%s", drip ? dripName(i) : f->name);
-            drawTextf(AL_RIGHT, x + 148, y + 4, 0.34f, grey(), "x%d", n);
-        } else {
-            drawTextf(AL_LEFT, x + 24, y + 3, 0.38f, C2D_Color32(110, 120, 150, 255), drip && fishCaught[i] > 0 ? "Drip %s?" : "???", f->name);
-        }
+    for (int w = 1; w < NUM_CAVES; w++) {                    // each world's own three: its name, how far, what's in it
+        int x, y, i0 = FISH_CLASSICS + (w - 1) * FISH_PER_WORLD, got = 0;
+        fishCell(i0, &x, &y);
+        for (int i = i0; i < i0 + FISH_PER_WORLD; i++) if ((drip ? dripCaught : fishCaught)[i] > 0) got++;
+        bool here = w == curCave, paid = (fishRewards & FL_WPOOL[w]) != 0;
+        rect(x, y - 11, 151, 10, 16, 30, 50, 255);
+        drawTextf(AL_LEFT, x + 2, y - 12, 0.3f, brewColor(w), "%.*s%s", (int)strcspn(CAVES[w].name, " "), CAVES[w].name, here ? " (here)" : "");
+        if (drip)      drawTextf(AL_RIGHT, x + 149, y - 12, 0.3f, grey(), "%d/%d", got, FISH_PER_WORLD);
+        else if (paid) drawTextf(AL_RIGHT, x + 149, y - 12, 0.3f, green(), "%d/%d  +%d shards", got, FISH_PER_WORLD, WPOOL_SHARDS);
+        else           drawTextf(AL_RIGHT, x + 149, y - 12, 0.3f, grey(), "%d/%d  +%d shards", got, FISH_PER_WORLD, WPOOL_SHARDS);
+    }
+    for (int i = 0; i < NUM_FISH; i++) {
+        int x, y, n = drip ? dripCaught[i] : fishCaught[i];
+        fishCell(i, &x, &y);
+        bool sel = i == fishLogSel, now = fishCanBite(i) && (FISH[i].world < 0 || FISH[i].world == curCave);
+        if (sel) rect(x - 1, y - 1, FL_CELL_W + 2, FL_CELL_H + 2, drip ? 255 : 150, drip ? 214 : 210, drip ? 90 : 255, 255);
+        rect(x, y, FL_CELL_W, FL_CELL_H, sel ? 34 : 20, sel ? 60 : 34, sel ? 98 : 56, 255);
+        drawFishPic(i, x + 5, y + 1, 1, false, drip, n <= 0);
+        if (n > 0) drawTextf(AL_RIGHT, x + FL_CELL_W - 1, y + FL_CELL_H - 9, 0.26f, FISH[i].rare ? gold() : white(), "%d", n);
+        if (now) rect(x + 2, y + 2, 3, 3, 110, 230, 120, 255);                 // green dot: it can bite right now
     }
 
-    // details of the selected fish
+    // the selected fish (its name is on the top screen)
     const FishInfo* f = &FISH[fishLogSel];
     static const char* const when[4] = { "Bites any time", "Only bites at night", "Only bites in a Gold Rush", "Only bites in a Meteor Shower" };
-    char d[72];
     int got = drip ? dripCaught[fishLogSel] : fishCaught[fishLogSel];
-    if (got <= 0) snprintf(d, sizeof(d), drip ? "Not caught yet: about 1 in %d of its bites" : "Not caught yet", 100 / DRIP_PCT);
-    else if (f->special == FSP_RECIPES) snprintf(d, sizeof(d), drip ? "Brings up 2 Double + 2 Triple recipes" : "Brings up a Double + a Triple recipe");
-    else if (f->special == FSP_TRIPLE)  snprintf(d, sizeof(d), drip ? "Brings up %d Triple potion recipes" : "Brings up a Triple potion recipe", DRIP_ORE_MULT);
-    else if (f->special == FSP_CASH)    snprintf(d, sizeof(d), drip ? "Coughs up %dx the gold coins" : "Coughs up gold coins", DRIP_ORE_MULT);
-    else if (f->ore2 >= 0) snprintf(d, sizeof(d), "Brings up %s%s + %s", drip ? "3x " : "", BLOCKS[f->ore1].name, BLOCKS[f->ore2].name);
-    else snprintf(d, sizeof(d), "Brings up %s%s", drip ? "3x " : "", BLOCKS[f->ore1].name);
-    rect(0, 164, 320, 50, 16, 28, 48, 255);
-    char cnd[64];                                                 // V1.7: world-locked fish show their home cave instead of the weather line
-    if (f->world >= 0) snprintf(cnd, sizeof(cnd), "%s only%s%s", CAVES[f->world].name, f->rare ? " (rare)" : "", drip ? ", Drip version" : "");
-    else                snprintf(cnd, sizeof(cnd), "%s%s%s", when[f->cond], f->rare ? " (rare)" : "", drip ? ", Drip version" : "");
-    drawTextf(AL_LEFT, 8, 167, 0.38f, (f->world >= 0 || f->cond != FC_ANY) ? C2D_Color32(175, 195, 255, 255) : grey(), "%s", cnd);
-    drawTextf(AL_LEFT, 8, 180, 0.38f, drip ? gold() : grey(), "%s", d);
+    char d[96], cnd[96];
+    if (f->cond == FC_HOME) snprintf(cnd, sizeof cnd, "%s, at night or in %s %s", CAVES[f->world].name, strchr("AEIOU", wxEventName(WX_WORLD[f->world])[0]) ? "an" : "a", wxEventName(WX_WORLD[f->world]));
+    else if (f->world >= 0) snprintf(cnd, sizeof cnd, "Only lives in %s", CAVES[f->world].name);
+    else                    snprintf(cnd, sizeof cnd, "%s", when[f->cond]);
+    if (got <= 0 && drip)               snprintf(d, sizeof d, "Not caught yet: about 1 in %d of its bites", 100 / DRIP_PCT);
+    else if (got <= 0)                  snprintf(d, sizeof d, "Not caught yet");
+    else if (f->special == FSP_RECIPES) snprintf(d, sizeof d, drip ? "Brings 2 Double + 2 Triple potions" : "Brings a Double + a Triple potion");
+    else if (f->special == FSP_TRIPLE)  snprintf(d, sizeof d, drip ? "Brings %d Triple potions" : "Brings a Triple potion", DRIP_ORE_MULT);
+    else if (f->special == FSP_BREW)    snprintf(d, sizeof d, "Brings %s%s", drip ? "2x " : "", RECIPES[brewPotionOf(f->world)].name);
+    else if (f->special == FSP_CASH)    snprintf(d, sizeof d, drip ? "Coughs up %dx the gold coins" : "Coughs up gold coins", DRIP_ORE_MULT);
+    else if (f->ore2 >= 0) snprintf(d, sizeof d, "Brings %s%s + %s", drip ? "3x " : "", BLOCKS[f->ore1].name, BLOCKS[f->ore2].name);
+    else                   snprintf(d, sizeof d, "Brings %s%s", drip ? "3x " : "", BLOCKS[f->ore1].name);
+    rect(0, 177, 320, 38, 16, 28, 48, 255);
+    drawFit(AL_LEFT, 8, 178, 0.38f, 304, f->rare ? gold() : C2D_Color32(175, 195, 255, 255), "%s%s", cnd, f->rare ? " (rare)" : "");
+    drawFit(AL_LEFT, 8, 190, 0.38f, 304, drip ? gold() : white(), "%s", d);
 
     // milestone rewards
     float x = 8;
     if (!drip) {
-        x += drawTextf(AL_LEFT, x, 196, 0.32f, (fishRewards & FL_LURE) ? green() : grey(), "%d: Golden Lure", FL_LURE_AT) + 8;
-        x += drawTextf(AL_LEFT, x, 196, 0.32f, (fishRewards & FL_POTION) ? green() : grey(), "%d: x5 Money Potion", FL_POTION_AT) + 8;
-        drawTextf(AL_LEFT, x, 196, 0.32f, (fishRewards & FL_ANGLER) ? gold() : grey(), "%d: Master Angler +%d%%", NUM_FISH, ANGLER_VALUE_PCT);
+        x += drawTextf(AL_LEFT, x, 203, 0.32f, (fishRewards & FL_LURE) ? green() : grey(), "%d: Golden Lure", FL_LURE_AT) + 8;
+        x += drawTextf(AL_LEFT, x, 203, 0.32f, (fishRewards & FL_POTION) ? green() : grey(), "%d: x5 Money Potion", FL_POTION_AT) + 8;
+        drawTextf(AL_LEFT, x, 203, 0.32f, (fishRewards & FL_ANGLER) ? gold() : grey(), "%d: Master Angler +%d%%", NUM_FISH, ANGLER_VALUE_PCT);
     } else {
-        x += drawTextf(AL_LEFT, x, 196, 0.32f, (dripRewards & DL_LURE) ? green() : grey(), "%d: 2 Golden Lures", DL_LURE_AT) + 8;
-        x += drawTextf(AL_LEFT, x, 196, 0.32f, (dripRewards & DL_CAP) ? green() : grey(), "%d: Drip Cap", DL_CAP_AT) + 8;
-        drawTextf(AL_LEFT, x, 196, 0.32f, (dripRewards & DL_LORD) ? gold() : grey(), "%d: Drip Lord +%d%%, rainbow rod", NUM_FISH, DRIP_VALUE_PCT);
+        x += drawTextf(AL_LEFT, x, 203, 0.32f, (dripRewards & DL_LURE) ? green() : grey(), "%d: 2 Golden Lures", DL_LURE_AT) + 8;
+        x += drawTextf(AL_LEFT, x, 203, 0.32f, (dripRewards & DL_CAP) ? green() : grey(), "%d: Drip Cap", DL_CAP_AT) + 8;
+        drawTextf(AL_LEFT, x, 203, 0.32f, (dripRewards & DL_LORD) ? gold() : grey(), "%d: Drip Lord +%d%%", NUM_FISH, DRIP_VALUE_PCT);
     }
-    rect(0, 214, 320, 26, 18, 34, 60, 255);
-    drawTextf(AL_CENTER, 160, 220, 0.38f, grey(), "D-Pad: select   L/R: Fish/Drip Log   B: back");
+    rect(0, 216, 320, 24, 18, 34, 60, 255);
+    drawTextf(AL_CENTER, 160, 221, 0.36f, grey(), "D-Pad / touch: pick   L/R: Fish or Drip Log   B: back");
+}
+// Top screen, over the 3D showcase: which fish it is
+static void drawFishLogTop(void) {
+    bool drip = fishLogPage == 1;
+    int i = fishLogSel, n = drip ? dripCaught[i] : fishCaught[i];
+    char nm[48];
+    if (n > 0) snprintf(nm, sizeof nm, "%s", drip ? dripName(i) : FISH[i].name);
+    else       snprintf(nm, sizeof nm, "%s", drip && fishCaught[i] > 0 ? dripName(i) : "???");
+    rect(90, 190, 220, 40, 10, 18, 34, 200);
+    rect(90, 190, 220, 2, drip ? 255 : 90, drip ? 210 : 150, drip ? 80 : 220, 255);
+    drawFit(AL_CENTER, 200, 193, 0.66f, 210, n <= 0 ? grey() : drip ? rainbow(0) : FISH[i].rare ? gold() : white(), "%s", nm);
+    if (n > 0) drawTextf(AL_CENTER, 200, 214, 0.38f, grey(), "Caught %d", n);
+    else       drawTextf(AL_CENTER, 200, 214, 0.38f, grey(), "Still out there somewhere");
 }
 
+static void drawDealPic(int i, float x, float y, bool dim) {
+    static const int IT[NUM_DEAL_KINDS] = { 0, IT_CRATE, IT_TREAT, IT_LURE, 0, IT_BAIT };
+    if (deals[i].kind == DEAL_POTION) drawPotionPic(potionPicOf(deals[i].potion), x, y, 1, dim);
+    else if (deals[i].kind == DEAL_BREW && curCave > 0) {
+        drawPotionPic(potionPicOf(brewPotionOf(curCave)), x - 4, y - 1, 1, dim);
+        drawPotionPic(potionPicOf(brewPotionOf(curCave)), x + 4, y + 1, 1, dim);
+    } else drawItemPic(IT[deals[i].kind], x, y, 1, dim);
+}
+static void drawShards(float right, float y, u32 color, int n) {          // "12" and a Star Shard, right-aligned
+    drawItemPic(IT_SHARD, right - 18, y - 3, 1, false);
+    drawTextf(AL_RIGHT, right - 20, y, 0.48f, color, "%d", n);
+}
 static void drawMerchantMenu(void) {
-    rect(16, 14, 368, 224, 26, 14, 36, 247);
-    rect(16, 14, 368, 2, 236, 196, 90, 255);
-    drawTextf(AL_LEFT, 28, 18, 0.6f, purple(), "TRAVELING MERCHANT");
-    int s = scenerySecsToSwitch();
-    drawTextf(AL_RIGHT, 372, 20, 0.4f, grey(), "Leaves at sunrise: %d:%02d", s / 60, s % 60);
-    drawTextf(AL_LEFT, 28, 36, 0.38f, gold(), "\"Rare brews and one-night deals, friend!\"");
-
-    for (int i = 0; i < MERCHANT_SLOTS; i++) {
-        float y = 54 + i * 38;
-        bool sel = (i == menuSel), sold = (merchantBought & (1 << i)) != 0;
-        rect(24, y - 2, 352, 34, sel ? 84 : 44, sel ? 52 : 30, sel ? 110 : 60, 255);
-        u8 r = 236, g = 196, b = 90;
-        if (deals[i].kind == DEAL_POTION) {
-            int k = RECIPES[deals[i].potion].kind;
-            r = k == PK_MONEY ? 255 : k == PK_FAST ? 120 : 120; g = k == PK_MONEY ? 210 : k == PK_FAST ? 230 : 255; b = k == PK_MONEY ? 60 : k == PK_FAST ? 255 : 140;
-        }
-        else if (deals[i].kind == DEAL_BREW)     { r = 170; g = 100; b = 235; }   // V1.7 swatch colors
-        else if (deals[i].kind == DEAL_SHARD)    { r = 255; g = 214; b = 70; }
-        else if (deals[i].kind == DEAL_BOSSBAIT) { r = 255; g = 150; b = 60; }
-        rect(30, y + 4, 8, 12, r, g, b, 255);                       // a little bottle / item swatch
-        rect(32, y + 1, 4, 3, 200, 190, 170, 255);
-        drawTextf(AL_LEFT, 46, y - 1, 0.48f, sold ? grey() : white(), "%s", dealName(i));
-        char d[64];
-        dealInfo(i, d, sizeof(d));
-        drawTextf(AL_LEFT, 46, y + 14, 0.37f, sold ? grey() : purple(), "%s", d);
-        if (sold) drawTextf(AL_RIGHT, 368, y + 6, 0.48f, grey(), "SOLD OUT");
-        else if (deals[i].kind == DEAL_SHARD)    // V1.7: Star Caches price in Star Shards (gold), not money
-            drawTextf(AL_RIGHT, 368, y + 6, 0.48f, starShards >= starCachePrice() ? gold() : red(), "%d", starCachePrice());
-        else drawTextf(AL_RIGHT, 368, y + 6, 0.48f, money >= dealCost(i) ? green() : red(), "$%s", moneyStr(dealCost(i)));
+    bool star = merchantTab == 1;
+    rect(16, 14, 368, 224, star ? 14 : 26, 14, star ? 42 : 36, 247);
+    if (star) for (int k = 0; k < 26; k++) {                               // the exchange is under the stars
+        u32 h = mixHash((u32)k * 77u + 5u);
+        int tw = (int)(h % 50 + frameCount) / 12 % 4;
+        rect(18 + h % 362, 16 + (h >> 10) % 220, 1 + (tw == 0), 1 + (tw == 0), 150 + tw * 20, 140 + tw * 20, 220, 120);
     }
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: select   A: buy   B: close");
+    rect(16, 14, 368, 2, 236, 196, 90, 255);
+    static const char* const tabs[2] = { "TONIGHT'S GOODS", "STAR EXCHANGE" };
+    drawTabs(tabs, 2, merchantTab);
+    drawShards(376, 20, gold(), starShards);
+    int s = scenerySecsToSwitch();
+    drawTextf(AL_LEFT, 28, 36, 0.36f, gold(), star ? "\"Star Shards? Real money!\"" : "\"One night only, friend!\"");
+    drawTextf(AL_RIGHT, 372, 37, 0.34f, grey(), "Leaves at sunrise: %d:%02d", s / 60, s % 60);
+
+    for (int i = 0; i < (star ? NUM_SX : MERCHANT_SLOTS); i++) {
+        float y = 54 + i * 40;
+        bool sel = i == menuSel, sold = (merchantBought & (star ? mbStar(i) : mbSlot(i))) != 0;
+        char nm[64], d[96];
+        rect(24, y - 2, 352, 36, sel ? (star ? 66 : 84) : (star ? 30 : 44), sel ? 52 : 30, sel ? 116 : 64, 255);
+        if (sel) rect(24, y - 2, 2, 36, 255, 214, 90, 255);
+        rect(30, y + 1, 30, 30, star ? 12 : 22, 12, star ? 34 : 30, 255);   // its little display case
+        rect(30, y + 30, 30, 1, star ? 90 : 120, star ? 80 : 84, star ? 170 : 50, 255);
+        if (star) {
+            static const int IT[NUM_SX] = { IT_CACHE, IT_CHARM, IT_STARTREAT, IT_SHARD };
+            sxName(i, nm, sizeof nm); sxInfo(i, d, sizeof d);
+            drawItemPic(IT[i], 36, y + 6, 1, sold);
+        } else {
+            snprintf(nm, sizeof nm, "%s", dealName(i)); dealInfo(i, d, sizeof d);
+            drawDealPic(i, 36, y + 6, sold);
+        }
+        drawTextf(AL_LEFT, 68, y, 0.48f, sold ? grey() : white(), "%s", nm);
+        drawFit(AL_LEFT, 68, y + 16, 0.37f, 214, sold ? grey() : C2D_Color32(196, 170, 240, 255), "%s", d);
+        if (sold)                       drawTextf(AL_RIGHT, 370, y + 9, 0.42f, grey(), star ? "TONIGHT: DONE" : "SOLD OUT");
+        else if (star && i == SX_TRADE) drawShards(372, y + 9, tradeBottles() >= SX_TRADE_BOTTLES ? green() : red(), 1);
+        else if (star)                  drawShards(372, y + 9, starShards >= sxCost(i) ? gold() : red(), sxCost(i));
+        else                            drawTextf(AL_RIGHT, 370, y + 8, 0.48f, money >= dealCost(i) ? green() : red(), "$%s", moneyStr(dealCost(i)));
+    }
+    drawTextf(AL_CENTER, 200, 217, 0.38f, grey(), "Left/Right: tab   Up/Down: pick   A: %s   B: close", star ? "trade" : "buy");
 }
 
 static void drawRiversideLabels(void) {
@@ -8345,6 +8535,10 @@ static void drawBossHud3(void) {
     rect(bx - 2, by - 2, bw + 4, bh + 4, 10, 6, 8, 235);
     rect(bx, by, bw * frac, bh, 220, 50, 40, 255);
     rect(bx, by, bw * frac, 2, 255, 120, 100, 255);
+    if (bossBait > 0) {                                               // Boss Bait: this one pays extra
+        drawItemPic(IT_BAIT, bx + bw + 8, by - 9, 1, false);
+        drawTextf(AL_LEFT, bx + bw + 28, by - 3, 0.36f, gold(), "+50%%");
+    }
     int secs = (bossClock + 59) / 60;
     if (bossClockOn) {
         bool warn = secs <= BOSS_WARN_SECS;
@@ -8450,6 +8644,7 @@ static void drawTownHud(void) {
     if (menu == MENU_SHELF) drawShelfMenu();          // V1.7 Hermes idea 7
     if (menu == MENU_QUEST)  drawQuests();
     if (menu == MENU_MERCHANT) drawMerchantMenu();   // (fishing + Fish Log are on the bottom screen: 3D fishing is on top)
+    if (menu == MENU_FISHLOG)  drawFishLogTop();
 
     if (toastTimer > 0)
         drawTextf(AL_CENTER, 200, (menu != MENU_NONE && menu != MENU_CAVES) ? 2 : 76, 0.55f, gold(), "%s", toastText);
@@ -10162,6 +10357,7 @@ int main(void) {
     C2D_Prepare();
     fontInit();                         // smooth game font (font.c)
     blockArtInit();                     // ore textures + mine back walls (blockart.c)
+    itemArtInit();                      // fish, potion and goods pictures (itemart.c)
     gfx3dInit();                        // 3D world: shader, textures, vertex buffers (gfx3d.c)
     places3dInit();                     // the Shop room, NPCs, board writing (places3d.c, boards3d.c)
     fish3dInit();                       // 3D fishing scene (fish3d.c)
@@ -10378,6 +10574,7 @@ int main(void) {
     fish3dExit();
     room3dGpuExit();
     gfx3dExit();
+    itemArtExit();
     blockArtExit();
     fontExit();
     C2D_Fini();

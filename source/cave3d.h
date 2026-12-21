@@ -112,6 +112,7 @@ typedef struct {
     // riding the cart (else the first one here).
     C3Mate mate[C3_MATES];
     bool fishing;              // you're fishing: the miner holds the rod (actors3d.c), the pickaxe is put away
+    unsigned char brews;       // World Brews at work on you, a bit per world (1 Ember, 2 Frost, 4 Spore, 8 Stardust): motes around the miner
     bool bigDock;              // co-op: the dock has a wide end with 4 fishing spots (c3DockSpot)
     bool partner; float partnerX, partnerZ, partnerYaw; int partnerAnim;
     int  room;                 // ROOM_* you're inside (ROOM_NONE = the town + cave)
