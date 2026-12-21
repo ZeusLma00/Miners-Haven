@@ -19,7 +19,7 @@
 // Prism, Fishbone, Skeleton Key, Couture), 0 = Wooden.
 // Inside, every tool is a MODEL: 0..17 the crafted tools, W3_SKIN0 + n skin n.
 #define W3_NUM_CHARS   7
-#define W3_NUM_HATS   14
+#define W3_NUM_HATS   23    // V1.7 idea 5: world hats 14-17 + traveler hats 18-22
 #define W3_NUM_OUTFITS 13
 #define W3_PICK_TIERS  18                     // = main.c NUM_PICKS
 #define W3_FIRST_DRILL 11                     // models 11..17 are drills (spinning bit, thrust animation)

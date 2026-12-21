@@ -1375,6 +1375,23 @@ static const HatArt HATS[NUM_HATS] = {
     {   // Star Diadem: gold circlet with sapphire gems, bright-gold star tip and full brim
         { "..............", "......S.......", "....kkkkkk....", "...KBkkkkBK...", "...kkkkkkkk...", "..kkkkkkkkkk.." },
         { { 'k', 250, 205, 70, false }, { 'K', 255, 240, 160, true }, { 'B', 80, 160, 255, false }, { 'S', 255, 255, 255, true } }, 4 },
+    // V1.7 Hermes idea 5 - one traveler hat per world; earned by finishing that world's delivery round
+    {   // Gramps' Cap: brown flat cap with a gold thread patch, straight from Haven's old mines
+        { "..............", "......gg......", ".....gggg.....", "....ggppgg....", "..dddddddd....", ".............." },
+        { { 'g', 139, 97, 56, false }, { 'd', 100, 70, 40, false }, { 'p', 200, 160, 70, true } }, 3 },
+    {   // Forge Goggles: leather strap and two brass-framed lenses that glow with forge light
+        { "..............", ".kkkkkkkkkkkk.", ".ff.LL..LL.ff.", "..............", "..............", ".............." },
+        { { 'k', 60, 48, 40, false }, { 'L', 255, 170, 80, true }, { 'f', 185, 130, 60, false } }, 3 },
+    {   // Ingrid's Hood: fur-lined hood with a bright ice trim, spun up against the cold
+        { ".....ffff.....", "....fwwwwf....", "...fwwwwwwf...", "..f........f..", "..............", ".............." },
+        { { 'f', 120, 130, 150, false }, { 'w', 235, 240, 245, true } }, 2 },
+    {   // Fungi Fedora: pinched purple crown, a floppy brim and glow-spore spots on the band
+        { "..............", "......pp......", ".....pssp.....", "...bbbbbbbbb..", "..............", ".............." },
+        { { 'p', 150, 90, 160, false }, { 's', 170, 255, 120, true }, { 'b', 110, 60, 120, false } }, 3 },
+    {   // Orion's Helm: dark steel dome under a gold star plume, studded with constellation light
+        { ".......g......", "......ggg.....", ".....sssss....", "....d.b.b.d...", "..............", ".............." },
+        { { 's', 70, 75, 95, false }, { 'd', 45, 50, 65, false }, { 'g', 255, 215, 80, true }, { 'b', 150, 190, 255, true } }, 4 },
+
 };
 
 // Pickaxes: 10 x 10, held with the grip at the bottom-left (row 9, col 0).
