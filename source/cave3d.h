@@ -95,6 +95,7 @@ typedef struct {
     bool bossActive; int bossType, bossX0, bossY0, bossCells, bossFlash;
     bool golden, cleared;
     bool portalOpen, templeOpen, merchantHere, questReady, hasCart;
+    bool  bigJobReady;                     // the weekly Big Job is waiting to be claimed (its post's star lights up)
     float walkMul;             // Walk Speed upgrade: walk + sprint x this (1.0 = base, 0 = unset, treated as 1.0)
     int  pets[2];              // -1 = none
     int  petAcc[2];            // V1.7 Hermes idea 9: accessory worn by each following pet (pet3d enum)

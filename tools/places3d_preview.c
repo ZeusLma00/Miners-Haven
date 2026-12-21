@@ -10,6 +10,9 @@
 #define main w3d_main
 #include "world3d_preview.c"
 #undef main
+#ifdef PL_NO_MAIN              // (quests3d_preview.c brings its own)
+#define main pl_main
+#endif
 #include "places3d.h"
 #include "boards3d.h"
 
