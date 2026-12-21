@@ -698,6 +698,45 @@ void actors3dPetHit(int slot) {
 }
 
 // ---- the frame ----
+// The World Brews at work on you: a few glowing motes round the miner, each brew moving its
+// own way. Embers rise, snow circles, spores bob, stardust twinkles. No state: all from the frame.
+static void brewAura(int brews, float x, float y, float z, int frame) {
+    int n = c3Detail == C3_DETAIL_LOW ? 3 : 5;
+    for (int b = 0; b < 4; b++) {
+        if (!(brews >> b & 1)) continue;
+        for (int i = 0; i < n; i++) {
+            float a = 6.2832f * i / n + b * 0.8f, p[3], half, rgb[3];
+            if (b == 0) {                                   // Ember Tonic
+                float t = ((frame + i * 97 / n) % 97) / 97.0f, r = 0.52f - 0.2f * t;
+                a += frame * 0.01f + t * 1.6f;
+                p[0] = x + cosf(a) * r; p[1] = y + 0.1f + 1.7f * t; p[2] = z + sinf(a) * r;
+                half = 0.045f * (1 - t * t);
+                rgb[0] = 1; rgb[1] = 0.75f - 0.5f * t; rgb[2] = 0.2f * (1 - t);
+            } else if (b == 1) {                            // Frost Draught
+                a -= frame * 0.035f;
+                p[0] = x + cosf(a) * 0.6f; p[1] = y + 0.75f + 0.3f * sinf(a * 2 + frame * 0.012f); p[2] = z + sinf(a) * 0.6f;
+                half = i & 1 ? 0.034f : 0.046f;
+                rgb[0] = 0.6f; rgb[1] = 0.88f; rgb[2] = 1;
+            } else if (b == 2) {                            // Spore Tea
+                a += frame * 0.008f;
+                float r = 0.55f + 0.08f * sinf(frame * 0.03f + i * 2);
+                p[0] = x + cosf(a) * r; p[1] = y + 0.35f + 0.22f * i + 0.1f * sinf(frame * 0.04f + i * 1.7f); p[2] = z + sinf(a) * r;
+                half = 0.03f + 0.012f * sinf(frame * 0.06f + i);
+                rgb[0] = 0.6f; rgb[1] = 1; rgb[2] = 0.35f;
+            } else {                                        // Stardust Elixir
+                int cyc = frame + i * 44 / n, k = cyc / 44;                      // each twinkle lights up somewhere new
+                float t = (cyc % 44) / 44.0f;
+                a = (k * 7 + i * 3) % 13 * 0.4833f;
+                p[0] = x + cosf(a) * 0.55f; p[1] = y + 0.25f + (k * 5 + i * 4) % 11 * 0.14f; p[2] = z + sinf(a) * 0.55f;
+                half = 0.055f * sinf(t * 3.1416f);
+                bool gold = (k + i) & 1;
+                rgb[0] = gold ? 1 : 0.8f; rgb[1] = gold ? 0.85f : 0.55f; rgb[2] = gold ? 0.4f : 1;
+            }
+            voxGlowCube(p, half, rgb);
+        }
+    }
+}
+
 void actors3dBuild(const C3State* s, const C3Camera* cam) {
     S3 = s;
     readyCalls = 0;
@@ -724,7 +763,10 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     // the whole miner when the camera is behind you, or somewhere else entirely
     // (fishing in first person moves the camera over your shoulder: you must still show)
     if (s->hideYou) { }                                            // the Trophy Walk's camera
-    else if ((c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) actors3dDrawMiner(&pose, cam->eye);
+    else if ((c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) {
+        actors3dDrawMiner(&pose, cam->eye);
+        if (s->brews && !s->fishing) brewAura(s->brews, pose.x, pose.y, pose.z, s->frame);
+    }
     else if (!c3p.thirdPerson && camAtYou && !c3p.riding && lookYou[3] != -1) {
         // first person: your right arm and pickaxe in the corner of the screen
         actors3dDrawArm(&pose, cam->eye, cam->yaw, cam->pitch, sinf(c3p.walk * 6.9f) * 0.012f * you.stride);

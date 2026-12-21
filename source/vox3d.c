@@ -176,6 +176,7 @@ void voxHideFacing(const float n[3]) {
 }
 static int   voxTex = TEX_MISC;      // TEX_MISC, or TEX_VOXW for deco3d's town models (same texture)
 void voxSetBatch(int tex) { voxTex = tex; }
+void voxTownBatch(int quads) { voxTex = MESH_CAP[TEX_VOXW] - meshQuadCount(TEX_VOXW) >= quads ? TEX_VOXW : TEX_MISC; }
 
 void voxFrame(const float camEye[3]) {
     eyeX = camEye[0]; eyeY = camEye[1]; eyeZ = camEye[2];

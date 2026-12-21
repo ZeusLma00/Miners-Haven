@@ -25,7 +25,7 @@ static uint32_t C(int r, int g, int b) {
 }
 static uint32_t dim(uint32_t c, int pct) { return C((int)(c >> 24) * pct / 100, (int)((c >> 16) & 255) * pct / 100, (int)((c >> 8) & 255) * pct / 100); }
 static unsigned hh(unsigned n) { n = (n << 13) ^ n; return (n * (n * n * 15731u + 789221u) + 1376312589u) & 0x7fffffffu; }
-static unsigned h3(int x, int y, int z) { return hh((unsigned)(x * 73856093) ^ (unsigned)(y * 19349663) ^ (unsigned)(z * 83492791)); }
+static unsigned h3(int x, int y, int z) { return hh((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u); }
 
 // ===================================================================
 //  Palette: index 0 = empty. Each color has a day and a night version

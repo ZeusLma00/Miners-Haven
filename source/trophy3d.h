@@ -16,7 +16,6 @@
 enum { TROPHY_NONE = -1, TROPHY_BOSS, TROPHY_KEY, TROPHY_DRIP, TROPHY_TOOL, TROPHY_PET, NUM_TROPHY_KINDS };   // saved: keep the order
 typedef struct {
     int kind, idx;                      // TROPHY_* + world / FISH[] index / PICKS[] index / PETS[] index
-    unsigned char rgb[3];               // Drip fish: the fish's own color
 } Trophy;
 
 void trophy3dSet(int slot, const Trophy* t);         // what stands there now (call every frame, cheap when unchanged)

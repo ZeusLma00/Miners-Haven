@@ -5,6 +5,7 @@
 #include "c3parts.h"
 #include "wardrobe3d.h"
 #include "pets3d.h"
+#include "fishart.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -284,82 +285,67 @@ static void buildKey(int world) {
     finish();
 }
 
-// ---- Drip fish: mounted on a shield, a different build for different fish ----
-enum { FS_CLASSIC, FS_LONG, FS_ROUND, FS_PIKE, FS_RAY, FS_SAIL };
-static const unsigned char FSHAPE[] = {            // main.c FISH[] order
-    FS_CLASSIC, FS_LONG, FS_CLASSIC, FS_PIKE, FS_LONG, FS_ROUND, FS_ROUND, FS_SAIL, FS_LONG, FS_PIKE, FS_ROUND, FS_RAY,
-    FS_ROUND, FS_LONG, FS_CLASSIC, FS_PIKE, FS_ROUND, FS_RAY, FS_SAIL, FS_SAIL };
-static void buildFish(int idx, const unsigned char rgb[3]) {
-    int R = rgb[0], G = rgb[1], B = rgb[2];
-    int body = col(R, G, B, 0), back = col(R * 62 / 100, G * 62 / 100, B * 66 / 100, 0), belly = col((R + 510) / 3, (G + 510) / 3, (B + 490) / 3, 0), fin = col(R * 80 / 100 + 20, G * 76 / 100 + 16, B * 80 / 100 + 20, 0);
-    int wood = col(126, 80, 48, 0), woodHi = col(164, 110, 68, 0), woodDk = col(84, 52, 34, 0), gold = col(244, 196, 66, 0), goldHi = col(255, 234, 142, 0);
-    int black = col(22, 20, 30, 0), glint = col(255, 255, 255, 1), gem = col(150, 240, 255, 1), lip = col(R * 50 / 100 + 60, G * 40 / 100 + 20, B * 40 / 100 + 30, 0);
-    int rb[6];
+// ---- Drip fish: the very fish you caught (fishart.c's model), mounted on a shield with its shades and chain ----
+static void buildFish(int idx) {
+    enum { OX = 0, OY = 6, FRONT = 11 };                                       // where the fish sits; the shield's face
+    unsigned char* g = (unsigned char*)malloc(FA_W * FA_H * FA_D);
+    if (!g) return;
+    const FishArt* a = fishArtBuild(idx);
+    int pal[FA_PAL] = { 0 }, seen[FA_PAL] = { 0 }, tint[3][6], main3[3] = { 0, 0, 0 };
+    for (int i = 1; i < FA_PAL; i++) pal[i] = col(a->pal[i].r, a->pal[i].g, a->pal[i].b, a->pal[i].glow);
+    for (int y = 0; y < FA_H; y++) for (int z = 0; z < FA_D; z++) for (int x = 0; x < FA_W; x++) {
+        int c = voxGet(x, y, z);
+        g[(y * FA_D + z) * FA_W + x] = (unsigned char)c;
+        if (c && !a->pal[c].glow && y > 9 && (!z || !voxGet(x, y, z - 1))) seen[c]++;
+    }
     static const unsigned char RB[6][3] = { { 255, 96, 110 }, { 255, 176, 76 }, { 250, 240, 110 }, { 110, 236, 140 }, { 100, 190, 255 }, { 196, 130, 255 } };
-    for (int i = 0; i < 6; i++) rb[i] = col((RB[i][0] * 2 + R) / 3, (RB[i][1] * 2 + G) / 3, (RB[i][2] * 2 + B) / 3, 0);
-    int sh = idx >= 0 && idx < (int)sizeof FSHAPE ? FSHAPE[idx] : FS_CLASSIC;
-    begin(36, 32, 16);
+    for (int k = 0; k < 3; k++) {                                              // Drip: a rainbow washes over its three main colors
+        int best = 0;
+        for (int i = 1; i < FA_PAL; i++) if (seen[i] > (best ? seen[best] : 0)) best = i;
+        main3[k] = best; seen[best] = 0;
+        for (int i = 0; i < 6 && best; i++) tint[k][i] = col((a->pal[best].r * 15 + RB[i][0] * 5) / 20, (a->pal[best].g * 15 + RB[i][1] * 5) / 20, (a->pal[best].b * 15 + RB[i][2] * 5) / 20, 0);
+    }
+    int wood = col(126, 80, 48, 0), woodHi = col(164, 110, 68, 0), woodDk = col(84, 52, 34, 0), gold = col(244, 196, 66, 0), goldHi = col(255, 234, 142, 0);
+    int black = col(22, 20, 30, 0), glint = col(255, 255, 255, 1), gem = col(150, 240, 255, 1);
+    begin(36, 32, 18);
     for (int y = 3; y < 30; y++) for (int x = 1; x < 35; x++) {                // the shield: rounded top corners, tapering foot, a gold bead round it
         float ax = fabsf(x + 0.5f - 18), hw = y < 12 ? 9.0f + (y - 3) * 0.9f : 17.0f;
         if (y > 25) hw = 17.0f - (y - 25) * (y - 25) * 0.55f;
         if (ax > hw) continue;
         bool rim = ax > hw - 1.6f || y == 3 || y == 29, in = ax > hw - 3.0f || y == 4 || y == 28;
-        for (int z = 10; z < 13; z++) voxSet(x, y, z, rim ? woodDk : wood);
-        if (rim) voxSet(x, y, 9, woodHi);
-        else if (in) voxSet(x, y, 9, gold);
-        else if ((y + (x > 18)) % 6 == 0) voxSet(x, y, 10, woodDk);            // plank seams
+        for (int z = FRONT; z < FRONT + 3; z++) voxSet(x, y, z, rim ? woodDk : wood);
+        if (rim) voxSet(x, y, FRONT - 1, woodHi);
+        else if (in) voxSet(x, y, FRONT - 1, gold);
+        else if ((y + (x > 18)) % 6 == 0) voxSet(x, y, FRONT, woodDk);         // plank seams
     }
-    voxBox(13, 0, 6, 23, 3, 15, woodDk); voxBox(13, 2, 6, 23, 3, 15, woodHi);  // its foot
-    voxBox(13, 5, 8, 23, 8, 10, gold); voxBox(13, 7, 8, 23, 8, 9, goldHi); voxBox(15, 6, 7, 21, 7, 8, woodDk);   // name plate
-    const float CX = 18, CY = 17.5f, CZ = 8.0f;
-    float L = sh == FS_LONG || sh == FS_PIKE ? 15 : sh == FS_RAY ? 9.5f : 12;
-    for (int x = 0; x < 36; x++) {                                             // body: t = 0 at the nose (left) .. 1 at the tail
-        float t = (x + 0.5f - (CX - L)) / (2 * L);
-        if (t < 0 || t > 1) continue;
-        float h, dz = 0, cy = CY;
-        switch (sh) {
-        case FS_LONG:  h = 3.1f * (t < 0.12f ? 0.55f + t * 3.75f : t > 0.6f ? 1 - (t - 0.6f) * 1.9f : 1); cy += 2.4f * sinf(t * 7.5f); break;
-        case FS_ROUND: h = 7.4f * powf(sinf((t * 0.86f + 0.07f) * (float)M_PI), 0.75f); break;
-        case FS_PIKE:  h = t < 0.25f ? 1.3f + t * 10 : t > 0.72f ? 3.8f - (t - 0.72f) * 8.5f : 3.8f; break;
-        case FS_RAY:   h = 9.0f * (t < 0.45f ? 0.25f + t / 0.6f : 1 - (t - 0.45f) * 1.75f); break;
-        default:       h = 5.4f * powf(sinf((t * 0.88f + 0.06f) * (float)M_PI), 0.8f); break;
-        }
-        if (h < 0.8f) h = 0.8f;
-        float d = (sh == FS_RAY ? 2.6f : 5.0f) * (0.35f + 0.65f * sinf((t * 0.9f + 0.08f) * (float)M_PI)) + dz;
-        for (int y = 0; y < 32; y++) {
-            float v = (y + 0.5f - cy) / h;
-            if (fabsf(v) > 1) continue;
-            float dd = d * sqrtf(1 - v * v * 0.92f);
-            int c = v > 0.55f ? back : v < -0.45f ? belly : body;
-            if (v > 0.12f && v < 0.45f && t > 0.32f) c = rb[(int)(t * 13) % 6];   // Drip: the rainbow down its side
-            for (int z = (int)floorf(CZ - dd + 0.5f); z < 10; z++) voxSet(x, y, z, c);
-        }
+    voxBox(13, 0, 7, 23, 3, 16, woodDk); voxBox(13, 2, 7, 23, 3, 16, woodHi);  // its foot
+    voxBox(13, 4, FRONT - 2, 23, 7, FRONT, gold); voxBox(13, 6, FRONT - 2, 23, 7, FRONT - 1, goldHi); voxBox(15, 5, FRONT - 3, 21, 6, FRONT - 2, woodDk);   // name plate
+    // the fish: the half on your side stands out from the shield (a ray is seen from above)
+    for (int y = 0; y < FA_H; y++) for (int z = 0; z < FA_D; z++) for (int x = 0; x < FA_W; x++) {
+        int c = g[(y * FA_D + z) * FA_W + x];
+        if (!c || (a->flat ? y < 9 : z > 11)) continue;
+        int k = c == main3[0] ? 0 : c == main3[1] ? 1 : c == main3[2] ? 2 : -1, v = pal[c];
+        if (k >= 0 && (a->flat || y > 9)) v = tint[k][(x + (a->flat ? 0 : y / 2)) / 3 % 6];
+        if (a->flat) voxSet(OX + FA_W - 1 - x, OY + 2 + z, FRONT - 1 - (y - 9), v);
+        else         voxSet(OX + FA_W - 1 - x, OY + y, z, v);
     }
-    int tx = (int)(CX + L) - 1, ty = (int)(sh == FS_LONG ? CY + 2.4f * sinf(7.5f) : CY);
-    if (sh == FS_RAY) { voxBox(tx - 1, ty - 1, 7, tx + 7, ty + 1, 9, fin); voxSet(tx + 7, ty, 7, goldHi); }   // a whip tail
-    else for (int k = 0; k < 6; k++) voxBox(tx + k, ty - 1 - k + (k > 3), 7, tx + k + 1, ty + 1 + k - (k > 3), 9, k > 3 ? back : fin);     // tail fin
-    int dh = sh == FS_SAIL ? 7 : sh == FS_RAY ? 0 : 3, bx = (int)CX - 3, bt = (int)(CY + (sh == FS_ROUND ? 6.5f : sh == FS_LONG || sh == FS_PIKE ? 3 : 4.6f));
-    for (int k = 0; k < (sh == FS_SAIL ? 11 : 8); k++) {                       // dorsal fin, ribbed
-        int hh = dh - (k > (sh == FS_SAIL ? 7 : 5) ? 2 : 0) - (k == 0);
-        if (hh > 0) voxBox(bx + k, bt - 1, 7, bx + k + 1, bt + hh, 9, k & 1 ? back : fin);
+    free(g);
+    // shades: a lens over each eye you can see, a glint, and the arm running back
+    int ex = OX + FA_W - 1 - (int)a->eyeX, ez = a->flat ? FRONT - 2 - ((int)a->eyeY - 9) : FA_D / 2 - 1 - (int)(a->eyeZ + 0.5f);
+    if (ez < 1) ez = 1;
+    for (int e = 0; e < (a->flat ? 2 : 1); e++) {
+        int ey = a->flat ? OY + 2 + FA_D / 2 + (e ? (int)a->eyeZ - 1 : -(int)a->eyeZ - 2) : OY + (int)a->eyeY - 1;
+        voxBox(ex - 2, ey, ez - 1, ex + 3, ey + 3, ez + 1, black);
+        voxBox(ex + 3, ey + 2, ez - 1, ex + 7, ey + 3, ez + 1, black);
+        voxSet(ex - 1, ey + 2, ez - 1, glint); voxSet(ex - 1, ey + 1, ez - 1, glint); voxSet(ex, ey + 2, ez - 1, glint);
     }
-    if (sh != FS_RAY) for (int k = 0; k < 5; k++) voxBox((int)CX + k, (int)CY - 3 - k / 2, 1, (int)CX + k + 1, (int)CY - 1, 3, k & 1 ? back : fin);   // the side fin, out toward you
-    int nx = (int)(CX - L), ey = (int)(CY + (sh == FS_LONG ? 1.8f : sh == FS_PIKE ? 0.6f : 1.2f)), hx = nx + (sh == FS_PIKE ? 6 : sh == FS_RAY ? 5 : 3);
-    front(nx, (int)CY - 1 + (sh == FS_LONG), lip, 0); front(nx + 1, (int)CY - 2 + (sh == FS_LONG), lip, 0);
-    for (int x = hx - 1; x < hx + 8; x++) front(x, ey + 1, black, 1);          // shades: a bar, two square lenses, a glint on each
-    for (int k = 0; k < 2; k++) {
-        int lx = hx + k * 4;
-        for (int x = lx; x < lx + 3; x++) { front(x, ey, black, 1); front(x, ey - 1, black, 1); }
-        front(lx, ey + 1, glint, 0); front(lx + 1, ey, glint, 0);
-    }
-    int chx = hx + (sh == FS_RAY ? 6 : 9), low = 0;                            // the chain round its neck, a diamond on it
-    for (int y = (int)CY - 7; y < (int)CY + 6; y++) {
-        int x = chx - (y < CY - 3 ? 1 : 0);
-        if (y < 4 || !voxGet(x, y, 9)) continue;
-        if (!voxGet(x, y, 8)) continue;
-        front(x, y, (y & 1) ? goldHi : gold, 1); if (!low) low = y;
-    }
-    if (low) { voxBox(chx - 2, low - 3, 3, chx + 1, low, 5, gold); voxBox(chx - 1, low - 2, 2, chx, low - 1, 3, gem); voxSet(chx - 1, low - 1, 2, goldHi); }
+    if (a->flat) voxBox(ex - 1, OY + 2 + FA_D / 2 - (int)a->eyeZ, ez - 1, ex, OY + 2 + FA_D / 2 + (int)a->eyeZ, ez, black);   // the bridge
+    // the chain round its neck, link by link, and the diamond on it
+    int nx = OX + FA_W - 1 - (int)a->neckX, ny = a->flat ? OY + 2 + FA_D / 2 : OY + (int)(a->neckY + 0.5f);
+    int up = (int)((a->flat ? a->neckZ : a->neckUp) + 0.5f), dn = (int)((a->flat ? a->neckZ : a->neckDown) + 0.5f);
+    for (int y = ny - dn; y < ny + up; y++) { front(nx, y, y & 1 ? goldHi : gold, 1); if (y & 1) front(nx + 1, y, gold, 0); }
+    int gy = ny - dn - 1, gz = 5;
+    voxBox(nx - 1, gy - 2, gz, nx + 2, gy + 1, gz + 3, gold); voxBox(nx, gy - 2, gz - 1, nx + 1, gy + 1, gz, gem); voxBox(nx - 1, gy - 1, gz - 1, nx + 2, gy, gz, gem); voxSet(nx, gy, gz - 1, glint);
     finish();
 }
 
@@ -429,7 +415,7 @@ static void buildSlot(int i) {
         buildTool(t->idx);
     } else if (t->kind == TROPHY_BOSS) buildBoss(t->idx);
     else if (t->kind == TROPHY_KEY)    buildKey(t->idx);
-    else                               buildFish(t->idx, t->rgb);
+    else                               buildFish(t->idx);
     keep();
 }
 
@@ -515,11 +501,9 @@ void trophy3dBuild(const C3State* s, const float eye[3]) {
         float full = foc ? 9.0f : t->kind == TROPHY_PET || t->kind == TROPHY_TOOL ? 2.7f : 4.2f;   // (those two are the big models)
         int lv = d > 13.0f * k ? 2 : d > full * k ? 1 : 0;
         if (lv != slot[i].wqLv || slot[i].yaw != yaw) { place(i, lv, yaw); slot[i].yaw = yaw; }
-        // the town's voxel batch, unless a weather event has filled it: then the other one
-        int n = slot[i].wqN / 2 + 40, tex = MESH_CAP[TEX_VOXW] - meshQuadCount(TEX_VOXW) >= n + 200 ? TEX_VOXW : TEX_MISC;
-        voxSetBatch(tex);
+        voxTownBatch(slot[i].wqN + 60);                                        // (a weather event can fill the town's batch)
         voxDrawWorld(slot[i].wq, slot[i].wqN, slot[i].m.pal, light);
-        voxSetBatch(TEX_VOXW);
+        voxTownBatch(60);                                                      // the sparks
         if (d > 9.0f * k) continue;
         // small touches that move
         if (t->kind == TROPHY_BOSS && t->idx == 1) for (int q = 0; q < 4; q++) {

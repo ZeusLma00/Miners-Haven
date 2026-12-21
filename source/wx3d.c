@@ -288,6 +288,7 @@ static void draw(int k, float x, float y, float z, float yaw, float roll, float 
     voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw);
     if (roll != 0) voxXfRotZ(&xf, roll);
     voxXfScale(&xf, scale);
+    voxTownBatch(m->n[lv] + 60);
     voxDraw(&wMesh, m->q[lv], m->q[lv] + m->n[lv], &xf, wPal, wLit);
 }
 static void dot(float x, float y, float z, float h, float r, float g, float b) {

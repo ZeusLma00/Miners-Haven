@@ -40,6 +40,7 @@ void voxXfApply(const VoxXf* x, const float p[3], float out[3]);
 // ---- drawing (into mesh3d.h's TEX_MISC batch) ----
 void voxHideFacing(const float n[3]);                     // voxDraw skips faces turned toward n (into a wall); NULL = off
 void voxSetBatch(int tex);                                   // batch voxDraw/cubes go into (default TEX_MISC)
+void voxTownBatch(int quads);                               // the town's TEX_VOXW, or TEX_MISC when it has no room left for this many quads
 void voxFrame(const float camEye[3]);                        // the camera, for back-face culling (call once per frame / view)
 // Quads [q0, q1) of m with transform xf. pal[col] colors; light = lighting multiplier
 // at the model (c3LightAt), applied to everything that doesn't glow.

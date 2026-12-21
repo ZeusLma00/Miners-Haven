@@ -1564,10 +1564,10 @@ static void buildTownDynamic(void) {
     {   // voxel props, lamp posts + plaza medallion (deco3d.c: placed models are cached in world space)
         float eye[3] = { camX, camY, camZ };
         deco3dBuild(s, eye);
+        buildTrees();                                             // (before the next two: those can spill into another batch when this one is full)
         wx3dBuild(s, eye, c3p.x, c3p.z);                          // the weather event's props (wx3d.c)
         trophy3dBuild(s, eye);                                    // what stands on the Trophy Walk (trophy3d.c)
     }
-    buildTrees();
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
     // from inside the mine it showed the outside world in the dark tunnel: only out in the open now
     if (camZ > -1.0f) {
