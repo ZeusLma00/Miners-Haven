@@ -1916,12 +1916,32 @@ static void putLine(const char* fmt, ...) {
     if (n < 0 || saveLen + n >= SAVE_BUF - 64) { saveOverflow = true; return; }
     saveLen += n;
 }
-static void putInt(const char* key, long long v) { putLine("%s=%lld\n", key, v); }
-static void putNamed(const char* group, const char* name, long long v) { putLine("%s.%s=%lld\n", group, name, v); }
+// The numbers (over a thousand a save, about once a second while you mine) are written by hand:
+// printf took long enough to drop a frame every time
+static void putText(const char* s) {
+    if (saveOverflow) return;
+    int n = (int)strlen(s);
+    if (saveLen + n >= SAVE_BUF - 64) { saveOverflow = true; return; }
+    memcpy(saveBuf + saveLen, s, n + 1);
+    saveLen += n;
+}
+static void putNum(long long v) {
+    char b[24];
+    int at = sizeof b - 1;
+    b[at] = '\0';
+    unsigned long long u = v < 0 ? 0ULL - (unsigned long long)v : (unsigned long long)v;
+    while (u > 0xFFFFFFFFu) { b[--at] = (char)('0' + u % 10); u /= 10; }
+    u32 w = (u32)u;                       // (64-bit division is slow on the 3DS)
+    do { b[--at] = (char)('0' + w % 10); w /= 10; } while (w);
+    if (v < 0) b[--at] = '-';
+    putText(b + at);
+}
+static void putInt(const char* key, long long v) { putText(key); putText("="); putNum(v); putText("\n"); }
+static void putNamed(const char* group, const char* name, long long v) { putText(group); putText("."); putInt(name, v); }
 static void putRow(const char* group, int row, const int* vals, int n) {
-    putLine("%s.%d=", group, row);
-    for (int i = 0; i < n; i++) putLine(i ? ",%d" : "%d", vals[i]);
-    putLine("\n");
+    putText(group); putText("."); putNum(row); putText("=");
+    for (int i = 0; i < n; i++) { if (i) putText(","); putNum(vals[i]); }
+    putText("\n");
 }
 
 static u32 textChecksum(const char* p, int n) {

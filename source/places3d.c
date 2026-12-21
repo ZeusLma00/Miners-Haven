@@ -183,31 +183,37 @@ static void crectGlow(const float o[3], const float U[3], const float V[3], floa
 }
 // Plain colored box (no bottom face: never seen)
 static void cbox(float x0, float y0, float z0, float x1, float y1, float z1, int r, int g, int b) {
+    int seen = meshBoxSides(x0, y0, z0, x1, y1, z1, false);
+    if (!seen) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
     float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
     float V[5][3] = { { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, 0, sz } };
     static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
-    for (int i = 0; i < 5; i++) crect(o[i], U[i], V[i], r, g, b, SH[i]);
+    for (int i = 0; i < 5; i++) if (seen >> i & 1) crect(o[i], U[i], V[i], r, g, b, SH[i]);
 }
 // Textured box without the bottom face
 static void tbox(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvs) {
+    int seen = meshBoxSides(x0, y0, z0, x1, y1, z1, false);
+    if (!seen) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
     float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
     float V[5][3] = { { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, 0, sz } };
     float W[5] = { sx, sx, sz, sz, sx }, Hh[5] = { sy, sy, sy, sy, sz };
     static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
-    for (int i = 0; i < 5; i++) c3pFace(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], 0);
+    for (int i = 0; i < 5; i++) if (seen >> i & 1) c3pFace(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], 0);
 }
 static void tboxTint(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvs, const float tint[3]) {
+    int seen = meshBoxSides(x0, y0, z0, x1, y1, z1, false);
+    if (!seen) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
     float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
     float V[5][3] = { { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, 0, sz } };
     float W[5] = { sx, sx, sz, sz, sx }, Hh[5] = { sy, sy, sy, sy, sz };
     static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
-    for (int i = 0; i < 5; i++) c3pFaceTint(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], tint);
+    for (int i = 0; i < 5; i++) if (seen >> i & 1) c3pFaceTint(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], tint);
 }
 // A board-texture area on a quad (o top-left, U right, V down). minLight keeps it readable at night.
 static void boardFace(int area, const float o[3], const float U[3], const float V[3], float minLight, bool flipU) {

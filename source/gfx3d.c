@@ -265,7 +265,7 @@ void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod) {
     // citro2d normally writes depth (0.5 at z = 0), which would hide every 3D pixel farther than
     // a few cm (GPU_GREATER): the sky must only write color. Applies when C2D_Flush draws it.
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-    if (cam->inCave) { C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 9, 255)); return; }
+    if (cam->inCave) { C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 8, 255)); return; }   // = the cave's fog color
     float f = 1.0f / tanf(C3_FOVY_DEG * (float)M_PI / 360.0f), fx = f / (400.0f / 240.0f);
     drawSky3D(cam->yaw, cam->pitch, floorf(iod * 0.5f * (1.0f / 3.0f) * fx * 200.0f + 0.5f), frame);
 }

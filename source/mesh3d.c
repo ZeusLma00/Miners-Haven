@@ -44,15 +44,17 @@ int meshQuadCount(int tex) { return cnt[tex] / 4; }
 
 // ---- view culling: quads that can't be on screen are never stored ----
 static bool  vOn;
-static float vEye[3], vCy, vSy, vCp, vSp, vTx, vTy;
+static float vEye[3], vCy, vSy, vCp, vSp, vTx, vTy, vFar;
 #define VIEW_MARGIN 0.6f            // world units of slack: stereo eye offset, the 3D skew, rounding
 void meshSetView(const float eye[3], float yaw, float pitch, float fovyDeg, float aspect) {
     vEye[0] = eye[0]; vEye[1] = eye[1]; vEye[2] = eye[2];
     vCy = cosf(-yaw); vSy = sinf(-yaw); vCp = cosf(-pitch); vSp = sinf(-pitch);
     vTy = tanf(fovyDeg * 3.14159265f / 360.0f) * 1.15f;     // 15% wider than the real view
     vTx = vTy * aspect;
+    vFar = 1e9f;
     vOn = true;
 }
+void meshSetFar(float dist) { vFar = dist; }
 void meshNoView(void) { vOn = false; }
 // Which sides of the view a point is outside of (bit per side; 0 = maybe visible)
 static int outside(const float p[3]) {
@@ -60,7 +62,7 @@ static int outside(const float p[3]) {
     float x1 = vCy * dx + vSy * dz, z1 = -vSy * dx + vCy * dz;   // same turn as gfx3d.c's view matrix
     float y2 = vCp * dy - vSp * z1, d = -(vSp * dy + vCp * z1);  // d = distance in front of the camera
     float hx = d * vTx + VIEW_MARGIN, hy = d * vTy + VIEW_MARGIN;
-    return (d < 0.05f) | (x1 > hx) << 1 | (x1 < -hx) << 2 | (y2 > hy) << 3 | (y2 < -hy) << 4;
+    return (d < 0.05f) | (x1 > hx) << 1 | (x1 < -hx) << 2 | (y2 > hy) << 3 | (y2 < -hy) << 4 | (d > vFar) << 9;
 }
 // Portal: seen from outside the cave, the floors are only visible through the hole at the
 // inner end of the entrance tunnel. Points beyond it (z < pZ) are projected from the eye onto
@@ -124,6 +126,8 @@ int meshBoxView(float x0, float y0, float z0, float x1, float y1, float z1) {
     part |= k & 2;
     if (!(k = sideOf(-ux - fx * vTy, -uy - fy * vTy, -uz - fz * vTy, VIEW_MARGIN, c, h))) return 0;
     part |= k & 2;
+    if (!(k = sideOf(fx, fy, fz, vFar, c, h))) return 0;
+    part |= k & 2;
     if (pOn && (z0 < pZ || z1 < pZ)) {               // the tunnel's hole: corner by corner (only the cave's few boxes get here)
         int all = ~0, any = 0;
         for (int i = 0; i < 8; i++) {
@@ -136,11 +140,13 @@ int meshBoxView(float x0, float y0, float z0, float x1, float y1, float z1) {
     }
     return part ? 2 : 1;
 }
+// meshHidden for builders that share corners between quads: a quad is hidden when its 4 corners' codes have a bit in common
+int meshPointCode(const float p[3]) { return vOn ? codeOf(p) : 0; }
 // Turn the per-quad test off while building something meshBoxView said is all on screen
-static bool vSaved;
+static bool vSaved, vSkipped;
 void meshViewSkip(bool skip) {
-    if (skip) { vSaved = vOn; vOn = false; }
-    else vOn = vSaved;
+    if (skip) { vSaved = vOn; vOn = false; vSkipped = vSaved; }
+    else { vOn = vSaved; vSkipped = false; }
 }
 
 void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
@@ -180,6 +186,16 @@ void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[
 static int  recStart[NUM_TEX3];
 static bool recViewWas, recOn;
 bool meshAllSides(void) { return recOn || stPass != 0; }
+int meshBoxSides(float x0, float y0, float z0, float x1, float y1, float z1, bool closed) {
+    if (recOn || stPass || !(x0 <= x1 && y0 <= y1 && z0 <= z1)) return 63;
+    if (!vOn && !vSkipped) return 63;
+    if (!meshBoxView(x0, y0, z0, x1, y1, z1)) return 0;
+    const float E = 0.15f;                                         // the two eyes of the 3D slider are a little apart
+    if (!closed && vEye[1] < y0 + E) return 63;                    // no bottom: from below you look inside it
+    int m = (vEye[2] > z1 - E) | (vEye[2] < z0 + E) << 1 | (vEye[0] > x1 - E) << 2 | (vEye[0] < x0 + E) << 3
+          | (vEye[1] > y1 - E) << 4 | (vEye[1] < y0 + E) << 5;
+    return m ? m : 63;
+}
 void meshRecBegin(void) {
     for (int t = 0; t < NUM_TEX3; t++) recStart[t] = cnt[t];
     recViewWas = vOn; vOn = false; recOn = true;
