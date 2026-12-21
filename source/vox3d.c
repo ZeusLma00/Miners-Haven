@@ -10,16 +10,25 @@
 // ===================================================================
 static unsigned char G[VOX_MAX * VOX_MAX * VOX_MAX];
 static int GW, GH, GD;
+static int fillLo[3], fillHi[3];                 // the box of cells that were set (x, y, z; hi is one past): all voxMesh looks at
 
 void voxBegin(int w, int h, int d) {
     GW = w > VOX_MAX ? VOX_MAX : w;
     GH = h > VOX_MAX ? VOX_MAX : h;
     GD = d > VOX_MAX ? VOX_MAX : d;
-    memset(G, 0, sizeof G);
+    memset(G, 0, (size_t)(GW * GH * GD));
+    fillLo[0] = GW; fillLo[1] = GH; fillLo[2] = GD;
+    fillHi[0] = fillHi[1] = fillHi[2] = 0;
 }
 void voxSet(int x, int y, int z, int col) {
     if (x < 0 || y < 0 || z < 0 || x >= GW || y >= GH || z >= GD) return;
     G[(y * GD + z) * GW + x] = (unsigned char)col;
+    if (x < fillLo[0]) fillLo[0] = x;
+    if (x >= fillHi[0]) fillHi[0] = x + 1;
+    if (y < fillLo[1]) fillLo[1] = y;
+    if (y >= fillHi[1]) fillHi[1] = y + 1;
+    if (z < fillLo[2]) fillLo[2] = z;
+    if (z >= fillHi[2]) fillHi[2] = z + 1;
 }
 int voxGet(int x, int y, int z) {
     if (x < 0 || y < 0 || z < 0 || x >= GW || y >= GH || z >= GD) return 0;
@@ -51,6 +60,7 @@ void voxHalve(int* w, int* h, int* d) {
     }
     memset(G + out, 0, sizeof G - out);
     GW = w2; GH = h2; GD = d2;
+    for (int i = 0; i < 3; i++) { fillLo[i] /= 2; fillHi[i] = (fillHi[i] + 1) / 2; }
     *w = w2; *h = h2; *d = d2;
 }
 
@@ -83,23 +93,33 @@ int voxMesh(VoxMesh* m, float ox, float oy, float oz, float scale) {
         for (int sg = 0; sg < 2; sg++) {                  // 0: face toward +a, 1: toward -a
             int dir = a * 2 + sg;
             int x[3];
-            for (x[a] = 0; x[a] < dims[a]; x[a]++) {
-                for (x[v] = 0; x[v] < dims[v]; x[v]++)
-                    for (x[u] = 0; x[u] < dims[u]; x[u]++) {
-                        int c = voxGet(x[0], x[1], x[2]);
-                        int n[3] = { x[0], x[1], x[2] };
-                        n[a] += sg ? -1 : 1;
-                        mask[x[v] * dims[u] + x[u]] = (unsigned char)((c && !voxGet(n[0], n[1], n[2])) ? c : 0);
+            const int step[3] = { 1, GW * GD, GW };          // one voxel along x, y, z in G
+            const int i0 = fillLo[u], i1 = fillHi[u], j0 = fillLo[v], j1 = fillHi[v];
+            for (x[a] = fillLo[a]; x[a] < fillHi[a]; x[a]++) {
+                // the slice's open faces. (Models are built during play, when something new comes into
+                // view, so this is kept quick: no bounds checks, and empty slices stop here)
+                bool edge = sg ? x[a] == 0 : x[a] == dims[a] - 1, any = false;
+                int nb = sg ? -step[a] : step[a];
+                for (int jv = j0; jv < j1; jv++) {
+                    unsigned char* mk = &mask[jv * dims[u] + i0];
+                    const unsigned char* g = &G[x[a] * step[a] + jv * step[v] + i0 * step[u]];
+                    for (int iu = i0; iu < i1; iu++, g += step[u]) {
+                        unsigned char c = *g;
+                        if (c && !edge && g[nb]) c = 0;
+                        *mk++ = c;
+                        any |= c != 0;
                     }
-                for (int j = 0; j < dims[v]; j++)
-                    for (int i = 0; i < dims[u];) {
+                }
+                if (!any) continue;
+                for (int j = j0; j < j1; j++)
+                    for (int i = i0; i < i1;) {
                         int c = mask[j * dims[u] + i];
                         if (!c) { i++; continue; }
                         int w = 1;
                         bool cut = cutsCol(c, a);
-                        while (i + w < dims[u] && mask[j * dims[u] + i + w] == c && !(cut && cellEdge(io[u] + i + w))) w++;
+                        while (i + w < i1 && mask[j * dims[u] + i + w] == c && !(cut && cellEdge(io[u] + i + w))) w++;
                         int h = 1;
-                        for (; j + h < dims[v]; h++) {
+                        for (; j + h < j1; h++) {
                             if (cut && cellEdge(io[v] + j + h)) break;
                             bool ok = true;
                             for (int k = 0; k < w; k++)

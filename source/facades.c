@@ -43,7 +43,8 @@ bool facRect(float x, float y, float z, float w, float h, uint32_t c) {
 // ---- packing ----
 static int shelfX, shelfY, shelfH;
 
-static void bakeOne(int id, int frame, uint32_t* pix, FacRect* out) {
+// into != NULL: paint over the piece's old place in the atlas (false if its size changed)
+static bool bakeOne(int id, int frame, uint32_t* pix, FacRect* out, const FacRect* into) {
     memset(scr, 0, sizeof scr);
     if (id == FAC_WAGON || id == FAC_CAMP) facBakeRiver(id, frame);
     else facBakeScenery(id, frame);
@@ -59,12 +60,16 @@ static void bakeOne(int id, int frame, uint32_t* pix, FacRect* out) {
                 if (y > by1) by1 = y;
             }
     FacRect* r = &out[id];
-    memset(r, 0, sizeof *r);
-    if (bx1 < 0) return;
+    if (into && bx1 < 0) return false;
+    if (!into) memset(r, 0, sizeof *r);
+    if (bx1 < 0) return false;
     if (id != FAC_PANORAMA && by1 > 191) by1 = 191;      // nothing below the grass line
     int w = bx1 - bx0 + 1, h = by1 - by0 + 1;
-    if (shelfX + w > FACADE_ATLAS_W) { shelfX = 0; shelfY += shelfH + 1; shelfH = 0; }
-    if (shelfY + h > FACADE_ATLAS_H) return;             // atlas full (shouldn't happen)
+    if (into) {
+        if (w != into->w || h != into->h) return false;
+        shelfX = into->x; shelfY = into->y;
+    } else if (shelfX + w > FACADE_ATLAS_W) { shelfX = 0; shelfY += shelfH + 1; shelfH = 0; }
+    if (shelfY + h > FACADE_ATLAS_H) return false;             // atlas full (shouldn't happen)
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             uint32_t p = scr[(by0 + y) * SCR_W + bx0 + x];
@@ -77,13 +82,19 @@ static void bakeOne(int id, int frame, uint32_t* pix, FacRect* out) {
     r->cx = (int16_t)(facAnchorX(id) - bx0);
     shelfX += w + 1;
     if (h > shelfH) shelfH = h;
+    return true;
 }
 
 void facadesBake(const FacadeInput* in, uint32_t* pix, FacRect* out) {
     memset(pix, 0, sizeof(uint32_t) * FACADE_ATLAS_W * FACADE_ATLAS_H);
     shelfX = shelfY = shelfH = 0;
     facSetup(in->world, in->look, in->partnerLook, in->trophies, in->nTrophies);
-    bakeOne(FAC_PANORAMA, 0, pix, out);                  // widest first
+    bakeOne(FAC_PANORAMA, 0, pix, out, NULL);                  // widest first
     for (int id = 0; id < NUM_FACADES; id++)
-        if (id != FAC_PANORAMA) bakeOne(id, 40, pix, out);
+        if (id != FAC_PANORAMA) bakeOne(id, 40, pix, out, NULL);
+}
+bool facadesRebake(int id, const FacadeInput* in, uint32_t* pix, FacRect* rects) {
+    facSetup(in->world, in->look, in->partnerLook, in->trophies, in->nTrophies);
+    FacRect old = rects[id];
+    return old.w > 0 && bakeOne(id, 40, pix, rects, &old);
 }

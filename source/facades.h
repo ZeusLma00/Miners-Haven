@@ -46,6 +46,8 @@ typedef struct {
 // row 0 = top) and fills out[NUM_FACADES]. Takes a few ms; call it when the
 // world, the look or the trophies change.
 void facadesBake(const FacadeInput* in, uint32_t* pix, FacRect* out);
+// One piece again, over its old place (the Hall of Fame's trophies). false = it no longer fits there: bake them all
+bool facadesRebake(int id, const FacadeInput* in, uint32_t* pix, FacRect* rects);
 
 // ---- internal (shared by facades.c, facades_scn.c, facades_riv.c) ----
 void facBakeScenery(int id, int frame);          // facades_scn.c: draws facade id at its x0 (ground y = 190)
