@@ -52,7 +52,7 @@ static bool seen(float x, float z, const float eye[3], float fx, float fz, float
     *fade = f > 1 ? 1 : f < 0 ? 0 : f;
     return true;
 }
-static unsigned cellSalt(int cx, int cz) { return (unsigned)(cx * 73856093) ^ (unsigned)(cz * 19349663); }
+static unsigned cellSalt(int cx, int cz) { return (unsigned)cx * 73856093u ^ (unsigned)cz * 19349663u; }
 // how many of a layer's `count` (per AREA) one square holds: whole part + a hashed chance of one more
 static int perCell(float count, unsigned salt) {
     float q = count * CELL * CELL / AREA;

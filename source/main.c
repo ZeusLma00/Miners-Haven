@@ -476,6 +476,7 @@ static int  caveFloor[NUM_CAVES] = { 1, 1, 1, 1, 1 };   // = each cave's minFloo
 static int  floorBannered[NUM_CAVES];   // newest floor whose "Floor N" banner was shown, per world: each floor pops it once, ever
 static long long money = 0;
 static long long savedAt;               // time() of the last save (idle money)
+static bool clockBack;                  // the 3DS clock went back since the last idle money: skip the next one
 static int  inventory[NUM_TYPES];
 static int  upgradeLevel[NUM_UPGRADES];
 static bool upEver[NUM_UPGRADES];      // bought at least once on this save (the Shop's NEW tag goes away; save key upEver)
@@ -1970,6 +1971,7 @@ static bool buildSave(void) {
     putLine("curCave=%s\n", CAVES[curCave].name);
     putInt("money", money);
     putInt("savedAt", (long long)time(NULL));   // for idle money when you come back
+    putInt("clockBack", clockBack);
     putInt("rebirths", rebirths);
     putInt("rebirthUnlocked", rebirthUnlocked);
     putInt("cavesPortalCheat", cavesPortalCheat);
@@ -2350,6 +2352,7 @@ static bool convertOldSave(const char* path) {
 // Copies the parsed key/value pairs into the game
 static void applySave(void) {
     wxFrames = wxGap = 0;                     // the weather isn't saved: a loaded game starts under a clear sky
+    nextCave = nextFloorN = -1;               // nor is the next floor's preview: it belonged to the last game
     const char* cs = getStr("curCave");
     curCave = 0;
     for (int c = 0; c < NUM_CAVES; c++)
@@ -2368,6 +2371,7 @@ static void applySave(void) {
     caveFloor[curCave] = floorNum;
     money = clampLL(getInt("money", 0), 0, MONEY_CAP);
     savedAt = getInt("savedAt", 0);
+    clockBack = getInt("clockBack", 0) != 0;
     rebirths = (int)clampLL(getInt("rebirths", 0), 0, 1000);
     rebirthUnlocked = getInt("rebirthUnlocked", 0) != 0;
     cavesPortalCheat = getInt("cavesPortalCheat", 0) != 0;
@@ -2375,7 +2379,7 @@ static void applySave(void) {
     playerX = (float)clampLL(getInt("playerX", 200), 8, 392);
     townArea = (int)clampLL(getInt("townArea", 0), 0, 2);
     c3p.x = clampLL(getInt("p3.x", 0), -4000, 6000) / 100.0f;      // 3D beta (default: the plaza)
-    c3p.z = clampLL(getInt("p3.z", 2200), -200000, 6000) / 100.0f;   // floor 300 is about z -1500
+    c3p.z = clampLL(getInt("p3.z", 2200), -300000, 6000) / 100.0f;   // floor 300 is about z -2100
     c3p.yaw = clampLL(getInt("p3.yaw", 0), -3142, 3142) / 1000.0f;
     c3p.thirdPerson = gSettings.thirdPerson;          // camera view lives in Settings (settings.cfg)
     c3p.y = 0.0f; c3p.vy = 0.0f; c3p.pitch = -0.08f; c3p.ground = true; c3p.riding = false;
@@ -2566,7 +2570,9 @@ static void applySave(void) {
 // Idle money: IDLE_PCT_PER_HOUR % of your money for every hour the game was
 // off (whole minutes count), up to IDLE_MAX_HOURS. Shown as a toast on load.
 static void grantIdleMoney(long long secsAway) {
+    if (secsAway < -7200) { clockBack = true; saveDirty = true; return; }   // the clock was set back (2 h of slack: summer time)...
     if (secsAway < 600 || money <= 0) return;          // under 10 minutes: nothing
+    if (clockBack) { clockBack = false; saveDirty = true; return; }         // ...so setting it forward again pays nothing
     long long mins = secsAway / 60;
     if (mins > IDLE_MAX_HOURS * 60) mins = IDLE_MAX_HOURS * 60;
     double bonus = (double)money * IDLE_PCT_PER_HOUR / 100.0 * (double)mins / 60.0;
@@ -3060,12 +3066,12 @@ static void defeatBoss(void) {
     else if (timed)                                    setToast("BOSS DEFEATED with %ds to spare! +$%s", left, moneyStr(bossPayout));
     else                                               setToast("BOSS DEFEATED! +$%s", moneyStr(bossPayout));
     if (floorNum >= maxFloor()) {               // the world's final boss drops its key (co-op: everyone gets one)
-        bossKeyWorld = curCave;
-        if (worldKey[curCave] != KEY_HELD) {
+        if (worldKey[curCave] == KEY_NONE || (worldKey[curCave] == KEY_USED && curCave == rebirthKeyWorld())) {   // (a key you've already spent on an older world isn't worth a second one)
             worldKey[curCave] = KEY_HELD;
             starShards += SHARDS_PER_KEY;           // Star Shards for the Star Altar (rebirth modifiers)
             keyBanner = 360;
             keyBannerWorld = curCave;
+            bossKeyWorld = curCave;
             playSfx(SFX_POTION);
         }
     }
@@ -3631,7 +3637,7 @@ static bool hitBlockEx(int cx, int cy, int dmg, bool canCrit, bool quiet) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return false;
     if (grid[cy][cx] == EMPTY) return false;
     if (inBoss(cx, cy)) { bossHitCol = cx - BOSS_X0; return hitBoss(dmg, canCrit, quiet); }   // boss: no backpack room needed
-    if (backpackCount() >= backpackCap() && !coopAssistMode()) return false;   // backpack full: sell first (co-op: you can still help)
+    if (backpackCount() >= backpackCap() && !coopAssistMode() && !(cx == chestX && cy == chestY)) return false;   // backpack full: sell first (co-op: you can still help; a chest holds no ore, so it always opens)
 
     bool crit = canCrit && critPermille() > 0 && (rand() % 1000) < critPermille();
     if (crit) { dmg = (int)((long long)dmg * critMult() > 2000000000LL ? 2000000000LL : (long long)dmg * critMult()); statCrits++; questEvent(Q_CRITS, -1, 1); }
@@ -3674,7 +3680,7 @@ static int comboDamage(int base) {
     return d > DMG_CAP ? DMG_CAP : (int)d;
 }
 static void comboHit(int cx, int cy, int weightPct) {
-    if (!inBoss(cx, cy) && backpackCount() >= backpackCap() && !coopAssistMode()) return;   // a full backpack: the tap doesn't land
+    if (!inBoss(cx, cy) && backpackCount() >= backpackCap() && !coopAssistMode() && !(cx == chestX && cy == chestY)) return;   // a full backpack: the tap doesn't land
     int before = comboTier();
     comboMeter += weightPct * (100 + RHYTHM_PCT * worldUp(UP_RHYTHM)) / 10000.0f;   // + Rhythm Gloves (Haven)
     if (comboMeter > COMBO_MAX) comboMeter = COMBO_MAX;
@@ -3868,6 +3874,8 @@ void mhcPetGive(int pet) {                          // traded away
     if (pet < 0 || pet >= NUM_PETS) return;
     petOwned[pet] = false;
     petXp[pet] = 0;
+    int stand = trophyAt(TROPHY_PET, pet);          // its golden statue leaves the Trophy Walk with it
+    if (stand >= 0) { trophyKind[stand] = TROPHY_NONE; trophyIdx[stand] = -1; }
     if (petActive == pet) petActive = -1;
     if (petActive2 == pet) petActive2 = -1;
     saveDirty = true;
