@@ -3,6 +3,7 @@
 #include "facades.h"
 #include "tex3d.h"
 #include "places3d.h"
+#include "bigjob3d.h"
 #include "deco3d.h"
 #include "actors3d.h"
 #include "portals3d.h"
@@ -605,6 +606,10 @@ int c3Spot(const C3State* s) {
                 if (dk < d) d = dk;
             }
         if (sp == SPOT_FISH && d > 2.2f) continue;        // the very end of the dock
+        if (sp == SPOT_QUEST) {                           // the Big Job's post next to it opens the Quest Board too
+            float dx = BIGJOB_X - c3p.x, dz = BIGJOB_Z - 1.6f - c3p.z, dk = dx * dx + dz * dz;
+            if (dk < d) d = dk;
+        }
         if (d < bestD) { bestD = d; best = sp; }
     }
     return places3dTownSpot(s, best, bestD);             // Wardrobe, Pet Corner when they're nearer

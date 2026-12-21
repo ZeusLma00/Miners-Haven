@@ -6,6 +6,7 @@
 #include "tex3d.h"
 #include "vox3d.h"
 #include "wares3d.h"
+#include "bigjob3d.h"
 #include "actors3d.h"       // voxel pets in the pen
 #include "pets3d.h"         // pet speeds / hover heights (a newly adopted pet walks out of the pen)
 #include "shopkeep3d.h"      // the rebirth worlds' shopkeepers
@@ -79,13 +80,13 @@ static const Rect2 KEEP_CLEAR[] = {
 
 bool places3dKeepClear(float x, float z) {
     for (unsigned i = 0; i < sizeof KEEP_CLEAR / sizeof KEEP_CLEAR[0]; i++) if (inR(&KEEP_CLEAR[i], x, z)) return true;
-    return false;
+    return bigJob3dKeepClear(x, z);
 }
 bool places3dTownSolid(const C3State* s, float x, float z) {
     if (z > 40.0f || x > 16.0f || x < -24.0f) return false;
     if (s && shops3dOutsideSolid(s->cave, x, z)) return true;     // the props around a rebirth world's Shop
     for (unsigned i = 0; i < sizeof TOWN_SOLID / sizeof TOWN_SOLID[0]; i++) if (inR(&TOWN_SOLID[i], x, z)) return true;
-    return false;
+    return bigJob3dSolid(x, z);
 }
 
 // ---- spots ----
@@ -1237,10 +1238,12 @@ void places3dBuildTownPart(const C3State* s, int part) {
     c3pCamera(eye, NULL, NULL);
     voxFrame(eye);
     if (!modelsBuilt) buildModels();
+    if (part != 2) bigJob3dBuildStatic(s);
     if (part == 1) { buildWardrobe(s); shops3dBuildOutside(s, 1); return; }
     // Stats Board: the chalkboard (art x 4..96, y 118..162); Quest Board: the cork (x 10..100, y 120..164)
     boardOnFacade(FAC_STATS, FAC_STATS, BOARD_STATS, 4, 118, 96, 162);
     boardOnFacade(s->questReady ? FAC_QUEST_READY : FAC_QUEST, FAC_QUEST, BOARD_QUEST, 10, 120, 100, 164);
+    bigJob3dBuildDynamic(s);                                        // the Big Job's contract and its crystal
     float dw = (eye[0] - WARD_X) * (eye[0] - WARD_X) + (eye[2] - WARD_Z) * (eye[2] - WARD_Z);
     if (part == 0 && dw < 60.0f * 60.0f) buildWardrobe(s);
     if (part == 0) shops3dBuildOutside(s, 1);

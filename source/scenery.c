@@ -1309,6 +1309,10 @@ static const u8 OUTFITS[NUM_OUTFITS][5][3] = {
     { { 34, 32, 40 },   { 22, 20, 28 },   { 30, 28, 36 },   { 245, 200, 60 },  { 245, 245, 245 } }, // Drip Tracksuit
     { { 176, 182, 196 }, { 130, 136, 152 }, { 90, 94, 108 }, { 232, 190, 70 },  { 150, 156, 170 } }, // Keybearer Armor
     { { 140, 84, 44 },  { 104, 60, 30 },  { 96, 72, 52 },   { 240, 200, 70 },  { 70, 46, 30 } },    // Trader's Vest
+    { { 88, 82, 98 },   { 228, 78, 30 },  { 56, 46, 52 },   { 255, 150, 44 },  { 40, 34, 40 } },    // Emberforge Plate
+    { { 74, 144, 206 }, { 246, 250, 255 }, { 62, 120, 184 }, { 246, 146, 52 }, { 118, 88, 66 } },   // Glacier Parka
+    { { 92, 126, 74 },  { 62, 92, 54 },   { 98, 74, 60 },   { 190, 255, 130 }, { 96, 68, 46 } },    // Mycelium Mantle
+    { { 234, 238, 248 }, { 116, 86, 208 }, { 222, 228, 240 }, { 248, 202, 82 }, { 72, 62, 124 } },  // Star Voyager Suit
 };
 
 // Hats: 14 wide x 6 tall, drawn 1 px left of and 2 px above the body,
@@ -1362,19 +1366,19 @@ static const HatArt HATS[NUM_HATS] = {
     {   // Team Bandana (Better Together): red with white dots, knotted at the back, tails hanging
         { "..............", "..............", "....RRwRRR....", "...RwRRRwRR...", ".RRrrrrrrrr...", ".R............" },
         { { 'R', 200, 40, 48, false }, { 'r', 150, 28, 36, false }, { 'w', 245, 240, 235, false } }, 3 },
-    // V1.7.0 (Hermes): one hat per rebirth world - Ember Trail / Frostfoot / Spore Delver / Starlit Strider
-    {   // Ember Visor: gunmetal cap, dark-metal shell, glowing ember visor slit
-        { "..............", "....HHHHHH....", "...HhhhhhhH...", "...HvvvvvvH...", "...HHHHHHHH...", ".HHHHHHHHHHHH." },
-        { { 'H', 108, 106, 120, false }, { 'h', 72, 70, 84, false }, { 'v', 255, 140, 40, true } }, 3 },
-    {   // Frost Crown: ice-blue band, bright frozen gems, white spike row and snow trim brim
-        { "..............", "...W..W...W...", "...kkkkkkkk...", "...kGKkkGKk...", "...KKKKKKKK...", ".wwwwwwwwwwww." },
-        { { 'W', 235, 250, 255, false }, { 'k', 120, 190, 240, false }, { 'K', 180, 230, 255, true } }, 3 },
-    {   // Spore Cap: pink mushroom cap with spotted top, toxic-green gills and glow-spore dots
-        { "..............", "....PPPPPP....", "...PpPpPpPp...", "...pppppppp...", "...ggggGGgg...", "..pppppppppp.." },
-        { { 'P', 236, 96, 128, false }, { 'p', 178, 62, 94, false }, { 'g', 122, 182, 96, false }, { 'G', 170, 255, 120, true } }, 4 },
-    {   // Star Diadem: gold circlet with sapphire gems, bright-gold star tip and full brim
-        { "..............", "......S.......", "....kkkkkk....", "...KBkkkkBK...", "...kkkkkkkk...", "..kkkkkkkkkk.." },
-        { { 'k', 250, 205, 70, false }, { 'K', 255, 240, 160, true }, { 'B', 80, 160, 255, false }, { 'S', 255, 255, 255, true } }, 4 },
+    // V1.7.0: one hat per rebirth world (3D models: wardrobe3d.c)
+    {   // Ember Visor: a forged iron helm, burning crest, the visor's slit full of fire
+        { ".....fFfFf....", "...fFHHHHHF...", "...HHHHHHHH...", "..bHhHHHHHHH..", "...HhhhhFFFFf.", "...hHHHHhhhhh." },
+        { { 'H', 110, 106, 122, false }, { 'h', 64, 60, 74, false }, { 'f', 255, 110, 30, true }, { 'F', 255, 190, 70, true }, { 'b', 216, 152, 72, false } }, 5 },
+    {   // Frost Crown: shards of ice in a silver band, fur underneath
+        { ".........W....", "...W..W..K....", "...k..k..K.W..", "...kK.kKkKkk..", "...ssssssKKs..", "..WWWWWWWWWW.." },
+        { { 'W', 250, 253, 255, false }, { 'k', 110, 180, 236, false }, { 'K', 170, 240, 255, true }, { 's', 188, 202, 224, false } }, 4 },
+    {   // Spore Cap: a wide spotted mushroom, its spots glow
+        { "....PPPPPP....", "..PPPGGPPPPP..", ".PGPPPPPPPGPP.", ".PGGPPPGGPPPP.", ".pppppppppppp.", "...gggggggg..." },
+        { { 'P', 228, 78, 116, false }, { 'p', 160, 46, 84, false }, { 'g', 236, 214, 192, false }, { 'G', 206, 255, 150, true } }, 4 },
+    {   // Star Diadem: an open gold circlet with a glowing star at the front
+        { "........S.....", "...B...SSS....", ".....S..S.....", "...k...kkk....", "...kkBkkkkkk..", ".............." },
+        { { 'k', 246, 198, 66, false }, { 'B', 90, 170, 255, true }, { 'S', 255, 244, 170, true } }, 3 },
 };
 
 // Pickaxes: 10 x 10, held with the grip at the bottom-left (row 9, col 0).
@@ -2020,16 +2024,25 @@ void drawTrophyHall(float x0, int frame, const bool* done, int n) {
     float nt = night();
     if (nt > 0.2f) E(gx, gy, gw, gh, 60, 64, 90, 255);    // lit from inside at night
     else           R(gx, gy, gw, gh, 70, 84, 110);
-    int shelves = 3;
+    bool full = n > 45;                                   // lots of achievements: more shelves, smaller cups
+    int shelves = full ? 5 : 3, sh = full ? 9 : 16, top = full ? 8 : 15;
     int perShelf = n > 0 ? (n + shelves - 1) / shelves : 1;
     float slotW = (gw - 4) / perShelf;
-    for (int s = 0; s < shelves; s++) R(gx, gy + 15 + s * 16, gw, 2, 140, 104, 62);
+    for (int s = 0; s < shelves; s++) R(gx, gy + top + s * sh, gw, full ? 1 : 2, 140, 104, 62);
     int sparkle = n > 0 ? (frame / 10) % n : 0;
 #define TR(x, y, w, h, r, g, b) do { if (nt > 0.2f) E(x, y, w, h, r, g, b, 255); else R(x, y, w, h, r, g, b); } while (0)
     for (int i = 0; i < n; i++) {
         float x = gx + 2 + (i % perShelf) * slotW + slotW / 2;
-        float y = gy + 15 + (i / perShelf) * 16;       // top of the shelf
-        if (done[i]) {
+        float y = gy + top + (i / perShelf) * sh;      // top of the shelf
+        if (full && done[i]) {
+            TR(x - 2, y - 6, 4, 3, 240, 196, 60);        // cup
+            TR(x - 1, y - 3, 2, 2, 210, 160, 40);        // stem
+            TR(x - 2, y - 1, 4, 1, 150, 104, 44);        // base
+            TR(x - 1, y - 6, 1, 2, 255, 248, 200);       // shine
+            if (i == sparkle) E(x + 1, y - 7, 1, 1, 255, 255, 255, 230);
+        } else if (full) {
+            TR(x - 1, y - 1, 3, 1, 96, 108, 132);        // empty stand
+        } else if (done[i]) {
             TR(x - 3, y - 11, 6, 5, 240, 196, 60);       // cup
             TR(x - 4, y - 11, 1, 3, 240, 196, 60);       // handles
             TR(x + 3, y - 11, 1, 3, 240, 196, 60);

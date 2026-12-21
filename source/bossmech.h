@@ -44,6 +44,9 @@ void bmTick(bool clockOn, int elapsed);
 // A swing / pet hit on the boss. col = 0..7 across the boss (-1 unknown).
 // Returns the damage in percent (100 = normal, 0 = it shrugs it off)
 int  bmHitPct(int col, bool quiet, bool crit, long long baseDmg);
+// Was that last hit your own swing making the most of the mechanic? (weak spot, white-hot, a crit
+// on the ice, full of spores, starfall) - Quest Board and achievements count these
+bool bmLastGood(void);
 // Fungal: damage (tenths) the spores deal this frame (0 on most frames)
 long long bmSporeDamage(void);
 void bmVisual(BossMechVis* v);

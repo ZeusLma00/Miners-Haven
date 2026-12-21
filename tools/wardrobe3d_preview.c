@@ -8,6 +8,7 @@
 #undef main
 #include "actors3d.h"
 #include "vox3d.h"
+#include "wardrobe3d.h"
 
 static void fixTex(void) { for (int t = 0; t < NUM_TEX3; t++) if (!tex[t].pix) tex[t] = tex[TEX_MISC]; }
 
@@ -84,16 +85,21 @@ int main(int argc, char** argv) {
         snprintf(nm, sizeof nm, "char_%d_face", ch);  look(dir, nm, &f, 1, 0, 1.25f, 0, 1.25f, 3.14159f + 0.25f, 0.05f);
     }
     // ---- hats on Max (and a couple on others) ----
-    for (int h = 0; h < 14; h++) {
+    for (int h = 0; h < W3_NUM_HATS; h++) {
         Fig f = { { h == 6 ? 1 : 0, h, 0, pk0 }, 0, 0, 3.14159f, 0, 0, 0, 40 };
         snprintf(nm, sizeof nm, "hat_%d_front", h); look(dir, nm, &f, 1, 0, 1.3f, 0, 1.45f, 3.14159f + 0.55f, 0.2f);
         snprintf(nm, sizeof nm, "hat_%d_side", h);  look(dir, nm, &f, 1, 0, 1.3f, 0, 1.45f, -1.2f, 0.3f);
     }
     // ---- outfits on Max with the helmet; front 3/4 + back 3/4 ----
-    for (int o = 0; o < 13; o++) {
+    for (int o = 0; o < W3_NUM_OUTFITS; o++) {
         Fig f = { { 0, 1, o, pk0 }, 0, 0, 3.14159f, 0, 0, 0, 40 };
         snprintf(nm, sizeof nm, "out_%d_front", o); look(dir, nm, &f, 1, 0, 0.76f, 0, 1.9f, 3.14159f + 0.5f, 0.12f);
         snprintf(nm, sizeof nm, "out_%d_back", o);  look(dir, nm, &f, 1, 0, 0.76f, 0, 1.9f, -0.55f, 0.02f);
+    }
+    // ---- the rebirth-world looks (V1.7) on every character: each needs to fit all seven heads ----
+    for (int ch = 0; ch < 7; ch++) for (int k = 0; k < 4; k++) {
+        Fig f = { { ch, 14 + k, 13 + k, pk0 }, 0, 0, 3.14159f, 0, 0, 0, 40 };
+        snprintf(nm, sizeof nm, "v17_%d_%d", k, ch); look(dir, nm, &f, 1, 0, 0.86f, 0, 2.0f, 3.14159f + 0.5f, 0.12f);
     }
     // ---- pickaxes: side view in the hand, and first person (resting + mid-swing) ----
     int npk = newModels ? 18 : 9;

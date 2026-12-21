@@ -122,16 +122,17 @@ void gfx3dExit(void) {
 
 const FacRect* gfx3dFacRects(void) { return rects; }
 
+#define MAX_TROPHIES 128
 void gfx3dSetLook(const Gfx3dLook* lk) {
     if (!ready) return;
     bool same = haveLook && lk->world == lastLook.world && !memcmp(lk->look, lastLook.look, sizeof lk->look)
                 && !memcmp(lk->partnerLook, lastLook.partnerLook, sizeof lk->partnerLook)
-                && lk->nTrophies == lastLook.nTrophies;
+                && (lk->nTrophies > MAX_TROPHIES ? MAX_TROPHIES : lk->nTrophies) == lastLook.nTrophies;
     if (same && lk->trophies && lastLook.trophies)
-        for (int i = 0; i < lk->nTrophies; i++) if (lk->trophies[i] != ((const bool*)lastLook.trophies)[i]) { same = false; break; }
+        for (int i = 0; i < lastLook.nTrophies; i++) if (lk->trophies[i] != ((const bool*)lastLook.trophies)[i]) { same = false; break; }
     if (same) return;
-    static bool trophyCopy[64];
-    int n = lk->nTrophies > 64 ? 64 : lk->nTrophies;
+    static bool trophyCopy[MAX_TROPHIES];       // (a count over the cap would never match and re-bake every frame)
+    int n = lk->nTrophies > MAX_TROPHIES ? MAX_TROPHIES : lk->nTrophies;
     for (int i = 0; i < n; i++) trophyCopy[i] = lk->trophies ? lk->trophies[i] : false;
     lastLook = *lk;
     lastLook.trophies = trophyCopy;

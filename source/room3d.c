@@ -1,5 +1,6 @@
 // The 3D Rebirth Room. See room3d.h for the layout and the 2D design it follows.
 #include "room3d.h"
+#include "rebmods.h"
 #include "cave3d.h"
 #include "portals3d.h"
 #include <math.h>
@@ -63,10 +64,12 @@ static float lz(float z) { return z - R3_ORIGIN_Z; }
 //  Frame state from main.c
 // ===================================================================
 static int   talk, fxT;
+static int   altarMod = -1;        // the modifier whose emblem floats over the Star Altar (-1 none)
 static int   frame;
 static float camEye[3], camRX = 1, camRZ = 0;            // camera position (room coords) and right vector
 static float guideYaw, guideArm, guideArms;              // the guide turns to you and gestures
 void r3SetState(int talkState, int rebirthFx) { talk = talkState; fxT = rebirthFx; }
+void r3SetAltarEmblem(int mod) { altarMod = mod; }
 
 // ===================================================================
 //  Player placement, collision, spots
@@ -1288,6 +1291,58 @@ static void buildAltarFx(void) {
     }
 }
 
+// The emblem of this run's modifier (or of the one you're looking at in the altar's menu),
+// cut out of light two dots thick, hanging over the crystal and swaying toward the room
+#define EMB_DOT 0.052f
+static void emblemQuad(const float o[3], const float U[3], const float V[3], const unsigned char rgb[3], float shade) {
+    float p[4][3], uv[4][2], c[4][3], u0, v0, u1, v1;
+    tileUV(T_WHITE, 0, 0, 1, 1, &u0, &v0, &u1, &v1);
+    for (int i = 0; i < 3; i++) { p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i]; }
+    for (int k = 0; k < 4; k++) { uv[k][0] = u0; uv[k][1] = v0; for (int i = 0; i < 3; i++) c[k][i] = rgb[i] / 255.0f * shade; }
+    quadC(R3B_DYNAMIC, p, uv, c);
+}
+static void buildAltarEmblem(void) {
+    if (altarMod < 0 || fxT > 0) return;                                 // (the blast needs the quads)
+    static int shown = -1, since;
+    if (shown != altarMod) { shown = altarMod; since = frame; }
+    float grow = clampf((frame - since) / 14.0f, 0.05f, 1.0f), d = EMB_DOT * (grow < 1 ? grow * (1.35f - 0.35f * grow) : 1.0f);
+    float a = 0.45f * sinf(frame * 0.022f), cs = cosf(a), sn = sinf(a);
+    float cx = ALTAR_X + 0.05f, cy = ALTAR_TOP + 2.02f + 0.05f * sinf(frame * 0.04f + 1.0f), cz = ALTAR_Z;
+    // facing +x, the reader's right is -z; N = toward the room, R = right
+    float N[3] = { cs, 0, sn }, R[3] = { sn, 0, -cs };
+    float glow = 1.05f + 0.1f * sinf(frame * 0.08f), h = MOD_EMBLEM * 0.5f;
+    unsigned char c[3], q[3];
+    bool front = (camEye[0] - cx) * N[0] + (camEye[2] - cz) * N[2] > 0;    // only the side you can see
+    for (int y = 0; y < MOD_EMBLEM; y++)
+        for (int x = 0; x < MOD_EMBLEM; x++) {
+            if (!modEmblemPixel(altarMod, x, y, c)) continue;
+            int w = 1;
+            while (x + w < MOD_EMBLEM && modEmblemPixel(altarMod, x + w, y, q) && memcmp(q, c, 3) == 0) w++;
+            float f = front ? d : -d, ox = (x - h) * d, oy = (h - y) * d;
+            float o[3] = { cx + R[0] * ox + N[0] * f, cy + oy, cz + R[2] * ox + N[2] * f };
+            float U[3] = { R[0] * w * d, 0, R[2] * w * d }, V[3] = { 0, -d, 0 }, T[3] = { -2 * N[0] * f, 0, -2 * N[2] * f };
+            emblemQuad(o, U, V, c, glow);
+            bool up = false, dn = false;                                 // the rim: where the emblem ends
+            for (int k = 0; k < w; k++) { up |= !modEmblemPixel(altarMod, x + k, y - 1, q); dn |= !modEmblemPixel(altarMod, x + k, y + 1, q); }
+            if (up && camEye[1] > cy) emblemQuad(o, U, T, c, glow * 0.95f);
+            float ob[3] = { o[0], o[1] - d, o[2] };
+            if (dn && camEye[1] <= cy + h * d) emblemQuad(ob, U, T, c, glow * 0.6f);
+            if (!modEmblemPixel(altarMod, x - 1, y, q)) emblemQuad(o, T, V, c, glow * 0.75f);
+            float oe[3] = { o[0] + U[0], o[1], o[2] + U[2] };
+            if (!modEmblemPixel(altarMod, x + w, y, q)) emblemQuad(oe, T, V, c, glow * 0.75f);
+            x += w - 1;
+        }
+    unsigned char mc[3];
+    modColor(altarMod, mc);
+    float hc[3] = { mc[0] / 255.0f * 0.3f, mc[1] / 255.0f * 0.3f, mc[2] / 255.0f * 0.3f };
+    spriteFull(R3B_GLOW, T_GLOW, cx - 0.12f, cy, cz, 2.0f * grow, hc);
+    for (int k = 0; k < 6; k++) {                                        // light climbing from the crystal to it
+        float t = fmodf(frame * 0.012f + k / 6.0f, 1.0f), g = (1 - t) * 0.8f;
+        float sc[3] = { mc[0] / 255.0f * g, mc[1] / 255.0f * g, mc[2] / 255.0f * g };
+        spriteFull(R3B_GLOW, T_GLOW, cx + 0.12f * sinf(t * 7 + k), ALTAR_TOP + 1.0f + t * 0.7f, cz + 0.12f * cosf(t * 7 + k), 0.12f, sc);
+    }
+}
+
 void r3Build(const C3State* s, const C3Camera* cam) {
     if (!staticBuilt) buildStatic();
     frame = s ? s->frame : frame + 1;
@@ -1305,6 +1360,7 @@ void r3Build(const C3State* s, const C3Camera* cam) {
     buildWallFx();
     buildGuide();
     buildAltarFx();
+    buildAltarEmblem();
     buildDust();
     buildBlast();
 }

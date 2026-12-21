@@ -5,6 +5,7 @@
 #define WEAK_FRAMES     240     // Haven: the weak spot moves every 4 s
 #define WEAK_PCT        300
 #define HEAT_PER_HIT    0.055f  // Crimson: ~18 swings from cold to white-hot
+#define HEAT_GOOD       0.85f   // white-hot from here
 #define HEAT_COOL_AFTER 40      // frames without a swing before it cools
 #define HEAT_COOL       0.012f
 #define HEAT_MIN_PCT    70
@@ -32,6 +33,7 @@ static int   weakCol = -1, weakSince;
 static float heat;
 static int   sinceSwing = 999;
 static int   spores, sporeTick, sporeFade;
+static bool  lastGood;           // the last hit used the mechanic (bmLastGood)
 static long long avgSwing;       // Fungal: running average of your swing damage (tenths)
 
 static unsigned hsh(unsigned n) { n ^= n >> 16; n *= 0x7feb352du; n ^= n >> 15; n *= 0x846ca68bu; n ^= n >> 16; return n; }
@@ -64,6 +66,7 @@ void bmStart(int w, int floor) {
     on = false; el = 0;
     weakCol = weakAt(0); weakSince = 0;
     heat = 0; sinceSwing = 999;
+    lastGood = false;
     spores = 0; sporeTick = 0; sporeFade = 0; avgSwing = 0;
 }
 
@@ -88,28 +91,36 @@ void bmTick(bool clockOn, int elapsed) {
     if (spores > 0 && sinceSwing > SPORE_FADE && ++sporeFade >= SPORE_FADE) { sporeFade = 0; spores--; }
 }
 
+bool bmLastGood(void) { return lastGood; }
+
 int bmHitPct(int col, bool quiet, bool crit, long long baseDmg) {
+    lastGood = false;
     switch (mech) {
         case BM_WEAKSPOT:
-            return (!quiet && col >= 0 && col == weakCol) ? WEAK_PCT : 100;
+            lastGood = !quiet && col >= 0 && col == weakCol;
+            return lastGood ? WEAK_PCT : 100;
         case BM_MOLTEN: {
             if (quiet) return 100;
             int pct = HEAT_MIN_PCT + (int)(heat * (HEAT_MAX_PCT - HEAT_MIN_PCT));
+            lastGood = heat > HEAT_GOOD;
             heat += HEAT_PER_HIT; if (heat > 1) heat = 1;
             sinceSwing = 0;
             return pct;
         }
         case BM_FREEZE:
             if (freezePhase() != 2) return 100;
+            lastGood = !quiet && crit;
             return crit ? FREEZE_CRIT_PCT : FREEZE_PCT;
         case BM_SPORES:
             if (quiet) return 100;
             sinceSwing = 0; sporeFade = 0;
+            lastGood = spores >= SPORE_MAX;
             if (spores < SPORE_MAX) spores++;
             avgSwing = avgSwing <= 0 ? baseDmg : (avgSwing * 7 + baseDmg) / 8;
             return SPORE_HIT_PCT;
         case BM_ECLIPSE: {
             int p = eclipsePhase();
+            lastGood = !quiet && p == 3;
             return p == 2 ? 0 : p == 3 ? ECL_STAR_PCT : 100;
         }
     }
@@ -152,7 +163,7 @@ int bmStatus(char* out, int n) {
         case BM_MOLTEN: {
             int pct = HEAT_MIN_PCT + (int)(heat * (HEAT_MAX_PCT - HEAT_MIN_PCT));
             snprintf(out, n, "MOLTEN CORE: x%d.%d damage  -  keep swinging!", pct / 100, pct % 100 / 10);
-            return heat > 0.85f ? 1 : 0;
+            return heat > HEAT_GOOD ? 1 : 0;
         }
         case BM_FREEZE: {
             int p = freezePhase();

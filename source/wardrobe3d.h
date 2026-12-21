@@ -20,7 +20,7 @@
 // Inside, every tool is a MODEL: 0..17 the crafted tools, W3_SKIN0 + n skin n.
 #define W3_NUM_CHARS   7
 #define W3_NUM_HATS   18    // = scenery.h NUM_HATS (14-17: the rebirth-world hats)
-#define W3_NUM_OUTFITS 13
+#define W3_NUM_OUTFITS 17    // = scenery.h NUM_OUTFITS (13-16: the rebirth-world outfits)
 #define W3_PICK_TIERS  18                     // = main.c NUM_PICKS
 #define W3_FIRST_DRILL 11                     // models 11..17 are drills (spinning bit, thrust animation)
 #define W3_SKIN0       (W3_PICK_TIERS - 1)    // skin n (1..11) = model W3_SKIN0 + n
@@ -60,7 +60,7 @@ enum { W3_DS_MYCELITE, W3_DS_VENOM, W3_DS_BLOOM, W3_DS_ASTRAL, W3_DS_NEBULA, W3_
 
 // Builds look into m (appends quads; m->cap must be big enough, see W3_MAX_QUADS).
 // Returns false when it ran out of room.
-#define W3_MAX_QUADS 3000
+#define W3_MAX_QUADS 4000    // heaviest look (Spore, Spore Cap, Mycelium Mantle, Prism Pick): 3864
 bool wardrobe3dBuild(VoxMesh* m, W3Model* out, const int look[4]);
 int  wardrobe3dPickModel(int pickCode);      // look[3] -> pickaxe model (-1 = none)
 

@@ -29,6 +29,7 @@ enum { R3_TALK_NONE, R3_TALK_ASK, R3_TALK_BROKE, R3_TALK_WAIT };
 
 // main.c: what the guide is doing (R3_TALK_*) and the rebirth explosion timer (0 = none)
 void  r3SetState(int talk, int rebirthFx);
+void r3SetAltarEmblem(int mod);          // the modifier emblem (rebmods.c) floating over the Star Altar, -1 none
 // Registers the room with cave3d.c (c3RegisterRoom(ROOM_REBIRTH, ...)); call once after c3Init
 void  r3Register(void);
 
