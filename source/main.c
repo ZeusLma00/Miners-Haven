@@ -3291,11 +3291,26 @@ static bool bossSoon(void) {
     int next = (floorNum / BOSS_EVERY + 1) * BOSS_EVERY;
     return bossActive || bossRetryReady() || (next <= maxFloor() && next - floorNum <= 8);
 }
+// A potion you could brew with ores of this world alone, from the floors you've reached here (chase #58: no off-world tasks)
+static bool potionBrewable(void) {
+    int to = (deepest[curCave] > floorNum ? deepest[curCave] : floorNum) + 3;
+    if (to > maxFloor()) to = maxFloor();
+    for (int r = 0; r < NUM_CRAFTABLE; r++) {
+        bool ok = true;
+        for (int j = 0; j < 4 && ok; j++) {
+            if (RECIPES[r].ing[j][1] <= 0) continue;
+            ok = false;
+            for (int f = CAVES[curCave].minFloor; f <= to && !ok; f++) ok = orePct(RECIPES[r].ing[j][0], f) > 0;
+        }
+        if (ok) return true;
+    }
+    return false;
+}
 static bool questKindOk(int kind, bool big) {
     switch (kind) {
         case Q_CRITS:   return critPermille() >= 20;
         case Q_COOP:    return coopActive();
-        case Q_POTIONS: return curCave == 0;        // brewing takes Haven ores (chase #58: no off-world tasks)
+        case Q_POTIONS: return potionBrewable();
         case Q_PETLVL:  return petLevelsLeft() > 0;
         case Q_BOSS:    return big || bossSoon();
         case Q_MECH:    return (big || bossSoon()) && (bmMechOf(curCave) != BM_FREEZE || critPermille() >= 20);
@@ -3398,7 +3413,7 @@ static void questResize(Quest* q, bool big) {
 
 // After a rebirth or a cave switch, unfinished quests follow you into the world you're in now
 // (chase #58): an ore task picks one of this world's ores, cash goals and cash rewards are
-// re-sized to this world, potion tasks and ingredient rewards (Haven ores) only stay in Haven.
+// re-sized to this world, potion tasks stay if this world's ores can brew one, ingredient rewards (Haven ores) only stay in Haven.
 // Kinds that work anywhere (blocks, floors, fish, crits, chests...) keep their progress.
 static void questRefresh(void) {
     for (int i = 0; i < NUM_QUESTS; i++) {
