@@ -14,6 +14,7 @@ with a local model, branches `hermes/*`).
 |---|---|---|---|---|
 | Items 55, 56, 57 + code review bugs 1-4 + agent setup | claude | V1.6.0 |
 | V1.7: idea 5 (traveler NPC) removed at chase's request; ideas 1, 2, 10 (fish, World Brews, Merchant) improved | claude | claude/project-thread-hc54wo (on top of hermes/perf-3ds) | main.c (fishing, potions, Merchant), fish3d*, places3d.c | Dec 21 |
+| V1.7: ideas 3, 6, 8 improved: quest kinds + weekly Big Job (post in town), rebirth-world achievements + 4 hats + 4 outfits, rebirth modifiers + Star Altar menu | claude | claude/project-thread-sytl90 (on top of hermes/perf-3ds) | main.c (quests, achievements, Wardrobe, modifiers), wardrobe3d.c, rebmods.c, bossmech.c, boards3d.c, bigjob3d.c, room3d.c | Dec 21 |
 | V1.7 content batch by Hermes (ideas 1-4, 6-10). Handoff notes: `notes.md` | hermes -> claude | hermes/perf-3ds | source/ + docs/ | V1.7.0 |
 
 ## Up next (unclaimed)

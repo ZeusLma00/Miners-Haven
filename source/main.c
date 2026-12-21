@@ -43,8 +43,8 @@
 #include "gfx3d.h"
 #include "room3d.h"         // the 3D Rebirth Room (room3d.c) and its GPU side
 #include "room3d_gpu.h"
-#include "places3d.h"
-#include "bigjob3d.h"       // Shop room + Barnaby, Wardrobe, Pet Corner, board writing
+#include "places3d.h"       // Shop room + Barnaby, Wardrobe, Pet Corner, board writing
+#include "bigjob3d.h"       // the Big Job post next to the Quest Board
 #include "boards3d.h"
 #include "shops3d.h"        // every world's own Shop: name, room, keeper (shopkeep3d.c)
 #include "wardrobe3d.h"      // tool models -> Shop icons
@@ -760,11 +760,13 @@ enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
        // V1.4.0 (chase #51): fishing, world keys, co-op, Wardrobe and the Quest Board
        ACH_FISH, ACH_DRIP, ACH_KEYS, ACH_COOP, ACH_TRADES, ACH_LOOKS, ACH_QUESTS,
        ACH_TOOL,                                                             // ACH_TOOL: own PICKS[param]
-       // V1.7.0 (Hermes): see each rebirth world for yourself - param = cave index (CAVES[] order),
-       // value = the deepest display floor reached IN that world (deepest[])
-       ACH_CAVEFLOOR };
+       // V1.7.0, one set per rebirth world. param = world (CAVES[] order)
+       ACH_CAVEFLOOR,                                                        // deepest floor reached IN that world
+       ACH_WORLDKEY,                                                         // its final boss beaten (you got its key)
+       ACH_MECH,                                                             // hits that used its boss mechanic (param = BM_*)
+       ACH_BIGJOB };                                                         // weekly Big Jobs finished
 // chase (Dec 11): achievements add at most +50% ore value. The 50% is shared out over the solo
-// achievements (about +1.1% each); co-op ones count too, so a co-op player reaches 50% sooner.
+// achievements; co-op ones count too, so a co-op player reaches 50% sooner.
 #define ACH_BONUS_MAX_PCT     50
 
 typedef struct {
@@ -773,7 +775,7 @@ typedef struct {
     const char* desc;
     int kind;
     long long target;    // ACH_FASTREB: minutes
-    int param;           // ACH_ORE: which ore
+    int param;           // ACH_ORE: which ore, ACH_TOOL: which tool, V1.7 world ones: which world
 } AchInfo;
 
 static const AchInfo ACHS[] = {
@@ -828,25 +830,33 @@ static const AchInfo ACHS[] = {
     { "quest_1",      "Helping Hand",         "Claim a Quest Board reward",       ACH_QUESTS,   1,         0 },
     { "quest_50",     "Quest Master",         "Claim 50 Quest Board rewards",     ACH_QUESTS,   50,        0 },
     { "tools_all",    "Master Smith",         "Forge every pickaxe and drill",    ACH_PICK,     NUM_PICKS - 1, 0 },
-    // V1.7.0 (Hermes): rebirth-world achievements - see each world for yourself; they unlock new hats too.
-    { "crimson_50",   "Ember Trail",          "Reach Crimson World floor 50",     ACH_CAVEFLOOR, 50,  1 },
-    { "frost_75",     "Frostfoot",            "Reach Frost World floor 75",       ACH_CAVEFLOOR, 75,  2 },
-    { "fungal_100",   "Spore Delver",         "Reach Fungal World floor 100",     ACH_CAVEFLOOR, 100, 3 },
-    { "celestial_150","Starlit Strider",      "Reach Celestial World floor 150",  ACH_CAVEFLOOR, 150, 4 },
-    // V1.7.0 (Hermes): per-world ore achievements - the old table only covered Diamond/Draconium/
-    // Eternium/Celestium; each rebirth world now has two of its own (oreMined[] is lifetime).
-    { "ore_mithril",      "Ember Vein",          "Mine 40 Mithril",               ACH_ORE,        40, MITHRIL },
-    { "ore_orichalcum",   "Crimson Hoard",       "Mine 25 Orikalcum",             ACH_ORE,        25, ORICHALCUM },
-    { "ore_starmetal",    "Starfall Claim",      "Mine 30 Starmetal",             ACH_ORE,        30, STARMETAL },
-    { "ore_voidstone",    "Void Touched",        "Mine 20 Voidstone",             ACH_ORE,        20, VOIDSTONE },
-    { "ore_frostite",     "Glacier Miner",       "Mine 60 Frostite",              ACH_ORE,        60, FROSTITE },
-    { "ore_everfrost",    "Everfrozen",          "Mine 20 Everfrost",             ACH_ORE,        20, EVERFROST },
-    { "ore_mycelite",     "Mycelial Cache",      "Mine 50 Mycelite",              ACH_ORE,        50, MYCELITE },
-    { "ore_toxium",       "Poison Prospector",   "Mine 30 Toxium",                ACH_ORE,        30, TOXIUM },
-    { "ore_lunarite",     "Lunar Layers",        "Mine 30 Lunarite",              ACH_ORE,        30, LUNARITE },
-    { "ore_astralite",    "Astral Claim",        "Mine 35 Astralite",             ACH_ORE,        35, ASTRALITE },
+    // V1.7.0: the boss mechanics, the weekly Big Job, and a set for every rebirth world: go deep
+    // (unlocks its hat), beat its final boss (unlocks its outfit), master its boss mechanic, fill up on its ores.
+    { "bigjob_1",     "Big Job, Big Pay",     "Finish a weekly Big Job",               ACH_BIGJOB,    1,   0 },
+    { "mech_haven",   "Giant Slayer",         "Hit boss weak spots 250 times",         ACH_MECH,      250, BM_WEAKSPOT },
+    { "crimson_50",   "Ember Trail",          "Reach Crimson World floor 50",          ACH_CAVEFLOOR, 50,  1 },
+    { "crimson_key",  "Heart of the Forge",   "Beat Crimson World's final boss",     ACH_WORLDKEY,  1,   1 },
+    { "mech_crimson", "Strike While It's Hot","Hit white-hot bosses 300 times",        ACH_MECH,      300, BM_MOLTEN },
+    { "ore_mithril",  "Ember Vein",           "Mine 1,000 Mithril",                    ACH_ORE,       1000, MITHRIL },
+    { "ore_voidstone","Void Touched",         "Mine 250 Voidstone",                    ACH_ORE,       250, VOIDSTONE },
+    { "frost_75",     "Frostfoot",            "Reach Frost World floor 75",            ACH_CAVEFLOOR, 75,  2 },
+    { "frost_key",    "Icebreaker",           "Beat Frost World's final boss",       ACH_WORLDKEY,  1,   2 },
+    { "mech_frost",   "Shatterpoint",         "Land 25 crits on frozen bosses",        ACH_MECH,      25,  BM_FREEZE },
+    { "ore_frostite", "Glacier Miner",        "Mine 1,000 Frostite",                   ACH_ORE,       1000, FROSTITE },
+    { "ore_everfrost","Everfrozen",           "Mine 250 Everfrost",                    ACH_ORE,       250, EVERFROST },
+    { "fungal_100",   "Spore Delver",         "Reach Fungal World floor 100",          ACH_CAVEFLOOR, 100, 3 },
+    { "fungal_key",   "Root of the Matter",   "Beat Fungal World's final boss",      ACH_WORLDKEY,  1,   3 },
+    { "mech_fungal",  "Going Viral",          "Hit spore-covered bosses 300 times",    ACH_MECH,      300, BM_SPORES },
+    { "ore_mycelite", "Mycelial Cache",       "Mine 1,000 Mycelite",                   ACH_ORE,       1000, MYCELITE },
+    { "ore_toxium",   "Poison Prospector",    "Mine 250 Toxium",                       ACH_ORE,       250, TOXIUM },
+    { "celestial_150","Starlit Strider",      "Reach Celestial World floor 150",       ACH_CAVEFLOOR, 150, 4 },
+    { "celestial_key","Star Voyager",         "Beat Celestial World's final boss",   ACH_WORLDKEY,  1,   4 },
+    { "mech_celestial","Wish Upon a Star",    "Hit bosses 120 times during starfall",  ACH_MECH,      120, BM_ECLIPSE },
+    { "ore_astralite","Astral Claim",         "Mine 1,000 Astralite",                  ACH_ORE,       1000, ASTRALITE },
+    { "ore_lunarite", "Lunar Layers",         "Mine 250 Lunarite",                     ACH_ORE,       250, LUNARITE },
 };
 #define NUM_ACH ((int)(sizeof(ACHS) / sizeof(ACHS[0])))
+#define ACH_ROWS 7                     // rows the Trophy Hall list shows at once
 
 // ---- Pickaxe, pet, achievement and stats state ----
 static int  pickTier;                  // the tool you hold: your strongest (index into PICKS, 0 = Wooden)
@@ -1026,7 +1036,7 @@ static const LookInfo LOOK_HATS[NUM_HATS] = {
     { "Bucket Hat",    UL_ACH,    "fish_100", 0, "Catch 100 fish" },
     { "Pith Helmet",   UL_ACH,    "quest_50", 0, "Claim 50 Quest Board rewards" },
     { "Team Bandana",  UL_ACH,    "coop_1", 0, "Clear a floor in co-op" },
-    // V1.7.0 (Hermes): one hat per rebirth world - art rows live at the end of HATS[] in scenery.c
+    // V1.7.0: one hat per rebirth world
     { "Ember Visor",   UL_ACH,    "crimson_50",     0, "Reach Crimson World floor 50" },
     { "Frost Crown",   UL_ACH,    "frost_75",      0, "Reach Frost World floor 75" },
     { "Spore Cap",     UL_ACH,    "fungal_100",    0, "Reach Fungal World floor 100" },
@@ -1046,6 +1056,11 @@ static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Drip Tracksuit",    UL_ACH,    "drip_25", 0, "Catch 25 Drip fish" },
     { "Keybearer Armor",   UL_ACH,    "key_all", 0, "Earn all 5 world keys" },
     { "Trader's Vest",     UL_ACH,    "trade_10", 0, "Complete 10 co-op trades" },
+    // V1.7.0: one outfit per rebirth world, for beating its final boss
+    { "Emberforge Plate",  UL_ACH,    "crimson_key",   0, "Beat Crimson World's final boss" },
+    { "Glacier Parka",     UL_ACH,    "frost_key",     0, "Beat Frost World's final boss" },
+    { "Mycelium Mantle",   UL_ACH,    "fungal_key",    0, "Beat Fungal World's final boss" },
+    { "Star Voyager Suit", UL_ACH,    "celestial_key", 0, "Beat Celestial World's final boss" },
 };
 static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
     { "Crafted Pickaxe", UL_FREE,  0, 0, "" },        // you hold the pickaxe you crafted; the skins below need a rebirth too
@@ -4465,6 +4480,9 @@ static long long achValue(int i) {
         case ACH_DRIP:     return statDrip;
         case ACH_KEYS:     { int n = 0; for (int c = 0; c < NUM_CAVES; c++) if (worldKey[c] != KEY_NONE) n++; return n; }
         case ACH_CAVEFLOOR: return deepest[ACHS[i].param];   // the deepest display floor reached IN that world
+        case ACH_WORLDKEY: return worldKey[ACHS[i].param] != KEY_NONE ? 1 : 0;
+        case ACH_MECH:     return statMech[ACHS[i].param];
+        case ACH_BIGJOB:   return statBigJobs;
         case ACH_COOP:     return statCoopFloors;
         case ACH_TRADES:   return statTrades;
         case ACH_LOOKS:    return looksCheat ? 0 : looksUnlockedCount();   // the debug "unlock all looks" cheat doesn't count
@@ -4475,6 +4493,33 @@ static long long achValue(int i) {
 static bool achIsCoop(int i) { return ACHS[i].kind == ACH_COOP || ACHS[i].kind == ACH_TRADES; }
 static long long achGoal(int i) { return ACHS[i].kind == ACH_FASTREB ? 1 : ACHS[i].target; }
 
+// The achievement that unlocks a look (-1 = none). Worked out once: checkAchievements counts the
+// unlocked looks every frame, and comparing every id each time added up.
+static int lookAch(int slot, int i) {
+    static signed char idx[NUM_LOOK_SLOTS][32];
+    static bool built;
+    if (!built) {
+        for (int s = 0; s < NUM_LOOK_SLOTS; s++) for (int k = 0; k < LOOK_N[s] && k < 32; k++) {
+            idx[s][k] = -1;
+            if (LOOKS[s][k].kind == UL_ACH)
+                for (int a = 0; a < NUM_ACH; a++) if (strcmp(ACHS[a].id, LOOKS[s][k].ach) == 0) { idx[s][k] = (signed char)a; break; }
+        }
+        built = true;
+    }
+    return i < 32 ? idx[slot][i] : -1;
+}
+static const char* achLook(int a) {        // the look achievement a unlocks (NULL = none)
+    for (int s = 0; s < NUM_LOOK_SLOTS; s++) for (int k = 0; k < LOOK_N[s]; k++) if (lookAch(s, k) == a) return LOOKS[s][k].name;
+    return NULL;
+}
+static int achWorld(int a) {               // the world an achievement belongs to (-1 = any)
+    switch (ACHS[a].kind) {
+        case ACH_CAVEFLOOR: case ACH_WORLDKEY: case ACH_MECH: return ACHS[a].param;
+        case ACH_ORE: { int w = oreHome(ACHS[a].param); return w == 0 && ACHS[a].param >= MITHRIL ? 1 : w; }   // (Haven and Crimson share one ore range)
+    }
+    return -1;
+}
+
 static bool lookUnlocked(int slot, int i) {
     if (slot < 0 || slot >= NUM_LOOK_SLOTS || i < 0 || i >= LOOK_N[slot]) return false;
     const LookInfo* L = &LOOKS[slot][i];
@@ -4482,8 +4527,7 @@ static bool lookUnlocked(int slot, int i) {
     if (slot == LOOK_PICK && rebirths < 1) return false;         // pickaxe skins open up after your first rebirth
     switch (L->kind) {
         case UL_ACH:
-            for (int a = 0; a < NUM_ACH; a++) if (strcmp(ACHS[a].id, L->ach) == 0) return achDone[a];
-            return false;
+            return lookAch(slot, i) >= 0 && achDone[lookAch(slot, i)];
         case UL_WORLD:  return L->n < NUM_CAVES && (deepest[L->n] > 0 || curCave == L->n);
         case UL_BOSSES: return statBosses >= L->n;
         case UL_GOLDEN: return statGolden >= L->n;
@@ -6616,6 +6660,10 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             } else if ((kDown & KEY_X) && statsTab == 0) {
                 resetConfirm = true;                                 // asks first, see above
                 playSfx(SFX_CURSOR);
+            } else if ((kDown & (KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT)) && statsTab == 1) {   // Trophy Hall: a page at a time
+                int to = menuSel + ((kDown & (KEY_R | KEY_DRIGHT)) ? ACH_ROWS : -ACH_ROWS);
+                menuSel = to < 0 ? 0 : to >= NUM_ACH ? NUM_ACH - 1 : to;
+                playSfx(SFX_CURSOR);
             }
         } else if (menu == MENU_SELL) {
             int type = sellRowType(menuSel);
@@ -7605,34 +7653,42 @@ static void drawStats(void) {
         }
         drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: switch page   X: reset save   B: close");
     } else if (statsTab == 1) {
-        const int VIS = 7;
+        const int VIS = ACH_ROWS;
         int first = menuSel - VIS / 2;
         if (first > NUM_ACH - VIS) first = NUM_ACH - VIS;
         if (first < 0) first = 0;
         for (int r = 0; r < VIS && first + r < NUM_ACH; r++) {
             int i = first + r;
             float y = 42 + r * 24;
-            if (i == menuSel) rect(24, y - 2, 352, 23, 55, 65, 110, 255);
-            else              rect(24, y - 2, 352, 23, 30, 32, 52, 255);
-            if (achDone[i]) rect(30, y + 4, 10, 10, 120, 230, 120, 255);
-            else { rect(30, y + 4, 10, 10, 90, 90, 110, 255); rect(32, y + 6, 6, 6, 30, 32, 52, 255); }
-            drawTextf(AL_LEFT, 46, y - 3, 0.44f, achDone[i] ? white() : grey(), "%s", ACHS[i].name);
-            drawTextf(AL_LEFT, 46, y + 9, 0.34f, grey(), "%s", ACHS[i].desc);
+            if (i == menuSel) rect(24, y - 2, 344, 23, 55, 65, 110, 255);
+            else              rect(24, y - 2, 344, 23, 30, 32, 52, 255);
+            int w = achWorld(i);
+            if (w >= 0) { static const u8 WC[NUM_CAVES][3] = { { 90, 170, 90 }, { 214, 60, 50 }, { 120, 200, 250 }, { 130, 220, 80 }, { 200, 160, 255 } };
+                          rect(24, y - 2, 3, 23, WC[w][0], WC[w][1], WC[w][2], 255); }     // which world it belongs to
+            if (achDone[i]) rect(31, y + 4, 10, 10, 120, 230, 120, 255);
+            else { rect(31, y + 4, 10, 10, 90, 90, 110, 255); rect(33, y + 6, 6, 6, 30, 32, 52, 255); }
+            drawTextf(AL_LEFT, 47, y - 3, 0.44f, achDone[i] ? white() : grey(), "%s", ACHS[i].name);
+            drawTextf(AL_LEFT, 47, y + 9, 0.34f, grey(), "%s", ACHS[i].desc);
+            const char* look = achLook(i);
+            float py = look ? y - 3 : y + 2;
+            if (look) drawTextf(AL_RIGHT, 364, y + 9, 0.34f, achDone[i] ? green() : gold(), achDone[i] ? "Got: %s" : "Unlocks: %s", look);
             if (achDone[i]) {
-                drawTextf(AL_RIGHT, 368, y + 2, 0.45f, green(), "DONE");
+                drawTextf(AL_RIGHT, 364, py, 0.42f, green(), "DONE");
             } else if (ACHS[i].kind == ACH_FASTREB) {
                 if (bestRebirthFrames > 0) { fmtTime(v, sizeof(v), bestRebirthFrames); }
                 else snprintf(v, sizeof(v), "--");
-                drawTextf(AL_RIGHT, 368, y + 2, 0.4f, grey(), "best %s", v);
+                drawTextf(AL_RIGHT, 364, py, 0.4f, grey(), "best %s", v);
             } else {
                 char a[24], b[24];
                 long long have = achValue(i), goal = achGoal(i);
                 fmtNum(a, sizeof(a), have > goal ? goal : have);
                 fmtNum(b, sizeof(b), goal);
-                drawTextf(AL_RIGHT, 368, y + 2, 0.4f, grey(), "%s / %s", a, b);
+                drawTextf(AL_RIGHT, 364, py, 0.4f, grey(), "%s / %s", a, b);
             }
         }
-        drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: scroll   B: close");
+        rect(371, 40, 4, VIS * 24 - 1, 30, 32, 52, 255);                                      // scroll bar
+        rect(371, 40 + (float)first * (VIS * 24 - 1) / NUM_ACH, 4, (float)VIS * (VIS * 24 - 1) / NUM_ACH, 120, 130, 180, 255);
+        drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: scroll   L/R: page   B: close");
     } else {
         int n = NUM_TYPES - STONE;
         int perCol = (n + 1) / 2;
@@ -7694,7 +7750,7 @@ static void drawWardrobeTab(void) {
     for (int s = 0; s < NUM_LOOK_SLOTS; s++) if (!lookUnlocked(s, wardBrowse[s])) tryOn = true;
     if (tryOn) {
         rect(29, 51, 106, 15, 120, 30, 34, 230);
-        drawTextf(AL_CENTER, 82, 51, 0.38f, white(), "LOCKED - TRY-ON ONLY");
+        drawTextf(AL_CENTER, 82, 51, 0.38f, white(), "TRY-ON ONLY");
     }
 
     for (int s = 0; s < NUM_LOOK_SLOTS; s++) {
