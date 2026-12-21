@@ -208,7 +208,7 @@ void bigJob3dBuildDynamic(const C3State* s) {
     voxSetBatch(TEX_MISC);
     if (s->bigJobReady) {
         float k = 0.75f + 0.25f * sinf(t * 0.08f), gc[3] = { 0.62f * k, 0.42f * k, 0.95f * k };
-        c3pSprite(MT_GLOW, BIGJOB_X, y, BIGJOB_Z, 1.9f, gc);
+        if (s->night) c3pSprite(MT_GLOW, BIGJOB_X, y, BIGJOB_Z, 1.9f, gc);     // (it would only darken a bright sky)
         for (int i = 0; i < 5; i++) {
             float ph = fmodf(t * 0.011f + i * 0.2f, 1.0f), a = i * 2.51f + t * 0.02f, f = ph < 0.5f ? ph * 2 : 2 - ph * 2;
             float sc[3] = { 0.95f * f, 0.8f * f, 1.0f * f };

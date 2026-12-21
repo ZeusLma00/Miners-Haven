@@ -1181,7 +1181,7 @@ static long long baseValuePermille(void) { // permanent multipliers on ore value
     if (dripRewards & 4) v = v * (100 + DRIP_VALUE_PCT) / 100;     // Drip Lord
     v = v * (100 + achBonusPct()) / 100;
     v = v * runModPct(MOD_GOLD) / 100;                              // Gold Rush (rebirth modifier)
-    if (runMod == MOD_HARD) v = v * modValue(MOD_HARD, modLevel[MOD_HARD]) / 100;   // V1.7.0 (Hermes): Hardcore pays more ore
+    v = v * runModPct(MOD_HARD) / 100;                              // Hardcore: tougher rock, richer ore
     if (petAbilityActive(PAB_GLOW)) v = v * (100 + PET_GLOW_PCT) / 100;   // Glow Moth: Moonglow
     return v;
 }
@@ -1281,7 +1281,7 @@ static int depthOf(int c, int f) {   // floor f of world c -> ore depth (later w
 static long long blockHpAt(int t, int f, int c) {   // health of one block of ore t on floor f of cave c
     double h = (double)BLOCKS[t].baseHp * (100 + HP_PER_FLOOR_PCT * (depthOf(c, f) - 1)) * CAVES[c].hpPct * DMG_SCALE / 10000
              * (double)rebirthHpPct() / 100;
-    if (runMod == MOD_HARD) h *= 1.3;   // V1.7.0 (Hermes): Hardcore blocks take +30% more hits
+    if (runMod == MOD_HARD) h = h * MOD_HARD_HP / 100;   // Hardcore (rebirth modifier)
     if (h < DMG_SCALE) h = DMG_SCALE;
     return h > 250000000.0 ? 250000000LL : (long long)h;   // x8 for a Godly chest still fits in an int
 }
@@ -1639,9 +1639,6 @@ static void placeChest(bool force) {
         r -= CHEST_RARITY[i].chance;
         if (r < 0) { chestRarity = i; break; }
     }
-    // V1.7.0 (Hermes): Treasure Seeker can roll this chest one rarity better (never past the best)
-    if (runMod == MOD_TREASURE && rand() % 100 < modValue(MOD_TREASURE, modLevel[MOD_TREASURE])
-        && chestRarity < NUM_CHEST_RARITIES - 1) chestRarity++;
     int k = rand() % n;
     for (int y = 0; y < ROWS; y++)
         for (int x = 0; x < COLS; x++)
@@ -2934,6 +2931,9 @@ static void petGainXp(int id, int xp) {
 static void openChest(int rarity) {
     const ChestRarity* cr = &CHEST_RARITY[rarity];
     questEvent(Q_CHESTS, -1, 1);
+    // Treasure Seeker: rolled as you open it, so the chest isn't any tougher and co-op teammates get their own luck
+    bool lucky = runMod == MOD_TREASURE && rarity < NUM_CHEST_RARITIES - 1 && rand() % 100 < modValue(MOD_TREASURE, modLevel[MOD_TREASURE]);
+    if (lucky) cr = &CHEST_RARITY[++rarity];
     int roll = rand() % 100;
     bool potion = roll < CHEST_POTION_PCT + CHEST_BOTH_PCT || rarity >= CR_ELITE;
     bool cash = roll >= CHEST_POTION_PCT || rarity >= CR_ELITE;
@@ -4201,11 +4201,12 @@ static void craftPotion(int id) {
     if (!canCraft(id)) { setToast("Missing ingredients"); playSfx(SFX_DENY); return; }
     for (int j = 0; j < 4; j++)
         if (RECIPES[id].ing[j][1] > 0) inventory[RECIPES[id].ing[j][0]] -= RECIPES[id].ing[j][1];
-    potions[id]++;
+    bool twice = runMod == MOD_BREW && rand() % 100 < modExtra(MOD_BREW, modLevel[MOD_BREW]);   // Brewmaster: a second bottle
+    potions[id] += twice ? 2 : 1;
     statPotions++;
     questEvent(Q_POTIONS, -1, 1);
     playSfx(SFX_POTION);
-    setToast("Crafted: %s", RECIPES[id].name);
+    setToast(twice ? "Double brew! 2x %s" : "Crafted: %s", RECIPES[id].name);
     saveDirty = true;
 }
 
@@ -4277,15 +4278,16 @@ static void doRebirth(void) {
     cartTimer = 0;
     comboMeter = 0;
     depthScroll = 1.0f;
+    int shards = SHARDS_PER_REBIRTH;
+    if (runMod == MOD_HARD) shards += modExtra(MOD_HARD, modLevel[MOD_HARD]);   // you made it through a Hardcore run
+    starShards += shards;
+    runMod = pendingMod;                           // the modifier picked at the guide lasts this whole run (the first floor included)
+    pendingMod = -1;
     generateFloor();
     questRefresh();
-    starShards += SHARDS_PER_REBIRTH;
-    if (pendingMod == MOD_HARD) starShards += modLevel[MOD_HARD];   // V1.7.0 (Hermes): Hardcore rebirths pay extra shards
-    runMod = pendingMod;                           // the modifier picked at the guide lasts this whole run
-    pendingMod = -1;
     if (runMod == MOD_START) money = paid * modValue(MOD_START, modLevel[MOD_START]) / 100;
-    if (rebirths < NUM_CAVES) setToast("REBORN! Welcome to %s", CAVES[rebirths].name);
-    else setToast("REBORN! Rebirth #%d", rebirths);
+    if (rebirths < NUM_CAVES) setToast("REBORN! Welcome to %s   +%d Star Shards", CAVES[rebirths].name, shards);
+    else setToast("REBORN! Rebirth #%d   +%d Star Shards", rebirths, shards);
     saveDirty = true;
 }
 
@@ -5099,7 +5101,7 @@ static void fishEnd(const char* msg, int state) {
 static void castLine(void) {
     fishState = FS_WAIT;
     fishTimer = (90 + rand() % 240) * (100 - TACKLE_PCT * upgradeLevel[UP_TACKLE]) / 100;   // 1.5 - 5.5 s until a bite, - Bait & Tackle
-    if (runMod == MOD_ANGLER) fishTimer = fishTimer * 100 / modValue(MOD_ANGLER, modLevel[MOD_ANGLER]);   // V1.7.0 (Hermes): Angler bites sooner
+    fishTimer = fishTimer * 100 / runModPct(MOD_ANGLER);   // Angler (rebirth modifier)
     fishBobX = 292 + rand() % 70;
     fishCastDist = 3.0f + (rand() % 400) / 100.0f;      // 3D: 3 - 7 blocks out over the river
     fishCastSide = ((rand() % 300) - 150) / 100.0f;     // up to 1.5 blocks left or right
@@ -5126,7 +5128,8 @@ static void fishTickInner(u32 kDown, u32 kHeld) {
     case FS_BITE:
         if (a) {
             fishType = rollFish();
-            fishDrip = rand() % 100 < (fishLure > 0 ? DRIP_PCT_LURE : DRIP_PCT) + (wxFrames > 0 && wxKind == TOWNWX_AURORA ? WX_AURORA_DRIP : 0);   // V1.7 Hermes: Aurora Night raises drip odds
+            fishDrip = rand() % 100 < (fishLure > 0 ? DRIP_PCT_LURE : DRIP_PCT) + (wxFrames > 0 && wxKind == TOWNWX_AURORA ? WX_AURORA_DRIP : 0)   // V1.7 Hermes: Aurora Night raises drip odds
+                                     + (runMod == MOD_ANGLER ? modExtra(MOD_ANGLER, modLevel[MOD_ANGLER]) : 0);
             if (fishLure > 0) fishLure--;
             fishState = FS_REEL;
             fishPos = 0.5f; fishVel = 0; fishGoal = (rand() % 100) / 100.0f;
@@ -6300,9 +6303,12 @@ static void roomTalk(void) {
 #define MODCARD_X(i) (8 + (i) * 104)
 #define MODCARD_Y    34
 #define MODCARD_W    96
-#define MODCARD_H    142
-#define ALTAR_ROW_Y(i) (34 + (i) * 27)
-#define ALTAR_ROW_H  25
+#define MODCARD_H    156
+#define ALTAR_COLS   5                    // the altar's menu: a grid of emblems, the chosen one's card under it
+#define ALTAR_X_(i)  (8 + ((i) % ALTAR_COLS) * 61)
+#define ALTAR_Y_(i)  (33 + ((i) / ALTAR_COLS) * 55)
+#define ALTAR_CW     60
+#define ALTAR_CH     53
 static void openModPick(void) {
     if (modOfferRb != rebirths) {                         // one offer per rebirth: walking out doesn't reroll it
         modOffer((unsigned)rand() ^ (unsigned)(rebirths * 2654435761u), modOffers);
@@ -6348,14 +6354,17 @@ static void updateModPick(u32 kDown, touchPosition touch) {
     startRebirth();                                       // co-op: records your vote; everyone's vote = all reborn
 }
 static void updateAltar(u32 kDown, touchPosition touch) {
-    if (kDown & (KEY_DUP | KEY_CPAD_UP))     { altarSel = (altarSel + NUM_MODS - 1) % NUM_MODS; playSfx(SFX_CURSOR); }
-    if (kDown & (KEY_DDOWN | KEY_CPAD_DOWN)) { altarSel = (altarSel + 1) % NUM_MODS; playSfx(SFX_CURSOR); }
+    int step = 0;
+    if (kDown & (KEY_DUP | KEY_CPAD_UP))       step = NUM_MODS - ALTAR_COLS;
+    if (kDown & (KEY_DDOWN | KEY_CPAD_DOWN))   step = ALTAR_COLS;
+    if (kDown & (KEY_DLEFT | KEY_CPAD_LEFT))   step = NUM_MODS - 1;
+    if (kDown & (KEY_DRIGHT | KEY_CPAD_RIGHT)) step = 1;
+    if (step) { altarSel = (altarSel + step) % NUM_MODS; playSfx(SFX_CURSOR); }
     if (kDown & KEY_A) buyModLevel(altarSel);
     if (kDown & KEY_TOUCH) {
         for (int i = 0; i < NUM_MODS; i++)
-            if (inRect(touch, 8, ALTAR_ROW_Y(i), 304, ALTAR_ROW_H)) {
-                if (altarSel == i) buyModLevel(i); else { altarSel = i; playSfx(SFX_CURSOR); }
-            }
+            if (inRect(touch, ALTAR_X_(i), ALTAR_Y_(i), ALTAR_CW, ALTAR_CH) && altarSel != i) { altarSel = i; playSfx(SFX_CURSOR); }
+        if (inRect(touch, 8, 204, 170, 30)) buyModLevel(altarSel);
         if (inRect(touch, 250, 204, 62, 30)) { roomPrompt = PROMPT_NONE; playSfx(SFX_TAB); return; }
     }
     if (kDown & KEY_B) { roomPrompt = PROMPT_NONE; playSfx(SFX_TAB); }
@@ -9055,25 +9064,31 @@ static void drawModPips(float x, float y, int lvl, const unsigned char c[3]) {
         if (i < lvl) rect(x + i * 9 + 1, y + 1, 5, 3, c[0], c[1], c[2], 255);
     }
 }
-// Each modifier's emblem, drawn from little rects (12 x 12 around x, y)
-static void drawModIcon(int m, float x, float y) {
-    switch (m) {
-        case MOD_GOLD:  rect(x - 5, y - 1, 10, 6, 200, 150, 40, 255); rect(x - 3, y - 4, 6, 3, 255, 210, 80, 255);
-                        rect(x - 4, y, 8, 1, 255, 235, 140, 255); break;                                  // a gold nugget pile
-        case MOD_ARMS:  rect(x - 5, y - 5, 10, 3, 170, 175, 190, 255); rect(x - 1, y - 3, 2, 9, 140, 90, 50, 255);
-                        rect(x - 5, y - 5, 2, 5, 170, 175, 190, 255); rect(x + 3, y - 5, 2, 5, 170, 175, 190, 255); break;   // a pickaxe
-        case MOD_BOSS:  rect(x - 5, y - 5, 10, 10, 110, 60, 60, 255); rect(x - 3, y - 2, 2, 2, 255, 90, 70, 255);
-                        rect(x + 1, y - 2, 2, 2, 255, 90, 70, 255); rect(x - 3, y + 2, 6, 1, 40, 10, 10, 255); break;      // an angry boss rock
-        case MOD_PETS:  rect(x - 2, y - 1, 5, 5, 120, 220, 140, 255); rect(x - 5, y - 5, 3, 3, 120, 220, 140, 255);
-                        rect(x - 1, y - 6, 3, 3, 120, 220, 140, 255); rect(x + 3, y - 5, 3, 3, 120, 220, 140, 255); break; // a paw
-        case MOD_LUCK:  rect(x - 1, y - 6, 2, 12, 140, 210, 255, 255); rect(x - 6, y - 1, 12, 2, 140, 210, 255, 255);
-                        rect(x - 3, y - 3, 6, 6, 220, 245, 255, 255); break;                              // a crit spark
-        default:        rect(x - 5, y - 3, 10, 7, 90, 150, 80, 255); rect(x - 1, y - 2, 2, 5, 230, 230, 150, 255);
-                        rect(x - 3, y - 1, 6, 1, 230, 230, 150, 255); break;                              // a cash bundle
-    }
+// Each modifier's emblem (rebmods.c), centered on x, y at s pixels per dot. Cut into runs of one color once.
+static void drawModIcon(int m, float x, float y, float s, u8 a) {
+    enum { MAXR = 170 };
+    static struct { u8 x, y, w, rgb[3]; } run[NUM_MODS][MAXR];
+    static int n[NUM_MODS];
+    if (m < 0 || m >= NUM_MODS) return;
+    if (n[m] == 0)
+        for (int py = 0; py < MOD_EMBLEM; py++)
+            for (int px = 0; px < MOD_EMBLEM; px++) {
+                unsigned char c[3];
+                if (!modEmblemPixel(m, px, py, c)) continue;
+                int k = n[m] - 1;
+                if (px > 0 && k >= 0 && run[m][k].y == py && run[m][k].x + run[m][k].w == px && memcmp(run[m][k].rgb, c, 3) == 0) { run[m][k].w++; continue; }
+                if (n[m] >= MAXR) continue;
+                k = n[m]++;
+                run[m][k].x = (u8)px; run[m][k].y = (u8)py; run[m][k].w = 1;
+                memcpy(run[m][k].rgb, c, 3);
+            }
+    x = floorf(x - s * MOD_EMBLEM / 2 + 0.5f);
+    y = floorf(y - s * MOD_EMBLEM / 2 + 0.5f);
+    for (int i = 0; i < n[m]; i++)
+        rect(x + run[m][i].x * s, y + run[m][i].y * s, run[m][i].w * s, s, run[m][i].rgb[0], run[m][i].rgb[1], run[m][i].rgb[2], a);
 }
-// Word-wrapped text in a box (very small helper for the modifier cards)
-static void drawWrapped(float x, float y, float w, float sc, u32 col, const char* text) {
+// Word-wrapped text in a box (very small helper for the modifier cards); returns the y below it
+static float drawWrapped(float x, float y, float w, float sc, u32 col, const char* text) {
     char line[64]; int n = 0; const char* p = text;
     while (*p) {
         const char* e = p; while (*e && *e != ' ') e++;
@@ -9083,7 +9098,8 @@ static void drawWrapped(float x, float y, float w, float sc, u32 col, const char
         snprintf(line, sizeof line, "%s", test); n = (int)strlen(line);
         p = *e ? e + 1 : e;
     }
-    if (n) { line[n] = 0; drawTextf(AL_CENTER, x + w / 2, y, sc, col, "%s", line); }
+    if (n) { line[n] = 0; drawTextf(AL_CENTER, x + w / 2, y, sc, col, "%s", line); y += 11; }
+    return y;
 }
 
 // ===================================================================
@@ -9375,8 +9391,8 @@ static void drawToolWallTop(void) {
 }
 static void drawModPick(void) {
     rect(0, 0, 320, 240, 8, 4, 16, 235);
-    drawTextf(AL_CENTER, 160, 6, 0.5f, purple(), "Choose your gift for the next life");
-    drawTextf(AL_CENTER, 160, 21, 0.32f, grey(), "It lasts the whole run. Upgrade them at the Star Altar.");
+    drawTextf(AL_CENTER, 160, 1, 0.5f, purple(), "Choose your gift for the next life");
+    drawTextf(AL_CENTER, 160, 16, 0.32f, grey(), "It lasts the whole run. Upgrade them at the Star Altar.");
     for (int i = 0; i < MOD_OFFER; i++) {
         int m = modOffers[i];
         unsigned char c[3]; modColor(m, c);
@@ -9386,14 +9402,15 @@ static void drawModPick(void) {
         if (sel) rect(x - 2, y - 2 + lift, MODCARD_W + 4, MODCARD_H + 4, c[0], c[1], c[2], 255);
         rect(x, y + lift, MODCARD_W, MODCARD_H, 26, 16, 44, 255);
         rect(x, y + lift, MODCARD_W, 4, c[0], c[1], c[2], 255);
-        rect(x + MODCARD_W / 2 - 14, y + 10 + lift, 28, 28, 14, 8, 26, 255);
-        drawModIcon(m, x + MODCARD_W / 2, y + 24 + lift);
-        drawTextf(AL_CENTER, x + MODCARD_W / 2, y + 44 + lift, 0.42f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
+        rect(x + MODCARD_W / 2 - 20, y + 8 + lift, 40, 40, 14, 8, 26, 255);
+        rect(x + MODCARD_W / 2 - 20, y + 8 + lift, 40, 1, c[0], c[1], c[2], 120);
+        drawModIcon(m, x + MODCARD_W / 2, y + 28 + lift, 2, 255);
+        drawTextf(AL_CENTER, x + MODCARD_W / 2, y + 49 + lift, 0.42f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
         char e[48]; modEffect(m, modLevel[m], e, sizeof e);
-        drawWrapped(x + 4, y + 64 + lift, MODCARD_W - 8, 0.34f, white(), e);
-        drawWrapped(x + 4, y + 92 + lift, MODCARD_W - 8, 0.3f, grey(), modBlurb(m));
-        drawModPips(x + MODCARD_W / 2 - 22, y + 126 + lift, modLevel[m], c);
-        if (m == runMod) drawTextf(AL_CENTER, x + MODCARD_W / 2, y + 134 + lift, 0.26f, grey(), "last run");
+        float ty = drawWrapped(x + 4, y + 65 + lift, MODCARD_W - 8, 0.34f, white(), e);
+        drawWrapped(x + 4, ty + 3, MODCARD_W - 8, 0.3f, grey(), modBlurb(m));
+        drawModPips(x + MODCARD_W / 2 - 22, y + MODCARD_H - 10 + lift, modLevel[m], c);
+        if (m == runMod) drawTextf(AL_CENTER, x + MODCARD_W / 2, y + MODCARD_H - 23 + lift, 0.28f, green(), "last run's gift");
     }
     rect(100, 196, 120, 34, 40, 140, 70, 255);
     drawTextf(AL_CENTER, 160, 203, 0.5f, white(), "Take it (A)");
@@ -9403,32 +9420,43 @@ static void drawModPick(void) {
 }
 static void drawAltar(void) {
     rect(0, 0, 320, 240, 8, 4, 16, 240);
-    drawTextf(AL_CENTER, 160, 6, 0.52f, purple(), "The Star Altar");
-    drawShard(112, 26, 1.0f, 255);
-    drawTextf(AL_LEFT, 120, 20, 0.34f, white(), "Star Shards: %d", starShards);
+    drawTextf(AL_LEFT, 10, 6, 0.52f, purple(), "The Star Altar");
+    float w = drawTextf(AL_RIGHT, 310, 9, 0.4f, white(), "%d Star Shard%s", starShards, starShards == 1 ? "" : "s");
+    drawShard(310 - w - 10, 17, 1.2f, 255);
     for (int i = 0; i < NUM_MODS; i++) {
         unsigned char c[3]; modColor(i, c);
-        float y = ALTAR_ROW_Y(i);
+        float x = ALTAR_X_(i), y = ALTAR_Y_(i);
         bool sel = i == altarSel;
-        rect(8, y, 304, ALTAR_ROW_H, sel ? 52 : 26, sel ? 34 : 16, sel ? 84 : 44, 255);
-        rect(8, y, 3, ALTAR_ROW_H, c[0], c[1], c[2], 255);
-        drawModIcon(i, 24, y + ALTAR_ROW_H / 2);
-        drawTextf(AL_LEFT, 38, y + 2, 0.38f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(i));
-        char e[48]; modEffect(i, modLevel[i], e, sizeof e);
-        drawTextf(AL_LEFT, 38, y + 14, 0.3f, white(), "%s", e);
-        drawModPips(150, y + 10, modLevel[i], c);
-        int cost = modCost(modLevel[i]);
-        if (cost < 0) drawTextf(AL_RIGHT, 306, y + 7, 0.36f, gold(), "MAX");
-        else {
-            char ne[48]; modEffect(i, modLevel[i] + 1, ne, sizeof ne);
-            drawTextf(AL_RIGHT, 306, y + 2, 0.34f, starShards >= cost ? white() : red(), "%d", cost);
-            drawShard(250, y + 8, 0.9f, 255);
-            drawTextf(AL_RIGHT, 306, y + 14, 0.26f, grey(), "next: %s", ne);
-        }
-        if (i == runMod) drawTextf(AL_LEFT, 200, y + 2, 0.26f, green(), "THIS RUN");
+        if (sel) rect(x - 2, y - 2, ALTAR_CW + 4, ALTAR_CH + 4, 255, 240, 200, 255);
+        rect(x, y, ALTAR_CW, ALTAR_CH, sel ? 62 : 28, sel ? 40 : 18, sel ? 98 : 48, 255);
+        rect(x, y, ALTAR_CW, 3, c[0], c[1], c[2], 255);
+        drawModIcon(i, x + ALTAR_CW / 2, y + 22, 2, 255);
+        drawModPips(x + ALTAR_CW / 2 - 22, y + ALTAR_CH - 11, modLevel[i], c);
+        if (i == runMod) { rect(x, y + 3, 9, 9, 40, 140, 70, 255); rect(x + 3, y + 5, 3, 5, 200, 255, 200, 255); }   // green tab: this run's
     }
-    drawTextf(AL_LEFT, 8, 212, 0.3f, grey(), "A / tap twice: buy a level   B: close");
-    drawTextf(AL_LEFT, 8, 224, 0.28f, grey(), "Shards: %d per rebirth, %d per world key", SHARDS_PER_REBIRTH, SHARDS_PER_KEY);
+    // the chosen one: what it does now, what the next level does and costs
+    int m = altarSel, cost = modCost(modLevel[m]);
+    unsigned char c[3]; modColor(m, c);
+    rect(8, 146, 304, 53, 26, 16, 44, 255);
+    rect(8, 146, 3, 53, c[0], c[1], c[2], 255);
+    float nw = drawTextf(AL_LEFT, 18, 147, 0.46f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
+    drawTextf(AL_LEFT, 24 + nw, 150, 0.34f, grey(), "level %d", modLevel[m]);
+    if (m == runMod) drawTextf(AL_RIGHT, 306, 150, 0.32f, green(), "ON THIS RUN");
+    char e[48]; modEffect(m, modLevel[m], e, sizeof e);
+    drawTextf(AL_LEFT, 18, 165, 0.36f, white(), "%s", e);
+    if (cost < 0) drawTextf(AL_LEFT, 18, 181, 0.34f, gold(), "At its best");
+    else {
+        modEffect(m, modLevel[m] + 1, e, sizeof e);
+        drawTextf(AL_LEFT, 18, 181, 0.34f, grey(), "Next: %s", e);
+    }
+    bool can = cost >= 0 && starShards >= cost;
+    rect(8, 204, 170, 30, can ? 40 : 52, can ? 140 : 46, can ? 70 : 66, 255);
+    if (cost < 0) drawTextf(AL_CENTER, 93, 211, 0.45f, gold(), "MAX LEVEL");
+    else {
+        float bw = drawTextf(AL_LEFT, 18, 211, 0.45f, can ? white() : grey(), "Level up (A)");
+        drawShard(18 + bw + 14, 220, 1.2f, can ? 255 : 130);
+        drawTextf(AL_LEFT, 18 + bw + 23, 211, 0.45f, can ? white() : red(), "%d", cost);
+    }
     rect(250, 204, 62, 30, 70, 80, 130, 255);
     drawTextf(AL_CENTER, 281, 211, 0.45f, white(), "Close");
 }
@@ -10394,6 +10422,7 @@ int main(void) {
             if (scene == SCENE_TOWN && gfx3dReady()) update3dWorld();   // camera, effects, this frame's 3D meshes
             else if (scene == SCENE_ROOM && gfx3dReady()) {                // the 3D Rebirth Room (room3d.c)
                 r3SetState(roomTalkState(), fxTimer);
+                r3SetAltarEmblem(roomPrompt == PROMPT_ALTAR ? altarSel : runMod);   // browsing the altar shows what you look at
                 update3dWorld();                                            // camera, player, partner, the room's meshes
             }
             else if (scene == SCENE_ROOM) coopSetLocalScene(2);          // co-op: you're in the Rebirth Room

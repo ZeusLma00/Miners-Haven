@@ -5,6 +5,7 @@
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c (+ the 3D part files) -lm -o room3d_preview
 //   ./room3d_preview outdir
 #include "room3d.h"
+#include "rebmods.h"
 #include "cave3d.h"
 #include "facades.h"
 #include "tex3d.h"
@@ -246,6 +247,16 @@ int main(int argc, char** argv) {
     c3p.x = 0.6f; c3p.z = R3_ORIGIN_Z - 13.0f; c3p.yaw = 1.75f; c3p.pitch = 0.1f; s.frame = 300; render(&s, dir, "room_8_star_altar");
     c3p.thirdPerson = false; c3p.x = -2.7f; c3p.z = R3_ORIGIN_Z - 9.2f; c3p.yaw = 1.2f; c3p.pitch = 0.08f; s.frame = 330;
     render(&s, dir, "room_9_star_altar_close");
+    // the emblem of the run's modifier over the altar (rebmods.c)
+    static const int EM[4] = { MOD_ANGLER, MOD_TREASURE, MOD_BREW, MOD_HARD };
+    for (int i = 0; i < 4; i++) {
+        char nm[40];
+        snprintf(nm, sizeof nm, "room_10_emblem_%d", i);
+        r3SetAltarEmblem(EM[i]);
+        for (int f = 0; f < 30; f++) { s.frame++; C3Camera cc; c3Camera(&s, &cc); c3Build(&s, &cc, rects); r3Build(&s, &cc); }
+        c3p.z = R3_ORIGIN_Z - (i & 1 ? 9.0f : 11.2f); c3p.x = -2.0f; c3p.yaw = i & 1 ? 1.2f : 1.85f; c3p.pitch = 0.22f;
+        render(&s, dir, nm);
+    }
     c3p.thirdPerson = true;
     return 0;
 }
