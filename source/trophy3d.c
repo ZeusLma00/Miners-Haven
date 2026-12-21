@@ -356,9 +356,10 @@ static void buildTool(int tool) {
     wardrobe3dToolMesh(tool, &CUR->mesh, CUR->pal);
     CUR->n[0] = CUR->mesh.n;
     float y0 = 99, y1 = -99, z1 = -99;
-    for (int i = 0; i < CUR->mesh.n; i++) for (int k = 0; k < 4; k++) {
-        const float* p = CUR->mesh.q[i].p[k];
-        y0 = fminf(y0, p[1]); y1 = fmaxf(y1, p[1]); z1 = fmaxf(z1, p[2]);
+    for (int i = 0; i < CUR->mesh.n; i++) {
+        float p[4][3];
+        voxCorners(&CUR->mesh.q[i], p);
+        for (int k = 0; k < 4; k++) { y0 = fminf(y0, p[k][1]); y1 = fmaxf(y1, p[k][1]); z1 = fmaxf(z1, p[k][2]); }
     }
     CUR->up = z1 - 1; CUR->side = -(y0 + y1) * 0.5f;
     if (!wardrobe3dToolIcon(tool, icon)) return;

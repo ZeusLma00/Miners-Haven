@@ -998,14 +998,18 @@ static int achCount(void) {
     return n;
 }
 static bool achIsCoop(int i);
+static int achBonusNow = -1;           // achBonusPct, -1 = work it out again
 static int achBonusPct(void) {
 #if BALANCE_V120
     return achCount() * ACH_VALUE_PCT;                     // the V1.2.0 backup: 2% each, no cap
 #else
-    int solo = 0;
-    for (int i = 0; i < NUM_ACH; i++) if (!achIsCoop(i)) solo++;
-    int p = achCount() * ACH_BONUS_MAX_PCT / (solo > 0 ? solo : 1);
-    return p < ACH_BONUS_MAX_PCT ? p : ACH_BONUS_MAX_PCT;
+    if (achBonusNow < 0) {                                 // (asked for dozens of times a frame: worked out when one unlocks)
+        int solo = 0;
+        for (int i = 0; i < NUM_ACH; i++) if (!achIsCoop(i)) solo++;
+        int p = achCount() * ACH_BONUS_MAX_PCT / (solo > 0 ? solo : 1);
+        achBonusNow = p < ACH_BONUS_MAX_PCT ? p : ACH_BONUS_MAX_PCT;
+    }
+    return achBonusNow;
 #endif
 }
 static int  looksUnlockedCount(void);
@@ -2447,6 +2451,7 @@ static void applySave(void) {
         if (petSlot2 && petOwned[i] && i != petActive && pa2 && strcmp(pa2, PETS[i].name) == 0) petActive2 = i;
     pet2TopX = playerX - 34.0f;
     for (int i = 0; i < NUM_ACH; i++) achShown[i] = achDone[i] = getNamed("ach", ACHS[i].id, 0) != 0;
+    achBonusNow = -1;
 
     statBlocks        = clampLL(getInt("stat.blocks", 0), 0, 1LL << 60);
     statEarned        = clampLL(getInt("stat.earned", 0), 0, 1LL << 60);
@@ -4663,7 +4668,7 @@ static void looksTick(void) {                          // every frame: tell the 
 
 static void checkAchievements(void) {
     for (int i = 0; i < NUM_ACH; i++)
-        if (!achDone[i] && achValue(i) >= achGoal(i)) { achDone[i] = true; saveDirty = true; }
+        if (!achDone[i] && achValue(i) >= achGoal(i)) { achDone[i] = true; achBonusNow = -1; saveDirty = true; }
     // Announce new ones one at a time
     if (toastTimer > 0) return;
     for (int i = 0; i < NUM_ACH; i++)

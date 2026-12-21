@@ -99,16 +99,42 @@ bool meshHidden(const float p[4][3]) {
     return (c & codeOf(p[3])) != 0;
 }
 
-// A whole box of geometry at once: 0 = all off screen, 1 = all on screen, 2 = partly
+// How far a box reaches past one side of the view, n . p < d being inside: 0 = all of it outside, 1 = all inside, 2 = both
+static inline int sideOf(float nx, float ny, float nz, float d, const float c[3], const float h[3]) {
+    float m = nx * c[0] + ny * c[1] + nz * c[2] - d;
+    float r = fabsf(nx) * h[0] + fabsf(ny) * h[1] + fabsf(nz) * h[2];
+    return m - r > 0 ? 0 : m + r <= 0 ? 1 : 2;
+}
+// A whole box of geometry at once: 0 = all off screen, 1 = all on screen, 2 = partly.
+// Tested against each side of the view as a whole (same answer as testing its 8 corners, far cheaper).
 int meshBoxView(float x0, float y0, float z0, float x1, float y1, float z1) {
     if (!vOn) return 1;
-    int all = ~0, any = 0;
-    for (int i = 0; i < 8; i++) {
-        float p[3] = { i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0 };
-        int c = codeOf(p);
-        all &= c; any |= c;
+    const float c[3] = { (x0 + x1) * 0.5f - vEye[0], (y0 + y1) * 0.5f - vEye[1], (z0 + z1) * 0.5f - vEye[2] };
+    const float h[3] = { fabsf(x1 - x0) * 0.5f, fabsf(y1 - y0) * 0.5f, fabsf(z1 - z0) * 0.5f };
+    // the camera's axes: right, up, forward (see outside())
+    const float rx = vCy, rz = vSy, ux = vSp * vSy, uy = vCp, uz = -vSp * vCy, fx = vCp * vSy, fy = -vSp, fz = -vCp * vCy;
+    int part = 0, k;
+    if (!(k = sideOf(-fx, -fy, -fz, -0.05f, c, h))) return 0;
+    part |= k & 2;
+    if (!(k = sideOf(rx - fx * vTx, -fy * vTx, rz - fz * vTx, VIEW_MARGIN, c, h))) return 0;
+    part |= k & 2;
+    if (!(k = sideOf(-rx - fx * vTx, -fy * vTx, -rz - fz * vTx, VIEW_MARGIN, c, h))) return 0;
+    part |= k & 2;
+    if (!(k = sideOf(ux - fx * vTy, uy - fy * vTy, uz - fz * vTy, VIEW_MARGIN, c, h))) return 0;
+    part |= k & 2;
+    if (!(k = sideOf(-ux - fx * vTy, -uy - fy * vTy, -uz - fz * vTy, VIEW_MARGIN, c, h))) return 0;
+    part |= k & 2;
+    if (pOn && (z0 < pZ || z1 < pZ)) {               // the tunnel's hole: corner by corner (only the cave's few boxes get here)
+        int all = ~0, any = 0;
+        for (int i = 0; i < 8; i++) {
+            float p[3] = { i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0 };
+            int o = throughPortal(p);
+            all &= o; any |= o;
+        }
+        if (all) return 0;
+        if (any) part = 2;
     }
-    return all ? 0 : any ? 2 : 1;
+    return part ? 2 : 1;
 }
 // Turn the per-quad test off while building something meshBoxView said is all on screen
 static bool vSaved;
@@ -134,6 +160,15 @@ void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const floa
     }
     cnt[tex] += 4;
 }
+// Builders with a lot of quads (the voxel models) write straight into the batch: room for quads at
+// *v (NULL while the static town is baked: use meshQuadSeen), then meshRunEnd says how many were used
+int meshRun(int tex, Vtx3** v) {
+    *v = NULL;
+    if (stPass || tex < 0 || tex >= NUM_TEX3 || !arr[tex]) return 0;
+    *v = &arr[tex][cnt[tex]];
+    return MESH_CAP[tex] - cnt[tex] / 4;
+}
+void meshRunEnd(int tex, int quads) { cnt[tex] += quads * 4; }
 void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[3]) {
     float cc[4][3];
     for (int i = 0; i < 4; i++) { cc[i][0] = c[0]; cc[i][1] = c[1]; cc[i][2] = c[2]; }

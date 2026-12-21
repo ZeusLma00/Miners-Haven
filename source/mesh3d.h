@@ -52,6 +52,8 @@ int     meshQuadCount(int tex);
 void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[3]);
 void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);
 void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);   // already passed meshHidden
+int  meshRun(int tex, Vtx3** v);          // many quads at once: write them at *v (4 vertices each, no more than the return value)...
+void meshRunEnd(int tex, int quads);      // ...then say how many there are
 
 // ---- Recorded geometry: build something once, then copy it into the batches every frame ----
 // meshRecBegin turns view culling off (everything is kept) and marks where each batch is;

@@ -1237,24 +1237,27 @@ static void buildCurrentOres(void) {
     float pulse = 1.18f + 0.18f * sinf(s->frame * 0.25f);
     float o[3], U[3], V[3], uv[4][2];
     const int D = curD(s);
+    // which cells are solid, with a border round them (shut everywhere but at the front):
+    // each block looks at its 6 neighbours, and most of a floor is buried rock
+    static unsigned char occ[C3_ROWS / CHUNK_H + 2][CHUNK_H + 2][CHUNK_W + 2];
+    memset(occ, 1, sizeof occ);
+    memset(occ[0], 0, sizeof occ[0]);
+    for (int z3 = 0; z3 < D; z3++)
+        for (int y3 = 0; y3 < CHUNK_H; y3++)
+            for (int x3 = 0; x3 < CHUNK_W; x3++) occ[z3 + 1][y3 + 1][x3 + 1] = vox(s, x3, y3, z3);
     for (int z3 = 0; z3 < D; z3++)
         for (int y3 = 0; y3 < CHUNK_H; y3++)
             for (int x3 = 0; x3 < CHUNK_W; x3++) {
-                if (!vox(s, x3, y3, z3)) continue;
+                const unsigned char* oc = &occ[z3 + 1][y3 + 1][x3 + 1];
+                if (!*oc) continue;
+                enum { OY = CHUNK_W + 2, OZ = (CHUNK_W + 2) * (CHUNK_H + 2) };
+                bool open[6] = { !oc[-OZ], !oc[OZ], !oc[1], !oc[-1], !oc[OY], !oc[-OY] };
+                if (!open[0] && !open[1] && !open[2] && !open[3] && !open[4] && !open[5]) continue;
                 if (inBossVox(s, x3, z3)) continue;                 // the boss is one giant ore (boss3d.c)
                 int row = c3Row(y3, z3), idx = row * C3_COLS + x3;
                 bool boss = inBossCell(s, x3, row);
                 int ore = boss ? s->bossType : s->grid[idx];
                 bool chest = !boss && x3 == s->chestX && row == s->chestY;
-                bool open[6] = {
-                    z3 == 0 || !vox(s, x3, y3, z3 - 1),
-                    z3 < D - 1 && !vox(s, x3, y3, z3 + 1),
-                    x3 < CHUNK_W - 1 && !vox(s, x3 + 1, y3, z3),
-                    x3 > 0 && !vox(s, x3 - 1, y3, z3),
-                    y3 < CHUNK_H - 1 && !vox(s, x3, y3 + 1, z3),
-                    y3 > 0 && !vox(s, x3, y3 - 1, z3),
-                };
-                if (!open[0] && !open[1] && !open[2] && !open[3] && !open[4] && !open[5]) continue;
                 float tint[3] = { 1, 1, 1 };
                 int crack = 0;
                 int mh = s->maxHp[idx], h = s->hp[idx];

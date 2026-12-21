@@ -145,7 +145,9 @@ static const FishMesh* fishMesh(int species) {
     m->species = species; m->n = 0; m->used = fmeshClock;
     for (int i = 0; i < vm.n; i++) {
         FQuad q;
-        for (int k = 0; k < 4; k++) { q.x[k] = (uint8_t)raw[i].p[k][0]; q.y[k] = (uint8_t)raw[i].p[k][1]; q.z[k] = (uint8_t)raw[i].p[k][2]; }
+        float p[4][3];
+        voxCorners(&raw[i], p);
+        for (int k = 0; k < 4; k++) { q.x[k] = (uint8_t)p[k][0]; q.y[k] = (uint8_t)p[k][1]; q.z[k] = (uint8_t)p[k][2]; }
         q.col = raw[i].col; q.dir = raw[i].dir;
         fqCut(m, &q, m->art.wag == FW_RAY);
     }

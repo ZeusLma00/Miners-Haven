@@ -143,7 +143,6 @@ void boss3dFront(const C3State* s, float out[3]) {
 }
 
 static const float DSHADE[6] = { 0.84f, 0.78f, 1.0f, 0.5f, 0.72f, 0.62f };   // = cave3d's FSHADE (+x -x +y -y +z -z)
-static const float DNRM[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
 
 // One quad, lit per corner (glow > 0: lights itself), whitened by flash (0..1)
 static void litQuad(const float p[4][3], const float col[3], float shade, float glow, float flash) {
@@ -446,10 +445,12 @@ void boss3dBuild(const C3State* s) {
     // the model, culled against the camera (the GPU draws both sides)
     for (int k = 0; k < bmesh.n; k++) {
         const VoxQuad* q = &bq[k];
+        int a = q->dir >> 1;
+        float at = o[a] + q->p[a] * (a == 1 ? YS : 1.0f);
+        if (q->dir & 1 ? eye[a] > at : eye[a] < at) continue;
         float p[4][3];
-        for (int v = 0; v < 4; v++) for (int i = 0; i < 3; i++) p[v][i] = o[i] + q->p[v][i] * (i == 1 ? YS : 1.0f);
-        const float* nn = DNRM[q->dir];
-        if ((eye[0] - p[0][0]) * nn[0] + (eye[1] - p[0][1]) * nn[1] + (eye[2] - p[0][2]) * nn[2] < 0.0f) continue;
+        voxCorners(q, p);
+        for (int v = 0; v < 4; v++) for (int i = 0; i < 3; i++) p[v][i] = o[i] + p[v][i] * (i == 1 ? YS : 1.0f);
         litQuad(p, pal[q->col], DSHADE[q->dir], glw[q->col], flash);
     }
 

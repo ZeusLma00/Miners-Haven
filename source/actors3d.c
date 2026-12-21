@@ -57,13 +57,16 @@ static void buildMiner(MinerModel* M, const int look[4]) {
     M->sweepLo = 1e9f; M->sweepHi = -1e9f;
     static const int PARTS[3] = { MP_PICK, MP_BIT, MP_ROTOR };
     for (int k = 0; k < 3; k++)
-        for (int q = M->w.part[PARTS[k]].q0; q < M->w.part[PARTS[k]].q1; q++)
+        for (int q = M->w.part[PARTS[k]].q0; q < M->w.part[PARTS[k]].q1; q++) {
+            float p[4][3];
+            voxCorners(&M->quads[q], p);
             for (int c = 0; c < 4; c++) {
-                const float* v = M->quads[q].p[c];
+                const float* v = p[c];
                 float t = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
                 if (t < M->sweepLo) M->sweepLo = t;
                 if (t > M->sweepHi) M->sweepHi = t;
             }
+        }
     if (M->sweepLo > M->sweepHi) M->sweepLo = M->sweepHi = 0;
 }
 

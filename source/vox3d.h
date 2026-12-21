@@ -10,7 +10,10 @@
 typedef struct { unsigned char r, g, b, glow; } VoxCol;   // glow: 1 = lights itself (not dimmed by night / cave),
                                                           // 2.. = a material slot (voxMatSet: the crafted tools)
 
-typedef struct { float p[4][3]; unsigned char col, dir; } VoxQuad;   // dir: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z
+// One flat rectangle: corner p, w long along axis (a + 1) % 3 and h along (a + 2) % 3, a = dir / 2 the axis it faces.
+// Kept small: a figure walks over thousands of these every frame, and an Old 3DS reads memory slowly.
+typedef struct { float p[3], w, h; unsigned char col, dir; } VoxQuad;   // dir: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z
+void voxCorners(const VoxQuad* q, float p[4][3]);   // its corners, in order
 
 typedef struct { VoxQuad* q; int n, cap; } VoxMesh;
 
