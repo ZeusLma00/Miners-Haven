@@ -20,6 +20,7 @@ static const Area AREA[NUM_BOARD_AREAS] = {
     { 384, 144, 128,  32 },     // SIGN_EXIT: over the Shop door (inside)
     { 384, 176, 128,  64 },     // SIGN_CAVE: over the cave mouth ("HAVEN CAVE"), see boardsSetCaveSign
     { 384, 240, 128,  64 },     // SIGN_SHOPFRONT: the rebirth worlds' board over the Shop door, see boardsSetShopWorld
+    { 384, 306, 128, 206 },     // BOARD_BIGJOB: the parchment on the Big Job's post
 };
 
 void boardsArea(int a, int* x, int* y, int* w, int* h) {
@@ -380,6 +381,80 @@ static void paintQuests(const BoardsInput* in) {
     }
 }
 
+// The Big Job: a royal contract - parchment with a gold border, a purple title band and a wax seal
+static void starShape(int cx, int cy, int R_, int r, int g, int b) {      // a four-pointed Star Shard
+    for (int dy = -R_; dy <= R_; dy++)
+        for (int dx = -R_; dx <= R_; dx++) {
+            int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+            int lo = ax < ay ? ax : ay, hi = ax < ay ? ay : ax;
+            if (hi + lo * 3 > R_) continue;
+            int l = (dx < 0) == (dy < 0) ? 24 : -18;                      // faceted
+            put(cx + dx, cy + dy, r + l, g + l, b + l, 255);
+        }
+}
+static void paintBigJob(const BoardsInput* in) {
+    const Area* A = &AREA[BOARD_BIGJOB];
+    const BoardQuest* q = &in->big;
+    int x0 = A->x, y0 = A->y, w = A->w, h = A->h, cx = x0 + w / 2;
+    clip = *A;
+    for (int y = y0; y < y0 + h; y++)
+        for (int x = x0; x < x0 + w; x++) {
+            unsigned hh = hsh((unsigned)(x * 23 + y * 4409));
+            int dx = x - cx, dy = y - (y0 + h / 2), n = (int)(hh % 7) - 3 - (dx * dx * 26 / (w * w / 4) + dy * dy * 22 / (h * h / 4));
+            put(x, y, 246 + n, 232 + n, 196 + n, 255);
+        }
+    for (int t = 0; t < 2; t++) {                                        // double gold border
+        int in_ = t ? 6 : 2, th = t ? 1 : 3;
+        fill(x0 + in_, y0 + in_, w - 2 * in_, th, 206, 158, 62);
+        fill(x0 + in_, y0 + h - in_ - th, w - 2 * in_, th, 168, 122, 44);
+        fill(x0 + in_, y0 + in_, th, h - 2 * in_, 206, 158, 62);
+        fill(x0 + w - in_ - th, y0 + in_, th, h - 2 * in_, 168, 122, 44);
+    }
+    fill(x0 + 8, y0 + 8, w - 16, 20, 96, 48, 142);                       // title band
+    fill(x0 + 8, y0 + 8, w - 16, 2, 136, 80, 186);
+    fill(x0 + 8, y0 + 26, w - 16, 2, 66, 30, 102);
+    textC(cx, y0 + 9, SZ14, 255, 226, 130, 0, "BIG JOB");
+    starShape(x0 + 19, y0 + 18, 7, 226, 200, 255);
+    starShape(x0 + w - 20, y0 + 18, 7, 226, 200, 255);
+    if (!in->bigTitle[0]) return;                                        // (not rolled yet)
+    textC(cx, y0 + 31, SZ13, 120, 56, 160, 0, in->bigTitle);
+    fill(x0 + 22, y0 + 49, w - 44, 1, 190, 150, 90);
+    char lines[3][64];
+    bool done = q->state == 2;
+    int nl = wrap(q->text, SZ13, w - 22, lines, 3), ty = y0 + 53 + (3 - nl) * 8;
+    for (int i = 0; i < nl; i++) textC(cx, ty + i * 16, SZ13, done ? 140 : 62, done ? 126 : 44, done ? 110 : 34, 0, lines[i]);
+    int bx = x0 + 13, by = y0 + 107, bw = w - 26;
+    fill(bx - 1, by - 1, bw + 2, 12, 96, 66, 40);
+    fill(bx, by, bw, 10, 156, 132, 100);
+    float f = q->frac < 0 ? 0 : q->frac > 1 ? 1 : q->frac;
+    int fw = (int)(bw * f + 0.5f);
+    if (q->state) fill(bx, by, fw, 10, 110, 200, 100); else fill(bx, by, fw, 10, 170, 104, 232);
+    if (fw > 0) fillA(bx, by, fw, 3, 255, 255, 255, 80);
+    textC(cx, y0 + 119, SZ11, 96, 72, 50, 0, q->count);
+    textC(cx, y0 + 135, SZ14, 40, 116, 52, 0, q->reward);
+    textC(cx, y0 + 152, SZ12, 116, 58, 166, 0, in->bigShards);
+    if (q->state == 1) {                                                 // gold ribbon
+        fill(x0 + 12, y0 + h - 34, w - 24, 20, 122, 80, 18);
+        fill(x0 + 13, y0 + h - 33, w - 26, 18, 244, 200, 76);
+        fill(x0 + 13, y0 + h - 33, w - 26, 2, 255, 236, 160);
+        textC(cx, y0 + h - 33, SZ14, 96, 54, 12, 0, "Claim it!");
+    } else if (q->state == 2) {
+        int sx = x0 + 20, sy = y0 + h - 34, sw = w - 40;
+        for (int t = 0; t < 2; t++) {
+            fillA(sx + t, sy + t, sw - 2 * t, 1, 180, 50, 40, 210); fillA(sx + t, sy + 19 - t, sw - 2 * t, 1, 180, 50, 40, 210);
+            fillA(sx + t, sy + t, 1, 20 - 2 * t, 180, 50, 40, 210); fillA(sx + sw - 1 - t, sy + t, 1, 20 - 2 * t, 180, 50, 40, 210);
+        }
+        textC(cx, sy + 2, SZ13, 180, 50, 40, 0, "CLAIMED");
+    } else {                                                             // wax seal + days left
+        text(x0 + 13, y0 + h - 30, SZ12, 140, 96, 56, 0, in->bigFoot);
+        int sx = x0 + w - 24, sy = y0 + h - 24;
+        disc(sx + 1, sy + 1, 12, 90, 40, 30, 120);
+        disc(sx, sy, 11, 150, 34, 44, 255);
+        disc(sx, sy, 8, 186, 48, 58, 255);
+        starShape(sx, sy, 6, 236, 150, 150);
+    }
+}
+
 // ===================================================================
 //  Signs
 // ===================================================================
@@ -652,13 +727,16 @@ static bool sameStats(const BoardsInput* a, const BoardsInput* b) {
         if (strcmp(a->stats[i].label, b->stats[i].label) || strcmp(a->stats[i].value, b->stats[i].value) || a->stats[i].gold != b->stats[i].gold) return false;
     return true;
 }
+static bool sameNote(const BoardQuest* p, const BoardQuest* q) {
+    return !strcmp(p->text, q->text) && !strcmp(p->reward, q->reward) && !strcmp(p->count, q->count) && p->state == q->state &&
+           (int)(p->frac * 200) == (int)(q->frac * 200) && p->hasOre == q->hasOre && !memcmp(p->ore, q->ore, 3);
+}
+static bool sameBig(const BoardsInput* a, const BoardsInput* b) {
+    return sameNote(&a->big, &b->big) && !strcmp(a->bigTitle, b->bigTitle) && !strcmp(a->bigShards, b->bigShards) && !strcmp(a->bigFoot, b->bigFoot);
+}
 static bool sameQuests(const BoardsInput* a, const BoardsInput* b) {
     if (a->nQuests != b->nQuests || strcmp(a->questFoot, b->questFoot)) return false;
-    for (int i = 0; i < a->nQuests && i < 3; i++) {
-        const BoardQuest *p = &a->quests[i], *q = &b->quests[i];
-        if (strcmp(p->text, q->text) || strcmp(p->reward, q->reward) || strcmp(p->count, q->count) || p->state != q->state ||
-            (int)(p->frac * 200) != (int)(q->frac * 200) || p->hasOre != q->hasOre || memcmp(p->ore, q->ore, 3)) return false;
-    }
+    for (int i = 0; i < a->nQuests && i < 3; i++) if (!sameNote(&a->quests[i], &b->quests[i])) return false;
     return true;
 }
 
@@ -668,6 +746,7 @@ void boardsInit(void) {
     memset(&empty, 0, sizeof empty);
     paintStats(&empty);
     paintQuests(&empty);
+    paintBigJob(&empty);
     paintSigns();
     paintShopSigns();
     paintCaveSign();
@@ -677,11 +756,17 @@ void boardsInit(void) {
 
 bool boardsUpdate(const BoardsInput* in, int* y0, int* y1) {
     if (!painted) boardsInit();
-    bool s = !sameStats(in, &last), q = !sameQuests(in, &last);
-    if (!s && !q) return false;
+    bool s = !sameStats(in, &last), q = !sameQuests(in, &last), big = !sameBig(in, &last);
+    if (!s && !q && !big) return false;
     int a = BOARDS_TEX_H, b = 0;
     if (s) paintStatsDiff(in, &last, &a, &b);
     if (q) { paintQuests(in); if (AREA[BOARD_QUEST].y < a) a = AREA[BOARD_QUEST].y; if (AREA[BOARD_QUEST].y + AREA[BOARD_QUEST].h > b) b = AREA[BOARD_QUEST].y + AREA[BOARD_QUEST].h; }
+    if (big) {
+        const Area* A = &AREA[BOARD_BIGJOB];
+        paintBigJob(in);
+        if (A->y < a) a = A->y;
+        if (A->y + A->h > b) b = A->y + A->h;
+    }
     last = *in;
     if (y0) *y0 = a;
     if (y1) *y1 = b;

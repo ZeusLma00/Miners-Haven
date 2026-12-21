@@ -27,8 +27,9 @@ void drawFishingRod(float playerX, float feetY, float bobX, int state, int frame
 void drawFishIcon(float x, float y, int s, int r, int g, int b, bool faceLeft);
 
 // Town weather events, drawn over the outside (town, Hall of Fame, Riverside)
-enum { TOWNWX_NONE, TOWNWX_GOLDRUSH, TOWNWX_METEORS, NUM_TOWNWX };
+enum { TOWNWX_NONE, TOWNWX_GOLDRUSH, TOWNWX_METEORS, TOWNWX_EMBER, TOWNWX_AURORA, TOWNWX_SPORE, TOWNWX_STARFALL, TOWNWX_MARKET, NUM_TOWNWX };   // V1.7 Hermes: one signature event per world; values of old kinds unchanged
 void drawTownWeather(int kind, int frame, float strength);   // strength 0..1 fades it in/out
 
 // For the 3D view: this world's river colors (0 Haven .. 4 Celestial)
 void riversideWaterColors(int world, u8 deep[3], u8 mid[3], u8 top[3], u8 shine[3]);
+

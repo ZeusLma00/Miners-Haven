@@ -1,11 +1,11 @@
 // 3D fishing geometry (3D beta). Plain C, no 3DS headers, so the PC preview
 // tool (tools/fish3d_preview.c) builds exactly the same scene.
 //
-// Everything is made of little boxes ("voxels"), so the fish are the original
-// 8 x 5 pixel fish from riverside.c's drawFishIcon, extruded into 3D, in the
-// same colors as their Fish Log icons. Drip fish get shades, a gold chain with
-// a diamond, rainbow-shimmer scales and sparkles.
+// The fish are fishart.c's voxel models (one per species, the same model as its
+// Fish Log icon), meshed once, then bent as they swim. Drip fish get shades, a
+// gold chain with a diamond, rainbow-shimmer scales and sparkles.
 #include "fish3d_types.h"
+#include "fishart.h"
 #include <math.h>
 #include <string.h>
 
@@ -103,60 +103,155 @@ static void ring(V3 c, float rad, float thick, Col k) {
 }
 
 // ---------------------------------------------------------------------
-//  The fish: riverside.c's 8 x 5 pixel fish, extruded
+//  The fish: fishart.c's models, meshed once and kept (the last few species)
 // ---------------------------------------------------------------------
-static const char* const FISHPIX[5] = {
+// Quad corners are whole voxels, so a corner is three table lookups and two
+// adds. The body bends at the KNOTs: quads are cut there, so nothing tears.
+typedef struct { uint8_t x[4], y[4], z[4], col, dir; } FQuad;
+#define FQ_MAX   1700
+#define FM_SLOTS (F3_MAX_OTHERS + 2)      // everyone's catch at once, plus the Fish Log's
+#define KNOT_X   6
+#define KNOT_Z   5
+typedef struct { int species, n, used; FishArt art; FQuad q[FQ_MAX]; } FishMesh;
+static FishMesh fmesh[FM_SLOTS];
+static int      fmeshClock;
+
+static void fqCut(FishMesh* m, const FQuad* q, bool ray) {    // cut a quad at the knots it crosses
+    const uint8_t* v = ray ? q->z : q->x;
+    int step = ray ? KNOT_Z : KNOT_X, lo = 255, hi = 0;
+    for (int i = 0; i < 4; i++) { if (v[i] < lo) lo = v[i]; if (v[i] > hi) hi = v[i]; }
+    for (int a = lo;; ) {
+        int b = (a / step + 1) * step;
+        if (b > hi) b = hi;
+        if (m->n >= FQ_MAX) return;
+        FQuad* o = &m->q[m->n++];
+        *o = *q;
+        uint8_t* w = ray ? o->z : o->x;
+        for (int i = 0; i < 4; i++) w[i] = (uint8_t)(w[i] < a ? a : w[i] > b ? b : w[i]);
+        if (b >= hi) return;
+        a = b;
+    }
+}
+static const FishMesh* fishMesh(int species) {
+    static VoxQuad raw[1400];
+    if (species < 0 || species >= FISHART_COUNT) species = 0;
+    FishMesh* m = NULL;
+    fmeshClock++;
+    for (int i = 0; i < FM_SLOTS; i++) if (fmesh[i].used && fmesh[i].species == species) { fmesh[i].used = fmeshClock; return &fmesh[i]; }
+    for (int i = 0; i < FM_SLOTS; i++) if (!m || fmesh[i].used < m->used) m = &fmesh[i];      // the one not drawn for longest
+    VoxMesh vm = { raw, 0, (int)(sizeof raw / sizeof *raw) };
+    m->art = *fishArtBuild(species);
+    voxMesh(&vm, 0, 0, 0, 1);
+    m->species = species; m->n = 0; m->used = fmeshClock;
+    for (int i = 0; i < vm.n; i++) {
+        FQuad q;
+        float p[4][3];
+        voxCorners(&raw[i], p);
+        for (int k = 0; k < 4; k++) { q.x[k] = (uint8_t)p[k][0]; q.y[k] = (uint8_t)p[k][1]; q.z[k] = (uint8_t)p[k][2]; }
+        q.col = raw[i].col; q.dir = raw[i].dir;
+        fqCut(m, &q, m->art.wag == FW_RAY);
+    }
+    return m;
+}
+
+static float knotted(float at, float step, float (*f)(float, float), float phase) {   // f, straight between the knots
+    float k = floorf(at / step) * step, t = (at - k) / step;
+    return f(k, phase) * (1 - t) + f(k + step, phase) * t;
+}
+static float swimTail(float x, float ph) { float t = clampf((24 - x) / 24, 0, 1); return 2.6f * t * t * sinf(ph + x * 0.10f); }
+static float swimEel(float x, float ph)  { float t = clampf((34 - x) / 34, 0, 1); return 2.4f * (0.25f + 0.75f * t) * sinf(ph + x * 0.26f); }
+static float swimRay(float z, float ph)  { float d = fabsf(z - 10) / 10; return 3.4f * d * d * sinf(ph - d * 1.1f); }
+
+// center c, F = head direction, U = up, scale = 1 for its real size, wagSpeed = how hard it swims.
+// dark: a silhouette (a fish the Fish Log hasn't seen yet)
+static void drawFish(int species, V3 c, V3 F, V3 U, float scale, bool drip, int frame, float wagSpeed, bool dark) {
+    const FishMesh* m = fishMesh(species);
+    const FishArt* a = &m->art;
+    float s = a->size * scale, ph = frame * 0.17f * wagSpeed;
+    if (a->wag == FW_PUFF) s *= 1 + 0.05f * sinf(frame * 0.09f);                    // it puffs itself up
+    F = norm(F);
+    V3 S = norm(cross(F, U));
+    U = norm(cross(S, F));
+    V3 X[FA_W + 1], Y[FA_H + 1], Z[FA_D + 1];
+    for (int i = 0; i <= FA_W; i++) {
+        float w = a->wag == FW_RAY ? 0 : a->wag == FW_EEL ? knotted(i, KNOT_X, swimEel, ph) : knotted(i, KNOT_X, swimTail, ph);
+        X[i] = add(add(c, mul(F, (i - FA_W * 0.5f) * s)), mul(S, w * s));
+    }
+    for (int i = 0; i <= FA_H; i++) Y[i] = mul(U, (i - 11.5f) * s);
+    for (int i = 0; i <= FA_D; i++) Z[i] = add(mul(S, (i - FA_D * 0.5f) * s), mul(U, a->wag == FW_RAY ? knotted(i, KNOT_Z, swimRay, ph) * s : 0));
+
+    // faces that point well away from the camera are skipped (a margin for perspective and the bend)
+    static const float SH[6] = { 0.84f, 0.76f, 1.0f, 0.55f, 0.88f, 0.88f };
+    V3 back = cross(CAM_R, CAM_U);
+    float d[3] = { dot(F, back), dot(U, back), dot(S, back) };
+    Col k[6][FA_PAL];
+    bool show[6];
+    for (int e = 0; e < 6; e++) {
+        show[e] = ((e & 1) ? -d[e >> 1] : d[e >> 1]) > -0.5f;
+        for (int i = 1; i < FA_PAL; i++) {
+            const VoxCol* p = &a->pal[i];
+            if (dark) { float g = 0.55f + 0.45f * SH[e]; k[e][i] = (Col){ 0.07f * g, 0.10f * g, 0.19f * g, 1 }; }
+            else k[e][i] = shadeCol(col(p->r, p->g, p->b, 1), SH[e], p->glow);
+        }
+    }
+    for (int i = 0; i < m->n; i++) {
+        const FQuad* q = &m->q[i];
+        if (!show[q->dir]) continue;
+        V3 p[4];
+        for (int j = 0; j < 4; j++) {
+            const V3 *px = &X[q->x[j]], *py = &Y[q->y[j]], *pz = &Z[q->z[j]];
+            p[j] = v3(px->x + py->x + pz->x, px->y + py->y + pz->y, px->z + py->z + pz->z);
+        }
+        Col kc = k[q->dir][q->col];
+        if (drip && !dark && q->y[0] > 9) {                                       // Drip: a rainbow runs down the scales
+            Col h = hue(frame * 0.012f - q->x[0] * 0.03f, 1);
+            float sh = SH[q->dir] * 0.42f;
+            kc.r = kc.r * 0.58f + h.r * sh; kc.g = kc.g * 0.58f + h.g * sh; kc.b = kc.b * 0.58f + h.b * sh;
+        }
+        quad(p[0], p[1], p[2], p[3], kc);
+    }
+    if (!drip || dark) return;
+
+    #define AT(px, py) add(X[(int)clampf(px, 0, FA_W)], Y[(int)clampf(py, 0, FA_H)])
+    // shades: two black lenses, a bar over the top, a glint that slides across
+    V3 e = AT(a->eyeX, a->eyeY + 0.5f);
+    float ez = (a->eyeZ + 0.45f) * s, gl = (float)((frame / 3) % 40) / 40 * 3.2f - 1.6f;
+    for (int g = -1; g <= 1; g += 2) {
+        V3 l = add(e, mul(S, ez * g));
+        box(l, mul(F, 2.3f * s), mul(U, 1.45f * s), mul(S, 0.45f * s), col(20, 18, 30, 1), false);
+        box(add(add(l, mul(F, clampf(gl, -1.4f, 1.4f) * s)), add(mul(U, 0.5f * s), mul(S, 0.5f * s * g))), mul(F, 0.55f * s), mul(U, 0.45f * s), mul(S, 0.08f * s), col(255, 255, 255, 1), true);
+        box(add(add(l, mul(F, -3.6f * s)), mul(U, 0.9f * s)), mul(F, 1.4f * s), mul(U, 0.35f * s), mul(S, 0.35f * s), col(20, 18, 30, 1), false);   // the arms
+    }
+    box(add(e, mul(U, 1.1f * s)), mul(F, 0.7f * s), mul(U, 0.4f * s), mul(S, ez), col(32, 28, 46, 1), false);
+    // a gold chain, link by link, with a diamond that swings
+    V3 n = AT(a->neckX, a->neckY);
+    float up = (a->neckUp + 0.55f) * s, out = (a->neckZ + 0.55f) * s;
+    for (int i = 0; i < 14; i++) {
+        float an = i * 2 * (float)M_PI / 14 + 0.22f, cs = cosf(an), sn = sinf(an);
+        V3 t = add(mul(U, cs), mul(S, -sn)), r = add(mul(U, sn), mul(S, cs));
+        box(add(add(n, mul(U, sn * up)), mul(S, cs * out)), mul(F, (i & 1 ? 0.75f : 0.5f) * s), mul(t, 0.95f * s), mul(r, 0.5f * s),
+            i & 1 ? col(255, 214, 70, 1) : col(226, 166, 36, 1), false);
+    }
+    float sw = sinf(frame * 0.15f) * 0.9f * s;
+    V3 dm = add(add(n, mul(U, -up - 1.7f * s)), mul(F, sw));
+    box(dm, mul(add(F, U), 0.9f * s), mul(sub(U, F), 0.9f * s), mul(S, 0.8f * s), col(150, 236, 255, 1), true);
+    box(dm, mul(add(F, U), 0.45f * s), mul(sub(U, F), 0.45f * s), mul(S, 0.95f * s), col(240, 255, 255, 1), true);
+    #undef AT
+}
+static const char* const SHADOW[5] = {
     "..###...",
     "#######.",
     ".######o",
     "#######.",
     "..###...",
 };
-// center c, F = head direction, U = up, s = size of one pixel
-static void voxFish(V3 c, V3 F, V3 U, float s, Col body, bool drip, int frame, bool glowAll) {
-    F = norm(F); U = norm(U);
-    V3 S = norm(cross(F, U));
-    for (int ry = 0; ry < 5; ry++)
-        for (int cx = 0; cx < 8; cx++) {
-            char ch = FISHPIX[ry][cx];
-            if (ch == '.') continue;
-            bool thick = cx >= 2 && cx <= 6 && ry >= 1 && ry <= 3;
-            float hd = thick ? 1.5f * s : 0.5f * s;
-            V3 p = add(add(c, mul(F, (cx - 3.5f) * s)), mul(U, (2 - ry) * s));
-            Col k = body;
-            if (ch == 'o') k = col(20, 20, 30, 1);
-            else if (ry == 1) {                                   // the light stripe on the back
-                k.r = (body.r + 1) * 0.5f; k.g = (body.g + 1) * 0.5f; k.b = (body.b + 1) * 0.5f;
-                if (drip) {                                        // Drip: rainbow shimmer runs down the scales
-                    Col h = hue(frame * 0.012f - cx * 0.11f, 1);
-                    k.r = (k.r + h.r) * 0.5f; k.g = (k.g + h.g) * 0.5f; k.b = (k.b + h.b) * 0.5f;
-                }
-            }
-            box(p, mul(F, s * 0.5f), mul(U, s * 0.5f), mul(S, hd), k, glowAll);
-        }
-    // eyes on both sides (2D: the dark pixel at column 5, row 1)
-    V3 e = add(add(c, mul(F, 1.5f * s)), mul(U, 1 * s));
-    if (!drip) box(e, mul(F, s * 0.5f), mul(U, s * 0.5f), mul(S, 1.5f * s + 0.03f), col(20, 20, 30, 1), glowAll);
-    else {
-        // shades: a black bar across both eyes, with a glint on each lens
-        box(add(e, mul(F, 0.3f * s)), mul(F, s * 1.15f), mul(U, s * 0.5f), mul(S, 1.5f * s + 0.25f * s), col(18, 16, 26, 1), false);
-        V3 g = add(add(e, mul(F, 0.8f * s)), mul(U, 0.25f * s));
-        box(add(g, mul(S,  1.75f * s + 0.02f)), mul(F, s * 0.22f), mul(U, s * 0.18f), mul(S, 0.02f), col(255, 255, 255, 1), true);
-        box(add(g, mul(S, -1.75f * s - 0.02f)), mul(F, s * 0.22f), mul(U, s * 0.18f), mul(S, 0.02f), col(255, 255, 255, 1), true);
-        // gold chain round the neck, and a diamond hanging off it
-        V3 n = add(add(c, mul(F, 0.9f * s)), mul(U, -0.35f * s));
-        box(n, mul(F, s * 0.32f), mul(U, s * 1.6f), mul(S, 1.5f * s + 0.18f * s), col(250, 205, 60, 1), false);
-        float sw = sinf(frame * 0.15f) * 0.3f * s;                // the diamond swings a little
-        box(add(add(n, mul(U, -2.0f * s)), mul(F, sw)), mul(F, s * 0.38f), mul(U, s * 0.38f), mul(S, s * 0.38f), col(160, 240, 255, 1), true);
-    }
-}
 // A flat dark fish shape (a shadow seen from above, under the water)
 static void fishShadow(V3 c, V3 F, float s, Col k) {
     F = norm(v3(F.x, 0, F.z));
     V3 S = norm(cross(F, v3(0, 1, 0)));
     for (int ry = 0; ry < 5; ry++)
         for (int cx = 0; cx < 8; cx++) {
-            if (FISHPIX[ry][cx] == '.') continue;
+            if (SHADOW[ry][cx] == '.') continue;
             V3 p = add(add(c, mul(F, (cx - 3.5f) * s)), mul(S, (ry - 2) * s));
             V3 a = mul(F, s * 0.5f), b = mul(S, s * 0.5f);
             quad(sub(sub(p, a), b), add(sub(p, b), a), add(add(p, a), b), sub(add(p, b), a), k);
@@ -198,7 +293,7 @@ typedef struct {
     V3    bobPos, bobTarget;
     int   leapT;                 // frames since the catch leap started, -1 = none
     V3    leapFrom;
-    Col   leapCol;
+    int   leapSp;
     bool  leapDrip;
     int   lostT;                 // the shadow of a fish that got away darting off
     V3    lostPos, lostDir;
@@ -275,7 +370,7 @@ static void step(const Fish3DView* v, const Fish3DState* s) {
         A->seenLanded = s->landed;
         if (s->species >= 0) {
             A->leapT = 0; A->leapFrom = A->bobPos;
-            A->leapCol = col(s->r, s->g, s->b, 1);
+            A->leapSp = s->species;
             A->leapDrip = s->drip;
             splash(A->bobPos, 18, 1.2f);
             if (A->leapDrip) sparkBurst(A->bobPos, 28, 1.2f);
@@ -320,6 +415,7 @@ static void stepParts(const Fish3DView* v) {
 // ---------------------------------------------------------------------
 //  The scene
 // ---------------------------------------------------------------------
+static void lightFrom(const Fish3DView* v) { for (int i = 0; i < 3; i++) LIGHT[i] = clampf(v->light[i], 0.15f, 1.0f); }
 static void beginRange(F3Range* r) { r->start = N; }
 static void endRange(F3Range* r)   { r->count = N - r->start; }
 
@@ -395,10 +491,10 @@ static void drawUnderOpaque(const Fish3DView* v, const Fish3DState* s) {
     if (s->active && s->state == F3_REEL && s->species >= 0) {     // the fish on the line
         float dir = s->fishVel >= 0 ? 1.f : -1.f;
         V3 F = add(mul(RIGHT, dir), mul(FWD, 0.35f));
-        F = rotAround(norm(F), UP, 0.35f * sinf(v->frame * 0.6f));
+        F = rotAround(norm(F), UP, 0.22f * sinf(v->frame * 0.35f));
         V3 p = add(A->bobPos, v3(0, -0.3f + 0.05f * sinf(v->frame * 0.3f), 0));
         p = add(p, mul(FWD, 0.15f));
-        voxFish(p, F, UP, 0.075f, col(s->r, s->g, s->b, 1), s->drip, v->frame, false);
+        drawFish(s->species, p, F, UP, 0.72f, s->drip, v->frame, 2.2f, false);
     }
 }
 static void drawUnderAlpha(const Fish3DView* v, const Fish3DState* s) {
@@ -429,7 +525,7 @@ static void drawUnderAlpha(const Fish3DView* v, const Fish3DState* s) {
     }
 }
 static void drawOverOpaque(const Fish3DView* v, const Fish3DState* s) {
-    if (s->active) {
+    if (s->active && s->showSp < 0) {
         drawRod(v, s);
         V3 tip = rodTip(v, s);
         bool cast = s->state == F3_WAIT || s->state == F3_BITE || s->state == F3_REEL;
@@ -450,11 +546,13 @@ static void drawOverOpaque(const Fish3DView* v, const Fish3DState* s) {
     if (A->leapT >= 0) {
         float spin;
         V3 p = leapPos(v, A->leapT, &spin);
-        float grow = 0.075f + 0.035f * clampf(A->leapT / 45.0f, 0, 1);
+        float grow = 0.72f + 0.28f * clampf(A->leapT / 45.0f, 0, 1);
         V3 F = rotAround(RIGHT, UP, spin);
         if (A->leapT < 45) F = rotAround(F, norm(cross(F, UP)), 0.6f * sinf(A->leapT / 45.0f * M_PI * 2));   // flips in the air
         else F = rotAround(F, norm(cross(F, UP)), 0.15f * sinf(v->frame * 0.25f));                          // flops about
-        voxFish(p, F, UP, grow, A->leapCol, A->leapDrip, v->frame, false);
+        for (int i = 0; i < 3; i++) if (LIGHT[i] < 0.62f) LIGHT[i] = 0.62f;                                   // your catch shows, even at night
+        drawFish(A->leapSp, p, F, UP, grow, A->leapDrip, v->frame, 1.4f, false);
+        lightFrom(v);
     }
 }
 static void drawOverAlpha(const Fish3DView* v, const Fish3DState* s) {
@@ -491,6 +589,36 @@ static void drawOverAlpha(const Fish3DView* v, const Fish3DState* s) {
     }
 }
 
+// ---- the Fish Log's showcase: the selected fish, turning over the river ----
+static V3 showPos(const Fish3DView* v) {
+    V3 p = add(SPOT, mul(FWD, 2.55f));
+    p.y = v->waterY + 1.42f + 0.05f * sinf(v->frame * 0.05f);
+    return p;
+}
+static void drawShowOpaque(const Fish3DView* v, const Fish3DState* s) {
+    for (int i = 0; i < 3; i++) if (LIGHT[i] < 0.85f) LIGHT[i] = 0.85f;
+    float t = v->frame * 0.015f;
+    V3 F = rotAround(RIGHT, UP, t - 0.38f * sinf(2 * t));             // turns, lingering on its sides
+    const FishArt* a = &fishMesh(s->showSp)->art;
+    drawFish(s->showSp, showPos(v), F, add(UP, mul(FWD, a->flat ? -0.75f : -0.12f)), 0.030f / a->size * (0.75f + 0.25f * a->size / 0.030f), s->showDrip, v->frame, 1, s->showDark);   // rays tip toward you
+    lightFrom(v);
+}
+static void drawShowAlpha(const Fish3DView* v, const Fish3DState* s) {
+    V3 w = showPos(v); w.y = v->waterY + 0.01f;
+    for (int k = 0; k < 2; k++) {                                  // ripples under it
+        float u = ((v->frame + k * 45) % 90) / 90.0f;
+        ring(w, 0.25f + u * 0.9f, 0.016f, s->showDrip && !s->showDark ? col(255, 214, 90, 0.6f * (1 - u)) : col(255, 255, 255, 0.5f * (1 - u)));
+    }
+    if (s->showDark) return;
+    V3 p = showPos(v);
+    int n = s->showDrip ? 7 : 3;
+    for (int k = 0; k < n; k++) {
+        float a = v->frame * 0.012f + k * 2.4f, tw = 0.5f + 0.5f * sinf(v->frame * 0.09f + k * 2.1f);
+        V3 q = add(add(p, mul(CAM_R, cosf(a) * (0.62f + 0.05f * k))), mul(CAM_U, sinf(a * 1.3f) * 0.42f));
+        sparkle(q, 0.02f + 0.05f * tw, s->showDrip ? hue(k * 0.17f + v->frame * 0.004f, tw) : col(255, 255, 255, 0.7f * tw));
+    }
+}
+
 // Is this angler worth stepping / drawing? (you always are; a teammate only while fishing)
 static const Fish3DState* anglerAt(int i, const Fish3DView* v, const Fish3DState* s, const F3Angler* others) {
     if (i == 0) { basis(v); return s; }
@@ -504,7 +632,7 @@ static const Fish3DState* anglerAt(int i, const Fish3DView* v, const Fish3DState
 void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s, const F3Angler* others,
              const float camRight[3], const float camUp[3], F3Lists* out) {
     B = buf; CAP = cap; N = 0;
-    for (int i = 0; i < 3; i++) LIGHT[i] = clampf(v->light[i], 0.15f, 1.0f);
+    lightFrom(v);
     if (camRight) CAM_R = norm(v3(camRight[0], camRight[1], camRight[2]));
     if (camUp)    CAM_U = norm(v3(camUp[0], camUp[1], camUp[2]));
     const Fish3DState* who[1 + F3_MAX_OTHERS];
@@ -530,11 +658,13 @@ void f3Build(F3Vtx* buf, int cap, const Fish3DView* v, const Fish3DState* s, con
     // ---- above the water, solid: rods, lines, bobbers, the leaping fish ----
     beginRange(&out->overOpaque);
     EACH_ANGLER(drawOverOpaque);
+    if (s->showSp >= 0) { basis(v); drawShowOpaque(v, s); }
     endRange(&out->overOpaque);
 
     // ---- above the water, see-through: ripples, splashes, sparkles ----
     beginRange(&out->overAlpha);
     EACH_ANGLER(drawOverAlpha);
+    if (s->showSp >= 0) { basis(v); drawShowAlpha(v, s); }
     for (int i = 0; i < MAX_PART; i++) {
         Part* p = &parts[i];
         if (p->life <= 0) continue;
@@ -557,7 +687,10 @@ void f3Camera(const Fish3DView* v, const Fish3DState* s, float eye[3], float tar
     V3 eb = add(add(sub(SPOT, mul(FWD, 2.3f)), mul(UP, 2.3f + lift)), mul(RIGHT, 1.7f * side));    // over the right shoulder
     V3 tb = add(add(SPOT, mul(FWD, 4.6f)), mul(UP, -0.6f));
     V3 et = eb, tt = tb;
-    if (s->active) {
+    if (s->showSp >= 0) {                                          // the Fish Log: right up to the fish it's showing
+        tt = add(SPOT, mul(FWD, 2.55f)); tt.y = v->waterY + 1.36f;
+        et = add(add(SPOT, mul(FWD, 1.25f)), mul(UP, v->waterY - SPOT.y + 1.64f));
+    } else if (s->active) {
         if (!A->inited) A->bobPos = tb;
         if (s->state == F3_WAIT || s->state == F3_BITE) tt = lerp3(tb, A->bobPos, 0.5f);
         if (s->state == F3_REEL) {
@@ -572,7 +705,9 @@ void f3Camera(const Fish3DView* v, const Fish3DState* s, float eye[3], float tar
     }
     if (!have) { e = et; t = tt; have = true; }
     if (v->frame != camFrame) {
+        bool cut = v->frame - camFrame > 30;                       // the camera was somewhere else: start right there
         camFrame = v->frame;
+        if (cut) { e = et; t = tt; }
         e = lerp3(e, et, 0.07f);
         t = lerp3(t, tt, 0.09f);
     }

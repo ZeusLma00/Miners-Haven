@@ -21,6 +21,9 @@ bool actors3dPetReady(int slot, int cx, int cy, bool fallback2d);
 void actors3dPetHit(int slot);                                       // the pet just struck its block (attack animation)
 // Call: the pet drops what it's doing and hurries back to you (pops over if it's far)
 void actors3dPetCall(int slot);
+// "Do a trick!": pet slot does TRICK_* (pets3d.h) as soon as it stands still. False = it isn't out.
+bool actors3dPetTrick(int slot, int trick);
+int  actors3dPetTrickNow(int slot);            // the trick it's doing or about to do, -1 = none
 bool actors3dPetFlies(int pet);                                      // Bat, Baby Dragon: hover instead of walking
 
 // ---- for other 3D code (rooms, NPCs) ----
@@ -29,7 +32,8 @@ typedef struct {
     float walk;                // distance walked (drives the leg cycle; keep adding while moving)
     float stride;              // 0 = standing still .. 1 = full walk cycle (ease it, so legs settle when stopping)
     bool  air;                 // jumping / falling pose
-    float swing;               // 0 = idle, 0..1 = pickaxe swing progress (0.55 = the hit)
+    float swing;               // 0 = idle, 0..1 = swing progress (pickaxes land at 0.36, drill pushes peak at 0.55)
+    float swingFrom;           // the swing that this one cut short (its progress then; 0 = none): eases out of it
     float busy;                // 0..1: mining right now (eased). Drills hold up, thrust and spin their bit with it
     int   look[4];             // character, hat, outfit, pickaxe code (wardrobe3d.h: -1 = empty hands, e.g. NPCs; -(2+tier) = crafted; 1.. = skin)
     float light[3];            // lighting multiplier (c3LightAt, or 1,1,1 for full light)
@@ -37,6 +41,7 @@ typedef struct {
     int   frame;               // for idle breathing / prism colors
     bool  fishing;             // holding a fishing rod: no pickaxe, both hands reach to the rod's grip
                                // (fish3d_types.h F3_HAND_*; fish3d.c draws the rod itself)
+    float spin;                // drills: the bit's angle (radians; actors3d keeps it turning for you and teammates)
 } Miner3dPose;
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]);
 // First-person view: just the right arm + pickaxe of p->look, held in the corner of a camera at eye/yaw/pitch
@@ -44,4 +49,4 @@ void actors3dDrawArm(const Miner3dPose* p, const float eye[3], float yaw, float 
 // pet = PETS[] index (0 Mole, 1 Bat, 2 Rock Golem, 3 Baby Dragon, 4 Crystal Fox).
 // walk = distance moved (0 = idle), strike = frames left of an attack animation (0 = none, start at 14).
 void actors3dDrawPet(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
-                     const float light[3], const float camEye[3]);
+                     int acc, int trick, int trickT, const float light[3], const float camEye[3]);

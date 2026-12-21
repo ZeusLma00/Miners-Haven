@@ -3,6 +3,7 @@
 #include "facades.h"
 #include "tex3d.h"
 #include "places3d.h"
+#include "bigjob3d.h"
 #include "deco3d.h"
 #include "actors3d.h"
 #include "portals3d.h"
@@ -11,6 +12,8 @@
 #include "boards3d.h"
 #include "wall3d.h"
 #include "amb3d.h"
+#include "wx3d.h"
+#include "trophy3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -179,6 +182,8 @@ static bool townSolid(const C3State* s, float x, float z) {
     }
     if (places3dTownSolid(s, x, z)) return true;                   // Wardrobe, Pet Corner (places3d.c)
     if (deco3dSolid(s->cave, x, z)) return true;                   // each world's bigger decorations (deco3d.c)
+    if (wx3dSolid(x, z)) return true;                              // what a weather event grew (wx3d.c)
+    if (trophy3dSolid(x, z)) return true;                          // the Trophy Walk's pedestals (trophy3d.c)
     return false;
 }
 // Block collision: the body spans heights [y + STEP_EPS, y + PLAYER_H). STEP_EPS lets
@@ -376,6 +381,16 @@ bool c3OutsidePos(float* x, float* z, float* yaw) {
 void c3ForgetRoom(void) { inRoom = false; curRoom = ROOM_NONE; }
 // After the floor changed under you (co-op host, new world): never stand inside rock
 void c3KeepOut(const C3State* s) {
+    if ((c3p.z >= 0.0f || inRoom) && blocked(s, c3p.x, c3p.z)) {     // town, rooms: the nearest free spot around you
+        for (float r = 0.25f; r < 8.0f; r += 0.25f)
+            for (int i = 0; i < 16; i++) {
+                float x = c3p.x + sinf(i * 0.3927f) * r, z = c3p.z + cosf(i * 0.3927f) * r;
+                if ((!inRoom && z < 0.0f) || blocked(s, x, z)) continue;
+                c3p.x = x; c3p.z = z;
+                return;
+            }
+        if (!inRoom) { c3p.x = 0.0f; c3p.z = 22.0f; return; }        // none (a spot from another version's town): the plaza
+    }
     for (int i = 0; i < 400 && blocked(s, c3p.x, c3p.z); i++) {
         c3p.z += 0.25f;
         if (c3p.z < 0.0f && fabsf(c3p.x) > ENTRY_HALF_W - 0.4f && c3p.z > -ENTRY_LEN) c3p.x *= 0.8f;
@@ -601,6 +616,10 @@ int c3Spot(const C3State* s) {
                 if (dk < d) d = dk;
             }
         if (sp == SPOT_FISH && d > 2.2f) continue;        // the very end of the dock
+        if (sp == SPOT_QUEST) {                           // the Big Job's post next to it opens the Quest Board too
+            float dx = BIGJOB_X - c3p.x, dz = BIGJOB_Z - 1.6f - c3p.z, dk = dx * dx + dz * dz;
+            if (dk < d) d = dk;
+        }
         if (d < bestD) { bestD = d; best = sp; }
     }
     return places3dTownSpot(s, best, bestD);             // Wardrobe, Pet Corner when they're nearer
@@ -696,16 +715,23 @@ static float glowAt[2][5], glowRgb[2][3];
 
 // Light at a point before the face's shade: l = lamp light (cave darkness + lanterns + helmet
 // + glows), c = how far into the cave (0 = outside light only).
+static unsigned  lstamp = 1;                               // this frame's lighting (see LCACHE)
 static void lightRaw(float x, float y, float z, float c, float l[3]) {
     l[0] = 0.13f; l[1] = 0.12f; l[2] = 0.16f;            // cave darkness
     // lanterns: the cave mouth, and one pair on every floor's support beam
-    float lz[8], lx[8]; int n = 0;
-    lx[n] = -2.9f; lz[n++] = 0.4f; lx[n] = 2.9f; lz[n++] = 0.4f;
-    int k0 = z < -ENTRY_LEN ? chunkAt(S, z, NULL) : 0;
-    int fi1 = floorIdx(S) + 1;
-    for (int k = k0 - 1; k <= k0 + 1; k++) {
-        if (k < 1 || k > fi1) continue;
-        lx[n] = -6.4f; lz[n++] = zTopS(S, k); lx[n] = 6.4f; lz[n++] = zTopS(S, k);
+    static float lz[8], lx[8], zNear, zFar;               // (the same ones for a whole floor: kept from the last corner)
+    static int n; static unsigned have;
+    if (have != lstamp || z > zNear || z <= zFar) {
+        int k0 = z < -ENTRY_LEN ? chunkAt(S, z, NULL) : 0;
+        int fi1 = floorIdx(S) + 1;
+        n = 0;
+        lx[n] = -2.9f; lz[n++] = 0.4f; lx[n] = 2.9f; lz[n++] = 0.4f;
+        for (int k = k0 - 1; k <= k0 + 1; k++) {
+            if (k < 1 || k > fi1) continue;
+            lx[n] = -6.4f; lz[n++] = zTopS(S, k); lx[n] = 6.4f; lz[n++] = zTopS(S, k);
+        }
+        zNear = k0 > 0 ? zTopS(S, k0) : 1e9f; zFar = zTopS(S, k0 + 1);
+        have = lstamp;
     }
     float dy = y - 2.2f, dy2 = dy * dy;
     for (int i = 0; i < n; i++) {
@@ -734,7 +760,6 @@ static void lightRaw(float x, float y, float z, float c, float l[3]) {
 #define LCACHE 2048                                        // power of two
 typedef struct { int x, y, z; unsigned stamp; float l[3]; } LightSlot;
 static LightSlot lcache[LCACHE];
-static unsigned  lstamp = 1;
 
 static void lightAt(float x, float y, float z, float shade, float out[3]) {
     const C3Room* rm = roomOf(S);
@@ -904,6 +929,8 @@ static void voxFace(int f, float x, float y, float z, float s, float o[3], float
 
 // A box with a repeating texture (uvScale = texture repeats per unit)
 static void box(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvScale, float glow) {
+    int seen = meshBoxSides(x0, y0, z0, x1, y1, z1, true);
+    if (!seen) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     struct { float o[3], U[3], V[3]; float w, h; float shade; } F[6] = {
         { { x0, y1, z1 }, { sx, 0, 0 }, { 0, -sy, 0 }, sx, sy, FSHADE[F_PZ] },
@@ -914,7 +941,7 @@ static void box(int tex, float x0, float y0, float z0, float x1, float y1, float
         { { x0, y0, z1 }, { sx, 0, 0 }, { 0, 0, -sz }, sx, sz, FSHADE[F_NY] },
     };
     for (int i = 0; i < 6; i++)
-        face(tex, F[i].o, F[i].U, F[i].V, 0, F[i].h * uvScale, F[i].w * uvScale, 0, F[i].shade, glow);
+        if (seen >> i & 1) face(tex, F[i].o, F[i].U, F[i].V, 0, F[i].h * uvScale, F[i].w * uvScale, 0, F[i].shade, glow);
 }
 
 // Camera-facing (around y) sprite from the facade atlas. foot = ground point.
@@ -1088,33 +1115,29 @@ static void buildNextFace(float z0, int secNext) {
     }
 }
 
-// Far walls of the other floors are built from 2 x 2 wall pieces (V1.5.3): the back-wall art is a
-// 4 x 4 grid of 16 px pieces, so a 2 x 2 quad starting on an even piece shows exactly the same
-// picture, with a quarter of the quads to test, light and draw. Only past WALL_MERGE_DIST.
+// Far walls of the other floors are built from 2 x 2 wall pieces past this distance (V1.5.3)
 static const float WALL_MERGE_BY_DETAIL[3] = { 6.0f, 9.0f, 14.0f };   // Low / Medium / High
-static void wallFace2(int sec, int a, int b, const float base[3], const float U[3], const float V[3], float shade) {
-    float p[4][3], uv[4][2], c[4][3];
-    for (int i = 0; i < 3; i++) {
-        float o = base[i] + a * U[i] + b * V[i];
-        p[0][i] = o; p[1][i] = o + 2 * U[i]; p[2][i] = o + 2 * (U[i] + V[i]); p[3][i] = o + 2 * V[i];
-    }
-    if (meshHidden(p)) return;
-    int slot = blockArtWallSlot(sec);
-    int px = (slot % 4) * 64 + (a & 3) * 16, py = BLOCKART_WALL_Y0 + (slot / 4) * 64 + (b & 3) * 16;
-    float u0 = (px + 0.05f) / ATLAS_W, u1 = (px + 31.95f) / ATLAS_W;
-    float v0 = 1.0f - (py + 0.05f) / ATLAS_H, v1 = 1.0f - (py + 31.95f) / ATLAS_H;
-    uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
-    uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
-    float mx = (p[0][0] + p[2][0]) * 0.5f, my = (p[0][1] + p[2][1]) * 0.5f, mz = (p[0][2] + p[2][2]) * 0.5f;
-    lightAt(mx, my, mz, shade, c[0]);
-    wall3dTint(sec, mx, my, mz, S->frame, c[0]);
-    for (int k = 1; k < 4; k++) { c[k][0] = c[0][0]; c[k][1] = c[0][1]; c[k][2] = c[0][2]; }
-    meshQuadSeen(TEX_ORES, p, uv, c);
-}
+
 // One whole wall of a floor you're not digging: cells (a, b) in [a0, a1] x [b0, b1], each at
-// base + a U + b V (the same a, b wallFace works out for its texture piece)
+// base + a U + b V (the same a, b wallFace works out for its texture piece). Looks just like
+// calling wallFace for every cell, but neighbouring cells share their corners' light and view
+// tests (each corner is worked out once, the first time a cell needs it), and past
+// WALL_MERGE_BY_DETAIL each 2 x 2 block of cells is one quad: the wall art is a 4 x 4 grid of
+// 16 px pieces, so a block is one 32 px piece of it.
+#define WG_MAX 16
 static void wallGrid(int sec, const float base[3], const float U[3], const float V[3], int a0, int a1, int b0, int b1, float shade) {
-    float md = WALL_MERGE_BY_DETAIL[c3Detail < 0 ? 0 : c3Detail > 2 ? 2 : c3Detail];
+    static float vp[WG_MAX + 1][WG_MAX + 1][3], vc[WG_MAX + 1][WG_MAX + 1][3];     // corners: where, their light
+    static short vk[WG_MAX + 1][WG_MAX + 1];                                       // their view code
+    static unsigned char have[WG_MAX + 1][WG_MAX + 1];                             // 1 = place + code, 2 = light
+    if (a1 - a0 >= WG_MAX || b1 - b0 >= WG_MAX) return;
+    int det = c3Detail < 0 ? 0 : c3Detail > 2 ? 2 : c3Detail;
+    const float md = WALL_MERGE_BY_DETAIL[det] * WALL_MERGE_BY_DETAIL[det], ld = WALL_LOD_BY_DETAIL[det] * WALL_LOD_BY_DETAIL[det];
+    memset(have, 0, sizeof have);
+    int slot = blockArtWallSlot(sec);
+    const float px0 = (float)((slot % 4) * 64), py0 = (float)(BLOCKART_WALL_Y0 + (slot / 4) * 64);
+    Vtx3* run;
+    int room = meshRun(TEX_ORES, &run), used = 0;
+    if (!run) return;
     for (int b = b0; b <= b1; b++) {
         if (b == b0 || (b & 1) == 0) {                             // a strip of 2 rows all off screen (or hidden
             int s0 = b, s1 = b == b0 && (b & 1) ? b : b + 1;       // by the tunnel's hole from town): skip it whole
@@ -1126,22 +1149,58 @@ static void wallGrid(int sec, const float base[3], const float U[3], const float
             }
             if (!meshBoxView(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])) { b = s1; continue; }
         }
+        int bb = b & ~1;
         for (int a = a0; a <= a1; a++) {
-            int ba = a & ~1, bb = b & ~1;                          // the 2 x 2 block this cell is in
+            int ba = a & ~1, n = 1;                                // the 2 x 2 block this cell is in
             if (ba >= a0 && ba + 1 <= a1 && bb >= b0 && bb + 1 <= b1) {
                 float cx = base[0] + (ba + 1) * U[0] + (bb + 1) * V[0] - camX;
                 float cy = base[1] + (ba + 1) * U[1] + (bb + 1) * V[1] - camY;
                 float cz = base[2] + (ba + 1) * U[2] + (bb + 1) * V[2] - camZ;
-                if (cx * cx + cy * cy + cz * cz > md * md) {
-                    if (a == ba && b == bb) wallFace2(sec, a, b, base, U, V, shade);
-                    continue;
+                if (cx * cx + cy * cy + cz * cz > md) {
+                    if (a != ba || b != bb) continue;
+                    n = 2;
                 }
             }
-            float o[3];
-            for (int i = 0; i < 3; i++) o[i] = base[i] + a * U[i] + b * V[i];
-            wallFace(sec, o, U, V, shade);
+            int ia = a - a0, ib = b - b0;
+            const int ca[4] = { ia, ia + n, ia + n, ia }, cb[4] = { ib, ib, ib + n, ib + n };   // corners, in wallFace's order
+            int code = ~0;
+            for (int k = 0; k < 4; k++) {
+                int x = ca[k], y = cb[k];
+                if (!have[y][x]) {
+                    for (int i = 0; i < 3; i++) vp[y][x][i] = base[i] + (a0 + x) * U[i] + (b0 + y) * V[i];
+                    vk[y][x] = (short)meshPointCode(vp[y][x]);
+                    have[y][x] = 1;
+                }
+                code &= vk[y][x];
+            }
+            if (code) continue;
+            if (used >= room) break;
+            Vtx3* o = run + used++ * 4;
+            float px = px0 + (a & 3) * 16, py = py0 + (b & 3) * 16, sz = n * 16 - 0.05f;
+            float u0 = (px + 0.05f) / ATLAS_W, u1 = (px + sz) / ATLAS_W, v0 = 1.0f - (py + 0.05f) / ATLAS_H, v1 = 1.0f - (py + sz) / ATLAS_H;
+            o[0].u = o[3].u = u0; o[1].u = o[2].u = u1; o[0].v = o[1].v = v0; o[2].v = o[3].v = v1;
+            const float *p0 = vp[ib][ia], *p2 = vp[ib + n][ia + n];
+            float mx = (p0[0] + p2[0]) * 0.5f, my = (p0[1] + p2[1]) * 0.5f, mz = (p0[2] + p2[2]) * 0.5f;
+            float ex = mx - camX, ey = my - camY, ez = mz - camZ, mc[3];
+            bool one = n == 2 || ex * ex + ey * ey + ez * ez > ld;  // far: one light + glow for the whole quad (see wallFace)
+            if (one) { lightAt(mx, my, mz, shade, mc); wall3dTint(sec, mx, my, mz, S->frame, mc); }
+            for (int k = 0; k < 4; k++, o++) {
+                int x = ca[k], y = cb[k];
+                const float *p = vp[y][x], *c = mc;
+                if (!one) {
+                    if (have[y][x] == 1) {
+                        lightAt(p[0], p[1], p[2], shade, vc[y][x]);
+                        wall3dTint(sec, p[0], p[1], p[2], S->frame, vc[y][x]);
+                        have[y][x] = 2;
+                    }
+                    c = vc[y][x];
+                }
+                o->x = p[0]; o->y = p[1]; o->z = p[2];
+                o->r = c[0]; o->g = c[1]; o->b = c[2];
+            }
         }
     }
+    meshRunEnd(TEX_ORES, used);
 }
 
 static void buildChunkShell(int k, bool current) {
@@ -1218,24 +1277,27 @@ static void buildCurrentOres(void) {
     float pulse = 1.18f + 0.18f * sinf(s->frame * 0.25f);
     float o[3], U[3], V[3], uv[4][2];
     const int D = curD(s);
+    // which cells are solid, with a border round them (shut everywhere but at the front):
+    // each block looks at its 6 neighbours, and most of a floor is buried rock
+    static unsigned char occ[C3_ROWS / CHUNK_H + 2][CHUNK_H + 2][CHUNK_W + 2];
+    memset(occ, 1, sizeof occ);
+    memset(occ[0], 0, sizeof occ[0]);
+    for (int z3 = 0; z3 < D; z3++)
+        for (int y3 = 0; y3 < CHUNK_H; y3++)
+            for (int x3 = 0; x3 < CHUNK_W; x3++) occ[z3 + 1][y3 + 1][x3 + 1] = vox(s, x3, y3, z3);
     for (int z3 = 0; z3 < D; z3++)
         for (int y3 = 0; y3 < CHUNK_H; y3++)
             for (int x3 = 0; x3 < CHUNK_W; x3++) {
-                if (!vox(s, x3, y3, z3)) continue;
+                const unsigned char* oc = &occ[z3 + 1][y3 + 1][x3 + 1];
+                if (!*oc) continue;
+                enum { OY = CHUNK_W + 2, OZ = (CHUNK_W + 2) * (CHUNK_H + 2) };
+                bool open[6] = { !oc[-OZ], !oc[OZ], !oc[1], !oc[-1], !oc[OY], !oc[-OY] };
+                if (!open[0] && !open[1] && !open[2] && !open[3] && !open[4] && !open[5]) continue;
                 if (inBossVox(s, x3, z3)) continue;                 // the boss is one giant ore (boss3d.c)
                 int row = c3Row(y3, z3), idx = row * C3_COLS + x3;
                 bool boss = inBossCell(s, x3, row);
                 int ore = boss ? s->bossType : s->grid[idx];
                 bool chest = !boss && x3 == s->chestX && row == s->chestY;
-                bool open[6] = {
-                    z3 == 0 || !vox(s, x3, y3, z3 - 1),
-                    z3 < D - 1 && !vox(s, x3, y3, z3 + 1),
-                    x3 < CHUNK_W - 1 && !vox(s, x3 + 1, y3, z3),
-                    x3 > 0 && !vox(s, x3 - 1, y3, z3),
-                    y3 < CHUNK_H - 1 && !vox(s, x3, y3 + 1, z3),
-                    y3 > 0 && !vox(s, x3, y3 - 1, z3),
-                };
-                if (!open[0] && !open[1] && !open[2] && !open[3] && !open[4] && !open[5]) continue;
                 float tint[3] = { 1, 1, 1 };
                 int crack = 0;
                 int mh = s->maxHp[idx], h = s->hp[idx];
@@ -1527,6 +1589,7 @@ static void buildTownStatic(void) {
     }
     buildPlaced(1);
     places3dBuildTownPart(s, 1);                                  // the Wardrobe
+    trophy3dBuildStatic();                                       // the Trophy Walk's pedestals (trophy3d.c)
 }
 static void buildTrees(void) {
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
@@ -1559,8 +1622,10 @@ static void buildTownDynamic(void) {
     {   // voxel props, lamp posts + plaza medallion (deco3d.c: placed models are cached in world space)
         float eye[3] = { camX, camY, camZ };
         deco3dBuild(s, eye);
+        buildTrees();                                             // (before the next two: those can spill into another batch when this one is full)
+        wx3dBuild(s, eye, c3p.x, c3p.z);                          // the weather event's props (wx3d.c)
+        trophy3dBuild(s, eye);                                    // what stands on the Trophy Walk (trophy3d.c)
     }
-    buildTrees();
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
     // from inside the mine it showed the outside world in the dark tunnel: only out in the open now
     if (camZ > -1.0f) {
@@ -1613,12 +1678,13 @@ static void buildWeather(const C3Camera* cam) {
         if (c3Detail == C3_DETAIL_MED) n = n * 2 / 3;              // fewer particles on lower detail
         else if (c3Detail == C3_DETAIL_LOW) n = n / 3;
         for (int i = 0; i < n; i++) spriteMiscEx(m[i].tile, m[i].x, m[i].y, m[i].z, m[i].w, m[i].h, m[i].rot, m[i].col);
-        // town weather events: Gold Rush coins / Meteor Shower meteorites (amb3d.c), in town only
+        // the town weather event's particles (amb3d.c), in town only
         if (s->townEvent && s->townEventStr > 0.01f) {
             static AmbMote ev[AMB3D_EV_MAX];
             int ne = amb3dEventMotes(s->townEvent, s->townEventStr, s->frame, s->outside, cam->eye,
                                      -sinf(cam->yaw), -cosf(cam->yaw), 0.8f, evBlocked, ev);
-            if (c3Detail == C3_DETAIL_LOW) ne = ne / 2;
+            if (c3Detail == C3_DETAIL_MED) ne = ne * 3 / 4;
+            else if (c3Detail == C3_DETAIL_LOW) ne = ne / 2;
             for (int i = 0; i < ne; i++) {
                 if (ev[i].flat) spriteFlat(ev[i].tile, ev[i].x, ev[i].y, ev[i].z, ev[i].w, ev[i].h, ev[i].rot, ev[i].col);
                 else spriteMiscEx(ev[i].tile, ev[i].x, ev[i].y, ev[i].z, ev[i].w, ev[i].h, ev[i].rot, ev[i].col);
@@ -1715,6 +1781,8 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     bool town = !rm && !cam->inCave;
     if (town) townStaticBake(s);                           // (only when something it shows changed)
     meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
+    // Inside the mine the fog ends at fogFar and the backdrop is its color, so nothing past it can be told apart
+    if (!rm && cam->caveAmount >= 1.0f) meshSetFar(cam->fogFar + 0.1f);
     if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }          // forget last frame's lighting
     meshStaticFrame(town, cam->eye, TOWN_NEAR_DIST, s->outside);
 

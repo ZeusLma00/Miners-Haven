@@ -31,6 +31,8 @@ typedef struct {
     float   progress;           // reel bar: catch progress 0..1
     int     landed, lost;       // go up by one each time a fish is landed / gets away
     bool    goldRod, dripRod;   // Master Angler gold rod / Drip Lord rainbow rod
+    int     showSp;             // Fish Log: the species it's showing off over the river, -1 = none
+    bool    showDrip, showDark; // ... its Drip version / still a silhouette (not caught yet)
 } Fish3DState;
 
 // Co-op: a teammate fishing from their own spot on the dock. Kept by teammate

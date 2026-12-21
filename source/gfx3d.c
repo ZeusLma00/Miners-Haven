@@ -37,16 +37,17 @@ static Gfx3dLook lastLook;
 static bool      haveLook;
 
 // ---- textures ----
-static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) {
+static void uploadPart(C3D_Tex* t, int w, const uint32_t* pix, int x0, int y0, int x1, int y1) {
     u32* dst = (u32*)t->data;                       // 8x8 tiles, Morton order inside (same as blockart.c)
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
             u32 tile = ((y >> 3) * (w >> 3) + (x >> 3)) << 6;
             u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
             dst[tile + m] = pix[y * w + x];
         }
     C3D_TexFlush(t);
 }
+static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) { uploadPart(t, w, pix, 0, 0, w, h); }
 
 static Vtx3* stDraw;                       // the static town layer (mesh3d.h), as of the last gfx3dUpload
 static int   stDrawQuads;
@@ -122,16 +123,17 @@ void gfx3dExit(void) {
 
 const FacRect* gfx3dFacRects(void) { return rects; }
 
+#define MAX_TROPHIES 128
 void gfx3dSetLook(const Gfx3dLook* lk) {
     if (!ready) return;
-    bool same = haveLook && lk->world == lastLook.world && !memcmp(lk->look, lastLook.look, sizeof lk->look)
-                && !memcmp(lk->partnerLook, lastLook.partnerLook, sizeof lk->partnerLook)
-                && lk->nTrophies == lastLook.nTrophies;
-    if (same && lk->trophies && lastLook.trophies)
-        for (int i = 0; i < lk->nTrophies; i++) if (lk->trophies[i] != ((const bool*)lastLook.trophies)[i]) { same = false; break; }
-    if (same) return;
-    static bool trophyCopy[64];
-    int n = lk->nTrophies > 64 ? 64 : lk->nTrophies;
+    int n = lk->nTrophies > MAX_TROPHIES ? MAX_TROPHIES : lk->nTrophies;     // (a count over the cap would never match and re-bake every frame)
+    bool newWorld = !haveLook || lk->world != lastLook.world;
+    bool newTrophies = !haveLook || n != lastLook.nTrophies;
+    if (!newTrophies && lk->trophies && lastLook.trophies)
+        for (int i = 0; i < n; i++) newTrophies |= lk->trophies[i] != ((const bool*)lastLook.trophies)[i];
+    if (!newWorld && !newTrophies && !memcmp(lk->look, lastLook.look, sizeof lk->look)
+        && !memcmp(lk->partnerLook, lastLook.partnerLook, sizeof lk->partnerLook)) return;
+    static bool trophyCopy[MAX_TROPHIES];
     for (int i = 0; i < n; i++) trophyCopy[i] = lk->trophies ? lk->trophies[i] : false;
     lastLook = *lk;
     lastLook.trophies = trophyCopy;
@@ -144,6 +146,14 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
     memcpy(in.partnerLook, lk->partnerLook, sizeof in.partnerLook);
     in.trophies = trophyCopy;
     in.nTrophies = n;
+    if (!newWorld) {                            // same world: painting everything again froze the game for a moment
+        if (!newTrophies) return;               // (the miners are voxel models now: their look isn't in the atlas's drawn art)
+        if (facadesRebake(FAC_TROPHY, &in, facPix, rects)) {   // an achievement: just the Hall of Fame's shelves
+            const FacRect* r = &rects[FAC_TROPHY];
+            uploadPart(&facTex, FACADE_ATLAS_W, facPix, r->x, r->y, r->x + r->w, r->y + r->h);
+            return;
+        }
+    }
     facadesBake(&in, facPix, rects);
     uploadPix(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, facPix);
 
@@ -255,7 +265,7 @@ void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod) {
     // citro2d normally writes depth (0.5 at z = 0), which would hide every 3D pixel farther than
     // a few cm (GPU_GREATER): the sky must only write color. Applies when C2D_Flush draws it.
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-    if (cam->inCave) { C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 9, 255)); return; }
+    if (cam->inCave) { C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 8, 255)); return; }   // = the cave's fog color
     float f = 1.0f / tanf(C3_FOVY_DEG * (float)M_PI / 360.0f), fx = f / (400.0f / 240.0f);
     drawSky3D(cam->yaw, cam->pitch, floorf(iod * 0.5f * (1.0f / 3.0f) * fx * 200.0f + 0.5f), frame);
 }

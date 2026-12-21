@@ -1,6 +1,6 @@
 // The writing on the 3D town's boards and signs, painted on the CPU into one
 // texture (TEX_BOARD): the Stats Board (chalk on the green board), the Quest
-// Board (three pinned notes) and the wooden signs of the Shop, Pet Corner and
+// Board (three pinned notes), the Big Job's poster and the wooden signs of the Shop, Pet Corner and
 // Wardrobe. Letters come from the game font's atlas (font_data.c), so the
 // boards use the same Nunito letters as the menus. Plain C, no 3DS headers.
 #pragma once
@@ -11,7 +11,7 @@
 #define BOARDS_TEX_H 512
 
 enum { BOARD_STATS, BOARD_QUEST, SIGN_SHOP, SIGN_PETS, SIGN_WARD, SIGN_PETARROW,
-       SIGN_UPGRADES, SIGN_PICKAXES, SIGN_EXIT, SIGN_CAVE, SIGN_SHOPFRONT, NUM_BOARD_AREAS };
+       SIGN_UPGRADES, SIGN_PICKAXES, SIGN_EXIT, SIGN_CAVE, SIGN_SHOPFRONT, BOARD_BIGJOB, NUM_BOARD_AREAS };
 
 #define BOARD_MAX_STATS 14
 typedef struct { char label[24]; char value[40]; bool gold; } BoardStat;
@@ -28,6 +28,8 @@ typedef struct {
     char       statsFoot[48];             // "A: ore collection"
     BoardQuest quests[3]; int nQuests;
     char       questFoot[48];             // "New quests in 5h 12m"
+    BoardQuest big;                       // the weekly Big Job, on its own poster (bigjob3d.c's post)
+    char       bigTitle[24], bigShards[24], bigFoot[24];   // "Giant Hunt", "+5 Star Shards", "4 days left"
 } BoardsInput;
 
 void boardsInit(void);                                    // paints the boards' backgrounds and the signs

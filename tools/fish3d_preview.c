@@ -2,7 +2,7 @@
 // through a tiny software rasterizer, over a stand-in Riverside (ground,
 // river, dock and a placeholder miner, laid out like the 3D engine's), and
 // writes raw 400x240 RGB frames that tools/fish3d_preview.py turns into PNGs.
-//   gcc -O2 -Isource tools/fish3d_preview.c source/fish3d_geom.c -lm -o /tmp/f3p && /tmp/f3p outdir
+//   gcc -O2 -Isource tools/fish3d_preview.c source/{fish3d_geom,fishart,vox3d,mesh3d,tex3d}.c -DSCENERY_PREVIEW -Itools -lm -o /tmp/f3p && /tmp/f3p outdir
 #include "fish3d_types.h"
 #include <math.h>
 #include <stdio.h>
@@ -168,7 +168,7 @@ static void buildScene(int world, const float L[3]) {
     scWaterN = scN - scWaterStart;
 }
 
-static F3Vtx fb[20000];
+static F3Vtx fb[26000];
 static void render(const char* path, int world, const float L[3], const float sky0[3], const float sky1[3],
                    const Fish3DView* v, const Fish3DState* s, const float eye[3], const float tgt[3]) {
     setCamera(eye, tgt);
@@ -180,7 +180,7 @@ static void render(const char* path, int world, const float L[3], const float sk
     buildScene(world, L);
     float r[3] = { camR.x, camR.y, camR.z }, u[3] = { camU.x, camU.y, camU.z };
     F3Lists ls;
-    f3Build(fb, 20000, v, s, NULL, r, u, &ls);
+    f3Build(fb, 26000, v, s, NULL, r, u, &ls);
     drawList(sc, 0, scWaterStart, 0);
     drawList(fb, ls.underOpaque.start, ls.underOpaque.count, 0);
     drawList(fb, ls.underAlpha.start, ls.underAlpha.count, 1);
@@ -204,7 +204,7 @@ static void tick(float eye[3], float tgt[3]) {
     VW.frame = ++frame;
     F3Lists ls;
     float r[3] = { 1, 0, 0 }, u[3] = { 0, 1, 0 };
-    f3Build(fb, 20000, &VW, &S, NULL, r, u, &ls);      // steps the animation
+    f3Build(fb, 26000, &VW, &S, NULL, r, u, &ls);      // steps the animation
     f3Camera(&VW, &S, eye, tgt);
 }
 static void run(int n, float eye[3], float tgt[3]) { for (int i = 0; i < n; i++) tick(eye, tgt); }
@@ -219,7 +219,7 @@ int main(int argc, char** argv) {
     float skyC0[3] = { 0.25f, 0.06f, 0.08f }, skyC1[3] = { 0.55f, 0.2f, 0.18f };
 
     VW = (Fish3DView){ 25.5f, 0.15f, 14, -3.14159265f / 2, -0.25f, 0, { 1, 1, 1 }, 0 };
-    S = (Fish3DState){ .active = true, .state = F3_READY, .species = -1, .castDist = 5.2f, .castSide = -0.6f };
+    S = (Fish3DState){ .active = true, .state = F3_READY, .species = -1, .showSp = -1, .castDist = 5.2f, .castSide = -0.6f };
 
     // 1) waiting: a shadow circles the bobber
     run(30, eye, tgt);
@@ -261,5 +261,15 @@ int main(int argc, char** argv) {
     S.state = F3_REEL; S.species = 2; S.r = 235; S.g = 60; S.b = 70; S.progress = 0.5f;
     for (int i = 0; i < 80; i++) { S.fishPos = 0.5f + 0.35f * sinf(i * 0.07f); S.fishVel = cosf(i * 0.07f); S.zonePos = 0.1f; tick(eye, tgt); }
     snprintf(p, sizeof p, "%s/fish3d_7_crimson_reel.rgb", out);  render(p, 1, day, skyC0, skyC1, &VW, &S, eye, tgt);
+
+    // 8+) the Fish Log showcase: every species (argv[2] = "all"), else a few
+    S.state = F3_READY; VW.world = 0;
+    bool all = argc > 2;
+    for (int i = 0; i < 24; i++) {
+        if (!all && i != 6 && i != 14 && i != 19 && i != 23) continue;
+        S.showSp = i; S.showDrip = i == 14; S.showDark = !all && i == 23;
+        run(i == 6 || all ? 60 : 87, eye, tgt);
+        snprintf(p, sizeof p, "%s/fish3d_8_show_%02d.rgb", out, i);  render(p, all ? (i < 12 ? 0 : 1 + (i - 12) / 3) : 0, day, skyD0, skyD1, &VW, &S, eye, tgt);
+    }
     return 0;
 }

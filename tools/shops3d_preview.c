@@ -3,7 +3,7 @@
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/shops3d_preview.c (continued)
 //     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
-//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c $S/deco3d.c $S/places3d.c \
+//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c $S/deco3d.c $S/places3d.c $S/wares3d.c \
 //     $S/boards3d.c $S/font_data.c $S/vox3d.c $S/actors3d.c $S/portals3d.c $S/wall3d.c $S/pets3d.c $S/wardrobe3d.c \
 //     $S/shopkeep3d.c $S/shops3d.c \
 //     -lm -o shops3d_preview

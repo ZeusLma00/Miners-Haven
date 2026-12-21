@@ -12,20 +12,16 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
-| Items 55, 56, 57 + code review bugs 1-4 + agent setup | claude | V1.6.0 |
 
 ## Up next (unclaimed)
 
-From the Dec 17 code review (Medium/Low bugs):
-- Fishing, Ingredient Crate and Golden Carp ignore backpack space (main.c fishing/crate rewards)
-- Treasure chests can't be opened with a full backpack (main.c hitBlockEx)
-- Re-killing an old world's final boss gives its key + shards again
-- Next-floor preview not reset when loading another save slot
-- Idle money can be cheated by changing the console clock
-- Golden Lure used up when the fish escapes
+Nothing listed. Ask chase.
 
 ## Done
 
 | Item | Agent | Merged in |
 |---|---|---|
+| V1.7 idea batch (1-4, 6-10): per-world fish, World Brews, new quests + the weekly Big Job, a weather event per world, Trophy Walk, rebirth-world achievements + unlocks, rebirth modifiers, pet Style, Merchant stock by world. Idea 5 (traveler) dropped by chase | hermes, then claude | V1.8.0 |
+| Tool materials + new pickaxe / drill animations | claude | V1.8.0 |
+| Bug hunt (with the rest of the Dec 17 review list) + performance pass | claude | V1.8.0 |
 | Items 55, 56, 57 + code review bugs 1-4 + agent setup | claude | V1.6.0 |

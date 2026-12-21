@@ -95,8 +95,11 @@ typedef struct {
     bool bossActive; int bossType, bossX0, bossY0, bossCells, bossFlash;
     bool golden, cleared;
     bool portalOpen, templeOpen, merchantHere, questReady, hasCart;
+    bool  bigJobReady;                     // the weekly Big Job is waiting to be claimed (its post's star lights up)
     float walkMul;             // Walk Speed upgrade: walk + sprint x this (1.0 = base, 0 = unset, treated as 1.0)
     int  pets[2];              // -1 = none
+    int  petAcc[2];            // what each following pet wears (ACC_*, pets3d.h)
+    int  petTricks[2];         // the tricks each one knows (bit per TRICK_*, pets3d.h)
     int  targetCx, targetCy;   // block under the crosshair (-1 = none)
     int  partnerCx, partnerCy; // first nearby teammate's aimed block (-1 = none); every one is in mate[]
     bool night;                // lamps glow
@@ -104,13 +107,15 @@ typedef struct {
     float sky[3];              // horizon color (outdoor fog)
     float weatherKind;         // 0 none, 1 embers, 2 snow, 3 spores, 4 stardust
     unsigned char weatherRgb[3];
-    int   townEvent;           // town weather event: 0 none, 1 Gold Rush, 2 Meteor Shower (riverside.h TOWNWX_*)
-    float townEventStr;        // its fade, 0..1 (amb3d.c amb3dEventMotes + scenery.c sky)
+    int   townEvent;           // town weather event: 0 none, 1 Gold Rush, 2 Meteor Shower, 3-7 Ember/Aurora/Spore/Starfall/Market (riverside.h TOWNWX_*)
+    float townEventStr;        // its fade, 0..1 (amb3d.c amb3dEventMotes, wx3d.c props, scenery.c sky)
     // co-op teammates (draw only): mate[] by slot. partner* = a summary for the
     // one-cart code: partner = any teammate here, partnerX/Z/Yaw/Anim = the one
     // riding the cart (else the first one here).
     C3Mate mate[C3_MATES];
     bool fishing;              // you're fishing: the miner holds the rod (actors3d.c), the pickaxe is put away
+    bool hideYou;              // don't draw you: the Trophy Walk's camera would have you in the picture
+    unsigned char brews;       // World Brews at work on you, a bit per world (1 Ember, 2 Frost, 4 Spore, 8 Stardust): motes around the miner
     bool bigDock;              // co-op: the dock has a wide end with 4 fishing spots (c3DockSpot)
     bool partner; float partnerX, partnerZ, partnerYaw; int partnerAnim;
     int  room;                 // ROOM_* you're inside (ROOM_NONE = the town + cave)
@@ -223,3 +228,4 @@ void  c3Build(const C3State* s, const C3Camera* cam, const void* facRects);
 
 // Ore texture coordinates in the blockart atlas (also used by the preview)
 void  c3OreUV(int slot, float uv[4][2]);
+

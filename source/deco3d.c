@@ -25,7 +25,7 @@ static uint32_t C(int r, int g, int b) {
 }
 static uint32_t dim(uint32_t c, int pct) { return C((int)(c >> 24) * pct / 100, (int)((c >> 16) & 255) * pct / 100, (int)((c >> 8) & 255) * pct / 100); }
 static unsigned hh(unsigned n) { n = (n << 13) ^ n; return (n * (n * n * 15731u + 789221u) + 1376312589u) & 0x7fffffffu; }
-static unsigned h3(int x, int y, int z) { return hh((unsigned)(x * 73856093) ^ (unsigned)(y * 19349663) ^ (unsigned)(z * 83492791)); }
+static unsigned h3(int x, int y, int z) { return hh((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u); }
 
 // ===================================================================
 //  Palette: index 0 = empty. Each color has a day and a night version
@@ -128,30 +128,6 @@ static float VS;                 // voxel size of the model being built (world u
 
 static void begin(int w, int h, int d, float vs) { GW_ = w; GH_ = h; GD_ = d; VS = vs; voxBegin(w, h, d); }
 
-// Halves the scratch grid (w, h, d in/out): each 2x2x2 block becomes its most common
-// color (empty unless at least 3 of the 8 are filled)
-static unsigned char copyG[VOX_MAX * VOX_MAX * VOX_MAX];
-static void halve(int* w, int* h, int* d) {
-    int W = *w, H = *h, D = *d;
-    for (int y = 0; y < H; y++) for (int z = 0; z < D; z++) for (int x = 0; x < W; x++)
-        copyG[(y * D + z) * W + x] = (unsigned char)voxGet(x, y, z);
-    int w2 = (W + 1) / 2, h2 = (H + 1) / 2, d2 = (D + 1) / 2;
-    voxBegin(w2, h2, d2);
-    for (int y = 0; y < h2; y++) for (int z = 0; z < d2; z++) for (int x = 0; x < w2; x++) {
-        int cs[8], n = 0;
-        for (int k2 = 0; k2 < 8; k2++) {
-            int xx = x * 2 + (k2 & 1), yy = y * 2 + ((k2 >> 1) & 1), zz = z * 2 + (k2 >> 2);
-            if (xx >= W || yy >= H || zz >= D) continue;
-            int c = copyG[(yy * D + zz) * W + xx];
-            if (c) cs[n++] = c;
-        }
-        if (n < 3) continue;
-        int best = cs[0], bestN = 0;
-        for (int i = 0; i < n; i++) { int cnt = 0; for (int j = 0; j < n; j++) cnt += cs[j] == cs[i]; if (cnt > bestN) { bestN = cnt; best = cs[i]; } }
-        voxSet(x, y, z, best);
-    }
-    *w = w2; *h = h2; *d = d2;
-}
 // Meshes the scratch grid into model k (feet at y 0, centered on x/z), plus the
 // half- and quarter-resolution copies for far away
 static void finish(int k) {
@@ -161,7 +137,7 @@ static void finish(int k) {
     m->height = GH_ * VS;
     int w = GW_, h = GH_, d = GD_;
     for (int lod = 0; lod < 3; lod++) {
-        if (lod) halve(&w, &h, &d);
+        if (lod) voxHalve(&w, &h, &d);
         m->q[lod] = MESH.n;
         voxMesh(&MESH, ox, 0, oz, VS * (1 << lod));
         m->n[lod] = MESH.n - m->q[lod];

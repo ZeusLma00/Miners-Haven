@@ -4,12 +4,15 @@
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/places3d_preview.c (continued)
 //     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
-//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/deco3d.c $S/places3d.c \
+//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/deco3d.c $S/places3d.c $S/wares3d.c \
 //     $S/boards3d.c $S/font_data.c $S/vox3d.c $S/actors3d.c $S/portals3d.c -lm -o places3d_preview
 //   ./places3d_preview outdir       (writes .ppm files)
 #define main w3d_main
 #include "world3d_preview.c"
 #undef main
+#ifdef PL_NO_MAIN              // (quests3d_preview.c brings its own)
+#define main pl_main
+#endif
 #include "places3d.h"
 #include "boards3d.h"
 

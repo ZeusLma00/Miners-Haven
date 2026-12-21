@@ -2,11 +2,11 @@
 // player holding their rod (actors3d.c fishing pose) and each one's line,
 // bobber, bite, reel and catch leap (fish3d_geom.c), over the real town from
 // world3d_preview.c's software rasterizer. Build like actors3d_preview.c with
-// this file instead, plus source/fish3d_geom.c:
-//   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/coopfish_preview.c $S/fish3d_geom.c (continued)
+// this file instead, plus source/fish3d_geom.c + fishart.c:
+//   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/coopfish_preview.c $S/fish3d_geom.c $S/fishart.c (continued)
 //     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c \
 //     $S/facades_riv.c $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/vox3d.c $S/actors3d.c \
-//     $S/portals3d.c $S/deco3d.c $S/places3d.c $S/boards3d.c $S/font_data.c $S/wall3d.c $S/wardrobe3d.c -lm -o coopfish_preview
+//     $S/portals3d.c $S/deco3d.c $S/places3d.c $S/wares3d.c $S/boards3d.c $S/font_data.c $S/wall3d.c $S/wardrobe3d.c -lm -o coopfish_preview
 //   ./coopfish_preview outdir      (writes .ppm files)
 #define main world3d_preview_main
 #include "world3d_preview.c"
@@ -16,7 +16,7 @@
 
 static void fixTex(void) { for (int t = 0; t < NUM_TEX3; t++) if (!tex[t].pix) tex[t] = tex[TEX_MISC]; }
 
-static F3Vtx fv[24000];
+static F3Vtx fv[26000];
 static F3Lists fl;
 static Fish3DView VW;
 static Fish3DState ME;
@@ -51,7 +51,7 @@ static void frame(C3State* s, C3Camera* fixedCam, const char* dir, const char* n
     float r[3], u[3];
     viewAxes(r, u);
     c3Build(s, &cam, rects);
-    f3Build(fv, 24000, &VW, &ME, OTH, r, u, &fl);
+    f3Build(fv, 26000, &VW, &ME, OTH, r, u, &fl);
     if (!name) return;
     skyRects = 0;
     drawSky3D(cam.yaw, cam.pitch, 0.0f, s->frame);
@@ -84,7 +84,7 @@ static void camAt(C3Camera* c, float x, float y, float z, float tx, float ty, fl
 }
 
 static void fishState(Fish3DState* f, int state, int species, int r, int g, int b, bool drip) {
-    f->active = true; f->state = state; f->timer = 30; f->species = species;
+    f->active = true; f->state = state; f->timer = 30; f->species = species; f->showSp = -1;
     f->r = r; f->g = g; f->b = b; f->drip = drip;
     f->fishPos = 0.55f; f->fishVel = 0.002f; f->zonePos = 0.4f; f->zoneW = 0.25f; f->progress = 0.6f;
 }

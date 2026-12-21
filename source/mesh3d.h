@@ -38,7 +38,12 @@ void    meshSetView(const float eye[3], float yaw, float pitch, float fovyDeg, f
 void    meshNoView(void);
 bool    meshHidden(const float p[4][3]);
 int     meshBoxView(float x0, float y0, float z0, float x1, float y1, float z1);  // 0 off, 1 all on, 2 partly
+void    meshSetFar(float dist);           // after meshSetView: also hide what's further in front than this (lost in the fog)
+int     meshPointCode(const float p[3]);   // quad hidden = the codes of its 4 corners share a bit
 void    meshViewSkip(bool skip);
+// Which faces of an axis-aligned box can be seen: bit 0 +z, 1 -z, 2 +x, 3 -x, 4 +y, 5 -y (0 = box off screen).
+// closed: the box has a bottom face. All 63 while recording geometry or from inside the box.
+int     meshBoxSides(float x0, float y0, float z0, float x1, float y1, float z1, bool closed);
 // From outside the cave: also drop what can't be seen through the hole x0..x1, y0..y1 at depth z
 // (only while set; call after meshSetView, and meshNoPortal when done)
 void    meshSetPortal(float z, float x0, float x1, float y0, float y1);
@@ -52,6 +57,8 @@ int     meshQuadCount(int tex);
 void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[3]);
 void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);
 void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);   // already passed meshHidden
+int  meshRun(int tex, Vtx3** v);          // many quads at once: write them at *v (4 vertices each, no more than the return value)...
+void meshRunEnd(int tex, int quads);      // ...then say how many there are
 
 // ---- Recorded geometry: build something once, then copy it into the batches every frame ----
 // meshRecBegin turns view culling off (everything is kept) and marks where each batch is;

@@ -5,9 +5,9 @@
 #include "fish3d_shbin.h"
 #include <string.h>
 
-#define F3_MAX_VERTS 20000          // ~560 KB of linear memory (you + up to 3 teammates fishing)
+#define F3_MAX_VERTS 32000          // ~900 KB of linear memory: you + 3 teammates all landing big Drip fish at once
 
-Fish3DState fish3dState = { .species = -1, .castDist = 5 };
+Fish3DState fish3dState = { .species = -1, .showSp = -1, .castDist = 5 };
 F3Angler    fish3dOthers[F3_MAX_OTHERS];
 
 static DVLB_s*         dvlb;

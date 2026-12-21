@@ -378,11 +378,91 @@ static void drawGoldRush(int frame, float s) {
     }
 }
 
+// V1.7 Hermes: one sky effect per world event. Same 400-wide overlay and helpers as the meteors/gold rush.
+static void drawEmberStorm(int frame, float s) {           // Crimson: embers rise off the ground
+    E(0, 0, 400, 150, 200, 60, 30, (int)(24 * s));          // warm sky tint
+    for (int k = 0; k < 16; k++) {
+        u32 h = hash32(k * 37 + 11);
+        float life = 70.0f + (h % 4) * 12.0f;               // each ember lives a bit longer than the last
+        int li = (int)life - 8;
+        int t = (frame + k * 17) % (int)life;
+        if (t > li) continue;                              // brief gap between spark showers
+        float x = h % 400, y = 200.0f - t * (1.6f + (h >> 5) % 10 * 0.12f);   // rises, slowing near the top
+        if (y < 30.0f) continue;
+        float sway = sinf((frame + k * 9) * 0.08f) * 4.0f;
+        int a = (int)(255 * s * (t < li ? 1.0f : (li - t) / 8.0f));
+        E(x + sway, y, 2, 3, 255, 150, 40, a);             // ember body
+        E(x + sway, y, 1, 1, 255, 230, 150, a);            // hot core
+    }
+}
+static void drawAuroraNight(int frame, float s) {          // Frost: green/violet curtains + starry sky
+    E(0, 0, 400, 120, 30, 60, 120, (int)(20 * s));          // darker sky
+    for (int k = 0; k < 5; k++) {
+        float x = 40 + k * 70.0f + sinf(frame * 0.021f + k) * 18.0f;   // curtains sway slowly
+        int a = (int)((60 + (k * 37) % 40) * s);
+        for (int n = 0; n < 10; n++) {                     // vertical strips tapering downward
+            float y = 8.0f + n * (5.5f + (k % 2));
+            int w = n < 3 ? 10 : n < 6 ? 7 : 4;
+            E(x - w / 2.0f, y, w, 5, 80 + n * 6, 230 - n * 8, 160 + (k % 2) * 90, a);
+        }
+    }
+}
+static void drawSporeBloom(int frame, float s) {           // Fungal: slow drifting spores
+    E(0, 0, 400, 150, 60, 120, 50, (int)(18 * s));          // sickly green haze
+    for (int k = 0; k < 18; k++) {
+        u32 h = hash32(k * 53 + 7);
+        float x = fmodf(h % 400 + frame * ((h >> 8) % 3 - 1.6f) * 0.7f, 400.0f);   // drifts sideways slowly
+        float y = fmodf(((h >> 5) % 200) * 1.0f - frame * (0.5f + (h % 3) * 0.2f), 200.0f);   // floats upward and wraps
+        if (x < 0) x += 400;
+        float sway = sinf(frame * 0.04f + k) * 6.0f;
+        int a = (int)((90 + (k * 17) % 60) * s);
+        E(x + sway, y, 2, 2, 150, 230, 120, a);             // spore body
+        E(x + sway - 1, y - 1, 4, 4, 150, 230, 120, (int)(a / 3));   // soft glow ring
+    }
+}
+static void drawStarfall(int frame, float s) {             // Celestial: pale-blue streaks, steep dives
+    E(0, 0, 400, 150, 60, 90, 200, (int)(30 * s));          // cool blue tint
+    for (int k = 0; k < 14; k++) {
+        int period = 70 + k * 13;                           // staggered launches
+        int cyc = (frame + k * 53) / period, t = (frame + k * 53) % period;
+        if (t > 40) continue;
+        u32 h = hash32(cyc * 17 + k * 97);
+        float sx = 60 + h % 340, sy = 2.0f + (h >> 8) % 50;
+        float vx = -2.6f - (h % 3) * 0.3f, vy = 2.2f + ((h >> 4) % 3) * 0.4f;
+        float x = sx + vx * t, y = sy + vy * t;
+        int a = (int)(255 * s * (t < 30 ? 1.0f : (40 - t) / 10.0f));
+        for (int n = 8; n >= 1; n--) E(x - vx * n * 0.8f, y - vy * n * 0.8f, 2, 2, 160 + n * 10, 190 + n * 7, 255, a * (9 - n) / 9);
+        E(x - 1, y - 1, 4, 4, 230, 240, 255, a / 2 + 60);   // white-blue head
+        E(x, y, 2, 2, 255, 255, 255, a);
+    }
+}
+static void drawMarketDay(int frame, float s) {            // Haven: strings of swaying lanterns + warm shimmer
+    E(0, 0, 400, 150, 180, 120, 60, (int)(16 * s));         // warm golden tint
+    for (int row = 0; row < 2; row++) {                    // two lantern rows near the top of town
+        for (int k = 0; k < 9; k++) {
+            float x = 18 + k * 46.0f + sinf(frame * 0.035f + k * 1.3f) * 3.0f;   // sway gently
+            float y = 12.0f + row * 26.0f + sinf(frame * 0.05f + k) * 2.0f;
+            int a = (int)((140 + (k * 31) % 80) * s);
+            int r = 255, g = k % 2 ? 170 : 200, b = k % 2 ? 80 : 140;           // alternating warm hues
+            E(x - 2.0f, y - 2.0f, 8.0f, 9.0f, 255, 220, 130, (int)(a / 3));     // glow halo
+            E(x, y, 4.0f, 5.0f, r, g, b, a);                 // lantern body
+            E(x + 1.0f, y - 6.0f, 2.0f, 4.0f, 120, 120, 120, (int)(a / 2));     // hanging string
+        }
+    }
+}
+
 void drawTownWeather(int kind, int frame, float strength) {
     if (strength <= 0.01f) return;
     if (strength > 1) strength = 1;
     if (kind == TOWNWX_METEORS)  drawMeteors(frame, strength);
-    if (kind == TOWNWX_GOLDRUSH) drawGoldRush(frame, strength);
+    else if (kind == TOWNWX_GOLDRUSH) drawGoldRush(frame, strength);
+    else switch (kind) {                                                        // V1.7 Hermes: per-world events
+    case TOWNWX_EMBER:    drawEmberStorm(frame, strength);   break;
+    case TOWNWX_AURORA:   drawAuroraNight(frame, strength);  break;
+    case TOWNWX_SPORE:    drawSporeBloom(frame, strength);   break;
+    case TOWNWX_STARFALL: drawStarfall(frame, strength);     break;
+    default:              drawMarketDay(frame, strength);    break;             // Market Day
+    }
 }
 
 // For the 3D view: this world's river colors
@@ -392,3 +472,4 @@ void riversideWaterColors(int world, u8 deep[3], u8 mid[3], u8 top[3], u8 shine[
     const WaterLook* w = &WATER[world];
     for (int i = 0; i < 3; i++) { deep[i] = w->deep[i]; mid[i] = w->mid[i]; top[i] = w->top[i]; shine[i] = w->shine[i]; }
 }
+

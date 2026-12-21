@@ -5,6 +5,8 @@
 #include "boards3d.h"
 #include "tex3d.h"
 #include "vox3d.h"
+#include "wares3d.h"
+#include "bigjob3d.h"
 #include "actors3d.h"       // voxel pets in the pen
 #include "pets3d.h"         // pet speeds / hover heights (a newly adopted pet walks out of the pen)
 #include "shopkeep3d.h"      // the rebirth worlds' shopkeepers
@@ -78,13 +80,13 @@ static const Rect2 KEEP_CLEAR[] = {
 
 bool places3dKeepClear(float x, float z) {
     for (unsigned i = 0; i < sizeof KEEP_CLEAR / sizeof KEEP_CLEAR[0]; i++) if (inR(&KEEP_CLEAR[i], x, z)) return true;
-    return false;
+    return bigJob3dKeepClear(x, z);
 }
 bool places3dTownSolid(const C3State* s, float x, float z) {
     if (z > 40.0f || x > 16.0f || x < -24.0f) return false;
     if (s && shops3dOutsideSolid(s->cave, x, z)) return true;     // the props around a rebirth world's Shop
     for (unsigned i = 0; i < sizeof TOWN_SOLID / sizeof TOWN_SOLID[0]; i++) if (inR(&TOWN_SOLID[i], x, z)) return true;
-    return false;
+    return bigJob3dSolid(x, z);
 }
 
 // ---- spots ----
@@ -181,31 +183,37 @@ static void crectGlow(const float o[3], const float U[3], const float V[3], floa
 }
 // Plain colored box (no bottom face: never seen)
 static void cbox(float x0, float y0, float z0, float x1, float y1, float z1, int r, int g, int b) {
+    int seen = meshBoxSides(x0, y0, z0, x1, y1, z1, false);
+    if (!seen) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
     float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
     float V[5][3] = { { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, 0, sz } };
     static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
-    for (int i = 0; i < 5; i++) crect(o[i], U[i], V[i], r, g, b, SH[i]);
+    for (int i = 0; i < 5; i++) if (seen >> i & 1) crect(o[i], U[i], V[i], r, g, b, SH[i]);
 }
 // Textured box without the bottom face
 static void tbox(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvs) {
+    int seen = meshBoxSides(x0, y0, z0, x1, y1, z1, false);
+    if (!seen) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
     float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
     float V[5][3] = { { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, 0, sz } };
     float W[5] = { sx, sx, sz, sz, sx }, Hh[5] = { sy, sy, sy, sy, sz };
     static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
-    for (int i = 0; i < 5; i++) c3pFace(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], 0);
+    for (int i = 0; i < 5; i++) if (seen >> i & 1) c3pFace(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], 0);
 }
 static void tboxTint(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvs, const float tint[3]) {
+    int seen = meshBoxSides(x0, y0, z0, x1, y1, z1, false);
+    if (!seen) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
     float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
     float V[5][3] = { { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, 0, sz } };
     float W[5] = { sx, sx, sz, sz, sx }, Hh[5] = { sy, sy, sy, sy, sz };
     static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
-    for (int i = 0; i < 5; i++) c3pFaceTint(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], tint);
+    for (int i = 0; i < 5; i++) if (seen >> i & 1) c3pFaceTint(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], tint);
 }
 // A board-texture area on a quad (o top-left, U right, V down). minLight keeps it readable at night.
 static void boardFace(int area, const float o[3], const float U[3], const float V[3], float minLight, bool flipU) {
@@ -917,14 +925,14 @@ static void buildPetCorner(const C3State* s) {
             float y = flies ? 0.75f : 0.0f, L[3];
             c3pLight(pen[i].x, y + 0.3f, pen[i].z, 1.0f, L);
             bool moving = pen[i].wait <= 0 || fabsf(pen[i].tx - pen[i].x) + fabsf(pen[i].tz - pen[i].z) > 0.05f;
-            actors3dDrawPet(pet, pen[i].x, y, pen[i].z, pen[i].yaw, moving ? pen[i].walk + 0.001f : 0.0f, 0, s->frame, L, eye);
+            actors3dDrawPet(pet, pen[i].x, y, pen[i].z, pen[i].yaw, moving ? pen[i].walk + 0.001f : 0.0f, 0, s->frame, ACC_NONE, -1, 0, L, eye);
         }
         if (adopt.phase != AD_NONE && adopt.phase != AD_ARRIVED) {   // the pet you just adopted, on its way out to you
             float L[3];
             c3pLight(adopt.x, adopt.y + 0.3f, adopt.z, 1.0f, L);
             for (int k = 0; k < 3; k++) if (L[k] < 0.32f) L[k] = 0.32f;
             float hop = adopt.hop > 0 ? 0.3f * sinf((1.0f - adopt.hop / 22.0f) * (float)M_PI) : 0.0f;
-            actors3dDrawPet(adopt.pet, adopt.x, adopt.y + hop, adopt.z, adopt.yaw, adopt.walk + 0.001f, 0, s->frame, L, eye);
+            actors3dDrawPet(adopt.pet, adopt.x, adopt.y + hop, adopt.z, adopt.yaw, adopt.walk + 0.001f, 0, s->frame, ACC_NONE, -1, 0, L, eye);
         }
     }
     // Willow's stall: crate seat, table, sign arch, lantern
@@ -991,7 +999,9 @@ static void wagonWheel(float wx, float wy, float wz, float r) {
     cbox(wx - 0.09f, wy - 0.09f, wz - 0.09f, wx + 0.09f, wy + 0.09f, wz + 0.09f, 230, 190, 90);   // brass hub
 }
 
-// The striped canvas roof: an arch over the body, gold and purple stripes running across
+// The striped canvas roof: an arch over the body, gold stripes and the world's own color
+// (Haven purple, Crimson red, Frost blue, Fungal green, Celestial midnight)
+static const unsigned char ROOF[5][3] = { { 96, 52, 150 }, { 156, 36, 40 }, { 62, 128, 190 }, { 66, 128, 62 }, { 44, 38, 112 } };
 static void wagonRoof(void) {
     const int N = 8;
     float cx = (WAG_X0 + WAG_X1) * 0.5f, hw = (WAG_X1 - WAG_X0) * 0.5f + 0.12f, h = 0.78f;
@@ -999,7 +1009,7 @@ static void wagonRoof(void) {
     float zs = WAG_Z0 - 0.15f, ze = WAG_Z1 + 0.15f, dz = (ze - zs) / STR;
     for (int k = 0; k < STR; k++) {
         bool gold = k & 1;
-        int r = gold ? 236 : 96, g = gold ? 196 : 52, b = gold ? 90 : 150;
+        int r = gold ? 236 : ROOF[townWorld][0], g = gold ? 196 : ROOF[townWorld][1], b = gold ? 90 : ROOF[townWorld][2];
         float z0 = zs + k * dz, z1 = z0 + dz;
         for (int i = 0; i < N; i++) {
             float a0 = i * (float)M_PI / N, a1 = (i + 1) * (float)M_PI / N;
@@ -1015,7 +1025,7 @@ static void wagonRoof(void) {
             float a0 = i * (float)M_PI / N, a1 = (i + 1) * (float)M_PI / N;
             float p[4][3] = { { cx, WAG_Y1, z }, { cx + cosf(a0) * hw, WAG_Y1 + sinf(a0) * h, z },
                               { cx + cosf(a1) * hw, WAG_Y1 + sinf(a1) * h, z }, { cx, WAG_Y1, z } };
-            cquad(p, 104, 58, 158, 0.75f, 0);
+            cquad(p, ROOF[townWorld][0], ROOF[townWorld][1], ROOF[townWorld][2], 0.8f, 0);
         }
         for (int i = 0; i <= N; i++) {                          // a wooden hoop around the end
             float a = i * (float)M_PI / N;
@@ -1099,7 +1109,9 @@ static void buildWagon(const C3State* s) {
     // the body: purple panels, a darker skirt, gold trim, the counter window on the west side
     float bx0 = WAG_X0, bx1 = WAG_X1;
     cbox(bx0, WAG_Y0, WAG_Z0, bx1, WAG_Y0 + 0.16f, WAG_Z1, 90, 50, 80);                    // skirt
-    cbox(bx0 + 0.04f, WAG_Y0 + 0.16f, WAG_Z0, bx1, WAG_Y1, WAG_Z1, 128, 70, 110);          // east half + ends
+    cbox(bx0 + 0.52f, WAG_Y0 + 0.16f, WAG_Z0, bx1, WAG_Y1, WAG_Z1, 128, 70, 110);          // east half; the west half leaves the window open
+    cbox(bx0 + 0.04f, WAG_Y0 + 0.16f, WAG_Z0, bx0 + 0.52f, WAG_Y1, WAG_WIN_Z0, 128, 70, 110);
+    cbox(bx0 + 0.04f, WAG_Y0 + 0.16f, WAG_WIN_Z1, bx0 + 0.52f, WAG_Y1, WAG_Z1, 128, 70, 110);
     // west wall around the window (left, right, below, above)
     cbox(bx0, WAG_Y0 + 0.16f, WAG_Z0, bx0 + 0.06f, WAG_Y1, WAG_WIN_Z0, 128, 70, 110);
     cbox(bx0, WAG_Y0 + 0.16f, WAG_WIN_Z1, bx0 + 0.06f, WAG_Y1, WAG_Z1, 128, 70, 110);
@@ -1137,26 +1149,29 @@ static void buildWagon(const C3State* s) {
         float p[4][3] = { { bx0, 1.8f, z }, { bx0, 1.77f, z }, { bx0 - 0.48f, 1.16f, z }, { bx0 - 0.48f, 1.19f, z } };
         cquad(p, 70, 66, 70, 0.9f, 0);
     }
-    // potions on the counter and the shelf: bobbing glints, glowing at night
-    static const unsigned char POT[6][3] = { { 255, 210, 60 }, { 120, 230, 255 }, { 120, 255, 140 }, { 255, 110, 200 }, { 255, 150, 60 }, { 180, 120, 255 } };
-    for (int i = 0; i < 10; i++) {
-        bool shelf = i >= 6;
-        int c = shelf ? (i * 2) % 6 : i;
-        float z = shelf ? WAG_WIN_Z0 + 0.5f + (i - 6) * 0.65f : WAG_WIN_Z0 + 0.3f + i * 0.48f;
-        float x = shelf ? bx0 + 0.38f : bx0 - 0.25f, y = shelf ? 1.46f : 1.17f;
-        float w = 0.07f + 0.015f * (i % 2), hgt = 0.16f + 0.05f * (i % 3);
-        float pulse = 0.75f + 0.25f * sinf(frameNow * 0.06f + i * 1.7f);
-        float rgb[3] = { POT[c][0] / 255.0f * pulse, POT[c][1] / 255.0f * pulse, POT[c][2] / 255.0f * pulse };
-        float o[3] = { x - w, y + hgt, z - w }, U[3] = { 0, 0, w * 2 }, V[3] = { 0, -hgt, 0 };
-        crectGlow(o, U, V, rgb[0], rgb[1], rgb[2]);            // the bottle's front, lit from within
-        float o2[3] = { x - w, y + hgt, z + w }, U2[3] = { w * 2, 0, 0 };
-        crectGlow(o2, U2, V, rgb[0] * 0.75f, rgb[1] * 0.75f, rgb[2] * 0.75f);
-        float o3[3] = { x + w, y + hgt, z - w };
-        crectGlow(o3, U, V, rgb[0] * 0.75f, rgb[1] * 0.75f, rgb[2] * 0.75f);
-        float o4[3] = { x - w, y + hgt, z - w }, U4[3] = { w * 2, 0, 0 };
-        crectGlow(o4, U4, V, rgb[0] * 0.75f, rgb[1] * 0.75f, rgb[2] * 0.75f);
-        cbox(x - w * 0.5f, y + hgt, z - w * 0.5f, x + w * 0.5f, y + hgt + 0.06f, z + w * 0.5f, 200, 190, 170);   // cork
-        if (s->night) { float gc[3] = { rgb[0] * 0.22f, rgb[1] * 0.22f, rgb[2] * 0.22f }; c3pSprite(MT_GLOW, x, y + hgt * 0.5f, z, 0.45f, gc); }
+    // the wares: bottles on the counter and the shelf, this world's own brew turning in the middle
+    float wl[3], eye[3];
+    c3pLight(bx0 - 0.3f, 1.3f, 30.0f, 1.0f, wl);
+    c3pCamera(eye, NULL, NULL);
+    bool near = (eye[0] - bx0) * (eye[0] - bx0) + (eye[2] - 30.0f) * (eye[2] - 30.0f) < 13.0f * 13.0f;
+    for (int i = 0; i < 9; i++) {
+        bool shelf = i >= 4;
+        static const float CZ[4] = { 28.85f, 29.35f, 30.65f, 31.15f };
+        float z = shelf ? WAG_WIN_Z0 + 0.45f + (i - 4) * 0.52f : CZ[i], x = shelf ? bx0 + 0.38f : bx0 - 0.25f, y = shelf ? 1.46f : 1.17f;
+        const unsigned char* c = WARE_LIQUID[(i * 2 + i / 3) % 6];
+        if (near) wareBottle(i % WARE_BOTTLES, (i * 2 + i / 3) % 6, x, y, z, i * 1.3f, wl);
+        else {                                                 // from afar: a glint of the right color
+            float o[3] = { x - 0.09f, y + 0.24f, z - 0.09f }, U[3] = { 0, 0, 0.18f }, V[3] = { 0, -0.24f, 0 };
+            crectGlow(o, U, V, c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f);
+        }
+        if (s->night) { float gc[3] = { c[0] / 1500.0f, c[1] / 1500.0f, c[2] / 1500.0f }; c3pSprite(MT_GLOW, x, y + 0.12f, z, 0.45f, gc); }
+    }
+    {
+        const unsigned char* c = WARE_BREW_RGB[townWorld];
+        float pulse = 0.85f + 0.15f * sinf(frameNow * 0.07f), gc[3] = { c[0] / 600.0f * pulse, c[1] / 600.0f * pulse, c[2] / 600.0f * pulse };
+        cbox(bx0 - 0.42f, 1.17f, 29.82f, bx0 - 0.08f, 1.21f, 30.18f, 110, 50, 120);            // on a cushion of its own
+        wareBrew(townWorld, bx0 - 0.25f, 1.21f, 30.0f, frameNow * 0.02f, wl);
+        c3pSprite(MT_GLOW, bx0 - 0.3f, 1.55f, 30.0f, s->night ? 1.15f : 0.8f, gc);
     }
     wagonRoof();
     // steps at the back door, the shafts out front
@@ -1193,6 +1208,18 @@ static void buildWagon(const C3State* s) {
         }
         cbox(bx - r - 0.01f, 0.15f, bz - r - 0.01f, bx + r + 0.01f, 0.2f, bz + r + 0.01f, 70, 66, 70);
         cbox(bx - r - 0.01f, 0.55f, bz - r - 0.01f, bx + r + 0.01f, 0.6f, bz + r + 0.01f, 70, 66, 70);
+        // the Star Exchange: a velvet cloth and a Star Shard floating over it
+        cbox(bx - 0.24f, 0.75f, bz - 0.24f, bx + 0.24f, 0.775f, bz + 0.24f, 60, 40, 120);
+        cbox(bx - 0.27f, 0.5f, bz - 0.12f, bx - 0.24f, 0.775f, bz + 0.12f, 60, 40, 120);
+        cbox(bx - 0.28f, 0.5f, bz - 0.12f, bx - 0.24f, 0.53f, bz + 0.12f, 236, 196, 90);
+        float sy = 1.22f + 0.05f * sinf(frameNow * 0.045f), full[3] = { 1, 1, 1 };
+        wareStar(bx, sy, bz, frameNow * 0.025f, 1.05f, full);
+        float gs = 0.30f + 0.08f * sinf(frameNow * 0.09f), gc[3] = { gs, gs * 0.8f, gs * 0.35f };
+        c3pSprite(MT_GLOW, bx, sy, bz, 1.0f, gc);
+        for (int i = 0; i < 3; i++) {                          // sparkles rising off it
+            float t = ((frameNow + i * 30) % 90) / 90.0f, a = i * 2.1f + frameNow * 0.02f, e = 0.8f * (t < 0.3f ? t / 0.3f : 1 - (t - 0.3f) / 0.7f), sc[3] = { e, e * 0.9f, e * 0.6f };
+            c3pSprite(MT_SPARK, bx + cosf(a) * 0.3f, 0.95f + t * 0.7f, bz + sinf(a) * 0.3f, 0.12f, sc);
+        }
     }
     {
         float o[3] = { 15.75f, 0.02f, WAG_WIN_Z0 + 0.1f }, U[3] = { 0, 0, WAG_WIN_Z1 - WAG_WIN_Z0 - 0.2f }, V[3] = { 1.15f, 0, 0 };
@@ -1217,10 +1244,12 @@ void places3dBuildTownPart(const C3State* s, int part) {
     c3pCamera(eye, NULL, NULL);
     voxFrame(eye);
     if (!modelsBuilt) buildModels();
+    if (part != 2) bigJob3dBuildStatic(s);
     if (part == 1) { buildWardrobe(s); shops3dBuildOutside(s, 1); return; }
     // Stats Board: the chalkboard (art x 4..96, y 118..162); Quest Board: the cork (x 10..100, y 120..164)
     boardOnFacade(FAC_STATS, FAC_STATS, BOARD_STATS, 4, 118, 96, 162);
     boardOnFacade(s->questReady ? FAC_QUEST_READY : FAC_QUEST, FAC_QUEST, BOARD_QUEST, 10, 120, 100, 164);
+    bigJob3dBuildDynamic(s);                                        // the Big Job's contract and its crystal
     float dw = (eye[0] - WARD_X) * (eye[0] - WARD_X) + (eye[2] - WARD_Z) * (eye[2] - WARD_Z);
     if (part == 0 && dw < 60.0f * 60.0f) buildWardrobe(s);
     if (part == 0) shops3dBuildOutside(s, 1);
