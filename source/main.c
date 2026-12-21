@@ -1241,6 +1241,7 @@ static long long baseWorthOf(int type, int count) {   // for cash rewards: no po
     double v = (double)count * orePriceX100(type) / 100.0 * (double)baseValuePermille() / 1000.0;
     return v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
 }
+static int       earnHistN;            // minutes of income remembered (see incomePerMinute)
 static long long saleBoostExtra;       // what potions/weather added to sales (not saved), kept out of incomePerMinute()
 static void noteSale(long long total) {
     long long b = sellBoostPct();
@@ -2352,6 +2353,7 @@ static bool convertOldSave(const char* path) {
 // Copies the parsed key/value pairs into the game
 static void applySave(void) {
     wxFrames = wxGap = 0;                     // the weather isn't saved: a loaded game starts under a clear sky
+    earnHistN = 0; saleBoostExtra = 0;        // nor what the last game earned per minute (it sets fish cash and Merchant prices)
     nextCave = nextFloorN = -1;               // nor is the next floor's preview: it belonged to the last game
     const char* cs = getStr("curCave");
     curCave = 0;
@@ -3511,6 +3513,11 @@ static void claimQuest(int i) {
     }
     if (q->recipe >= 0) {                                          // ore rewards need room in the bag first (chase #59)
         int need = questRewardOre(q), room = backpackCap() - backpackCount();
+        if (need > backpackCap()) {                                // (an empty bag wouldn't do either: upgrades reset on a rebirth)
+            setToast("Needs %d backpack slots: upgrade it at the Shop", need);
+            playSfx(SFX_DENY);
+            return;
+        }
         if (need > room) {
             setToast("Bag too full! Free %d more slot%s to claim this", need - (room > 0 ? room : 0), need - (room > 0 ? room : 0) == 1 ? "" : "s");
             playSfx(SFX_DENY);
@@ -4809,7 +4816,6 @@ static u32 mixHash(u32 n) {
 // Merchant prices are "minutes of income", so they stay fair at every stage.
 #define INCOME_MINUTES 10
 static long long earnHist[INCOME_MINUTES];   // potion-free earnings at the start of each of the last 10 minutes
-static int       earnHistN;
 static long long baseEarned(void) { return statEarned - saleBoostExtra; }   // money earned minus potion/weather sale boosts
 static void incomeTick(void) {
     if (frameCount % 3600 != 0) return;      // once a minute
@@ -7801,15 +7807,15 @@ static void drawPetBottom(void) {
 }
 
 static void drawPetTab(void) {
-    drawTextf(AL_RIGHT, 372, 20, 0.36f, grey(), "Raised in %s", CAVES[curCave].name);
+    drawTextf(AL_LEFT, 212, 20, 0.36f, grey(), "%.*s pets", (int)strcspn(CAVES[curCave].name, " "), CAVES[curCave].name);
     int f = petWorldFirst(curCave);
     for (int i = f; i < f + PETS_PER_WORLD; i++) {
         int row = i - f;
-        float y = 40 + row * 26;
+        float y = 39 + row * 30;
         bool sel = (row == menuSel);
         const PetInfo* p = &PETS[i];
-        shopRow(y, 24, sel);
-        drawPetAt(38, y + 11, i, 1.0f);
+        shopRow(y, 28, sel);
+        drawPetAt(38, y + 13, i, 1.0f);
         int lv = petLevel(i);
         float w = drawTextf(AL_LEFT, 52, y - 2, 0.46f, white(), "%s", p->name);
         if (petOwned[i]) {
@@ -7818,34 +7824,34 @@ static void drawPetTab(void) {
                 drawTextf(AL_LEFT, 57 + w, y, 0.34f, lv >= PET_ABILITY_LEVEL ? green() : grey(),
                           lv >= PET_ABILITY_LEVEL ? "%s" : "Lv 5: %s", PET_ABILITY[i].name);
             int pct = p->dmgPct * (100 + PET_DMG_PER_LEVEL * (lv - 1)) / 100;
-            float x2 = 52 + drawTextf(AL_LEFT, 52, y + 11, 0.37f, grey(), "Every %d.%ds, %d%% tap dmg%s",
+            float x2 = 52 + drawTextf(AL_LEFT, 52, y + 13, 0.37f, grey(), "Every %d.%ds, %d%% tap dmg%s",
                                       p->interval / 60, p->interval % 60 / 6, pct, p->canCrit ? ", crits" : "");
-            if (lv >= PET_MAX_LEVEL) drawTextf(AL_LEFT, x2 + 8, y + 11, 0.37f, gold(), "MAX LEVEL");
+            if (lv >= PET_MAX_LEVEL) drawTextf(AL_LEFT, x2 + 8, y + 13, 0.37f, gold(), "MAX LEVEL");
             else {
                 int lo = petXpFor(lv), hi = petXpFor(lv + 1);
-                rect(x2 + 8, y + 15, 50, 4, 50, 52, 76, 255);
-                rect(x2 + 8, y + 15, 50.0f * (petXp[i] - lo) / (hi - lo), 4, 120, 200, 255, 255);
-                drawTextf(AL_LEFT, x2 + 62, y + 11, 0.34f, grey(), "%d/%d XP", petXp[i], hi);
+                rect(x2 + 8, y + 17, 50, 4, 50, 52, 76, 255);
+                rect(x2 + 8, y + 17, 50.0f * (petXp[i] - lo) / (hi - lo), 4, 120, 200, 255, 255);
+                drawTextf(AL_LEFT, x2 + 62, y + 13, 0.34f, grey(), "%d/%d XP", petXp[i], hi);
             }
             if (accSel[i] > ACC_NONE)
-                drawTextf(AL_RIGHT, 368, y + 15, 0.34f, C2D_Color32(210, 175, 255, 255), "%s", ACC_INFO[accSel[i]].name);
+                drawTextf(AL_RIGHT, 368, y + 16, 0.34f, C2D_Color32(210, 175, 255, 255), "%s", ACC_INFO[accSel[i]].name);
         } else
-            drawTextf(AL_LEFT, 52, y + 11, 0.37f, grey(), "Mines every %d.%ds for %d%% of your tap damage%s",
-                      p->interval / 60, p->interval % 60 / 6, p->dmgPct, p->canCrit ? ", can crit" : "");
-        if (petActive == i || petActive2 == i) drawTextf(AL_RIGHT, 368, y + 3, 0.45f, green(), "FOLLOWING");
-        else if (petOwned[i])  drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(185, 185, 195, 255), "RESTING");
+            drawTextf(AL_LEFT, 52, y + 13, 0.37f, grey(), "Every %d.%ds, %d%% tap dmg%s",
+                      p->interval / 60, p->interval % 60 / 6, p->dmgPct, p->canCrit ? ", crits" : "");
+        if (petActive == i || petActive2 == i) drawTextf(AL_RIGHT, 368, y + 2, 0.45f, green(), "FOLLOWING");
+        else if (petOwned[i])  drawTextf(AL_RIGHT, 368, y + 2, 0.45f, C2D_Color32(185, 185, 195, 255), "RESTING");
         else {
             drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= p->cost ? green() : red(), "$%s", moneyStr(p->cost));
         }
     }
     {   // one-time upgrade: Second Pet Slot
-        float y = 40 + PETS_PER_WORLD * 26;
+        float y = 39 + PETS_PER_WORLD * 30;
         bool sel = (menuSel == PETS_PER_WORLD);
-        shopRow(y, 24, sel);
+        shopRow(y, 28, sel);
         rect(31, y + 3, 6, 12, 120, 110, 150, 255);              // two little leash tags
         rect(39, y + 5, 6, 12, 255, 210, 90, 255);
         drawTextf(AL_LEFT, 52, y - 2, 0.46f, white(), "Second Pet Slot");
-        drawTextf(AL_LEFT, 52, y + 11, 0.37f, grey(), "One-time upgrade: two pets follow you and mine together");
+        drawTextf(AL_LEFT, 52, y + 13, 0.37f, grey(), "Two pets follow you and mine together");
         if (petSlot2) drawTextf(AL_RIGHT, 368, y + 3, 0.45f, green(), "OWNED");
         else {
             char c[24];
@@ -7854,15 +7860,15 @@ static void drawPetTab(void) {
         }
     }
     {   // every world's pets at a glance: the other worlds' pets are raised at their own Pet Corner
-        float x = 26, y = 40 + (PETS_PER_WORLD + 1) * 26 + 2;
-        x += drawTextf(AL_LEFT, x, y, 0.33f, grey(), "Adopted:") + 8;
+        float x = 26, y = 39 + (PETS_PER_WORLD + 1) * 30 + 4;
+        x += drawTextf(AL_LEFT, x, y, 0.33f, grey(), "Adopted:") + 5;
         for (int c = 0; c < NUM_CAVES; c++) {
             int have = 0;
             for (int k = 0; k < PETS_PER_WORLD; k++) if (petOwned[petWorldFirst(c) + k]) have++;
             char nm[16]; int k = 0;
             for (const char* q = CAVES[c].name; *q && *q != ' ' && k < 15; q++) nm[k++] = *q;
             nm[k] = 0;
-            x += drawTextf(AL_LEFT, x, y, 0.33f, c == curCave ? gold() : have == PETS_PER_WORLD ? green() : grey(), "%s %d/%d", nm, have, PETS_PER_WORLD) + 9;
+            x += drawTextf(AL_LEFT, x, y, 0.33f, c == curCave ? gold() : have == PETS_PER_WORLD ? green() : grey(), "%s %d/%d", nm, have, PETS_PER_WORLD) + 5;
         }
     }
     int sp = menuSel < PETS_PER_WORLD ? f + menuSel : -1;
@@ -7977,16 +7983,18 @@ static void drawStats(void) {
         drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: scroll   L/R: page   B: close");
     } else {
         int n = NUM_TYPES - STONE;
-        int perCol = (n + 1) / 2;
-        float rowH = perCol > 0 && 165.0f / perCol < 15.0f ? 165.0f / perCol : 15.0f;
+        int perCol = (n + 2) / 3;                              // three columns: two ran the rows into each other
+        float rowH = perCol > 0 && 168.0f / perCol < 15.0f ? 168.0f / perCol : 15.0f;
         for (int k = 0; k < n; k++) {
             int t = STONE + k;
-            float x = 30 + (k / perCol) * 176, y = 42 + (k % perCol) * rowH;
+            float x = 26 + (k / perCol) * 118, y = 42 + (k % perCol) * rowH;
             bool seen = oreMined[t] > 0;
-            rect(x, y + 3, 9, 9, BLOCKS[t].r, BLOCKS[t].g, BLOCKS[t].b, seen ? 255 : 90);
-            drawTextf(AL_LEFT, x + 14, y, 0.4f, seen ? white() : C2D_Color32(145, 145, 165, 255), "%s", BLOCKS[t].name);
-            fmtNum(v, sizeof(v), oreMined[t]);
-            drawTextf(AL_RIGHT, x + 164, y, 0.4f, seen ? green() : C2D_Color32(145, 145, 165, 255), "%s", v);
+            rect(x, y + 3, 8, 8, BLOCKS[t].r, BLOCKS[t].g, BLOCKS[t].b, seen ? 255 : 90);
+            drawTextf(AL_LEFT, x + 12, y, 0.38f, seen ? white() : C2D_Color32(145, 145, 165, 255), "%s", BLOCKS[t].name);
+            if (oreMined[t] < 10000) fmtNum(v, sizeof(v), oreMined[t]);
+            else if (oreMined[t] < 1000000) snprintf(v, sizeof(v), "%dK", (int)(oreMined[t] / 1000));
+            else snprintf(v, sizeof(v), "%s", moneyStr(oreMined[t]));
+            drawTextf(AL_RIGHT, x + 110, y, 0.38f, seen ? green() : C2D_Color32(145, 145, 165, 255), "%s", v);
         }
         drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Ore mined in total     Left/Right: switch page   B: close");
     }
@@ -8214,7 +8222,7 @@ static void drawSellMenu(void) {
     if (sellScroll + SELL_ROWS_SHOWN < rows) drawTextf(AL_RIGHT, 364, 44 + SELL_ROWS_SHOWN * 22 - 6, 0.38f, grey(), "v");
 
     drawTextf(AL_CENTER, 200, 200, 0.42f, green(), "Whole backpack is worth $%s", moneyStr(sellTotal()));
-    drawTextf(AL_CENTER, 200, 218, 0.36f, grey(), "Up/Down: ore   Left/Right: -/+1   L/R: -/+10   X: all   A: sell   B: close");
+    drawTextf(AL_CENTER, 200, 218, 0.36f, grey(), "Left/Right: -/+1   L/R: -/+10   X: all   A: sell   B: close");
 }
 
 static void drawCaves(void) {
