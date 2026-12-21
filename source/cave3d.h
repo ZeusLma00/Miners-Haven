@@ -97,7 +97,8 @@ typedef struct {
     bool portalOpen, templeOpen, merchantHere, questReady, hasCart;
     float walkMul;             // Walk Speed upgrade: walk + sprint x this (1.0 = base, 0 = unset, treated as 1.0)
     int  pets[2];              // -1 = none
-    int  petAcc[2];            // V1.7 Hermes idea 9: accessory worn by each following pet (pet3d enum)
+    int  petAcc[2];            // what each following pet wears (ACC_*, pets3d.h)
+    int  petTricks[2];         // the tricks each one knows (bit per TRICK_*, pets3d.h)
     int  targetCx, targetCy;   // block under the crosshair (-1 = none)
     int  partnerCx, partnerCy; // first nearby teammate's aimed block (-1 = none); every one is in mate[]
     bool night;                // lamps glow
@@ -112,6 +113,7 @@ typedef struct {
     // riding the cart (else the first one here).
     C3Mate mate[C3_MATES];
     bool fishing;              // you're fishing: the miner holds the rod (actors3d.c), the pickaxe is put away
+    bool hideYou;              // don't draw you: the Trophy Walk's camera would have you in the picture
     bool bigDock;              // co-op: the dock has a wide end with 4 fishing spots (c3DockSpot)
     bool partner; float partnerX, partnerZ, partnerYaw; int partnerAnim;
     int  room;                 // ROOM_* you're inside (ROOM_NONE = the town + cave)

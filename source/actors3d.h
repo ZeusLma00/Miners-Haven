@@ -21,6 +21,9 @@ bool actors3dPetReady(int slot, int cx, int cy, bool fallback2d);
 void actors3dPetHit(int slot);                                       // the pet just struck its block (attack animation)
 // Call: the pet drops what it's doing and hurries back to you (pops over if it's far)
 void actors3dPetCall(int slot);
+// "Do a trick!": pet slot does TRICK_* (pets3d.h) as soon as it stands still. False = it isn't out.
+bool actors3dPetTrick(int slot, int trick);
+int  actors3dPetTrickNow(int slot);            // the trick it's doing or about to do, -1 = none
 bool actors3dPetFlies(int pet);                                      // Bat, Baby Dragon: hover instead of walking
 
 // ---- for other 3D code (rooms, NPCs) ----

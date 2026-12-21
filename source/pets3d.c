@@ -1234,93 +1234,228 @@ static PetModel* AM;
 static const PetAnim* AA;
 
 // ===================================================================
-//  V1.7 Hermes idea 9: pet accessories. One small mesh per kind, baked lazily
-//  (same OOM-safe pattern as the pets). Each pet has an anchor part (+ a lift so
-//  the thing sits ONTOP); meshes are built around their own origin so one bake
-//  fits every pet. Hats ride the generic body transform — they bob/walk/lunge with
-//  the pet but don't follow individual anim quirks. Deliberately chunky: it has to
-//  read at 1/28 scale and across the fog.
+//  Accessories (V1.7, idea 9): what a pet wears. Each is modeled once around its own origin, front
+//  to -z: hats from the rim up, 11 voxels wide inside; glasses round the middle of the eyes; neck
+//  pieces round the top of the chest. FIT[] says where each pet wears them, and they ride the part
+//  of the body they sit on, so they nod, turn and flip along with the pet.
 // ===================================================================
-
-static void accBuildBandana(PetModel* P) {    // a cloth band around the head + two hanging tails
-    pc(0, 200, 54, 60, 0);                     // crimson cloth
-    pc(1, 150, 38, 44, 0);                     // darker fold / knot
-    partBegin(-7, -5, -7, 7, 5, 7);            // generous window: shapes clamp inside it
-    RBox(-5.0f,  0.0f, -5.0f,  5.0f, 2.5f, 5.0f, 1.0f, 0);   // the band itself
-    RBox(-5.0f, -4.0f,  3.5f, -3.5f, 0.5f, 5.0f, 0.5f, 1);   // left tail
-    RBox( 3.5f, -3.0f,  3.5f,  5.0f, 0.5f, 5.0f, 0.5f, 1);   // right tail (shorter = wind-blown feel)
-    V(0, 2, 4, 1);                                               // the knot at the front
-    partEnd(&P->part[0], 0, 0, 0);           // pivot at the anchor point: every pet lines up
-}
-
-static void accBuildCrown(PetModel* P) {      // a little gold crown with one gem
-    pc(0, 255, 214, 84, 40);                   // warm gold (slight glow so it shines indoors)
-    pc(1, 60, 190, 230, 60);                    // the gem: cold blue
-    partBegin(-6, -1, -6, 6, 7, 6);
-    RBox(-4.0f, 0.0f, -4.0f, 4.0f, 2.0f, 4.0f, 1.5f, 0);        // ring base
-    for (int s = 0; s < 4; s++) {            // four spikes at the corners
-        float sx = (s & 1) ? 3.0f : -3.0f, sz = (s & 2) ? 3.0f : -3.0f;
-        RBox(sx - 0.8f, 2.0f, sz - 0.8f, sx + 0.8f, 4.5f, sz + 0.8f, 0.4f, 0);
+static float hyp(float a, float b) { return sqrtf(a * a + b * b); }
+static void accBandana(void) {               // a red kerchief with white dots, knotted at the back
+    pc(1, 206, 44, 52, 0); pc(2, 150, 26, 38, 0); pc(3, 250, 240, 232, 0); pc(4, 232, 84, 84, 0);
+    partBegin(-8, -7, -8, 8, 8, 12);
+    RBoxC(-6.4f, -6, -6.4f, 6.4f, 4.6f, 6.4f, 4.0f, 0, 1);
+    for (int y = 0; y < 8; y++) for (int z = -8; z < 8; z++) for (int x = -8; x < 8; x++) {
+        if (!Gt(x, y, z)) continue;
+        if (y < 1) V(x, y, z, 2);
+        else if (((x + 20 + (z & 4 ? 2 : 0)) & 3) == 1 && ((z + y + 20) & 3) == 1) V(x, y, z, 3);
+        else if (y == 4) V(x, y, z, 4);
     }
-    V(0, 3, 3, 1);                                                 // gem on the front face
-    partEnd(&P->part[0], 0, 0, 0);
+    B(-1, 0, 6, 2, 3, 9, 2); B(-1, 1, 6, 2, 3, 8, 1);                     // the knot + its two tails
+    B(-4, -1, 7, -1, 1, 9, 1); B(-5, -4, 8, -3, 0, 9, 1); B(-6, -6, 8, -4, -3, 9, 2);
+    B(2, -1, 7, 4, 1, 9, 1); B(3, -4, 8, 5, 0, 9, 1); B(4, -5, 8, 6, -3, 9, 2);
 }
-
-static void accBuildParty(PetModel* P) {      // a striped party cone with a pom
-    pc(0, 250, 90, 140, 0);                   // pink tiers
-    pc(1, 250, 250, 250, 0);                   // white tier / pom
-    pc(2, 60, 170, 240, 30);                    // blue tip
-    partBegin(-5, -1, -5, 5, 9, 5);
-    RBox(-3.0f, 0.0f, -3.0f, 3.0f, 2.0f, 3.0f, 1.0f, 0);         // wide brim band
-    RBox(-2.0f, 2.0f, -2.0f, 2.0f, 4.0f, 2.0f, 0.5f, 1);         // white middle tier
-    RBox(-1.0f, 4.0f, -1.0f, 1.0f, 6.0f, 1.0f, 0.4f, 2);         // blue tip tier
-    V( 0, 7, 0, 1); V( 1, 7, 0, 1); V(-1, 7, 0, 1); V(0, 7, 1, 1); V(0, 8, 0, 1);   // the pom
-    partEnd(&P->part[0], 0, 0, 0);
+static void accCrown(void) {                 // gold with five points, jewels, a velvet cap inside
+    pc(1, 246, 192, 58, 0); pc(2, 255, 232, 134, 0); pc(3, 176, 118, 30, 0); pc(4, 150, 30, 62, 0); pc(5, 255, 74, 96, 1); pc(6, 92, 210, 255, 1); pc(7, 120, 240, 150, 1);
+    partBegin(-8, 0, -8, 8, 11, 8);
+    for (int z = -8; z < 8; z++) for (int x = -8; x < 8; x++) {
+        float d = hyp(x + 0.5f, z + 0.5f), a = atan2f(x + 0.5f, -(z + 0.5f)), pt = cosf(a * 5);
+        if (d < 5.2f) { for (int y = 0; y < (d < 3.4f ? 5 : 4); y++) V(x, y, z, 4); continue; }
+        if (d > 6.7f) continue;
+        int h = 4 + (int)(pt > 0 ? pt * 4.4f : 0);
+        for (int y = 0; y < h; y++) V(x, y, z, y == 0 ? 3 : y == 1 || y == h - 1 ? 2 : 1);
+    }
+    for (int k = 0; k < 5; k++) {                                          // a pearl on every point, a jewel under it
+        float a = k * 1.2566f; int x = (int)floorf(sinf(a) * 6.0f), z = (int)floorf(-cosf(a) * 6.0f);
+        V(x, 8, z, 2); V(x, 9, z, 2);
+        int gx = (int)floorf(sinf(a) * 6.9f), gz = (int)floorf(-cosf(a) * 6.9f), c = 5 + k % 3;
+        V(gx, 2, gz, c); V(gx, 3, gz, c); if (k == 0) { V(gx - 1, 2, gz, c); V(gx - 1, 3, gz, c); }
+    }
 }
-
-static void accBuildWorldHat(PetModel* P) {   // a wide-brimmed explorer hat
-    pc(0, 120, 84, 52, 0);                      // worn leather brown
-    pc(1, 90, 62, 38, 0);                        // darker band
-    partBegin(-9, -1, -9, 9, 7, 9);
-    RBox(-7.0f,  0.0f, -7.0f,  7.0f, 1.0f,  7.0f, 2.0f, 0);     // the brim: flat and wide
-    RBoxC(-3.0f, 1.0f, -3.0f,  3.0f, 5.0f,  3.0f, 2.0f, 1, 0); // rounded crown
-    RBox(-3.0f,  1.0f, -3.0f,  3.0f, 2.0f,  3.0f, 1.0f, 1);     // band around the crown base
-    partEnd(&P->part[0], 0, 0, 0);
+static void accParty(void) {                 // a striped cone with a pom-pom
+    pc(1, 250, 92, 150, 0); pc(2, 255, 246, 236, 0); pc(3, 84, 196, 250, 0); pc(4, 255, 222, 90, 0);
+    partBegin(-6, 0, -6, 6, 17, 6);
+    for (int y = 0; y < 13; y++) {
+        float r = 5.6f * (1 - y / 13.5f);
+        for (int z = -6; z < 6; z++) for (int x = -6; x < 6; x++) {
+            float d = hyp(x + 0.5f, z + 0.5f);
+            if (d > r + 0.2f) continue;
+            float a = atan2f(z + 0.5f, x + 0.5f) / 6.2832f + 1 + y * 0.085f;
+            int k = (int)(a * 6) % 3;
+            V(x, y, z, y == 0 ? 4 : k == 0 ? 1 : k == 1 ? 2 : 3);
+        }
+    }
+    RBox(-2, 12.6f, -2, 2, 16.4f, 2, 1.6f, 4); V(-2, 14, -1, 2); V(1, 15, 0, 2); V(0, 13, -2, 2);
 }
+static void accExplorer(void) {              // a leather hat, brim curled at the sides, a feather in the band
+    pc(1, 150, 104, 60, 0); pc(2, 112, 74, 42, 0); pc(3, 66, 44, 32, 0); pc(4, 184, 136, 84, 0); pc(5, 226, 66, 52, 0); pc(6, 255, 206, 96, 0);
+    partBegin(-11, 0, -10, 11, 14, 10);
+    for (int z = -10; z < 10; z++) for (int x = -11; x < 11; x++) {
+        float d = hyp((x + 0.5f) / 10.4f, (z + 0.5f) / 9.2f), ax = fabsf(x + 0.5f);
+        if (d > 1) continue;
+        int y = ax > 9 ? 3 : ax > 7.6f ? 2 : ax > 6.2f ? 1 : 0;
+        V(x, y, z, d > 0.9f ? 2 : 1); if (y) V(x, y - 1, z, 2);
+    }
+    RBoxC(-5.8f, -4, -6.2f, 5.8f, 8, 6.2f, 2.6f, 0, 1);
+    B(-1, 7, -5, 1, 9, 4, 0); B(-2, 7, -7, 2, 9, -4, 0); Rc(-6, 6, -7, 6, 7, 7, 4);  // the pinch in the crown
+    for (int z = -8; z < 8; z++) for (int x = -8; x < 8; x++) for (int y = 1; y < 3; y++) if (Gt(x, y, z) && fabsf(x + 0.5f) < 6.2f && fabsf(z + 0.5f) < 6.6f) V(x, y, z, 3);
+    B(-1, 1, -7, 1, 3, -6, 6);
+    for (int k = 0; k < 9; k++) { V(6, 2 + k, 1 + k / 3, 5); V(6, 2 + k, 2 + k / 3, k & 1 ? 6 : 5); }
+}
+static void accMiner(void) {                 // a yellow hard hat with a lamp that glows
+    pc(1, 250, 196, 48, 0); pc(2, 255, 226, 116, 0); pc(3, 190, 134, 28, 0); pc(4, 84, 86, 98, 0); pc(5, 255, 250, 196, 1); pc(6, 130, 132, 146, 0);
+    partBegin(-9, 0, -11, 9, 9, 9);
+    RBoxC(-6.8f, -7, -6.8f, 6.8f, 6.4f, 6.8f, 5.0f, 0, 1);
+    for (int z = -11; z < 9; z++) for (int x = -9; x < 9; x++) {           // a rim, longer in front
+        float d = hyp((x + 0.5f) / 7.8f, (z + 0.5f + 0.8f) / (z < 0 ? 9.4f : 7.6f));
+        if (d <= 1 && !Gt(x, 0, z)) V(x, 0, z, 3);
+    }
+    for (int z = -7; z < 7; z++) for (int x = -1; x < 1; x++) { int t = topY(x, z); if (t > 0) { V(x, t, z, 2); V(x, t + 1, z, 2); } }   // the ridge
+    B(-3, 1, -9, 3, 6, -6, 4); B(-2, 2, -10, 2, 5, -9, 5); B(-3, 5, -9, 3, 6, -6, 6);   // the lamp
+}
+static void accFlowers(void) {               // a ring of leaves and flowers
+    static const unsigned char C[4] = { 3, 4, 5, 6 };
+    pc(1, 76, 150, 66, 0); pc(2, 118, 196, 90, 0); pc(3, 255, 132, 176, 0); pc(4, 255, 250, 244, 0); pc(5, 184, 132, 255, 0); pc(6, 255, 150, 72, 0); pc(7, 255, 224, 88, 0);
+    partBegin(-10, -1, -10, 10, 6, 10);
+    for (int z = -8; z < 8; z++) for (int x = -8; x < 8; x++) {
+        float d = hyp(x + 0.5f, z + 0.5f);
+        if (d > 5.2f && d < 7.0f) { V(x, 0, z, (x * 3 + z * 5) & 2 ? 1 : 2); if ((x * 7 + z * 3) & 2) V(x, 1, z, 2); if (((x + z) & 3) == 0) V(x, -1, z, 1); }
+    }
+    for (int k = 0; k < 8; k++) {
+        float a = k * 0.7854f; int x = (int)floorf(sinf(a) * 7.0f), z = (int)floorf(-cosf(a) * 7.0f), c = C[k & 3], big = !(k & 1);
+        B(x - 1, 0, z - 1, x + 2, 3, z + 2, c);
+        if (big) { B(x - 1, 1, z - 2, x + 2, 2, z + 3, c); B(x - 2, 1, z - 1, x + 3, 2, z + 2, c); B(x, 0, z - 1, x + 1, 4, z + 2, c); }
+        V(x, big ? 4 : 3, z, 7);
+        int fx = x + (int)roundf(sinf(a) * 2), fz = z - (int)roundf(cosf(a) * 2);
+        V(fx, 1, fz, 7);
+    }
+}
+static void accBow(void) {                   // a bow tie, dotted
+    pc(1, 60, 116, 226, 0); pc(2, 34, 70, 160, 0); pc(3, 240, 246, 255, 0); pc(4, 104, 160, 250, 0);
+    partBegin(-7, -4, -2, 7, 4, 2);
+    for (int x = -6; x < 6; x++) {
+        float ax = fabsf(x + 0.5f), h = 1.0f + ax * 0.5f;
+        for (int y = -4; y < 4; y++) if (fabsf(y + 0.5f) < h) for (int z = -1; z < 1; z++)
+            V(x, y, z, fabsf(y + 0.5f) > h - 1 ? 2 : z == -1 && ((int)ax + (y + 8) * 2) % 5 == 2 ? 3 : 1);
+    }
+    B(-1, -2, -2, 1, 2, 1, 4); B(-1, -2, -2, 1, -1, 1, 2);
+}
+static void accShades(void) {                // dark glasses, a glint on each lens
+    pc(1, 20, 18, 28, 0); pc(2, 58, 60, 86, 0); pc(3, 236, 244, 255, 1); pc(4, 246, 196, 64, 0);
+    partBegin(-8, -4, -2, 8, 3, 9);
+    for (int s = -1; s < 2; s += 2) {
+        for (int x = 1; x < 7; x++) for (int y = -3; y < 2; y++) if (!((x == 1 || x == 6) && y == -3)) V(s < 0 ? -1 - x : x, y, -1, y == 1 ? 1 : (x + y) & 4 ? 2 : 1);
+        int g = s < 0 ? -5 : 3;
+        V(g, 0, -2, 3); V(g + 1, -1, -2, 3); V(g + 1, 0, -2, 3);
+        B(s < 0 ? -8 : 7, 0, -1, s < 0 ? -7 : 8, 2, 8, 1); V(s < 0 ? -8 : 7, 1, -1, 4);
+    }
+    B(-1, 0, -1, 1, 2, 0, 1);
+}
+static void accWizard(void) {                // a tall hat bent at the tip, stars and a moon on it
+    pc(1, 70, 52, 168, 0); pc(2, 48, 34, 122, 0); pc(3, 104, 84, 214, 0); pc(4, 255, 232, 120, 1); pc(5, 244, 190, 62, 0);
+    partBegin(-10, 0, -10, 10, 20, 14);
+    for (int z = -10; z < 10; z++) for (int x = -10; x < 10; x++) { float d = hyp(x + 0.5f, z + 0.5f); if (d < 9.6f) V(x, 0, z, d > 8.4f ? 3 : 2); }
+    for (int y = 0; y < 18; y++) {
+        float r = 6.3f * powf(1 - y / 18.6f, 0.85f), oz = y > 8 ? (y - 8) * (y - 8) * 0.075f : 0, ox = y > 11 ? (y - 11) * 0.3f : 0;
+        for (int z = -8; z < 14; z++) for (int x = -8; x < 10; x++)
+            if (hyp(x + 0.5f - ox, z + 0.5f - oz) < r) V(x, y, z, y < 1 ? 2 : y < 3 ? 5 : (y * 3 + x) % 7 == 0 ? 3 : 1);
+    }
+    front(-1, 6, 4); front(0, 6, 4); front(-1, 7, 4); front(0, 7, 4); front(-2, 6, 4); front(1, 7, 4); front(0, 5, 4); front(-1, 8, 4);   // a star
+    for (int k = 0; k < 9; k++) {                                          // little ones all round
+        float a = k * 2.4f; int y = 4 + (k * 5) % 11;
+        for (int d = 9; d > 0; d--) { int x = (int)floorf(sinf(a) * d), z = (int)floorf(cosf(a) * d + (y > 8 ? (y - 8) * (y - 8) * 0.075f : 0)); if (Gt(x, y, z)) { V(x, y, z, 4); break; } }
+    }
+    for (int k = 0; k < 2; k++) V(4, 18 + k, 7, 5);
+}
+static void accHalo(void) {                  // a ring of light floating over the head
+    pc(1, 255, 226, 110, 1); pc(2, 255, 250, 206, 1);
+    partBegin(-8, 0, -8, 8, 9, 8);
+    for (int z = -8; z < 8; z++) for (int x = -8; x < 8; x++) {
+        float d = hyp(x + 0.5f, z + 0.5f);
+        if (d > 4.6f && d < 6.6f) { V(x, 5, z, d < 5.6f ? 2 : 1); if (d > 5.0f && d < 6.2f) V(x, 6, z, 2); }
+    }
+}
+static void accChain(void) {                 // the Drip fish's gold chain, a diamond on it
+    pc(1, 246, 194, 62, 0); pc(2, 255, 236, 146, 0); pc(3, 178, 122, 30, 0); pc(4, 130, 232, 255, 1); pc(5, 236, 252, 255, 1);
+    partBegin(-9, -10, -4, 9, 5, 9);
+    for (int k = 0; k <= 40; k++) {
+        float a = (k / 40.0f - 0.5f) * 2.7f, x = sinf(a) * 7.0f, y = -5.0f * cosf(a) + 1.0f, z = -2.0f + (1 - cosf(a)) * 5.0f;
+        int xi = (int)floorf(x), yi = (int)floorf(y), zi = (int)floorf(z);
+        B(xi, yi, zi, xi + 1, yi + 2, zi + 2, (k / 2) & 1 ? 1 : 2);
+    }
+    B(-2, -9, -4, 2, -4, -2, 1); B(-2, -9, -4, 2, -8, -2, 3); B(-1, -8, -4, 1, -5, -3, 4); V(-1, -6, -4, 5);
+}
+enum { AT_HAT, AT_EYES, AT_NECK };
+static const struct { void (*build)(void); int at; } ACCS[ACC_N] = {
+    { NULL, 0 }, { accBandana, AT_HAT }, { accBow, AT_NECK }, { accParty, AT_HAT }, { accShades, AT_EYES }, { accMiner, AT_HAT }, { accFlowers, AT_HAT },
+    { accChain, AT_NECK }, { accExplorer, AT_HAT }, { accWizard, AT_HAT }, { accCrown, AT_HAT }, { accHalo, AT_HAT },
+};
+static PetModel accModels[ACC_N];
 
-static const void* builds[ACC_N] = { NULL, accBuildBandana, accBuildCrown, accBuildParty, accBuildWorldHat };
-static PetModel accModels[ACC_N];             // one per kind; ACC_NONE's slot is never touched
-
-// Where each pet wears things: anchor part + lift so it sits on top (bodies/heads differ). Values are
-// first guesses — adjust per-pet here after seeing them on hardware or in the deco3d preview.
-static const struct { int part; float dy; } ACC_ANC[PETS3D_N] = {
-    { MO_HEAD,  4.0f }, { BA_BODY,  9.0f }, { GO_HEAD,  5.0f }, { DR_HEAD,  5.0f }, { FX_HEAD,  4.0f },
-    { CR_BODY,  7.0f }, { IM_BODY, 10.0f }, { YE_HEAD,  4.0f }, { OW_HEAD,  4.0f }, { SH_CAP,   3.0f },
-    { TO_BODY,  6.0f }, { MT_BODY,  5.0f }, { RB_HEAD,  4.0f }, { WH_BODY,  6.0f }, { PH_HEAD,  4.0f },
+// Where each pet wears things, in its model's voxels (x is always the middle): the body part it
+// rides, height, depth, size, and how far it leans back
+typedef struct { signed char part; float y, z, s, rx; } AccFit;
+static const AccFit FIT[PETS3D_N][3] = {
+    //  hat                                     eyes                                    neck
+    { { MO_HEAD,  19.5f, -9.0f, 1.10f, 0 },    { MO_HEAD, 13.0f, -17.0f, 1.0f, 0 },    { MO_HEAD, 7.4f, -17.3f, 0.75f, 0 } },      // Mole
+    { { BA_BODY,  18.5f, -0.5f, 0.70f, 0 },    { BA_BODY, 15.0f, -5.5f, 0.8f, 0 },     { BA_BODY, 9.5f, -5.0f, 0.8f, 0 } },       // Bat
+    { { GO_HEAD,  30.5f, -0.5f, 1.05f, 0 },    { GO_HEAD, 27.0f, -6.5f, 0.95f, 0 },    { GO_TORSO, 19.0f, -8.3f, 1.1f, 0 } },     // Rock Golem
+    { { DR_HEAD,  22.5f, -10.0f, 0.80f, 0 },   { DR_HEAD, 19.5f, -15.5f, 0.85f, 0 },   { DR_BODY, 12.0f, -7.0f, 0.9f, 0 } },      // Baby Dragon
+    { { CR_BODY,  15.0f, 1.0f, 1.00f, 0 },     { CR_BODY, 16.5f, -7.0f, 0.95f, 0 },    { CR_BODY, 8.6f, -7.3f, 0.9f, 0 } },       // Magma Crab
+    { { IM_BODY,  21.0f, -1.5f, 0.85f, 0 },    { IM_BODY, 16.0f, -6.5f, 0.95f, 0 },    { IM_BODY, 9.5f, -5.0f, 0.8f, 0 } },       // Cinder Imp
+    { { FX_HEAD,  25.5f, -9.5f, 0.70f, 0 },    { FX_HEAD, 22.5f, -14.5f, 0.75f, 0 },   { FX_BODY, 15.5f, -10.0f, 0.8f, 0 } },     // Crystal Fox
+    { { YE_HEAD,  29.5f, -2.0f, 1.10f, 0 },    { YE_HEAD, 25.0f, -9.7f, 1.0f, 0 },     { YE_BODY, 16.2f, -8.3f, 1.05f, 0 } },      // Yeti Cub
+    { { OW_HEAD,  23.5f, -0.5f, 0.85f, 0 },    { OW_HEAD, 20.0f, -7.0f, 1.0f, 0 },     { OW_BODY, 11.8f, -6.3f, 0.8f, 0 } },      // Snow Owl
+    { { SH_CAP,   25.0f, 0.0f, 0.90f, 0 },     { SH_BODY, 11.0f, -6.0f, 0.8f, 0 },     { SH_BODY, 6.4f, -6.3f, 0.62f, 0 } },       // Shroomling
+    { { TO_BODY,  13.0f, 1.0f, 1.00f, 0 },     { TO_BODY, 14.0f, -7.4f, 1.0f, 0 },     { TO_BODY, 6.6f, -9.8f, 0.7f, 0 } },       // Spore Toad
+    { { MT_BODY,  15.5f, -8.0f, 0.55f, 0 },    { MT_BODY, 13.0f, -11.5f, 0.6f, 0 },    { MT_BODY, 9.0f, -9.0f, 0.6f, 0 } },       // Glow Moth
+    { { RB_HEAD,  23.5f, -3.0f, 0.75f, 0 },    { RB_HEAD, 19.5f, -8.5f, 0.85f, 0 },    { RB_BODY, 13.0f, -7.0f, 0.8f, 0 } },      // Moon Rabbit
+    { { WH_BODY,  17.5f, -8.0f, 1.00f, 0 },    { WH_BODY, 12.0f, -16.0f, 1.1f, 0 },    { WH_BODY, 7.6f, -17.3f, 0.85f, 0 } },      // Star Whale
+    { { PH_HEAD,  22.5f, -7.0f, 0.60f, 0 },    { PH_HEAD, 20.0f, -11.0f, 0.65f, 0 },   { PH_BODY, 13.0f, -6.0f, 0.8f, 0 } },      // Astral Phoenix
 };
 
-// Bake one accessory kind — mirrors model()'s flow exactly: windowed shapes into a scratch buffer,
-// then one malloc. On OOM we mark it built with n=0 and simply never draw it (no retries, no crash).
+// An accessory's mesh, built the first time a pet wears it (NULL when there's no memory: it isn't drawn)
 static PetModel* accM(int kind) {
     if (kind <= ACC_NONE || kind >= ACC_N) return NULL;
     PetModel* P = &accModels[kind];
-    if (P->built) return P;
-    memset(P, 0, sizeof *P);
-    static VoxQuad scratch[PET_QUADS];
-    P->mesh.q = scratch; P->mesh.n = 0; P->mesh.cap = PET_QUADS;
-    CUR = P; MIR = false;
-    ((void (*)(PetModel*))builds[kind])(P);                        // fills pal[] and P->part[0] (via partEnd)
-    P->quads = (VoxQuad*)malloc(sizeof(VoxQuad) * (P->mesh.n ? P->mesh.n : 1));
-    if (!P->quads) { P->mesh.n = 0; P->quads = scratch; }       // out of memory: draw nothing rather than crash
-    else memcpy(P->quads, scratch, sizeof(VoxQuad) * P->mesh.n);
-    P->mesh.q = P->quads; P->mesh.cap = P->mesh.n;
-    P->built = true;
-    return P;
+    if (!P->built) {
+        memset(P, 0, sizeof *P);
+        VoxQuad* scratch = (VoxQuad*)malloc(sizeof(VoxQuad) * PET_QUADS);
+        if (!scratch) return NULL;
+        P->mesh.q = scratch; P->mesh.cap = PET_QUADS;
+        CUR = P; MIR = false;
+        ACCS[kind].build();
+        partEnd(&P->part[0], 0, 0, 0);
+        P->quads = (VoxQuad*)malloc(sizeof(VoxQuad) * (P->mesh.n ? P->mesh.n : 1));
+        if (P->quads) memcpy(P->quads, scratch, sizeof(VoxQuad) * P->mesh.n);
+        else P->mesh.n = 0;
+        P->mesh.q = P->quads; P->mesh.cap = P->mesh.n;
+        free(scratch);
+        P->built = true;
+    }
+    return P->mesh.n ? P : NULL;
 }
+
+// ---- drawing a pet's parts ----
+// A trick adds to what the pet's own animation does: extra turns per part (PX_), on top of it
+static VoxXf PXF[PET_PARTS];     // where each part was drawn (accessories and trick effects hang on these)
+static struct { bool on; float r[3], s; } PX_[PET_PARTS];
+static const VoxCol* APAL;      // the colors it's drawn in (its own, or all gold for a statue)
+static VoxWQ* bakeTo;           // a statue is being baked: the quads go here, placed in the world
+static int bakeN;
 static void drawP(int i, const VoxXf* xf) {
     const PPart* p = &AM->part[i];
-    if (AA->lo) voxDraw(&AM->mesh, p->l0, p->l1, xf, AM->pal, AA->L);
-    else        voxDraw(&AM->mesh, p->q0, p->q1, xf, AM->pal, AA->L);
+    PXF[i] = *xf;
+    if (PX_[i].on) {
+        VoxXf* t = &PXF[i];
+        if (PX_[i].r[1] != 0) voxXfRotY(t, PX_[i].r[1]);
+        if (PX_[i].r[0] != 0) voxXfRotX(t, PX_[i].r[0]);
+        if (PX_[i].r[2] != 0) voxXfRotZ(t, PX_[i].r[2]);
+        if (PX_[i].s != 1) voxXfScale(t, PX_[i].s);
+        xf = t;
+    }
+    if (bakeTo) { bakeN += voxBakeWorld(&AM->mesh, AA->lo ? p->l0 : p->q0, AA->lo ? p->l1 : p->q1, xf, bakeTo + bakeN); return; }
+    if (AA->lo) voxDraw(&AM->mesh, p->l0, p->l1, xf, APAL, AA->L);
+    else        voxDraw(&AM->mesh, p->q0, p->q1, xf, APAL, AA->L);
 }
 static void at(VoxXf* out, const VoxXf* parent, int i) { *out = *parent; voxXfTrans(out, AM->part[i].pv[0], AM->part[i].pv[1], AM->part[i].pv[2]); }
 
@@ -1622,6 +1757,270 @@ float pets3dReach(int pet) {
 }
 int pets3dQuads(int pet, bool lo) { if (!okPet(pet)) return 0; PetModel* P = model(pet); return lo ? P->loQuads : P->hiQuads; }
 
+// ===================================================================
+//  Tricks (V1.7, idea 9): four every pet can learn, and one of its own at the top level. trickPose
+//  moves the pet (its whole body, single parts, or its own attack animation), trickFx adds the bits
+//  that fly around. Both only depend on t (0..1 through the trick), so there's nothing to keep.
+// ===================================================================
+int pets3dTrickLen(int trick) { return trick == TRICK_STAR ? 110 : trick == TRICK_WIGGLE ? 60 : 48; }
+
+// up over [a, b], stays, back down over [c, d]
+static float hold(float t, float a, float b, float c, float d) { return smooth01((t - a) / (b - a)) * (1 - smooth01((t - c) / (d - c))); }
+static void turnPart(int i, float rx, float ry, float rz) {
+    if (!PX_[i].on) { PX_[i].on = true; PX_[i].s = 1; }
+    PX_[i].r[0] += rx; PX_[i].r[1] += ry; PX_[i].r[2] += rz;
+}
+static void sizePart(int i, float s) { turnPart(i, 0, 0, 0); PX_[i].s = s; }
+static void about(VoxXf* x, float cy, float rx, float ry, float rz) {      // turn round a point cy above the feet
+    voxXfTrans(x, 0, cy, 0); voxXfRotY(x, ry); voxXfRotX(x, rx); voxXfRotZ(x, rz); voxXfTrans(x, 0, -cy, 0);
+}
+static void strikeAt(PetAnim* a, float st) { a->strike = 1; a->st = clampf(st, 0, 1); a->atk = sinf(a->st * M_PI); }
+
+static void trickPose(int pet, int trick, float t, VoxXf* x, PetAnim* a) {
+    const float TAU = 2 * M_PI;
+    float up = sinf(t * M_PI), squash = hold(t, 0, 0.1f, 0.1f, 0.22f) + hold(t, 0.84f, 0.92f, 0.92f, 1);   // knees bend before and after a jump
+    a->mv = 0;
+    switch (trick) {
+    case TRICK_SPIN: voxXfTrans(x, 0, up * 8 - squash * 1.5f, 0); voxXfRotY(x, smooth01(t) * TAU); return;
+    case TRICK_BOW: { float b = hold(t, 0, 0.3f, 0.65f, 1); voxXfTrans(x, 0, 0, b * 3); voxXfRotX(x, -b * 0.55f); return; }
+    case TRICK_WIGGLE: {                                                    // a little side-to-side dance
+        float e = hold(t, 0, 0.12f, 0.88f, 1), w = sinf(t * TAU * 4);
+        voxXfTrans(x, w * 2.5f * e, fabsf(cosf(t * TAU * 4)) * 2 * e, 0); voxXfRotZ(x, -w * 0.2f * e); voxXfRotY(x, w * 0.3f * e);
+        return;
+    }
+    case TRICK_FLIP: voxXfTrans(x, 0, up * 18 - squash * 2, 0); about(x, 10, smooth01((t - 0.12f) / 0.76f) * TAU, 0, 0); return;
+    default: break;
+    }
+    switch (pet) {
+    case 0: {                                                               // Mole: digs itself in, pops out again
+        float dn = hold(t, 0.08f, 0.38f, 0.60f, 0.70f), out = hold(t, 0.62f, 0.74f, 0.76f, 0.92f);
+        voxXfTrans(x, 0, -dn * 30 + out * 12, 0); voxXfRotY(x, dn * 9.42f * (t < 0.5f ? 1 : 0));
+        if (t < 0.4f) a->strike = 1;                                        // paws going
+        break;
+    }
+    case 1: {                                                               // Bat: hangs upside down, wrapped in its wings
+        float k = hold(t, 0.05f, 0.25f, 0.78f, 0.98f), sway = sinf(t * 18) * 0.12f * k;
+        voxXfTrans(x, 0, k * 6, 0); about(x, 14, 0, 0, k * M_PI + sway);
+        turnPart(BA_WING_L, 0, k * 1.2f, 0); turnPart(BA_WING_R, 0, -k * 1.2f, 0);
+        break;
+    }
+    case 2:                                                                 // Rock Golem: pounds the ground, twice
+        if (t > 0.06f && t < 0.94f) strikeAt(a, fmodf((t - 0.06f) / 0.44f, 1));
+        { float hit = fmodf((t - 0.06f) / 0.44f, 1); if (t > 0.06f && t < 0.94f && hit > 0.62f) voxXfTrans(x, 0, 2.5f * sinf((hit - 0.62f) / 0.38f * M_PI), 0); }
+        break;
+    case 3: {                                                               // Baby Dragon: rears up and breathes fire
+        float k = hold(t, 0.05f, 0.25f, 0.80f, 0.98f);
+        voxXfTrans(x, 0, k * 4, k * 2); voxXfRotX(x, k * 0.28f); turnPart(DR_HEAD, -k * 0.12f + sinf(t * 40) * 0.03f * k, sinf(t * 12) * 0.4f * k, 0);
+        break;
+    }
+    case 4: {                                                               // Magma Crab: a claw dance
+        float e = hold(t, 0, 0.1f, 0.9f, 1), b = sinf(t * TAU * 3);
+        voxXfTrans(x, b * 6 * e, fabsf(cosf(t * TAU * 3)) * 2.5f * e, 0); voxXfRotZ(x, -b * 0.15f * e); voxXfRotY(x, smooth01((t - 0.6f) / 0.3f) * TAU);
+        turnPart(CR_CLAW_L, (b > 0 ? 1.0f : 0.3f) * e, 0, 0); turnPart(CR_CLAW_R, (b > 0 ? 0.3f : 1.0f) * e, 0, 0);
+        a->ph = t * 20; a->mv = e;
+        break;
+    }
+    case 5: {                                                               // Cinder Imp: juggles a ring of fire
+        float e = hold(t, 0.05f, 0.25f, 0.8f, 1);
+        voxXfTrans(x, 0, e * 5, 0); voxXfRotY(x, smooth01(t) * TAU * 2);
+        turnPart(IM_ARM_L, 2.0f * e, 0, 0); turnPart(IM_ARM_R, 2.0f * e, 0, 0); sizePart(IM_FLAME, 1 + 0.3f * e);
+        break;
+    }
+    case 6: {                                                               // Crystal Fox: chases its tail, then sits there dizzy
+        float k = clampf(t / 0.72f, 0, 1), e = hold(t, 0, 0.1f, 0.62f, 0.74f);
+        voxXfRotY(x, smooth01(k) * TAU * 3); voxXfTrans(x, 5 * e, 0, 0); voxXfRotZ(x, -0.16f * e);
+        a->mv = e; a->ph = t * 60;
+        turnPart(FX_HEAD, 0, -0.6f * e, t > 0.72f ? sinf((t - 0.72f) * 40) * 0.25f * (1 - t) * 3.5f : 0); turnPart(FX_TAIL, 0, 0.9f * e, 0);
+        break;
+    }
+    case 7: {                                                               // Yeti Cub: tosses a snowball up, it lands on its head
+        float k = hold(t, 0.05f, 0.2f, 0.50f, 0.62f);
+        if (k > 0) { a->strike = 1; a->st = 0.5f * k; a->atk = 0; }         // both arms overhead
+        float bonk = t > 0.78f ? sinf(clampf((t - 0.78f) / 0.16f, 0, 1) * M_PI) : 0;
+        voxXfTrans(x, 0, -bonk * 2, 0); turnPart(YE_HEAD, 0.35f * hold(t, 0.4f, 0.55f, 0.7f, 0.8f) + bonk * 0.3f, 0, t > 0.8f ? sinf(t * 90) * 0.12f * (1 - t) * 5 : 0);
+        break;
+    }
+    case 8:                                                                 // Snow Owl: turns its head all the way round
+        turnPart(OW_HEAD, 0, smooth01((t - 0.08f) / 0.34f) * TAU - smooth01((t - 0.52f) / 0.34f) * TAU, 0);
+        voxXfTrans(x, 0, sinf(t * TAU) * 1.5f, 0);
+        break;
+    case 9: {                                                               // Shroomling: holds its breath, puffs out a cloud of spores
+        float in = hold(t, 0.05f, 0.40f, 0.42f, 0.50f), p = hold(t, 0.42f, 0.50f, 0.55f, 0.9f);
+        voxXfTrans(x, 0, -in * 1.5f + p * 7, 0); sizePart(SH_CAP, 1 - in * 0.18f + p * 0.22f);
+        turnPart(SH_ARM_L, 0, 0, -p * 1.0f); turnPart(SH_ARM_R, 0, 0, p * 1.0f);
+        break;
+    }
+    case 10:                                                                // Spore Toad: snaps a fly out of the air
+        if (t > 0.55f && t < 0.75f) strikeAt(a, (t - 0.55f) / 0.20f);
+        else if (t >= 0.75f) voxXfTrans(x, 0, fabsf(sinf((t - 0.75f) * 25)) * 2 * (1 - t) * 4, 0);     // gulp
+        else voxXfRotY(x, sinf(t * 23) * 0.22f * (t < 0.5f ? 1 : 0));                                 // eyes on it
+        break;
+    case 11: {                                                              // Glow Moth: loops the loop
+        float k = smooth01((t - 0.08f) / 0.84f), g = k * TAU * 2;
+        voxXfTrans(x, 0, 14 - 14 * cosf(g), -14 * sinf(g)); about(x, 12, g, 0, 0);
+        break;
+    }
+    case 12: {                                                              // Moon Rabbit: one slow hop as if there were no gravity
+        float h = sinf(clampf((t - 0.12f) / 0.76f, 0, 1) * M_PI);
+        voxXfTrans(x, 0, h * 26 - (t < 0.12f ? sinf(t / 0.12f * M_PI) * 2 : 0), 0); voxXfRotY(x, smooth01((t - 0.12f) / 0.76f) * TAU);
+        turnPart(RB_LEG_L, h * 0.8f, 0, 0); turnPart(RB_LEG_R, h * 0.8f, 0, 0);
+        break;
+    }
+    case 13: {                                                              // Star Whale: dives, comes up spouting
+        float dv = hold(t, 0.02f, 0.18f, 0.2f, 0.36f), r = hold(t, 0.25f, 0.45f, 0.75f, 1);
+        voxXfTrans(x, 0, -dv * 8 + r * 8, 0); voxXfRotX(x, -dv * 0.4f + r * 0.35f); turnPart(WH_TAIL, sinf(t * 30) * 0.4f * r, 0, 0);
+        break;
+    }
+    case 14: {                                                              // Astral Phoenix: burns down to a spark and is born again
+        float gone = hold(t, 0.22f, 0.46f, 0.54f, 0.72f), flare = hold(t, 0.55f, 0.7f, 0.8f, 1);
+        voxXfTrans(x, 0, gone * 8 + flare * 6, 0); voxXfRotY(x, smooth01(t / 0.7f) * TAU * 3);
+        voxXfScale(x, 1 - gone * 0.94f);
+        turnPart(PH_WING_L, 0, 0, -flare * 0.6f); turnPart(PH_WING_R, 0, 0, flare * 0.6f);
+        break;
+    }
+    }
+}
+
+// one flying bit at (x, y, z) in xf's voxels, h = half its size in voxels; light NULL = it glows
+static void bit(const VoxXf* xf, float x, float y, float z, float h, float r, float g, float b, const float* light) {
+    if (h <= 0.05f) return;
+    float p[3] = { x, y, z }, w[3], rgb[3] = { r, g, b }, k = h * VPX * 0.95f;
+    voxXfApply(xf, p, w);
+    if (light) voxLitCube(w, k, rgb, light); else voxGlowCube(w, k, rgb);
+}
+static float rnd(int i, int k) { return (float)(hsh((unsigned)(i * 131 + k * 7919 + 17)) & 1023) / 1023.0f; }
+
+// g = where it stands (model voxels, not moved by the trick), b = the moved body
+static void trickFx(int pet, float t, const VoxXf* g, const VoxXf* b, const float L[3]) {
+    const float TAU = 2 * M_PI;
+    switch (pet) {
+    case 0:                                                                 // dirt flying out of the hole, a little mound
+        for (int i = 0; i < 16; i++) {
+            bool out = i >= 8;
+            float s = out ? 0.62f + rnd(i, 1) * 0.05f : 0.10f + (i % 8) * 0.032f, k = (t - s) / 0.24f, a = rnd(i, 2) * TAU, d = 5 + rnd(i, 3) * 9;
+            if (k <= 0 || k >= 1) continue;
+            bit(g, cosf(a) * d * (0.5f + k), 1 + 26 * k * (1 - k) * (out ? 1.5f : 0.8f), sinf(a) * d * (0.5f + k), 1.0f + rnd(i, 4), 0.46f + 0.12f * (i & 1), 0.32f + 0.08f * (i & 1), 0.20f, L);
+        }
+        { float m = hold(t, 0.12f, 0.3f, 0.85f, 1); for (int i = 0; i < 9; i++) { float a = i * 0.698f; bit(g, cosf(a) * 10, 1.4f * m - 0.6f, sinf(a) * 10, (1.8f + (i & 1) * 0.8f) * m, 0.44f, 0.31f, 0.20f, L); } }
+        break;
+    case 1:                                                                 // it's asleep: a few Z's worth of soft motes
+        for (int i = 0; i < 4; i++) {
+            float k = fmodf(t * 2.2f + i * 0.25f, 1), e = hold(t, 0.25f, 0.4f, 0.7f, 0.85f);
+            bit(g, 6 + k * 6 + sinf(k * 9) * 1.5f, 24 + k * 14, -4, 0.9f * e * (1 - k), 0.85f, 0.75f, 1.3f, NULL);
+        }
+        break;
+    case 2:
+        for (int h = 0; h < 2; h++) {                                       // each blow: a ring of stone chips and dust
+            float k = (t - 0.06f - 0.44f * (h + 0.62f)) / 0.2f;
+            if (k <= 0 || k >= 1) continue;
+            for (int i = 0; i < 14; i++) {
+                float a = i * 0.4488f + h, d = 8 + k * (12 + 6 * rnd(i, h));
+                bit(g, cosf(a) * d, 1 + (i & 1 ? 20 * k * (1 - k) : 1.2f), sinf(a) * d - 6, (i & 1 ? 1.1f : 1.8f) * (1.1f - k), 0.62f, 0.60f, 0.60f, L);
+            }
+        }
+        break;
+    case 3: {                                                               // a stream of fire out of its mouth
+        float e = hold(t, 0.22f, 0.3f, 0.72f, 0.84f);
+        for (int i = 0; i < 22 && e > 0; i++) {
+            float k = fmodf(t * 7 + i / 22.0f, 1), w = k * 4.5f;
+            bit(&PXF[DR_HEAD], sinf(i * 2.4f + t * 30) * w, 3 + cosf(i * 1.7f + t * 26) * w * 0.7f + k * k * 5, -16 - k * 26, (0.8f + k * 2.0f) * e * (1.15f - k), 1.5f, 1.15f - k * 0.85f, 0.35f * (1 - k), NULL);
+        }
+        break;
+    }
+    case 4:                                                                 // sparks snapped off the claws
+        for (int i = 0; i < 10; i++) {
+            float k = fmodf(t * 6 + i * 0.1f, 1), sd = i & 1 ? 1 : -1, e = hold(t, 0.05f, 0.15f, 0.85f, 1);
+            bit(b, sd * (11 + rnd(i, 1) * 4), 16 + k * 14, -8 + (rnd(i, 2) - 0.5f) * 6, 0.9f * e * (1 - k), 1.5f, 0.7f, 0.2f, NULL);
+        }
+        break;
+    case 5: {                                                               // the ring of fire
+        float e = hold(t, 0.08f, 0.28f, 0.78f, 0.98f);
+        for (int i = 0; i < 9; i++) {
+            float a = i * TAU / 9 + t * 11, x = cosf(a) * 17 * e, z = sinf(a) * 17 * e, y = 18 + 3 * sinf(a * 2 + t * 9);
+            bit(g, x, y, z, 1.9f * e, 1.5f, 0.55f, 0.15f, NULL); bit(g, x, y + 2.2f, z, 1.1f * e, 1.5f, 1.1f, 0.35f, NULL);
+            bit(g, cosf(a - 0.22f) * 17 * e, y + 0.4f, sinf(a - 0.22f) * 17 * e, 0.9f * e, 1.3f, 0.3f, 0.1f, NULL);
+        }
+        break;
+    }
+    case 6: {                                                               // snow kicked up while it runs, then stars round its head
+        float e = hold(t, 0.05f, 0.15f, 0.6f, 0.7f), q = hold(t, 0.72f, 0.78f, 0.94f, 1);
+        for (int i = 0; i < 12; i++) {
+            float k = fmodf(t * 5 + i / 12.0f, 1), a = i * 0.5236f + t * 20;
+            bit(g, cosf(a) * (9 + k * 7), 1 + 10 * k * (1 - k), sinf(a) * (9 + k * 7), 1.1f * e * (1 - k), 0.92f, 0.98f, 1.0f, L);
+        }
+        for (int i = 0; i < 4; i++) { float a = i * 1.5708f + t * 26; bit(&PXF[FX_HEAD], cosf(a) * 8, 14, -2 + sinf(a) * 8, 1.1f * q, 1.5f, 1.35f, 0.5f, NULL); }
+        break;
+    }
+    case 7: {                                                               // the snowball: grows overhead, flies up, bursts on its head
+        float gr = smooth01((t - 0.08f) / 0.3f) * 4.6f, k = clampf((t - 0.5f) / 0.28f, 0, 1), y = 40 + 74 * k * (1 - k) - k * 5;
+        if (t > 0.08f && t < 0.78f) for (int i = 0; i < 7; i++) {
+            static const float O[7][3] = { { 0, 0, 0 }, { 0.62f, 0, 0 }, { -0.62f, 0, 0 }, { 0, 0.62f, 0 }, { 0, -0.62f, 0 }, { 0, 0, 0.62f }, { 0, 0, -0.62f } };
+            bit(g, O[i][0] * gr, y + O[i][1] * gr, -2 + O[i][2] * gr, gr * (i ? 0.62f : 0.95f), 0.95f, 0.98f, 1.0f, L);
+        }
+        if (t >= 0.78f) for (int i = 0; i < 18; i++) {
+            float q = (t - 0.78f) / 0.22f, a = rnd(i, 1) * TAU, d = 3 + q * (6 + rnd(i, 2) * 12);
+            bit(g, cosf(a) * d, 33 + 10 * q - 34 * q * q * (0.6f + rnd(i, 3) * 0.4f), -2 + sinf(a) * d, (0.8f + rnd(i, 4) * 1.2f) * (1.1f - q), 0.95f, 0.98f, 1.0f, L);
+        }
+        break;
+    }
+    case 8:                                                                 // a few loose feathers
+        for (int i = 0; i < 6; i++) {
+            float k = clampf((t - 0.15f - i * 0.09f) / 0.4f, 0, 1), a = i * 1.7f;
+            if (k > 0 && k < 1) bit(g, cosf(a) * (7 + k * 4) + sinf(k * 12) * 2, 24 - k * 22, sinf(a) * (7 + k * 4), 0.9f, 0.96f, 0.97f, 1.0f, L);
+        }
+        break;
+    case 9:                                                                 // the cloud of glowing spores
+        for (int i = 0; i < 26; i++) {
+            float k = clampf((t - 0.46f - rnd(i, 1) * 0.06f) / (0.36f + rnd(i, 2) * 0.12f), 0, 1), a = rnd(i, 3) * TAU, d = 5 + smooth01(k) * (8 + rnd(i, 4) * 10);
+            if (k > 0 && k < 1) bit(g, cosf(a) * d, 20 + k * (6 + rnd(i, 5) * 12), sinf(a) * d, (1.1f + rnd(i, 6) * 1.2f) * (1 - k * k), i & 1 ? 0.6f : 1.1f, 1.35f, i & 1 ? 0.7f : 0.45f, NULL);
+        }
+        break;
+    case 10:                                                                // the fly, until it isn't
+        if (t < 0.64f) {
+            float a = t * 26, x = sinf(a) * 8 * (t < 0.5f ? 1 : 0.2f), y = 14 + cosf(a * 1.7f) * 4 * (t < 0.5f ? 1 : 0.2f), z = -22 + sinf(a * 0.7f) * 3, w = ((int)(t * 110) & 1) ? 1.4f : 0.3f;
+            bit(g, x, y, z, 1.1f, 0.16f, 0.15f, 0.2f, L); bit(g, x + 1.5f, y + w, z, 0.7f, 0.85f, 0.95f, 1.0f, L); bit(g, x - 1.5f, y + w, z, 0.7f, 0.85f, 0.95f, 1.0f, L);
+        }
+        break;
+    case 11:                                                                // glitter hanging where it flew
+        for (int i = 0; i < 24; i++) {
+            float s = 0.08f + i * 0.035f, q = (t - s) / 0.26f, k = smooth01((s - 0.08f) / 0.84f) * TAU * 2;
+            if (q > 0 && q < 1) bit(g, (rnd(i, 1) - 0.5f) * 7, 24 - 14 * cosf(k) - q * 5, -14 * sinf(k) + (rnd(i, 2) - 0.5f) * 5, 1.2f * (1 - q), i & 1 ? 1.3f : 0.6f, 1.3f, i & 1 ? 0.6f : 1.3f, NULL);
+        }
+        break;
+    case 12: {                                                              // a moon rises behind it
+        float e = hold(t, 0.1f, 0.3f, 0.7f, 0.95f);
+        for (int i = 0; i < 9 && e > 0; i++) {                              // the crescent, built of nine bits
+            float a = -2.2f + i * 0.55f, w = 1.2f + 2.2f * sinf(i / 8.0f * M_PI);
+            bit(g, 7 - cosf(a) * 21, 36 * e + sinf(a) * 21, 14, w * 1.4f * e, 1.2f, 1.2f, 0.95f, NULL);
+        }
+        for (int i = 0; i < 7; i++) bit(g, (rnd(i, 1) - 0.5f) * 44, 14 + rnd(i, 2) * 42, 12 + rnd(i, 3) * 4, (0.5f + 0.5f * sinf(t * 30 + i * 2)) * e, 1.2f, 1.25f, 1.5f, NULL);
+        break;
+    }
+    case 13: {                                                              // the spout: a fountain with stars in it
+        float e = hold(t, 0.34f, 0.44f, 0.78f, 0.9f);
+        for (int i = 0; i < 26 && e > 0; i++) {
+            float k = fmodf(t * 3.6f + i / 26.0f, 1), a = i * 2.4f, d = k * k * 10;
+            bool star = i % 5 == 0;
+            bit(&PXF[WH_BODY], cosf(a) * d, 18 + 46 * k * (1.25f - k), -8 + sinf(a) * d, (star ? 1.2f : 1.5f - k * 0.8f) * e, star ? 1.5f : 0.6f, star ? 1.35f : 0.95f, star ? 0.6f : 1.25f, NULL);
+        }
+        break;
+    }
+    case 14: {                                                              // fire winding in, a spark, embers bursting out
+        float in = clampf(t / 0.5f, 0, 1), out = clampf((t - 0.54f) / 0.4f, 0, 1);
+        if (t < 0.54f) for (int i = 0; i < 20; i++) {
+            float k = fmodf(in * 2 + i / 20.0f, 1), a = i * 0.9f + t * 16, d = 14 * (1 - in * 0.8f) * (1 - k * 0.5f);
+            bit(g, cosf(a) * d, 4 + k * 26, sinf(a) * d, (1.7f - k) * hold(t, 0.02f, 0.15f, 0.5f, 0.54f), 1.5f, 1.1f - k * 0.7f, k * 0.9f, NULL);
+        }
+        bit(g, 0, 18, 0, 2.4f * hold(t, 0.4f, 0.48f, 0.54f, 0.62f), 1.6f, 1.5f, 1.2f, NULL);
+        if (out > 0 && out < 1) for (int i = 0; i < 24; i++) {
+            float a = rnd(i, 1) * TAU, d = smooth01(out) * (10 + rnd(i, 2) * 16);
+            bit(g, cosf(a) * d, 18 + out * (6 + rnd(i, 3) * 20), sinf(a) * d, (1.0f + rnd(i, 4)) * (1 - out), 1.5f, 0.5f + rnd(i, 5) * 0.8f, i & 1 ? 0.2f : 1.3f, NULL);
+        }
+        break;
+    }
+    }
+}
+
 void pets3dDraw(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
                 int acc, int trick, int trickT, const float light[3], const float camEye[3]) {
     if (!okPet(pet)) return;
@@ -1638,46 +2037,55 @@ void pets3dDraw(int pet, float x, float y, float z, float yaw, float walk, int s
     VoxXf base; voxXfIdent(&base);
     voxXfTrans(&base, x, y, z); voxXfRotY(&base, yaw); voxXfScale(&base, VPX * D->scale);
 
-    // V1.7 Hermes idea 9: idle tricks — generic full-body transforms appended to the base matrix, so
-    // all four work on every pet without touching any anim(). Offsets are in model voxels (pre-scale):
-    // a hop lifts ~5 voxels ≈ a fifth of a block — plenty visible at this scale.
-    if (trick >= 0 && trick < TRICK_N && trickT > 0) {
-        float tp = 1.0f - clampf((float)trickT / (float)TRICK_LEN, 0.0f, 1.0f);   // 0 -> 1 as it plays out
-        float arc = sinf(tp * M_PI);                                               // up and back down again
-        switch (trick) {
-            case TRICK_HOPSPIN:
-                voxXfTrans(&base, 0, arc * 5.0f, 0);
-                voxXfRotY(&base, tp * M_PI * 2.0f);                    // one full spin in the air
-                break;
-            case TRICK_BOW:
-                voxXfRotX(&base, arc * 0.55f);                        // tip forward and back up
-                voxXfTrans(&base, 0, -arc * 1.5f, 0);
-                break;
-            case TRICK_HEADSHAKE:
-                voxXfRotY(&base, sinf(tp * M_PI * 4.0f) * 0.38f);      // quick no-no shakes
-                break;
-            default:                                                        // TRICK_BACKFLIP
-                voxXfTrans(&base, 0, arc * 7.0f, 0);
-                voxXfRotX(&base, -tp * M_PI * 2.0f);              // a full flip, feet-first out and back
-                break;
-        }
-    }
+    VoxXf ground = base;                                        // where it stands, before the trick moves it
+    float tp = trick >= 0 && trick < TRICK_N && trickT > 0 ? 1.0f - clampf((float)trickT / (float)pets3dTrickLen(trick), 0, 1) : -1;
+    memset(PX_, 0, sizeof PX_);
+    if (tp >= 0) trickPose(pet, trick, tp, &base, &a);
 
-    AM = P; AA = &a;
+    AM = P; AA = &a; APAL = P->pal;
     D->anim(&base, &a);
 
-    // V1.7 Hermes idea 9: the worn accessory rides the pet's anchor part, with a generic bob/lunge
-    // match so it moves like the body does. Tiny meshes — baked once per kind, lazily (NULL on OOM).
-    if (acc > ACC_NONE && acc < ACC_N) {
-        PetModel* A = accM(acc);
-        const int anc = ACC_ANC[pet].part;
-        if (A && A->built && anc >= 0 && A->mesh.n) {
-            VoxXf xf = base;                                          // pop/spin carries the hat along
-            voxXfTrans(&xf, P->part[anc].pv[0],
-                           P->part[anc].pv[1] + ACC_ANC[pet].dy + fabsf(sinf(a.ph)) * 1.6f * a.mv,  // walk bob
-                           P->part[anc].pv[2] - a.atk * 3);                                       // attack lunge
-            AM = A;                                                       // drawP reuses the pet's anim flags
-            drawP(0, &xf);                                                  // single-part mesh lives at index 0
-        }
+    PetModel* A = accM(acc);
+    if (A) {
+        const AccFit* f = &FIT[pet][ACCS[acc].at];
+        const float* pv = P->part[f->part].pv;
+        VoxXf xf = PXF[f->part];
+        float bob = acc == ACC_HALO ? sinf(frame * 0.06f) * 0.8f : 0;
+        voxXfTrans(&xf, -pv[0], f->y - pv[1] + bob, f->z - pv[2]);
+        if (f->rx != 0) voxXfRotX(&xf, f->rx);
+        voxXfScale(&xf, f->s);
+        const PPart* q = &A->part[0];
+        if (a.lo) voxDraw(&A->mesh, q->l0, q->l1, &xf, A->pal, light);
+        else      voxDraw(&A->mesh, q->q0, q->q1, &xf, A->pal, light);
     }
+    if (tp >= 0 && trick == TRICK_STAR) trickFx(pet, tp, &ground, &base, light);
+    memset(PX_, 0, sizeof PX_);
+}
+
+// A gold statue of the pet (the Trophy Walk): its own model, holding still, every color turned to gold
+void pets3dStatuePal(int pet, VoxCol* pal, int n) {
+    static const float DK[3] = { 82, 44, 8 }, MD[3] = { 214, 146, 30 }, HI[3] = { 255, 226, 118 };
+    PetModel* P = okPet(pet) ? model(pet) : NULL;
+    for (int i = 0; P && i < PET_PAL && i < n; i++) {
+        const VoxCol* c = &P->pal[i];
+        float l = (c->r * 0.35f + c->g * 0.45f + c->b * 0.2f) / 255.0f;
+        l = 0.14f + 0.86f * powf(l, 0.8f);                       // even a black pet comes out as metal, not soot
+        unsigned char* o[3] = { &pal[i].r, &pal[i].g, &pal[i].b };
+        for (int q = 0; q < 3; q++) *o[q] = (unsigned char)(l < 0.55f ? lerpf(DK[q], MD[q], l / 0.55f) : lerpf(MD[q], HI[q], (l - 0.55f) / 0.45f));
+        pal[i].glow = 0;
+    }
+}
+int pets3dStatueBake(int pet, bool lo, float x, float y, float z, float yaw, VoxWQ* out) {
+    if (!okPet(pet)) return 0;
+    const PetDef* D = &DEFS[pet];
+    PetAnim a; memset(&a, 0, sizeof a);
+    a.frame = 5; a.lo = lo;                                     // wings half up
+    VoxXf base; voxXfIdent(&base);
+    voxXfTrans(&base, x, y + (D->flies ? 0.10f : 0.0f), z); voxXfRotY(&base, yaw); voxXfScale(&base, VPX * D->scale * 0.86f);
+    memset(PX_, 0, sizeof PX_);
+    AM = model(pet); AA = &a; APAL = AM->pal;
+    bakeTo = out; bakeN = 0;
+    D->anim(&base, &a);
+    bakeTo = NULL;
+    return bakeN;
 }

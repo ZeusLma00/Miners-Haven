@@ -398,8 +398,9 @@ typedef struct {
     int stuck;                 // frames it couldn't get on (blocks in the way)
     int call;                  // frames left of "come here!" (Pets tab Call): hurries to you
     int hop;                   // frames left of a happy hop (it reached you after a call)
-    int idleT, trickCd;        // V1.7 Hermes idea 9: idle timer / cooldown between tricks
-    int trick, trickT;         // >= 0 = playing TRICK_* for trickT frames left of TRICK_LEN
+    int idleT;                 // frames it has stood around: time for a trick?
+    int trick, trickT;         // >= 0: doing TRICK_*, trickT frames left
+    int trickWant;             // the trick you asked for, as soon as it stands still (-1 = none)
 } Pet3;
 static Pet3 pets3[2];
 
@@ -508,13 +509,13 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
             if (ad == 1) { p->pet = -1; p->placed = false; continue; }
             if (ad == 2) {                                         // it reached you: from here on it follows you
                 p->pet = id; p->placed = true; p->x = ax; p->y = ay; p->z = az; p->yaw = ayaw;
-                p->tx = -1; p->arrived = false; p->strike = 0; p->stuck = 0; p->call = 0; p->hop = 0;
+                p->tx = -1; p->arrived = false; p->strike = 0; p->stuck = 0; p->trick = p->trickWant = -1; p->idleT = 0; p->call = 0; p->hop = 0;
                 places3dAdoptDone();
             }
         }
         if (id != p->pet || !p->placed) {                          // just called out: pops in beside you
             p->pet = id; p->placed = true; p->x = follow[0]; p->y = follow[1]; p->z = follow[2]; p->yaw = you.yaw;
-            p->tx = -1; p->arrived = false; p->strike = 0; p->stuck = 0;
+            p->tx = -1; p->arrived = false; p->strike = 0; p->stuck = 0; p->trick = p->trickWant = -1; p->idleT = 0;
             petPoof(p, 1.0f, 0.95f, 0.7f);
         }
         if (p->targetAge < 1000) p->targetAge++;
@@ -573,23 +574,24 @@ static void petsUpdate(const C3State* s, const C3Camera* cam) {
         }
         if (p->hop > 0) p->hop--;
 
-        // V1.7 Hermes idea 9: idle tricks — town only, nothing else going on, and a cooldown so they
-        // don't fire every second. Generic transforms in pets3dDraw(); all pet anim()s untouched.
-        bool town = s->room == 0 && !c3InCave();
+        // tricks (pets3d.c): the one you asked for as soon as it stands still, else now and then one it
+        // knows, while nothing's going on in town
+        bool calm = moved < 0.004f && !working && p->strike == 0 && p->hop == 0;
         if (p->trick >= 0) {
-            if (--p->trickT <= 0 || !town || moved > 0.004f || p->strike > 0) p->trick = -1;   // interrupted: done
-        } else if (p->trickCd > 0) {
-            p->trickCd--;
-        } else if (town && moved < 0.004f && p->strike == 0 && p->call == 0 && p->hop == 0) {
-            if (++p->idleT >= 150) {                            // stands still ~2.5s first, no tricks mid-walk
+            if (--p->trickT <= 0 || !calm) { p->trick = -1; p->idleT = 0; }          // done, or off after you
+        } else if (p->trickWant >= 0) {
+            if (calm) { p->trick = p->trickWant; p->trickT = pets3dTrickLen(p->trick); p->trickWant = -1; p->call = 0; }
+            else if (++p->idleT > 300) p->trickWant = -1;                              // never got to it
+        } else if (calm && p->call == 0 && s->room == 0 && !c3InCave() && s->petTricks[k]) {
+            if (++p->idleT >= 420 + k * 170) {                                         // every 7-10 seconds, never both at once
+                int know = s->petTricks[k], n = 0, pick;
+                for (int q = 0; q < TRICK_N; q++) n += know >> q & 1;
+                pick = (int)((unsigned)(s->frame / 7 + k * 3) % (unsigned)n);
+                if (know >> TRICK_STAR & 1 && (s->frame / 5 & 1)) pick = n - 1;       // its own trick more often
+                for (int q = 0; q < TRICK_N; q++) if (know >> q & 1 && pick-- == 0) { p->trick = q; p->trickT = pets3dTrickLen(q); break; }
                 p->idleT = 0;
-                p->trick = (int)((s->frame + k * 13) % TRICK_N);   // staggers across pets, cycles the four
-                p->trickT = TRICK_LEN;
-                p->trickCd = 240 + (int)((s->frame >> 5) % 180);  // 4-7s of nothing between tricks
             }
-        } else {
-            p->idleT = 0;                                         // walking / busy: the clock restarts
-        }
+        } else p->idleT = 0;
 
         // draw (skip when it's off in the fog)
         float ex = p->x - cam->eye[0], ez = p->z - cam->eye[2];
@@ -641,6 +643,18 @@ void actors3dPetCall(int slot) {
     p->call = 150;
     p->tx = -1;
     p->hop = 0;
+}
+
+bool actors3dPetTrick(int slot, int trick) {
+    Pet3* p = &pets3[slot & 1];
+    if (!live3d() || p->pet < 0 || !p->placed || trick < 0 || trick >= TRICK_N) return false;
+    p->trick = -1; p->trickWant = trick; p->idleT = 0;
+    if (p->tx >= 0 && p->targetAge < 6) actors3dPetCall(slot);     // it's digging: comes to you first
+    return true;
+}
+int actors3dPetTrickNow(int slot) {
+    const Pet3* p = &pets3[slot & 1];
+    return p->pet < 0 || !p->placed ? -1 : p->trick >= 0 ? p->trick : p->trickWant;
 }
 
 void actors3dPetHit(int slot) {
@@ -709,7 +723,8 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     bool camAtYou = ex * ex + ey * ey + ez * ez < 0.8f * 0.8f;     // not the fishing camera
     // the whole miner when the camera is behind you, or somewhere else entirely
     // (fishing in first person moves the camera over your shoulder: you must still show)
-    if ((c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) actors3dDrawMiner(&pose, cam->eye);
+    if (s->hideYou) { }                                            // the Trophy Walk's camera
+    else if ((c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) actors3dDrawMiner(&pose, cam->eye);
     else if (!c3p.thirdPerson && camAtYou && !c3p.riding && lookYou[3] != -1) {
         // first person: your right arm and pickaxe in the corner of the screen
         actors3dDrawArm(&pose, cam->eye, cam->yaw, cam->pitch, sinf(c3p.walk * 6.9f) * 0.012f * you.stride);

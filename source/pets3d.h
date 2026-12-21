@@ -11,6 +11,7 @@
 // Plain C (vox3d.h), no 3DS headers.
 #pragma once
 #include <stdbool.h>
+#include "vox3d.h"
 
 #define PETS3D_N 15         // = main.c NUM_PETS, 3 per world: Haven Mole/Bat/Rock Golem, Crimson Baby Dragon/
                             // Magma Crab/Cinder Imp, Frost Crystal Fox/Yeti Cub/Snow Owl, Fungal Shroomling/
@@ -24,13 +25,14 @@ float pets3dReach(int pet);        // how far the model reaches in front of its 
                                    // claws, half its lunge), blocks: it stands this far from the block's face
 // walk = distance moved (0 = idle), strike = frames left of an attack (0 = none, starts at 14).
 // Call voxFrame(camEye) first. Far from camEye the low-detail mesh is drawn.
-// V1.7 Hermes idea 9: acc = worn accessory (ACC_* below, ACC_NONE draws nothing); trick >= 0 plays a
-// one-shot idle trick for trickT frames left of TRICK_LEN (see actors3d.c). Generic transforms only —
-// every pet's anim() is untouched. Co-op: partner pets always draw with ACC_NONE/TRICK_-1.
-enum { ACC_NONE = 0, ACC_BANDANA, ACC_CROWN, ACC_PARTY, ACC_WORLDHAT, ACC_N };
-enum { TRICK_HOPSPIN = 0, TRICK_BOW, TRICK_HEADSHAKE, TRICK_BACKFLIP, TRICK_N };
-#define TRICK_LEN 45            // frames a trick takes; actors3d.c counts down from here
-
+// acc = what it wears (ACC_*); trick >= 0: a trick with trickT frames left of pets3dTrickLen(trick).
+enum { ACC_NONE, ACC_BANDANA, ACC_BOWTIE, ACC_PARTY, ACC_SHADES, ACC_MINER, ACC_FLOWERS, ACC_CHAIN, ACC_EXPLORER, ACC_WIZARD, ACC_CROWN, ACC_HALO, ACC_N };   // saved: keep the order
+enum { TRICK_SPIN, TRICK_BOW, TRICK_WIGGLE, TRICK_FLIP, TRICK_STAR, TRICK_N };   // STAR = the pet's own trick, each one different
+int   pets3dTrickLen(int trick);   // frames
 void  pets3dDraw(int pet, float x, float y, float z, float yaw, float walk, int strike, int frame,
                 int acc, int trick, int trickT, const float light[3], const float camEye[3]);
+// A gold statue of the pet, holding still (the Trophy Walk, trophy3d.c): its quads placed in the
+// world (at most pets3dQuads(pet, lo) of them; returns how many) and its palette
+int   pets3dStatueBake(int pet, bool lo, float x, float y, float z, float yaw, VoxWQ* out);
+void  pets3dStatuePal(int pet, VoxCol* pal, int n);
 int   pets3dQuads(int pet, bool lowDetail);   // quads built (previews / budgets)

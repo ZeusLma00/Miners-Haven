@@ -32,10 +32,10 @@
 #endif
 #endif
 #include "fish3d.h"
-#include "deco3d.h"          // V1.7 Hermes idea 7: shelf kinds, slots + the setter
+#include "trophy3d.h"        // the Trophy Walk's pedestals
 #include "cave3d.h"
 #include "actors3d.h"       // 3D miner, partner and pets (voxel models)
-#include "pets3d.h"         // V1.7 Hermes idea 9: accessory/trick enums shared with the pet renderer
+#include "pets3d.h"         // ACC_* outfits, TRICK_* tricks
 #include "cart3d.h"         // the Mine Cart as one 3D cart on rails (shared in co-op)
 #include "boss3d.h"         // boss floors in 3D: the giant boss ore + the Boss Gong
 #include "bossmech.h"       // each world's boss fights its own way (chase #49)
@@ -500,7 +500,7 @@ static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current flo
 
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
        MENU_WARDROBE, MENU_PETS, MENU_TALK, MENU_FORGE,
-      MENU_SHELF };                       // V1.7 Hermes idea 7: trophy shelf (Y at the Hall of Fame)   // FORGE = the Shop's tool wall (touch GUI on the bottom screen)   // 3D beta: Wardrobe coat stand, Willow's Pet Corner, talking to an NPC
+      MENU_TROPHY };   // Wardrobe coat stand, Willow's Pet Corner, talking to an NPC; touch GUIs: the Shop's tool wall, the Trophy Walk (Y at the Hall of Fame)
 enum { SCENE_TOWN, SCENE_ROOM };
 enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
@@ -1067,7 +1067,7 @@ static int  lookSel[NUM_LOOK_SLOTS];       // what you wear (saved as look.*)
 static int  wardBrowse[NUM_LOOK_SLOTS];    // what the Wardrobe shows (can be a locked try-on)
 static u32  lookSeen[NUM_LOOK_SLOTS];      // bit per item: already announced (saved)
 static bool looksCheat;                    // debug: every look unlocked (not saved)
-static int  accSel[NUM_PETS];              // V1.7 Hermes idea 9: what each pet wears (ACC_* in pets3d.h)
+static int  accSel[NUM_PETS];              // what each pet wears (ACC_*, pets3d.h)
 static u32  accSeen;                       // bit per accessory kind: already announced (saved)
 
 // ===================================================================
@@ -1906,51 +1906,28 @@ static bool writeFile(const char* path, const void* data, size_t len) {
 }
 
 // Fills saveBuf with the save text (fast, no SD card access)
-// ---- V1.7 Hermes idea 7: trophy shelf (Y next to the Hall of Fame) ----
-// Eight fixed slots; any unlocked trophy can go anywhere. The pickaxe counts once per save:
-// placing a newer forged tool frees the slot the older one held.
-static int trophyKind[DECO_SHELF_SLOTS];        // TROPHY_* ; -1 = empty slot
-static int trophyIdx[DECO_SHELF_SLOTS];         // world / fish index / pick tier, per kind
-static int shelfStage;                          // 0 = slot list, 1 = candidate list for the open slot
-static int shelfSlot = -1;                      // which slot stage 1 fills
-static int shelfCand;                           // highlighted candidate (menuSel moves it)
-static struct { int kind, idx; } shelfCands[48];
-static int shelfCandN;
-
-static void shelfRebuild(void) {                // refreshed every time the menu opens
-    shelfCandN = 0;
-    for (int c = 0; c < NUM_CAVES; c++) if (worldKey[c] >= KEY_HELD) {
-        shelfCands[shelfCandN].kind = TROPHY_BOSS; shelfCands[shelfCandN].idx = c; shelfCandN++;
-    }
-    for (int c = 0; c < NUM_CAVES; c++) if (worldKey[c] >= KEY_HELD) {
-        shelfCands[shelfCandN].kind = TROPHY_KEY; shelfCands[shelfCandN].idx = c; shelfCandN++;
-    }
-    for (int i = 0; i < FISH_SPECIES; i++) if (dripCaught[i] > 0) {
-        shelfCands[shelfCandN].kind = TROPHY_DRIP; shelfCands[shelfCandN].idx = i; shelfCandN++;
-    }
-    shelfCands[shelfCandN].kind = TROPHY_TOOL; shelfCands[shelfCandN].idx = pickTier < 0 ? 0 : pickTier;
-    shelfCandN++;                               // the best forged tool is always placeable
+// ---- The Trophy Walk (V1.7, idea 7; Y at the Hall of Fame): eight pedestals in trophy3d.c ----
+// Every trophy stands on one pedestal at most: placing it somewhere else moves it.
+static int trophyKind[TROPHY_SLOTS];            // TROPHY_* (-1 = empty)
+static int trophyIdx[TROPHY_SLOTS];             // world / FISH[] / PICKS[] / PETS[] index
+static int trophyCount(int kind) {
+    static const int N[NUM_TROPHY_KINDS] = { NUM_CAVES, NUM_CAVES, FISH_SPECIES, NUM_PICKS, NUM_PETS };
+    return kind < 0 || kind >= NUM_TROPHY_KINDS ? 0 : N[kind];
 }
-
-static void shelfAssign(int slot, int cand) {
-    if (slot < 0 || slot >= DECO_SHELF_SLOTS || cand < 0 || cand >= shelfCandN) return;
-    trophyKind[slot] = shelfCands[cand].kind;
-    trophyIdx[slot] = shelfCands[cand].idx;
-    if (trophyKind[slot] == TROPHY_TOOL)        // one tool at a time: clear the other slot's tool
-        for (int i = 0; i < DECO_SHELF_SLOTS; i++)
-            if (i != slot && trophyKind[i] == TROPHY_TOOL) { trophyKind[i] = TROPHY_NONE; trophyIdx[i] = -1; }
-    saveDirty = true;
-    playSfx(SFX_BUY);
+static bool trophyEarned(int kind, int idx) {
+    if (idx < 0 || idx >= trophyCount(kind)) return false;
+    switch (kind) {
+    case TROPHY_BOSS: case TROPHY_KEY: return worldKey[idx] != KEY_NONE;       // that world's final boss is beaten
+    case TROPHY_DRIP: return dripCaught[idx] > 0;
+    case TROPHY_TOOL: return pickOwned[idx];
+    case TROPHY_PET:  return petOwned[idx] && petLevel(idx) >= PET_MAX_LEVEL;
+    }
+    return false;
 }
-
-static void shelfClear(int slot) {
-    if (slot < 0 || slot >= DECO_SHELF_SLOTS) return;
-    if (trophyKind[slot] == TROPHY_NONE) { playSfx(SFX_DENY); return; }
-    trophyKind[slot] = TROPHY_NONE; trophyIdx[slot] = -1;
-    saveDirty = true;
-    playSfx(SFX_BREAK);
+static int trophyAt(int kind, int idx) {        // the pedestal it stands on, -1 = none
+    for (int i = 0; i < TROPHY_SLOTS; i++) if (trophyKind[i] == kind && trophyIdx[i] == idx) return i;
+    return -1;
 }
-
 
 static bool buildSave(void) {
     caveFloor[curCave] = floorNum;
@@ -2018,9 +1995,9 @@ static bool buildSave(void) {
     putLine("chestRarity=%s\n", CHEST_RARITY[chestRarity].name);
     for (int i = 0; i < NUM_ACH; i++) if (achDone[i]) putNamed("ach", ACHS[i].id, 1);
 
-    int shelfEnc[DECO_SHELF_SLOTS * 2];                          // V1.7 Hermes idea 7: one row, kind,idx pairs
-    for (int i = 0; i < DECO_SHELF_SLOTS; i++) { shelfEnc[i * 2] = trophyKind[i]; shelfEnc[i * 2 + 1] = trophyIdx[i]; }
-    putRow("shelf", 0, shelfEnc, DECO_SHELF_SLOTS * 2);
+    int shelf[TROPHY_SLOTS * 2];                        // the Trophy Walk: one row of kind, index pairs
+    for (int i = 0; i < TROPHY_SLOTS; i++) { shelf[i * 2] = trophyKind[i]; shelf[i * 2 + 1] = trophyIdx[i]; }
+    putRow("shelf", 0, shelf, TROPHY_SLOTS * 2);
 
     putInt("stat.blocks", statBlocks);
     putInt("stat.earned", statEarned);
@@ -2040,7 +2017,6 @@ static bool buildSave(void) {
         snprintf(k, sizeof(k), "lookSeen.%d", i);
         putInt(k, lookSeen[i]);
     }
-    // V1.7 Hermes idea 9: accessories (only non-default ones are stored; accSel defaults to none)
     for (int i = 0; i < NUM_PETS; i++) if (accSel[i] > ACC_NONE) putNamed("acc", PETS[i].name, accSel[i]);
     putInt("accseen", accSeen);
     putInt("stat.runTimed", runTimed);
@@ -2471,7 +2447,7 @@ static void applySave(void) {
         snprintf(k, sizeof(k), "lookSeen.%d", i);
         lookSeen[i] = (u32)clampLL(getInt(k, 0), 0, 0xFFFFFFFFLL);
     }
-    // V1.7 Hermes idea 9: accessories — default none; stale/garbage values clamp into range
+    // what your pets wear
     for (int i = 0; i < NUM_PETS; i++) accSel[i] = ACC_NONE;
     for (int i = 0; i < NUM_PETS; i++) {
         long long v = getNamed("acc", PETS[i].name, -1);
@@ -2564,19 +2540,14 @@ static void applySave(void) {
             generateFloor();
         }
     }
-    // V1.7 Hermes idea 7: trophy shelf slots (kind,idx pairs; old saves and coop guests have
-    // no row = an empty shelf; revalidate against the current state so a stale slot degrades)
-    for (int i = 0; i < DECO_SHELF_SLOTS; i++) { trophyKind[i] = TROPHY_NONE; trophyIdx[i] = -1; }
-    int shelfRaw[DECO_SHELF_SLOTS * 2];
-    if (getRow("shelf", 0, shelfRaw, DECO_SHELF_SLOTS * 2)) {
-        for (int i = 0; i < DECO_SHELF_SLOTS; i++) {
-            int k = (int)clampLL(shelfRaw[i * 2], -1, TROPHY_TOOL);
-            int x = (int)clampLL(shelfRaw[i * 2 + 1], -1, NUM_PICKS);
-            if (k == TROPHY_TOOL) { trophyKind[i] = TROPHY_TOOL; trophyIdx[i] = x < 0 ? 0 : x; }
-            else if ((k == TROPHY_BOSS || k == TROPHY_KEY) && x >= 0 && x < NUM_CAVES && worldKey[x] >= KEY_HELD) { trophyKind[i] = k; trophyIdx[i] = x; }
-            else if (k == TROPHY_DRIP && x >= 0 && x < FISH_SPECIES && dripCaught[x] > 0) { trophyKind[i] = k; trophyIdx[i] = x; }
+    // the Trophy Walk (no row = empty pedestals; anything not earned in this save stays off them)
+    for (int i = 0; i < TROPHY_SLOTS; i++) { trophyKind[i] = TROPHY_NONE; trophyIdx[i] = -1; }
+    int shelf[TROPHY_SLOTS * 2];
+    if (getRow("shelf", 0, shelf, TROPHY_SLOTS * 2))
+        for (int i = 0; i < TROPHY_SLOTS; i++) {
+            int k = shelf[i * 2], x = shelf[i * 2 + 1];
+            if (trophyEarned(k, x) && trophyAt(k, x) < 0) { trophyKind[i] = k; trophyIdx[i] = x; }
         }
-    }
 
     // A boss knocked you back: the gong waits in front of the floor before it (the clock waits until you walk up)
     bossBackCave = (int)getInt("bossBack.cave", -1);
@@ -4504,40 +4475,68 @@ static void wardrobeStep(int slot, int dir) {          // Wardrobe: show the nex
     else playSfx(SFX_CURSOR);
 }
 // ===================================================================
-//  V1.7 Hermes idea 9: pet accessories — little hats and such that follow the pets.
-//  One slot per pet, cycled with D-LEFT/D-RIGHT in Willow's Pet Corner. Unlocks are
-//  milestone-based; each newly-unlocked kind gets announced exactly once (accSeen).
-//  Co-op: local only — the partner's following pet always wears ACC_NONE.
+//  Pet style (V1.7, idea 9): what your pets wear and the tricks they know (Pets tab > Style;
+//  models + tricks in pets3d.c). Only on your own console: teammates see their pets plain.
 // ===================================================================
-static const char* accName(int k) {
-    static const char* names[ACC_N] = { "nothing", "Bandana", "Little Crown", "Party Cone", "World Hat" };
-    return (k >= 0 && k < ACC_N) ? names[k] : "?";
-}
+static const struct { const char* name; const char* how; } ACC_INFO[ACC_N] = {
+    { "Nothing",         "" },
+    { "Bandana",         "Adopt a pet" },
+    { "Bow Tie",         "Raise a pet to level 3" },
+    { "Party Hat",       "Adopt 4 pets" },
+    { "Cool Shades",     "Catch a Drip fish" },
+    { "Miner's Helmet",  "Earn the Haven Key" },
+    { "Flower Crown",    "Earn the Fungal Key" },
+    { "Drip Chain",      "Catch 5 kinds of Drip fish" },
+    { "Explorer Hat",    "Adopt a pet in every world" },
+    { "Wizard Hat",      "Rebirth for the first time" },
+    { "Royal Crown",     "Raise a pet to level 10" },
+    { "Halo",            "Raise 5 pets to level 10" },
+};
 static bool accUnlocked(int k) {
-    switch (k) {
-        case ACC_BANDANA: return petsOwned() >= 1;                       // freebie: own any pet
-        case ACC_CROWN: {                                               // two pets at max level
-            int n = 0; for (int p = 0; p < NUM_PETS; p++) if (petOwned[p] && petLevel(p) >= PET_MAX_LEVEL) n++;
-            return n >= 2;
-        }
-        case ACC_PARTY:    return petsOwned() >= 6;                      // a full stable of six
-        case ACC_WORLDHAT: {                                           // one from every world + three maxed
-            int seen[5] = {0}, maxed = 0;
-            for (int p = 0; p < NUM_PETS; p++) if (petOwned[p]) { seen[p / PETS_PER_WORLD] = 1; if (petLevel(p) >= PET_MAX_LEVEL) maxed++; }
-            int worlds = 0; for (int w = 0; w < 5; w++) worlds += seen[w];
-            return worlds >= 5 && maxed >= 3;
-        }
-        default: return true;                                            // ACC_NONE is always there
+    int best = 0, maxed = 0, worlds = 0;
+    for (int p = 0; p < NUM_PETS; p++) if (petOwned[p]) {
+        int lv = petLevel(p);
+        if (lv > best) best = lv;
+        if (lv >= PET_MAX_LEVEL) maxed++;
+        worlds |= 1 << PETS[p].world;
     }
+    switch (k) {
+    case ACC_NONE:     return true;
+    case ACC_BANDANA:  return petsOwned() >= 1;
+    case ACC_BOWTIE:   return best >= 3;
+    case ACC_PARTY:    return petsOwned() >= 4;
+    case ACC_SHADES:   return dripSpecies() >= 1;
+    case ACC_MINER:    return worldKey[0] != KEY_NONE;
+    case ACC_FLOWERS:  return worldKey[3] != KEY_NONE;
+    case ACC_CHAIN:    return dripSpecies() >= 5;
+    case ACC_EXPLORER: return worlds == (1 << NUM_CAVES) - 1;
+    case ACC_WIZARD:   return rebirths >= 1;
+    case ACC_CROWN:    return maxed >= 1;
+    case ACC_HALO:     return maxed >= 5;
+    }
+    return false;
 }
-static void accsTick(void) {              // announce each new unlock once, same pacing as looksTick
+static const int TRICK_LV[TRICK_N] = { 1, 3, 5, 7, PET_MAX_LEVEL };     // the pet's level that teaches each trick
+static const char* trickName(int pet, int trick) {
+    static const char* const N[TRICK_STAR] = { "Spin", "Bow", "Wiggle", "Backflip" };
+    static const char* const STAR[NUM_PETS] = { "Dig In", "Hang Out", "Ground Pound", "Fire Breath", "Claw Dance", "Ring of Fire", "Tail Chase", "Snowball",
+                                                "Head Spin", "Spore Cloud", "Fly Catch", "Loop the Loop", "Moon Jump", "Star Spout", "Rebirth" };
+    return trick < TRICK_STAR ? N[trick] : STAR[pet];
+}
+static int petTricksKnown(int id) {
+    int k = 0, lv = petLevel(id);
+    for (int t = 0; t < TRICK_N; t++) if (lv >= TRICK_LV[t]) k |= 1 << t;
+    return k;
+}
+static void accsTick(void) {              // announce each new unlock once, one toast at a time like looksTick
+    if (frameCount % 30 != 0 || toastTimer > 0) return;
     for (int k = 1; k < ACC_N; k++) {
         if ((accSeen >> k) & 1 || !accUnlocked(k)) continue;
         accSeen |= 1u << k;
         saveDirty = true;
-        setToast("New pet accessory: %s! Equip it at Willow's Pet Corner (D-LEFT/D-RIGHT)", accName(k));
+        setToast("New for your pets: %s! (Pets tab > Style)", ACC_INFO[k].name);
         playSfx(SFX_BUY);
-        return;                            // one toast per frame, like the look toasts
+        return;
     }
 }
 
@@ -5376,7 +5375,7 @@ static void extrasTick(void) {
     cartTick();                                   // Mine Cart: sells a full backpack
     if (frameCount % 30 == 0 || toastTimer == 0) checkAchievements();
     looksTick();                                  // Wardrobe: what the miner wears + new-look toasts
-    accsTick();                                   // V1.7 Hermes idea 9: pet-accessory unlock toasts
+    accsTick();                                   // new pet outfits
     if (frameCount % 300 == 1) questCheckDay(questDay >= 0);   // new quests every real day
     riversideTick();                                           // weather, merchant, income estimate
     if (bossFlash > 0) bossFlash--;
@@ -5443,7 +5442,6 @@ static int menuRowCount(void) {
     if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
     if (menu == MENU_FORGE) return pickWorldCount(curCave);                  // the tool wall: the same set
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
-    if (menu == MENU_SHELF) return shelfStage == 0 ? DECO_SHELF_SLOTS : (shelfCandN > 0 ? shelfCandN : 1);
     if (menu == MENU_QUEST) return NUM_QUESTS + 1;      // the three dailies plus the weekly Big Job (V1.7 Hermes)
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
     if (menu == MENU_ALCH) return alchTab == 0 ? NUM_CRAFTABLE : NUM_POTIONS - NUM_CRAFTABLE;   // per tab: brews + classics vs the x4/x5 merchant tier
@@ -5491,7 +5489,7 @@ static Pop3 pop3[POP3_MAX];
 static bool cavesPortalOpen(void) { return rebirths >= 1 || cavesPortalCheat || cavesAllCheat; }
 static bool nearBoard(void)      { return spot3 == SPOT_STATS; }
 static bool nearQuestBoard(void) { return spot3 == SPOT_QUEST; }
-static bool nearTrophies(void)   { return spot3 == SPOT_TROPHY; }
+static bool nearTrophies(void)   { return spot3 == SPOT_TROPHY || (spot3 == SPOT_NONE && !c3Room() && trophy3dNear(c3p.x, c3p.z, 1.7f) >= 0); }
 static bool nearSeller(void)     { return spot3 == SPOT_MARKET; }
 static bool nearShop(void)       { return spot3 == SPOT_SHOP; }
 static bool nearAlch(void)       { return spot3 == SPOT_ALCH; }
@@ -5554,10 +5552,11 @@ static void fill3d(void) {
     s->walkMul = (walkTenthsAt(upgradeLevel[UP_WALK]) + SKATES_TENTHS * worldUp(UP_SKATES)) / (PLAYER_SPEED * 10);   // + Ice Skates (Frost)   // Walk Speed upgrade: 1.0 at 3.0 .. 2.67 at 8.0
     s->pets[0] = petActive;
     s->pets[1] = petSlot2 ? petActive2 : -1;
-    // V1.7 Hermes idea 9: what each following pet wears (partner slot: partner's own list, not ours)
-    int pa = petActive >= 0 ? petActive : 0, pb = petSlot2 && petActive2 >= 0 ? petActive2 : 0;
-    s->petAcc[0] = (petActive < 0 || !petOwned[pa]) ? ACC_NONE : accSel[pa];
-    s->petAcc[1] = (!petSlot2 || petActive2 < 0 || !petOwned[pb]) ? ACC_NONE : accSel[pb];
+    for (int k = 0; k < 2; k++) {                      // what they wear, the tricks they know
+        int id = s->pets[k];
+        s->petAcc[k] = id >= 0 ? accSel[id] : ACC_NONE;
+        s->petTricks[k] = id >= 0 ? petTricksKnown(id) : 0;
+    }
     s->targetCx = aim3Cx; s->targetCy = aim3Cy;
     s->room = c3Room();                                // inside the Shop (places3d.c)
     if (bossActive) {                                  // the giant boss ore (boss3d.c), in this world's tint
@@ -5796,9 +5795,155 @@ static void fishCam3d(void) {
     cam3.pitch = atan2f(dy, sqrtf(dx * dx + dz * dz));
 }
 
+// ---- The Trophy Walk's menu: the pedestals on the left, everything you can put on them on the right ----
+// The camera on the top screen looks at the chosen pedestal; a trophy you're considering is shown on it.
+#define TM_MAP_X 6
+#define TM_MAP_Y 28
+#define TM_MAP_W 104
+#define TM_MAP_H 176
+#define TM_X     116                    // tabs + grid
+#define TM_W     198
+#define TM_TAB_Y 28
+#define TM_TAB_H 17
+#define TM_GRID_Y 49
+#define TM_COLS  5
+#define TM_ROWS  4
+#define TM_CW    39
+#define TM_CH    26
+#define TM_BTN_Y 212
+#define TM_BTN_H 24
+static int  tmSlot, tmTab, tmSel;       // the pedestal, the tab (TROPHY_*), the trophy picked in the grid
+static bool tmGrid;                     // the buttons are in the grid (else on the pedestals)
+static int  tmSettle;                   // frames since the pick changed (its model is built once you stop scrolling)
+static float tmCam;                     // 0 = your own eyes .. 1 = at the pedestal
+static float tmEye[3], tmTarget[3];
+static void tmSlotXY(int slot, int* x, int* y) {      // facing the hall, pedestals 0-3 are on your right
+    *x = TM_MAP_X + (slot < 4 ? 58 : 6); *y = TM_MAP_Y + 34 + (slot & 3) * 35;
+}
+static void openTrophyMenu(void) {
+    menu = MENU_TROPHY; invOpen = false; tmGrid = false; tmSettle = 0;
+    tmSlot = trophy3dNear(c3p.x, c3p.z, 1.7f);
+    if (tmSlot < 0) { tmSlot = 0; for (int i = 0; i < TROPHY_SLOTS; i++) if (trophyKind[i] < 0) { tmSlot = i; break; } }
+    if (trophyKind[tmSlot] >= 0) { tmTab = trophyKind[tmSlot]; tmSel = trophyIdx[tmSlot]; }
+    else { tmTab = TROPHY_TOOL; tmSel = pickTier < 0 ? 0 : pickTier; }
+    trophy3dCamera(tmSlot, tmEye, tmTarget);
+    playSfx(SFX_TAB);
+}
+static void tmPickSlot(int slot) {
+    if (slot == tmSlot) return;
+    tmSlot = slot; tmGrid = false;
+    if (trophyKind[slot] >= 0) { tmTab = trophyKind[slot]; tmSel = trophyIdx[slot]; }
+    playSfx(SFX_CURSOR);
+}
+static void tmPickTab(int tab) {
+    tmTab = (tab + NUM_TROPHY_KINDS) % NUM_TROPHY_KINDS; tmSel = 0; tmSettle = 0; tmGrid = true;
+    for (int i = 0; i < trophyCount(tmTab); i++) if (trophyEarned(tmTab, i)) { tmSel = i; break; }
+    playSfx(SFX_TAB);
+}
+static void tmPlace(void) {
+    if (!trophyEarned(tmTab, tmSel)) { playSfx(SFX_DENY); return; }
+    int was = trophyAt(tmTab, tmSel);
+    if (was == tmSlot) { tmGrid = false; playSfx(SFX_CURSOR); return; }
+    if (was >= 0) { trophyKind[was] = TROPHY_NONE; trophyIdx[was] = -1; }     // it moves here
+    trophyKind[tmSlot] = tmTab; trophyIdx[tmSlot] = tmSel;
+    tmGrid = false;
+    saveDirty = true;
+    playSfx(SFX_BUY);
+}
+static void tmRemove(void) {
+    if (trophyKind[tmSlot] < 0) { playSfx(SFX_DENY); return; }
+    trophyKind[tmSlot] = TROPHY_NONE; trophyIdx[tmSlot] = -1;
+    tmGrid = false;
+    saveDirty = true;
+    playSfx(SFX_BREAK);
+}
+static void trophyTick(u32 kDown, touchPosition t) {
+    int n = trophyCount(tmTab), before = tmTab * 64 + tmSel;
+    if (kDown & KEY_L) tmPickTab(tmTab - 1);
+    else if (kDown & KEY_R) tmPickTab(tmTab + 1);
+    else if (kDown & KEY_X) tmRemove();
+    else if (tmGrid) {
+        int s = tmSel;
+        if ((kDown & KEY_DLEFT) && s % TM_COLS == 0) { tmGrid = false; playSfx(SFX_CURSOR); }   // off the left edge: back to the pedestals
+        else if (kDown & KEY_DLEFT) s--;
+        if ((kDown & KEY_DRIGHT) && s % TM_COLS < TM_COLS - 1 && s + 1 < n) s++;
+        if ((kDown & KEY_DUP) && s >= TM_COLS) s -= TM_COLS;
+        if ((kDown & KEY_DDOWN) && s + TM_COLS < n) s += TM_COLS;
+        if (s != tmSel) { tmSel = s; playSfx(SFX_CURSOR); }
+        if (kDown & KEY_A) tmPlace();
+        else if (kDown & KEY_B) { tmGrid = false; playSfx(SFX_CURSOR); }
+    } else {
+        int s = tmSlot;
+        if ((kDown & KEY_DRIGHT) && s < 4) { tmGrid = true; playSfx(SFX_CURSOR); }
+        else if (kDown & KEY_DRIGHT) s -= 4;
+        if ((kDown & KEY_DLEFT) && s < 4) s += 4;
+        if ((kDown & KEY_DUP) && (s & 3) > 0) s--;
+        if ((kDown & KEY_DDOWN) && (s & 3) < 3) s++;
+        tmPickSlot(s);
+        if (kDown & KEY_A) { tmGrid = true; playSfx(SFX_TAB); }
+        else if (kDown & KEY_B) { menu = MENU_NONE; playSfx(SFX_TAB); }
+    }
+    if (kDown & KEY_TOUCH) {
+        for (int i = 0; i < TROPHY_SLOTS; i++) {
+            int x, y;
+            tmSlotXY(i, &x, &y);
+            if (inRect(t, x, y, 40, 32)) { if (i == tmSlot) tmGrid = false; tmPickSlot(i); }
+        }
+        for (int i = 0; i < NUM_TROPHY_KINDS; i++) if (inRect(t, TM_X + i * 40, TM_TAB_Y, 38, TM_TAB_H)) tmPickTab(i);
+        int cx = (t.px - TM_X) / TM_CW, cy = (t.py - TM_GRID_Y) / TM_CH, i = cy * TM_COLS + cx;
+        if (t.px >= TM_X && cx < TM_COLS && t.py >= TM_GRID_Y && cy < TM_ROWS && i < trophyCount(tmTab)) {
+            if (tmGrid && i == tmSel) tmPlace();       // a second tap puts it up
+            else { tmSel = i; tmGrid = true; playSfx(SFX_CURSOR); }
+        }
+        if (inRect(t, TM_MAP_X, TM_BTN_Y, TM_MAP_W, TM_BTN_H)) { menu = MENU_NONE; playSfx(SFX_TAB); }
+        else if (inRect(t, TM_X, TM_BTN_Y, 64, TM_BTN_H)) tmRemove();
+        else if (inRect(t, TM_X + 70, TM_BTN_Y, TM_W - 70, TM_BTN_H)) { if (tmGrid) tmPlace(); else { tmGrid = true; playSfx(SFX_TAB); } }
+    }
+    if (tmTab * 64 + tmSel != before) tmSettle = 0;
+    else if (tmSettle < 100) tmSettle++;
+}
+// What stands on the pedestals this frame (cheap when nothing changed)
+static void trophySync(void) {
+    for (int i = 0; i < TROPHY_SLOTS; i++) {
+        static Trophy shown;                           // the one being considered stays up while its model waits
+        Trophy t;
+        memset(&t, 0, sizeof t);
+        t.kind = trophyKind[i]; t.idx = trophyIdx[i];
+        if (menu == MENU_TROPHY && i == tmSlot && tmGrid && trophyEarned(tmTab, tmSel)) {
+            t.kind = tmTab; t.idx = tmSel;
+            if (tmSettle < 8 && shown.kind >= 0) t = shown;
+        }
+        if (t.kind == TROPHY_DRIP) { t.rgb[0] = FISH[t.idx].r; t.rgb[1] = FISH[t.idx].g; t.rgb[2] = FISH[t.idx].b; }
+        if (i == tmSlot) shown = t;
+        trophy3dSet(i, &t);
+    }
+    trophy3dFocus(menu == MENU_TROPHY ? tmSlot : -1);
+}
+// The menu's camera: glides from your eyes to the chosen pedestal, and back when you close it
+static void trophyCam3d(void) {
+    bool on = menu == MENU_TROPHY && !c3Room() && !cam3.inCave;
+    if (on) tmCam += (1.0f - tmCam) * 0.14f;
+    else tmCam = tmCam > 0.03f && menu == MENU_NONE && !c3Room() && !cam3.inCave && !fishView3 ? tmCam * 0.8f : 0;
+    g3.hideYou = tmCam > 0.4f;                         // you'd be standing in the picture
+    if (tmCam <= 0) return;
+    float e[3], g[3], k = tmCam * tmCam * (3 - 2 * tmCam);
+    trophy3dCamera(tmSlot, e, g);
+    for (int i = 0; i < 3; i++) { tmEye[i] += (e[i] - tmEye[i]) * 0.16f; tmTarget[i] += (g[i] - tmTarget[i]) * 0.16f; }
+    float dx = tmTarget[0] - tmEye[0], dy = tmTarget[1] - tmEye[1], dz = tmTarget[2] - tmEye[2];
+    float yaw = atan2f(-dx, -dz), pitch = atan2f(dy, sqrtf(dx * dx + dz * dz)), d = yaw - cam3.yaw;
+    while (d > (float)M_PI) d -= 2 * (float)M_PI;
+    while (d < -(float)M_PI) d += 2 * (float)M_PI;
+    for (int i = 0; i < 3; i++) cam3.eye[i] += (tmEye[i] - cam3.eye[i]) * k;
+    cam3.yaw += d * k;
+    cam3.pitch += (pitch - cam3.pitch) * k;
+}
+static void drawTrophyMenu(void);
+
 // Bottom screen pages (drawn with drawBottom): which one, and the tab rail on the right
 enum { TAB_HOME, TAB_BAG, TAB_FLOOR, TAB_QUESTS, TAB_PETS, TAB_COOP, NUM_TABS };   // Co-op only shows in co-op
 static int infoTab = TAB_HOME;
+static int petStyle = -1;               // Pets page: this pet's tricks + outfits are open (-1 = the list)
+static int petStyleSel;                 // the outfit last tapped there (its name / how to get it)
 #define RAIL_X 272
 #define RAIL_W 48
 static int railTabs(void) { return coopActive() ? NUM_TABS : TAB_COOP; }   // the Co-op tab: only while playing together
@@ -5809,6 +5954,7 @@ static int infoBottom(void) { return 238; }
 static bool infoRailTouch(touchPosition t) {
     if (t.px < RAIL_X || t.py >= railTabH() * railTabs()) return false;
     int tab = t.py / railTabH();
+    petStyle = -1;
     if (tab != infoTab) { infoTab = tab; playSfx(SFX_TAB); }
     return true;
 }
@@ -5979,7 +6125,6 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
 
     if (kDown & KEY_R) invOpen = !invOpen;
     spot3 = c3Spot(&g3);
-    deco3dSetShelf(trophyKind, trophyIdx, DECO_SHELF_SLOTS);   // V1.7 Hermes idea 7: keep the shelf drawn
 
     // ---- aim ----
     aim3Cx = aim3Cy = -1;
@@ -6045,10 +6190,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
                 playSfx(SFX_TAB);
             }
         }
-        else if (nearTrophies()) {                                    // V1.7 Hermes idea 7: arrange the shelf
-            menu = MENU_SHELF; shelfStage = 0; shelfSlot = -1; shelfCand = 0; menuSel = 0; invOpen = false;
-            shelfRebuild(); playSfx(SFX_TAB);
-        }
+        else if (nearTrophies()) openTrophyMenu();
     }
 
     // ---- X: doors, portals, the rail cart ----
@@ -6263,6 +6405,8 @@ static void update3dWorld(void) {
     c3Tick(&g3);
     c3Camera(&g3, &cam3);
     fishCam3d();
+    trophyCam3d();
+    trophySync();
     look3d();
     places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
     boards3dFeed();                                    // the Stats + Quest Boards' writing
@@ -6543,24 +6687,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         }
         goto done;
     }
-    // V1.7 Hermes idea 7: trophy shelf — stage 0 lists the slots, stage 1 lists that slot's
-    // unlocked trophies. A fills, X clears a slot, B closes (or backs out of a stage).
-    if (menu == MENU_SHELF) {
-        int rows = shelfStage == 0 ? DECO_SHELF_SLOTS : shelfCandN;
-        if (rows > 0 && menuSel >= rows) menuSel = rows - 1;
-        if (kDown & KEY_DUP)   menuSel = (menuSel + rows - 1) % rows;
-        if (kDown & KEY_DDOWN) menuSel = (menuSel + 1) % rows;
-        if ((kDown & (KEY_DUP | KEY_DDOWN)) && rows > 1) playSfx(SFX_CURSOR);
-        if (shelfStage == 0) {
-            if (kDown & KEY_A && rows > 0)       { shelfSlot = menuSel; shelfCand = 0; shelfStage = 1; menuSel = 0; playSfx(SFX_TAB); }
-            else if (kDown & KEY_X)              shelfClear(menuSel);
-            else if (kDown & KEY_B)              menu = MENU_NONE;
-        } else {
-            if (kDown & KEY_A && rows > 0)       shelfAssign(shelfSlot, menuSel);   // place the highlighted candidate
-            else if (kDown & (KEY_B | KEY_X)) { shelfStage = 0; menuSel = shelfSlot >= 0 ? shelfSlot : 0; playSfx(SFX_CURSOR); }
-        }
-        goto done;
-    }
+    if (menu == MENU_TROPHY) { trophyTick(kDown, touch); goto done; }   // the Trophy Walk
     if (menu != MENU_NONE) {
         int rows = menuRowCount();
         if (menuSel >= rows) menuSel = rows - 1;
@@ -6591,12 +6718,9 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             if (step) wardrobeStep(menuSel, step);
         } else if (menu == MENU_PETS) {                      // Willow's Pet Corner
             int pet = menuSel < PETS_PER_WORLD ? petWorldFirst(curCave) + menuSel : -1;
-            if (kDown & (KEY_DLEFT | KEY_DRIGHT)) {           // V1.7 Hermes idea 9: cycle this pet's accessory
-                if (pet >= 0) {
-                    int dir = (kDown & KEY_DRIGHT) ? 1 : -1, k2 = accSel[pet];
-                    do { k2 = (k2 + dir + ACC_N) % ACC_N; } while (!accUnlocked(k2));   // skip locked kinds
-                    if (k2 != accSel[pet]) { accSel[pet] = k2; saveDirty = true; playSfx(SFX_CURSOR); }
-                }
+            if (kDown & KEY_X) {                              // its tricks + outfits (Pets tab)
+                if (pet >= 0 && petOwned[pet]) { menu = MENU_NONE; infoTab = TAB_PETS; petStyle = pet; petStyleSel = accSel[pet]; playSfx(SFX_TAB); }
+                else playSfx(SFX_DENY);
             } else if (kDown & KEY_A) petAction(pet >= 0 ? pet : NUM_PETS);
         } else if (menu == MENU_STATS) {
             if ((kDown & (KEY_DLEFT | KEY_DRIGHT)) && statsTab != 1) {   // board: stats <-> ores
@@ -7482,9 +7606,8 @@ static void drawPetTab(void) {
                 rect(x2 + 8, y + 15, 50.0f * (petXp[i] - lo) / (hi - lo), 4, 120, 200, 255, 255);
                 drawTextf(AL_LEFT, x2 + 62, y + 11, 0.34f, grey(), "%d/%d XP", petXp[i], hi);
             }
-            // V1.7 Hermes idea 9: what this pet wears, bottom-right of the row (right under FOLLOWING/RESTING)
             if (accSel[i] > ACC_NONE)
-                drawTextf(AL_RIGHT, 368, y + 15, 0.34f, C2D_Color32(210, 175, 255, 255), "%s", accName(accSel[i]));
+                drawTextf(AL_RIGHT, 368, y + 15, 0.34f, C2D_Color32(210, 175, 255, 255), "%s", ACC_INFO[accSel[i]].name);
         } else
             drawTextf(AL_LEFT, 52, y + 11, 0.37f, grey(), "Mines every %d.%ds for %d%% of your tap damage%s",
                       p->interval / 60, p->interval % 60 / 6, p->dmgPct, p->canCrit ? ", can crit" : "");
@@ -7528,7 +7651,7 @@ static void drawPetTab(void) {
     else
         drawTextf(AL_CENTER, 200, 197, 0.38f, grey(), petSlot2 ? "Pets mine on their own. Two can follow you at once."
                                                                : "Pets mine on their own. One can follow you at a time.");
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: select   A: adopt / call / rest   B: close");
+    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "A: adopt / call / rest   X: tricks + outfits   B: close");
 }
 
 static void statLine(float x, float y, const char* label, const char* value) {
@@ -8272,7 +8395,7 @@ static void drawTownScene(void) {
     else if (nearPortal()) { hint = "X: Choose a world"; hintCol = white(); }
     else if (nearDoor())   { hint = "X: Enter the Rebirth Room"; hintCol = purple(); }
     else if (nearBoard())    { hint = "A: Read the Stats Board"; hintCol = white(); }
-    else if (nearTrophies()) { hint = "A: Trophies   Y: Arrange shelf"; hintCol = gold(); }
+    else if (nearTrophies()) { hint = "A: Hall of Fame    Y: Arrange the Trophy Walk"; hintCol = gold(); }
     else if (nearQuestBoard()) { hint = anyQuestReady() ? "A: Claim your quest reward!" : "A: Read the Quest Board"; hintCol = anyQuestReady() ? gold() : white(); }
     else if (nearFishSpot()) { hint = "A: Fish    Y: Fish Log"; hintCol = C2D_Color32(140, 200, 255, 255); }
     else if (nearMerchant()) { hint = merchantHere() ? "A: See the merchant's wares" : "A traveling merchant camps here on some nights"; hintCol = merchantHere() ? purple() : grey(); }
@@ -8379,8 +8502,7 @@ static void drawBossHud3(void) {
     drawTextf(AL_CENTER, 200, 70, 0.4f, mc, "%s", ml);
 }
 
-static void drawShelfMenu(void);          // V1.7 Hermes idea 7 (defined with the other menu drawers)
-
+static void drawTrophyTop(void);
 static void drawTownHud(void) {
     bool full = backpackCount() >= backpackCap();
 
@@ -8457,78 +8579,12 @@ static void drawTownHud(void) {
     if (menu == MENU_CAVES)  drawCaves();
     if (menu == MENU_STATS)  drawStats();
     if (menu == MENU_STATS && resetConfirm) drawResetConfirm();
-    if (menu == MENU_SHELF) drawShelfMenu();          // V1.7 Hermes idea 7
+    if (menu == MENU_TROPHY) drawTrophyTop();
     if (menu == MENU_QUEST)  drawQuests();
     if (menu == MENU_MERCHANT) drawMerchantMenu();   // (fishing + Fish Log are on the bottom screen: 3D fishing is on top)
 
     if (toastTimer > 0)
         drawTextf(AL_CENTER, 200, (menu != MENU_NONE && menu != MENU_CAVES) ? 2 : 76, 0.55f, gold(), "%s", toastText);
-}
-
-// V1.7 Hermes idea 7: the trophy shelf menu (top screen). Stage 0 lists the eight slots;
-// stage 1 lists the unlocked candidates for the open slot. Icons mirror the 3D shelf.
-static void drawShelfMenu(void) {
-    rect(16, 14, 368, 224, 12, 14, 26, 247);
-    drawTextf(AL_LEFT, 28, 18, 0.55f, gold(), "TROPHY SHELF");
-    int filled = 0;
-    for (int i = 0; i < DECO_SHELF_SLOTS; i++) if (trophyKind[i] >= 0) filled++;
-    drawTextf(AL_RIGHT, 372, 20, 0.4f, green(), "%d/%d placed", filled, DECO_SHELF_SLOTS);
-
-    char label[64];
-    int n = shelfStage == 0 ? DECO_SHELF_SLOTS : shelfCandN;
-    if (n <= 0) { drawTextf(AL_CENTER, 200, 120, 0.5f, grey(), "Nothing unlocked yet"); goto shelf_foot; }
-
-    // stage 1 scrolls when the list is long (drips alone can run to 20 entries)
-    int off = 0, vis = n <= 8 ? n : 8;
-    if (shelfStage == 1) {
-        off = menuSel - 3;
-        if (off > n - vis) off = n - vis;
-        if (off < 0) off = 0;
-        drawTextf(AL_LEFT, 28, 34, 0.4f, grey(), "Filling slot %d", shelfSlot + 1);
-    }
-
-    for (int r = 0; r < vis; r++) {
-        int row = shelfStage == 0 ? r : off + r;
-        if (row >= n) break;
-        float y = (shelfStage == 1 ? 52 : 44) + r * 21;
-        bool sel = row == menuSel;
-        if (sel) rect(24, (int)y - 3, 352, 20, 46, 72, 110, 220);
-
-        int kind, idx;
-        if (shelfStage == 0) { kind = trophyKind[row]; idx = trophyIdx[row]; }
-        else { kind = shelfCands[row].kind; idx = shelfCands[row].idx; }
-
-        // icon column, mirroring what the 3D shelf shows
-        float ix = 32;
-        if (kind == TROPHY_BOSS) {                        // stone base + this world's crystal colour
-            rect((int)ix, (int)y + 2, 10, 6, 122, 118, 110, 255);
-            static const int BC[5][3] = { { 240, 200, 60 }, { 214, 44, 60 }, { 110, 200, 245 }, { 120, 210, 90 }, { 170, 120, 255 } };
-            int c = idx >= 0 && idx < 5 ? idx : 0;
-            rect((int)ix + 3, (int)y - 4, 4, 6, BC[c][0], BC[c][1], BC[c][2], 255);
-        } else if (kind == TROPHY_KEY && idx >= 0 && idx < NUM_CAVES) {
-            drawWorldKey(ix + 2, y - 2, 0.7f, idx, worldKey[idx] != KEY_HELD);
-        } else if (kind == TROPHY_DRIP && idx >= 0 && idx < FISH_SPECIES) {
-            drawFishIcon((int)ix - 2, (int)y + 1, 2, FISH[idx].r, FISH[idx].g, FISH[idx].b, false);
-        } else if (kind == TROPHY_TOOL && idx >= 0 && idx < NUM_PICKS) {
-            drawToolIcon((int)ix - 4, (int)y - 2, &PICKS[idx]);
-        } else if (shelfStage == 0) {                     // an empty plinth
-            rect((int)ix + 1, (int)y + 3, 8, 5, 78, 52, 30, 255);
-            rect((int)ix + 2, (int)y + 1, 6, 2, 122, 118, 110, 255);
-        }
-
-        // label
-        const char* name = "[empty]";
-        if (kind == TROPHY_BOSS && idx >= 0 && idx < NUM_CAVES) { snprintf(label, sizeof label, "%s statue", CAVES[idx].name); name = label; }
-        else if (kind == TROPHY_KEY && idx >= 0 && idx < NUM_CAVES) { snprintf(label, sizeof label, "%s key", KEY_NAMES[idx]); name = label; }
-        else if (kind == TROPHY_DRIP && idx >= 0 && idx < FISH_SPECIES) name = dripName(idx);
-        else if (kind == TROPHY_TOOL && idx >= 0 && idx < NUM_PICKS) { snprintf(label, sizeof label, "%s pickaxe", PICKS[idx].name); name = label; }
-        drawTextf(AL_LEFT, (int)ix + 16, (int)y - 1, 0.42f, kind >= 0 ? white() : grey(),
-                  shelfStage == 0 ? "Slot %d: %s" : "%s", row + 1, name);
-    }
-
-shelf_foot:
-    if (shelfStage == 0) drawTextf(AL_CENTER, 200, 224, 0.45f, gold(), "A: fill slot   X: clear   B: close");
-    else                 drawTextf(AL_CENTER, 200, 224, 0.45f, gold(), "A: place   B / X: back");
 }
 
 static void drawFx(float cx, float cy);
@@ -8569,8 +8625,7 @@ static u32 spotColor3(int sp) {
     if (sp == SPOT_QUEST && anyQuestReady()) return gold();
     if (sp == SPOT_FISH) return C2D_Color32(140, 200, 255, 255);
     if (sp == SPOT_COOP) return C2D_Color32(140, 230, 255, 255);
-    if (sp == SPOT_TROPHY) return gold();                            // V1.7 Hermes idea 7
-    if (sp == SPOT_WARDROBE || sp == SPOT_SHOPKEEP || sp == SPOT_TOOLWALL) return gold();
+    if (sp == SPOT_TROPHY || sp == SPOT_WARDROBE || sp == SPOT_SHOPKEEP || sp == SPOT_TOOLWALL) return gold();
     if (sp == SPOT_PETS) return C2D_Color32(255, 190, 150, 255);
     return white();
 }
@@ -8589,7 +8644,7 @@ static void hint3d(char* out, size_t n, u32* col) {
     else if (nearPortal()) { snprintf(out, n, "X: Choose a world"); *col = white(); }
     else if (nearDoor())   { snprintf(out, n, "X: Enter the Rebirth Room"); *col = purple(); }
     else if (nearBoard())    { snprintf(out, n, "A: Ore collection + more stats"); *col = white(); }
-    else if (nearTrophies()) { snprintf(out, n, "A: Trophies   Y: Arrange shelf"); *col = gold(); }
+    else if (nearTrophies()) { snprintf(out, n, "A: Hall of Fame    Y: Arrange the Trophy Walk"); *col = gold(); }
     else if (nearQuestBoard()) { snprintf(out, n, anyQuestReady() ? "A: Claim your quest reward!" : "A: Open the Quest Board"); *col = anyQuestReady() ? gold() : white(); }
     else if (nearFishSpot()) { snprintf(out, n, "A: Fish    Y: Fish Log"); *col = C2D_Color32(140, 200, 255, 255); }
     else if (nearMerchant()) { snprintf(out, n, merchantHere() ? "A: See the merchant's wares" : "A traveling merchant camps here on some nights"); *col = merchantHere() ? purple() : grey(); }
@@ -9331,11 +9386,153 @@ static void drawToolWall(void) {
     twButton(TW_DET_X, TW_BTN_Y, TW_DET_W, TW_BTN_H, live, lab);
     uiShopTheme = 0;
 }
-// The top screen while the tool wall is open: a small note in the Shop's look
-static void drawToolWallTop(void) {
+// ===================================================================
+//  The Trophy Walk's menu (bottom screen): tap a pedestal, tap a trophy, PLACE
+// ===================================================================
+static void trophyLabel(char* out, size_t n, int kind, int idx) {
+    switch (kind) {
+    case TROPHY_BOSS: snprintf(out, n, "%s Boss Statue", twShort(CAVES[idx].name)); break;
+    case TROPHY_KEY:  snprintf(out, n, "%s", KEY_NAMES[idx]); break;
+    case TROPHY_DRIP: snprintf(out, n, "%s", dripName(idx)); break;
+    case TROPHY_TOOL: snprintf(out, n, "%s", PICKS[idx].name); break;
+    case TROPHY_PET:  snprintf(out, n, "Golden %s", PETS[idx].name); break;
+    default:          snprintf(out, n, "Empty pedestal"); break;
+    }
+}
+static void trophyHow(char* out, size_t n, int kind, int idx) {      // how to earn it
+    switch (kind) {
+    case TROPHY_BOSS: snprintf(out, n, "Beat the %s final boss", twShort(CAVES[idx].name)); break;
+    case TROPHY_KEY:  snprintf(out, n, "The %s final boss drops it", twShort(CAVES[idx].name)); break;
+    case TROPHY_DRIP: snprintf(out, n, "Catch the rare Drip version"); break;
+    case TROPHY_TOOL: snprintf(out, n, "Forge it in the %s Shop", twShort(CAVES[PICKS[idx].world].name)); break;
+    default:          snprintf(out, n, petOwned[idx] ? "Raise it to level %d" : "Adopt it, raise it to level %d", PET_MAX_LEVEL); break;
+    }
+}
+static void drawBossIcon(float x, float y, float s, int world) {     // 12 x 9 pixels of size s: the statue's face
+    static const char* const ART[9] = { "...hhhhhh...", ".hhhhhhhhhh.", ".XXXXXXXXXX.", "XXEEXXXXEEXX", "XXEEXXXXEEXX", "XXXXXXXXXXXX", "XXMhMMhMMhXX", ".XMMMMMMMMX.", ".dd..dd..dd." };
+    static const u8 C[NUM_CAVES][5][3] = {                           // X, h, d, E, M
+        { { 134, 126, 122 }, { 244, 192, 56 }, { 92, 86, 88 }, { 255, 214, 80 }, { 44, 38, 44 } },
+        { { 92, 54, 58 }, { 255, 120, 34 }, { 58, 34, 40 }, { 255, 208, 84 }, { 255, 104, 28 } },
+        { { 122, 184, 232 }, { 246, 250, 255 }, { 82, 134, 196 }, { 210, 250, 255 }, { 48, 86, 146 } },
+        { { 92, 112, 82 }, { 196, 82, 182 }, { 62, 74, 62 }, { 150, 255, 190 }, { 34, 42, 36 } },
+        { { 84, 64, 150 }, { 255, 234, 160 }, { 52, 38, 104 }, { 196, 206, 255 }, { 255, 240, 170 } } };
+    for (int r = 0; r < 9; r++)
+        for (int c = 0; c < 12; ) {
+            char k = ART[r][c];
+            int e = c + 1;
+            while (e < 12 && ART[r][e] == k) e++;
+            const u8* q = C[world][k == 'h' ? 1 : k == 'd' ? 2 : k == 'E' ? 3 : k == 'M' ? 4 : 0];
+            if (k != '.') rect(x + c * s, y + r * s, (e - c) * s, s, q[0], q[1], q[2], 255);
+            c = e;
+        }
+}
+static void drawTrophyIcon(float cx, float cy, int kind, int idx) {  // about 32 x 20, centered
+    switch (kind) {
+    case TROPHY_BOSS: drawBossIcon(cx - 12, cy - 9, 2, idx); break;
+    case TROPHY_KEY:  drawWorldKey(cx - 16, cy - 9, 2, idx, false); break;
+    case TROPHY_DRIP: drawDripIcon(cx - 10, cy - 6, 2, FISH[idx].r, FISH[idx].g, FISH[idx].b, false); break;
+    case TROPHY_TOOL: drawToolIcon(cx - 9, cy - 9, &PICKS[idx]); break;
+    case TROPHY_PET:  drawPetEx(cx, cy, idx, false, false, false); break;
+    }
+}
+static void drawTrophyMenu(void) {
     uiShopTheme = curCave;
     const ShopTheme* t = TH;
-    const char* msg = "Tap a tool on the touch screen    A: forge    B: back";
+    u32 title = C2D_Color32(TC(t->title), 255), desc = C2D_Color32(TC(t->desc), 255);
+    int filled = 0;
+    char nm[48], how[64];
+    twPanel();
+    for (int i = 0; i < TROPHY_SLOTS; i++) filled += trophyKind[i] >= 0;
+    drawTextf(AL_LEFT, 9, 4, 0.42f, title, "THE TROPHY WALK");
+    drawTextf(AL_RIGHT, 311, 4, 0.4f, filled == TROPHY_SLOTS ? green() : white(), "%d / %d on show", filled, TROPHY_SLOTS);
+
+    // ---- the walk, seen from above: the hall at the end, four pedestals on each side ----
+    twCard(TM_MAP_X, TM_MAP_Y, TM_MAP_W, TM_MAP_H, false);
+    {
+        float hx = TM_MAP_X + 16, hy = TM_MAP_Y + 4, hw = TM_MAP_W - 32;
+        rect(TM_MAP_X + 48, TM_MAP_Y + 28, 8, TM_MAP_H - 30, 150, 140, 132, 90);                       // the path
+        for (int k = 0; k < 9; k++) rect(TM_MAP_X + 48 + (k & 1) * 4, TM_MAP_Y + 34 + k * 16, 4, 6, 200, 190, 180, 60);
+        for (int k = 0; k < 6; k++) rect(hx + 12 + k * 4, hy + 5 - k, hw - 24 - k * 8, 1, 236, 232, 224, 255);   // roof
+        rect(hx + 4, hy + 6, hw - 8, 4, 214, 208, 200, 255); rect(hx + 4, hy + 10, hw - 8, 12, 70, 78, 104, 255);
+        for (int k = 0; k < 6; k++) rect(hx + 5 + k * 11.4f, hy + 10, 4, 12, 236, 232, 224, 255);      // columns
+        rect(hx, hy + 22, hw, 3, 236, 232, 224, 255);
+        rect(hx + hw / 2 - 2, hy + 12, 4, 5, 246, 196, 64, 255);                                       // a cup inside
+    }
+    for (int i = 0; i < TROPHY_SLOTS; i++) {
+        int x, y;
+        tmSlotXY(i, &x, &y);
+        bool sel = i == tmSlot;
+        if (sel) {
+            int a = tmGrid ? 150 : 200 + (int)(55 * sinf(frameCount * 0.12f));
+            rect(x - 2, y - 2, 44, 36, TC(t->outline), (u8)a);
+        }
+        rect(x, y, 40, 32, TC(sel ? t->rowHiSel : t->rowShadow), 255);
+        rect(x + 1, y + 1, 38, 30, TC(t->header), 255);
+        rect(x + 6, y + 24, 28, 3, 176, 40, 58, 255); rect(x + 6, y + 24, 28, 1, 214, 76, 88, 255);    // cushion on marble
+        rect(x + 4, y + 27, 32, 4, 226, 222, 214, 255); rect(x + 4, y + 30, 32, 1, 160, 154, 150, 255);
+        if (trophyKind[i] >= 0) drawTrophyIcon(x + 20, y + 13, trophyKind[i], trophyIdx[i]);
+        else drawTextf(AL_CENTER, x + 20, y + 6, 0.36f, grey(), "+");
+    }
+
+    // ---- the five kinds ----
+    static const char* const TAB[NUM_TROPHY_KINDS] = { "Bosses", "Keys", "Fish", "Tools", "Pets" };
+    for (int i = 0; i < NUM_TROPHY_KINDS; i++) {
+        float x = TM_X + i * 40;
+        bool on = i == tmTab;
+        rect(x, TM_TAB_Y, 38, TM_TAB_H, TC(on ? t->rowSel : t->tabOff), 255);
+        rect(x, TM_TAB_Y, 38, 2, TC(on ? t->trim : t->rowShadow), 255);
+        drawTextf(AL_CENTER, x + 19, TM_TAB_Y + 4, 0.32f, on ? title : C2D_Color32(TC(t->tabOffText), 255), "%s", TAB[i]);
+    }
+    rect(TM_X, TM_TAB_Y + TM_TAB_H, TM_W, 1, TC(t->trim), 255);
+    int n = trophyCount(tmTab), have = 0;
+    for (int i = 0; i < n; i++) {
+        float x = TM_X + (i % TM_COLS) * TM_CW + 1, y = TM_GRID_Y + (i / TM_COLS) * TM_CH;
+        bool sel = tmGrid && i == tmSel, got = trophyEarned(tmTab, i);
+        int at = got ? trophyAt(tmTab, i) : -1;
+        have += got;
+        twCard(x, y, TM_CW - 3, TM_CH - 3, sel);
+        drawTrophyIcon(x + 18, y + 12, tmTab, i);
+        if (!got) { rect(x, y, TM_CW - 3, TM_CH - 3, TC(t->rowShadow), 205); twLock(x + 15, y + 7, 200); }
+        else if (at >= 0) {                                          // on show already: a little gold star
+            rect(x + TM_CW - 10, y + 3, 3, 5, 255, 220, 96, 255); rect(x + TM_CW - 11, y + 4, 5, 3, 255, 220, 96, 255);
+        }
+    }
+
+    // ---- what the pick is ----
+    float iy = TM_GRID_Y + TM_ROWS * TM_CH + 2;
+    int k = tmGrid ? tmTab : trophyKind[tmSlot], x = tmGrid ? tmSel : trophyIdx[tmSlot];
+    bool got = !tmGrid || trophyEarned(k, x);
+    trophyLabel(nm, sizeof nm, k, x);
+    float sc = 0.46f;
+    while (sc > 0.34f && fontWidth(nm, sc) > TM_W - 8) sc -= 0.02f;
+    rect(TM_X, iy, TM_W, 48, TC(t->rowShadow), 150);
+    drawTextf(AL_CENTER, TM_X + TM_W / 2, iy + 4, sc, k < 0 ? grey() : got ? title : grey(), "%s", nm);
+    if (!got) trophyHow(how, sizeof how, k, x);
+    else if (k < 0) snprintf(how, sizeof how, "Pick something to put on it");
+    else if (tmGrid) {
+        int at = trophyAt(k, x);
+        if (at == tmSlot)  snprintf(how, sizeof how, "It stands right here");
+        else if (at >= 0)  snprintf(how, sizeof how, "Moves here from its old pedestal");
+        else               snprintf(how, sizeof how, "Yours to show off");
+    } else snprintf(how, sizeof how, "On this pedestal");
+    drawTextf(AL_CENTER, TM_X + TM_W / 2, iy + 20, fontWidth(how, 0.34f) > TM_W - 6 ? 0.3f : 0.34f, got ? desc : C2D_Color32(255, 190, 120, 255), "%s", how);
+    drawTextf(AL_CENTER, TM_X + TM_W / 2, iy + 34, 0.3f, grey(), "%s earned: %d of %d", TAB[tmTab], have, n);
+
+    twButton(TM_MAP_X, TM_BTN_Y, TM_MAP_W, TM_BTN_H, false, "CLOSE");
+    twButton(TM_X, TM_BTN_Y, 64, TM_BTN_H, false, "REMOVE");
+    bool here = tmGrid && got && trophyAt(k, x) == tmSlot;
+    twButton(TM_X + 70, TM_BTN_Y, TM_W - 70, TM_BTN_H, !tmGrid || (got && !here), !tmGrid ? "CHOOSE" : !got ? "NOT EARNED YET" : here ? "ON SHOW" : "PLACE IT HERE");
+    uiShopTheme = 0;
+}
+static void twTopNote(const char* msg);
+static void drawTrophyTop(void) {
+    twTopNote(tmGrid ? "A: put it up    B: back    L / R: kind" : "A: choose a trophy    X: remove    B: close");
+}
+// The top screen while the tool wall is open: a small note in the Shop's look
+static void drawToolWallTop(void) { twTopNote("Tap a tool on the touch screen    A: forge    B: back"); }
+static void twTopNote(const char* msg) {
+    uiShopTheme = curCave;
+    const ShopTheme* t = TH;
     float w = fontWidth(msg, 0.4f) + 20;
     rect(200 - w / 2 - 2, 196, w + 4, 22, TC(t->border), 235);
     rect(200 - w / 2, 198, w, 18, TC(t->header), 235);
@@ -9751,6 +9948,8 @@ static void drawQuestsPage(void) {
 #define PET_REST_X  227
 #define PET_BTN_W   40
 #define PET_BTN_H   21
+#define PET_STYLE_X 137          // Style: its tricks + outfits
+#define PET_STYLE_W 42
 #define PET_SCROLL_X 34          // the page's up / down arrows (next to the title) when the rows don't fit
 #define PET_SCROLL_W 30
 static int petScroll;           // adopted pets scrolled past at the top of the list
@@ -9783,7 +9982,110 @@ static void petButton(float x, float y, const char* label, bool on, u8 r, u8 g, 
     drawTextf(AL_CENTER, x + PET_BTN_W / 2.0f, y + 4, 0.36f, on ? white() : grey(), "%s", label);
 }
 
+// ---- Style: one pet's tricks (left) and outfits (right) ----
+#define PS_TRICK_Y(i) (42 + (i) * 39)
+#define PS_CELL_X(i)  (114 + ((i) % 3) * 51)
+#define PS_CELL_Y(i)  (41 + ((i) / 3) * 37)
+static void drawAccIcon(float x, float y, int k) {       // 12 pixels of 2 wide, up to 10 high, bottom-aligned in 24 x 20
+    static const char* const ART[ACC_N][10] = {
+        { "..aa....aa..", "...aa..aa...", "....aaaa....", ".....aa.....", "....aaaa....", "...aa..aa...", "..aa....aa..", 0 },
+        { "....RRRR....", "..RRWRRWRR..", ".RWRRRWRRRR.", ".RRRWRRRWRR.", "rrrrrrrrrrrr", "..........rR", ".........RR.", "..........R.", 0 },
+        { "BB........BB", "BBBB....BBBB", "BWBBBbbBBBWB", "BBBBBbbBBBBB", "BBWB....BWBB", "BB........BB", 0 },
+        { ".....YY.....", "....YWWY....", ".....PP.....", "....WPPC....", "....PPCC....", "...PPCWW....", "...PCWWPP...", "..CCWWPPC...", "..CWWPPCCW..", ".YYYYYYYYYY." },
+        { "KKKKKKKKKKKK", "KWKKK..KWKKK", "KKWKK..KKWKK", ".KKK....KKK.", 0 },
+        { "....GYYG....", "..GGYYGGGG..", ".GGSSSGGGGG.", ".GSYYYSGGGG.", ".GSYYYSGGGG.", "gggggggggggg", 0 },
+        { "..P..W..V...", ".PYPWYWVYV..", "..P..W..V...", ".NNNNNNNNNN.", "N.N.NN.N.NN.", 0 },
+        { "G..........Y", "Y..........G", ".G........Y.", ".Y........G.", "..GY....YG..", "....GYGY....", "....GGGG....", "....GCCG....", "....GWCG....", "....GGGG...." },
+        { "....LLLL..R.", "...LLLLLL.R.", "...LLLLLLR..", "...llllllR..", "LLLLLLLLLLLL", ".llllllllll.", 0 },
+        { "........VV..", ".....VVVV...", "....VVVV....", "....VYVV....", "...VYYYVV...", "...VVYVVV...", "..VVVVVYVV..", "..GGGGGGGG..", "vvvvvvvvvvvv", 0 },
+        { "Y....YY....Y", "GG..GYYG..GG", "GYG.GYYG.GYG", "GGGGGGGGGGGG", "GRGGCGGRGGCG", "gggggggggggg", 0 },
+        { "...YYYYYY...", ".YYWWWWWWYY.", "YYW......WYY", ".YYWWWWWWYY.", "...YYYYYY...", 0 },
+    };
+    static const struct { char c; u8 r, g, b; } PAL[] = {
+        { 'a', 120, 112, 120 }, { 'R', 214, 50, 58 }, { 'r', 150, 26, 38 }, { 'W', 252, 250, 246 }, { 'B', 64, 122, 232 }, { 'b', 34, 70, 160 },
+        { 'P', 250, 96, 156 }, { 'C', 100, 214, 255 }, { 'Y', 255, 232, 136 }, { 'G', 246, 194, 60 }, { 'g', 184, 128, 30 }, { 'K', 14, 12, 20 },
+        { 'S', 96, 98, 112 }, { 'N', 92, 172, 78 }, { 'V', 116, 84, 214 }, { 'v', 70, 50, 150 }, { 'L', 158, 110, 64 }, { 'l', 96, 62, 38 } };
+    int rows = 0;
+    while (rows < 10 && ART[k][rows]) rows++;
+    y += (20 - rows * 2) / 2;
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < 12; ) {
+            char ch = ART[k][r][c];
+            int e = c + 1;
+            while (e < 12 && ART[k][r][e] == ch) e++;
+            for (unsigned q = 0; ch != '.' && q < sizeof PAL / sizeof PAL[0]; q++)
+                if (PAL[q].c == ch) { rect(x + c * 2, y + r * 2, (e - c) * 2, 2, PAL[q].r, PAL[q].g, PAL[q].b, 255); break; }
+            c = e;
+        }
+}
+static void drawPetStyle(void) {
+    int id = petStyle, lv = petLevel(id), slot = !petOut(id) ? -1 : id == petActive ? 0 : 1, now = slot >= 0 ? actors3dPetTrickNow(slot) : -1;
+    rect(0, 0, RAIL_X, 20, 60, 40, 24, 255);
+    rect(0, 20, RAIL_X, 2, 200, 150, 60, 255);
+    rect(3, 2, 46, 16, 120, 86, 50, 255); rect(3, 2, 46, 2, 220, 170, 100, 255);
+    drawTextf(AL_CENTER, 26, 3, 0.36f, white(), "< Back");
+    drawPetEx(66, 11, id, false, false, false);
+    drawTextf(AL_LEFT, 80, 3, 0.42f, white(), "%s", PETS[id].name);
+    drawTextf(AL_RIGHT, RAIL_X - 6, 4, 0.38f, gold(), "Lv %d", lv);
+
+    infoPanel(3, 25, 104, 212, "TRICKS");
+    for (int i = 0; i < TRICK_N; i++) {
+        float y = PS_TRICK_Y(i);
+        bool know = lv >= TRICK_LV[i], star = i == TRICK_STAR, on = now == i;
+        if (!know)     rect(7, y, 96, 35, 44, 38, 40, 255);
+        else if (star) rect(7, y, 96, 35, on ? 190 : 150, on ? 130 : 96, on ? 50 : 30, 255);
+        else           rect(7, y, 96, 35, on ? 70 : 44, on ? 150 : 104, on ? 90 : 66, 255);
+        rect(7, y, 96, 2, know ? 255 : 80, know ? 230 : 72, know ? 150 : 74, know ? 150 : 255);
+        rect(7, y + 33, 96, 2, 14, 10, 8, 255);
+        drawTextf(AL_CENTER, 55, y + 5, 0.38f, know ? white() : grey(), "%s", trickName(id, i));
+        if (on)         drawTextf(AL_CENTER, 55, y + 19, 0.28f, gold(), "Watch!");
+        else if (know)  drawTextf(AL_CENTER, 55, y + 19, 0.28f, star ? C2D_Color32(255, 232, 150, 255) : grey(), star ? "Its own trick" : "Tap to see it");
+        else            drawTextf(AL_CENTER, 55, y + 19, 0.28f, C2D_Color32(255, 180, 110, 255), "Learns it at Lv %d", TRICK_LV[i]);
+    }
+
+    infoPanel(110, 25, 159, 212, "OUTFITS");
+    int have = 0;
+    for (int i = 0; i < ACC_N; i++) {
+        float x = PS_CELL_X(i), y = PS_CELL_Y(i);
+        bool got = accUnlocked(i), worn = accSel[id] == i;
+        have += got && i > 0;
+        if (i == petStyleSel) rect(x - 1, y - 1, 50, 36, 255, 220, 110, 255);
+        rect(x, y, 48, 34, worn ? 60 : got ? 66 : 40, worn ? 104 : got ? 50 : 34, worn ? 66 : got ? 44 : 36, 255);
+        rect(x, y, 48, 1, worn ? 150 : 120, worn ? 230 : 96, worn ? 150 : 80, 255);
+        drawAccIcon(x + 12, y + 7, i);
+        if (!got) { rect(x, y, 48, 34, 30, 24, 28, 200); twLock(x + 20, y + 12, 220); }
+        if (worn) rect(x + 41, y + 3, 4, 4, 140, 245, 140, 255);
+    }
+    drawTextf(AL_RIGHT, 264, 28, 0.3f, grey(), "%d of %d", have, ACC_N - 1);
+    int k = petStyleSel < 0 || petStyleSel >= ACC_N ? 0 : petStyleSel;
+    bool got = accUnlocked(k);
+    drawTextf(AL_CENTER, 189, 192, 0.42f, got ? C2D_Color32(255, 230, 150, 255) : grey(), "%s", k ? ACC_INFO[k].name : "No outfit");
+    drawTextf(AL_CENTER, 189, 208, 0.3f, got ? green() : C2D_Color32(255, 180, 110, 255), "%s",
+              !got ? ACC_INFO[k].how : accSel[id] == k ? (k ? "Tap again to take it off" : "Just as nature made it") : "Tap to put it on");
+    if (slot < 0) drawTextf(AL_CENTER, 189, 221, 0.28f, grey(), "It's resting: Call it to see it");
+}
+static void petStyleTouch(touchPosition t) {
+    int id = petStyle;
+    if (inRect(t, 0, 0, 54, 22)) { petStyle = -1; playSfx(SFX_CURSOR); return; }
+    for (int i = 0; i < TRICK_N; i++) if (inRect(t, 7, PS_TRICK_Y(i), 96, 35)) {
+        if (petLevel(id) < TRICK_LV[i]) { setToast("%s learns %s at level %d", PETS[id].name, trickName(id, i), TRICK_LV[i]); playSfx(SFX_DENY); }
+        else if (!petOut(id) || !actors3dPetTrick(id == petActive ? 0 : 1, i)) { setToast("Call %s out first", PETS[id].name); playSfx(SFX_DENY); }
+        else playSfx(SFX_TAB);
+        return;
+    }
+    for (int i = 0; i < ACC_N; i++) if (inRect(t, PS_CELL_X(i), PS_CELL_Y(i), 48, 34)) {
+        petStyleSel = i;
+        if (!accUnlocked(i)) { playSfx(SFX_DENY); return; }
+        accSel[id] = accSel[id] == i ? ACC_NONE : i;     // tap what it wears: off again
+        petStyleSel = i;
+        saveDirty = true;
+        playSfx(SFX_BUY);
+        return;
+    }
+}
+
 static void drawPetsPage(void) {
+    if (petStyle >= 0 && petOwned[petStyle]) { drawPetStyle(); return; }
     rect(0, 0, RAIL_X, 20, 60, 40, 24, 255);
     rect(0, 20, RAIL_X, 2, 200, 150, 60, 255);
     drawTextf(AL_LEFT, 5, 3, 0.42f, white(), "Pets");
@@ -9831,6 +10133,8 @@ static void drawPetsPage(void) {
                       petAbilityOn(i) ? "%s" : "%s at Lv 5", PET_ABILITY[i].name);
         drawTextf(AL_LEFT, 136, y + 5, 0.26f, !out ? C2D_Color32(185, 185, 195, 255) : digging ? C2D_Color32(255, 190, 90, 255) : green(),
                   !out ? "RESTING" : digging ? "DIGGING" : "FOLLOWING");
+        rect(PET_STYLE_X, y + 15, PET_STYLE_W, 15, 92, 62, 130, 255); rect(PET_STYLE_X, y + 15, PET_STYLE_W, 1, 190, 150, 235, 255);
+        drawTextf(AL_CENTER, PET_STYLE_X + PET_STYLE_W / 2, y + 17, 0.3f, white(), "Style");
         petButton(PET_CALL_X, y + 6, "Call", true, 40, 120, 64);
         if (out) petButton(PET_REST_X, y + 6, "Rest", true, 120, 70, 50);
     }
@@ -9839,6 +10143,11 @@ static void drawPetsPage(void) {
 
 // Pets page touches: the mode switch, Call and Rest. True if a button was hit.
 static bool petsPageTouch(touchPosition t) {
+    if (petStyle >= 0 && petOwned[petStyle]) {
+        if (t.px >= RAIL_X) return false;
+        petStyleTouch(t);
+        return true;
+    }
     if (petScrollMax() > 0)
         for (int d = 0; d < 2; d++)
             if (inRect(t, PET_SCROLL_X + d * (PET_SCROLL_W + 4), 2, PET_SCROLL_W, 16)) {
@@ -9860,6 +10169,7 @@ static bool petsPageTouch(touchPosition t) {
     for (int i = 0; i < NUM_PETS; i++) {
         float y = petRowY(i);
         if (y < 0) continue;
+        if (inRect(t, PET_STYLE_X - 2, (int)y + 12, PET_STYLE_W + 4, 20)) { petStyle = i; petStyleSel = accSel[i]; playSfx(SFX_TAB); return true; }
         if (inRect(t, PET_CALL_X, (int)y + 6, PET_BTN_W, PET_BTN_H)) { petCall(i); playSfx(SFX_CURSOR); return true; }
         if (petOut(i) && inRect(t, PET_REST_X, (int)y + 6, PET_BTN_W, PET_BTN_H)) { petRest(i); playSfx(SFX_CURSOR); return true; }
     }
@@ -9922,6 +10232,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     if (menu == MENU_FISH)    { drawFishing(); return; }   // the fish are in 3D on the top screen
     if (menu == MENU_FISHLOG) { drawFishLog(); return; }
     if (menu == MENU_FORGE)   { drawToolWall(); return; }   // the Shop's tool wall: its own touch GUI
+    if (menu == MENU_TROPHY)  { drawTrophyMenu(); return; } // the Trophy Walk: pedestals, trophies
 
     // Cave walls on both sides; the look changes with the cave and the depth
     int theme = mineTheme(curCave, floorNum);

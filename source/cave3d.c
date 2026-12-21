@@ -12,6 +12,7 @@
 #include "wall3d.h"
 #include "amb3d.h"
 #include "wx3d.h"
+#include "trophy3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -181,6 +182,7 @@ static bool townSolid(const C3State* s, float x, float z) {
     if (places3dTownSolid(s, x, z)) return true;                   // Wardrobe, Pet Corner (places3d.c)
     if (deco3dSolid(s->cave, x, z)) return true;                   // each world's bigger decorations (deco3d.c)
     if (wx3dSolid(x, z)) return true;                              // what a weather event grew (wx3d.c)
+    if (trophy3dSolid(x, z)) return true;                          // the Trophy Walk's pedestals (trophy3d.c)
     return false;
 }
 // Block collision: the body spans heights [y + STEP_EPS, y + PLAYER_H). STEP_EPS lets
@@ -1529,6 +1531,7 @@ static void buildTownStatic(void) {
     }
     buildPlaced(1);
     places3dBuildTownPart(s, 1);                                  // the Wardrobe
+    trophy3dBuildStatic();                                       // the Trophy Walk's pedestals (trophy3d.c)
 }
 static void buildTrees(void) {
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
@@ -1562,6 +1565,7 @@ static void buildTownDynamic(void) {
         float eye[3] = { camX, camY, camZ };
         deco3dBuild(s, eye);
         wx3dBuild(s, eye, c3p.x, c3p.z);                          // the weather event's props (wx3d.c)
+        trophy3dBuild(s, eye);                                    // what stands on the Trophy Walk (trophy3d.c)
     }
     buildTrees();
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
