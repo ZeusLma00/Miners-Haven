@@ -1,5 +1,5 @@
 # Co-op Protocol & Save Compatibility Audit
-**Repo:** `C:/Users/nothi/MinersHaven` (3DS homebrew, C) — branch `hermes/v17-batch`, HEAD `05387d7` "V1.6.0: tool wall, Upgrades Shop redesign, co-op fixes".
+**Repo:** `C:/Users/you/MinersHaven` (3DS homebrew, C) — branch `hermes/v17-batch`, HEAD `05387d7` "V1.6.0: tool wall, Upgrades Shop redesign, co-op fixes".
 **Purpose:** what the 10 incoming V1.7 features must touch (proto bump / local-only / save field) without breaking older clients or existing saves.
 **Caveat:** audit was read-only; `source/main.c` grew 9808→9811 lines mid-audit (V1.7 work landing live). Line refs are to the state at audit time; re-verify before editing.
 

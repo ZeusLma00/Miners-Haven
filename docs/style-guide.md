@@ -1,6 +1,6 @@
 # MinersHaven 3D — Visual Style Guide
 
-Research snapshot of branch `3D` / working tree at `C:/Users/nothi/MinersHaven`. All line refs verified against the current checkout (main.c ~8,990 lines; settings.c; npcui.c/.h; font.c). Every palette entry below has an exact file:line source. New content features (shop stock, alchemy UI, quest log, weather overlays, visitor dialogues, trophy shelf, pet accessories, hardcore indicator) must follow these rules to look native.
+Research snapshot of branch `3D` / working tree at `C:/Users/you/MinersHaven`. All line refs verified against the current checkout (main.c ~8,990 lines; settings.c; npcui.c/.h; font.c). Every palette entry below has an exact file:line source. New content features (shop stock, alchemy UI, quest log, weather overlays, visitor dialogues, trophy shelf, pet accessories, hardcore indicator) must follow these rules to look native.
 
 ---
 

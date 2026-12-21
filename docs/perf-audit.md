@@ -1,6 +1,17 @@
 # MinersHaven 3D — CPU Performance Audit
 
-Repo: C:/Users/nothi/MinersHaven, branch `3D` @ `05387d7`. Read-only audit; no code changed.
+> **Status, V1.8.0 (Claude):** the audit below is Hermes's, written against V1.6.0; its line numbers are old.
+> What V1.8.0 did about it, with the drawn picture checked against the old build view by view:
+> - Finding 1 + 6: voxel models (`voxDraw`, `VoxQuad`), cave walls (`wallGrid`), town decorations and boxes
+>   (`meshBoxSides`) cost far less, and inside the mine nothing past the fog is built (`meshSetFar`).
+> - Trophy unlocks repaint one part of the town atlas instead of all of it; autosaves write numbers without printf.
+> - Finding 2: checked, the wall art and board uploads are already throttled and small.
+> - Whole frame, host instructions (callgrind), High detail, V1.6.0 -> V1.8.0: plaza 2.99M -> 2.08M, mine
+>   1.88M -> 1.18M, Hall of Fame 2.27M -> 1.54M, Crimson Shop 2.32M -> about 1.35M.
+> - These are PC measurements. V1.6.0's plaza was 18.2 ms on the console, so about 13 ms is expected: confirm
+>   with Settings > Show FPS.
+
+Repo: C:/Users/you/MinersHaven, branch `3D` @ `05387d7`. Read-only audit; no code changed.
 Evidence: Plaza scene, 32 fps, debug overlay `CPU 18.2 (max 20) ms`, `GPU 0.5 ms` → ~91% of a
 16.7 ms frame is CPU (game logic + draw-list/mesh build); GPU is nearly idle. **Every fix below
 must target CPU work; freeing GPU has no effect.**
@@ -129,7 +140,7 @@ visible NPCs/props.
 4. Wall/board off-screen skip (animation is already ~20 Hz gated — see corrected finding #2).
 5. HUD single-pass + logic throttles.
 
-Rebuild check: `/c/devkitPro/msys2/usr/bin/bash -c 'cd /c/Users/nothi/MinersHaven && export DEVKITPRO=/c/devkitPro DEVKITARM=/c/devkitPro/devkitARM PATH="/c/devkitPro/tools/bin:/c/devkitPro/devkitARM/bin:/c/devkitPro/msys2/usr/bin:/usr/bin:/bin" TMPDIR="C:/Users/nothi/AppData/Local/Temp" TEMP="C:\\Users\\nothi\\AppData\\Local\\Temp" TMP="C:\\Users\\nothi\\AppData\\Local\\Temp" && make -j4'` — must stay warning-free (AGENTS.md).
+Rebuild check: `/c/devkitPro/msys2/usr/bin/bash -c 'cd /c/Users/you/MinersHaven && export DEVKITPRO=/c/devkitPro DEVKITARM=/c/devkitPro/devkitARM PATH="/c/devkitPro/tools/bin:/c/devkitPro/devkitARM/bin:/c/devkitPro/msys2/usr/bin:/usr/bin:/bin" TMPDIR="C:/Users/you/AppData/Local/Temp" TEMP="C:\\Users\\you\\AppData\\Local\\Temp" TMP="C:\\Users\\you\\AppData\\Local\\Temp" && make -j4'` — must stay warning-free (AGENTS.md).
 
 ## Notes / open items — both resolved (verified 2026-12-18)
 - "7 chunks/frame" CONFIRMED: `c3Build` computes `k0=here-2, k1=here+4` (`cave3d.c:1731`), clamps to
