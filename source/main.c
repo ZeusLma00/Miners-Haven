@@ -10683,7 +10683,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
             if (maxHp[y][x] > 0 && hp[y][x] < maxHp[y][x]) {
                 int left = (int)(100LL * hp[y][x] / maxHp[y][x]);
                 f = 55 + 45 * left / 100;
-                crack = left > 75 ? 1 : left > 40 ? 2 : 3;
+                crack = blockCrackStage(hp[y][x], maxHp[y][x]);
             }
             drawOreBlock(t, FIELD_X + x * BLOCK, y * BLOCK, f, crack);   // pixel-art texture (blockart.c)
         }

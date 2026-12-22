@@ -571,27 +571,6 @@ def make_ore(i, name, style, seed):
     return G.rows()
 
 
-# Damage cracks (drawn darker as a block loses health): 3 stages
-def make_cracks():
-    rnd = random.Random(99)
-    stages = []
-    G = Grid(".")
-    paths = [((7, 7), [(1, 1), (1, 0), (1, 1), (0, 1), (1, 1), (1, 0)]),
-             ((7, 7), [(-1, -1), (-1, 0), (-1, -1), (0, -1), (-1, -1)]),
-             ((7, 7), [(1, -1), (1, -1), (0, -1), (1, -1), (1, 0), (1, -1)]),
-             ((7, 7), [(-1, 1), (0, 1), (-1, 1), (-1, 1), (0, 1), (-1, 0)]),
-             ((3, 4), [(1, 0), (1, 1), (0, 1)]), ((10, 11), [(1, 0), (0, 1), (1, 1)])]
-    for st, n in ((0, 2), (1, 4), (2, 6)):
-        for (start, steps) in paths[:n]:
-            x, y = start
-            G.set(x, y, "x")
-            for (dx, dy) in steps:
-                x += dx; y += dy
-                G.set(x, y, "x")
-        stages.append(G.rows())
-    return stages
-
-
 # ---------------------------------------------------------------- back walls
 # Sections (match mineSection() in blockart.c):
 
@@ -894,14 +873,6 @@ def main():
         for r in rows:
             L.append('        "%s",' % r)
         L.append("    } },")
-    L.append("};")
-    L.append("")
-    L.append("const char* const CRACK_ART[3][15] = {")
-    for st in make_cracks():
-        L.append("    {")
-        for r in st:
-            L.append('        "%s",' % r)
-        L.append("    },")
     L.append("};")
     L.append("")
     L.append("const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {")

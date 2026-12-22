@@ -890,39 +890,6 @@ def make_ore(i, name, style, seed):
     return c.render()
 
 
-def make_cracks():
-    """3 stages of damage cracks, 32x32 ('x' = crack, 'y' = its lit lip)."""
-    rnd = random.Random(7)
-    stages = []
-    G = [["."] * S for _ in range(S)]
-    starts = [(16, 16)] * 4 + [(7, 8), (24, 24), (24, 8), (8, 23)]
-
-    def walk(x, y, a, n, width):
-        for _ in range(n):
-            ix, iy = int(x), int(y)
-            for w in range(width):
-                if 0 <= ix + w < S and 0 <= iy < S:
-                    G[iy][ix + w] = "x"
-            if 0 <= ix - 1 < S and 0 <= iy - 1 < S and G[iy - 1][ix - 1] == ".":
-                G[iy - 1][ix - 1] = "y"
-            a += rnd.uniform(-0.5, 0.5)
-            x += math.cos(a) * 1.2; y += math.sin(a) * 1.2
-            if rnd.random() < 0.08:
-                walk(x, y, a + rnd.choice([-1, 1]) * 0.9, n // 3, 1)
-
-    angles = [0.7, 3.9, 5.5, 2.3, 0.2, 3.5, 1.9, 5.0]
-    for n in (2, 5, 8):
-        for k in range(len([s for s in stages]) and 0, 0):
-            pass
-        for k in range(n):
-            if k < (0 if not stages else (2 if len(stages) == 1 else 5)):
-                continue
-            x, y = starts[k]
-            walk(x, y, angles[k], 14 if k < 4 else 7, 2 if k < 2 else 1)
-        stages.append(["".join(r) for r in G])
-    return stages
-
-
 # ---------------------------------------------------------------- preview
 def preview(path, ores, rgb):
     from PIL import Image
@@ -969,14 +936,6 @@ def main():
     for (name, style, *_), rows in zip(ORES, ores):
         L.append("    { // %s (%s)" % (name, style))
         for r in rows:
-            L.append('        "%s",' % r)
-        L.append("    },")
-    L.append("};")
-    L.append("")
-    L.append("const char* const CRACK_HD[3][32] = {")
-    for st in make_cracks():
-        L.append("    {")
-        for r in st:
             L.append('        "%s",' % r)
         L.append("    },")
     L.append("};")

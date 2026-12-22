@@ -220,7 +220,8 @@ static float bump(float d) {                       // a short pulse around d = 0
     float b = 1.0f - d * 7.0f;
     return b > 0 ? b * b : 0;
 }
-void wall3dTint(int section, float x, float y, float z, int frame, float c[3]) {
+void wall3dGlow(int section, float x, float y, float z, int frame, float* mul, float add[3]) {
+    *mul = 1.0f; add[0] = add[1] = add[2] = 0.0f;
     if (section < 0 || section >= NUM_SECTIONS) return;
     const WallAnim* a = &ANIM[section];
     if (a->wave == W_NONE) return;
@@ -255,11 +256,8 @@ void wall3dTint(int section, float x, float y, float z, int frame, float c[3]) {
         break;
     }
     }
-    float m = 1.0f + a->mul * GLOW_GAIN * swing;
-    for (int i = 0; i < 3; i++) {
-        float v = c[i] * m + (a->emit[i] * w + a->emit2[i] * (1.0f - w)) * GLOW_GAIN;
-        c[i] = v < 0 ? 0 : v > 1.5f ? 1.5f : v;
-    }
+    *mul = 1.0f + a->mul * GLOW_GAIN * swing;
+    for (int i = 0; i < 3; i++) add[i] = (a->emit[i] * w + a->emit2[i] * (1.0f - w)) * GLOW_GAIN;
 }
 
 // ---------------------------------------------------------------------------
