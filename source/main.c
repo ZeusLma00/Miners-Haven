@@ -24,6 +24,7 @@
 #include "riverside.h"
 #include "title.h"
 #include "ui.h"
+#include "townart.h"         // the town menus' scenes and portraits
 #include "update.h"
 #include "saveslots.h"
 #include "coop.h"
@@ -7236,30 +7237,6 @@ static void shopPanel(void) {
     if (uiShopTheme) shopPanelDeco();
 }
 
-// One row of the list: a card, outlined when selected (special = a world-only upgrade)
-static void shopRowEx(float y, float h, bool sel, bool special) {
-    const ShopTheme* t = TH;
-    if (sel) {
-        rect(22, y - 4, 356, h + 4, TC(t->outline), 255);
-        rect(23, y - 3, 354, h + 2, TC(t->outlineIn), 255);
-    }
-    rect(24, y - 2, 352, h, TC(sel ? t->rowSel : t->row), 255);
-    rect(24, y - 2, 352, 1, TC(sel ? t->rowHiSel : t->rowHi), 255);   // top highlight
-    rect(24, y - 3 + h, 352, 1, TC(t->rowShadow), 255);              // bottom shadow
-    if (special) {                                                   // this world's own: a glowing stripe + sparkle
-        float g = 0.7f + 0.3f * sinf(frameCount * 0.08f + y);
-        rect(24, y - 2, 3, h, (int)(t->special[0] * g), (int)(t->special[1] * g), (int)(t->special[2] * g), 255);
-        rect(24, y - 2, 352, h, TC(t->special), 18);
-    }
-    if (sel) {                                                       // little pointer
-        float b = (frameCount / 15) % 2 ? 1.0f : 0.0f;
-        rect(18 - b, y + h / 2 - 5, 2, 8, TC(t->pointer), 255);
-        rect(20 - b, y + h / 2 - 4, 2, 6, TC(t->pointer), 255);
-        rect(22 - b, y + h / 2 - 3, 2, 4, TC(t->pointer), 255);
-    }
-}
-static void shopRow(float y, float h, bool sel) { shopRowEx(y, h, sel, false); }
-
 // 12 x 12 pixel icon for each upgrade
 static void upgradeIcon(int id, float x, float y) {
     switch (id) {
@@ -7729,59 +7706,7 @@ static void drawToolIcon(float x, float y, const PickInfo* pk) {
     }
 }
 
-static void drawPickTab(void) {
-    int w = curCave, f = pickWorldFirst(w), n = pickWorldCount(w);
-    for (int row = 0; row < n; row++) {              // under the Shop's tab strip (to-do 57)
-        int i = f + row;
-        float y = 69 + row * 24;
-        bool sel = (row == menuSel);
-        const PickInfo* pk = &PICKS[i];
-        shopRow(y, 22, sel);
-        drawToolIcon(26, y + 1, pk);
-
-        bool owned = pickOwned[i], next = nextPickIn(w) == i;
-        float tw = drawTextf(AL_LEFT, 46, y - 2, 0.46f, owned || next ? white() : grey(), "%s", pk->name);
-        drawTextf(AL_LEFT, 52 + tw, y + 1, 0.34f, perkActive(i) ? green() : grey(), "%s", pk->perkText);   // green = active (perks stack within the set in hand)
-
-        float x = 46;
-        x += drawTextf(AL_LEFT, x, y + 11, 0.37f, gold(), "Damage x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100) + 10;
-        if (!owned && PICK_COST[i] > 0)
-            x += drawTextf(AL_LEFT, x, y + 11, 0.37f, !next ? grey() : money >= PICK_COST[i] ? green() : red(), "$%s", moneyStr(PICK_COST[i])) + 8;
-        if (!owned) {
-            for (int j = 0; j < 3; j++) {
-                int ore = pk->ing[j][0], need = pk->ing[j][1];
-                if (need <= 0) continue;
-                u32 col = !next ? grey() : inventory[ore] >= need ? green() : red();
-                x += drawTextf(AL_LEFT, x, y + 11, 0.37f, col, "%s %d/%d", BLOCKS[ore].name, inventory[ore], need) + 8;
-            }
-        }
-        if (i == pickTier)  drawTextf(AL_RIGHT, 368, y + 3, 0.45f, green(), "IN HAND");
-        else if (owned)     drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(185, 185, 195, 255), "OWNED");
-        else if (next)      drawTextf(AL_RIGHT, 368, y + 3, 0.45f, canCraftPick(i) ? green() : red(), "FORGE");
-        else                drawTextf(AL_RIGHT, 368, y + 3, 0.45f, C2D_Color32(145, 145, 165, 255), "LOCKED");
-    }
-    {   // the tool in hand + every world's set at a glance
-        float y = 69 + n * 24;
-        if (PICKS[pickTier].world != w) {
-            drawTextf(AL_LEFT, 26, y, 0.36f, grey(), "In hand:");
-            drawToolIcon(68, y - 4, &PICKS[pickTier]);
-            drawTextf(AL_LEFT, 88, y, 0.36f, green(), "%s (x%d.%02d)", PICKS[pickTier].name, PICKS[pickTier].dmgPct / 100, PICKS[pickTier].dmgPct % 100);
-            y += 14;
-        }
-        float x = 26;
-        for (int c = 0; c < NUM_CAVES; c++) {
-            int have = 0, all = pickWorldCount(c), cf = pickWorldFirst(c);
-            for (int k = 0; k < all; k++) if (pickOwned[cf + k]) have++;
-            char nm[16]; int k = 0;
-            for (const char* q = CAVES[c].name; *q && *q != ' ' && k < 15; q++) nm[k++] = *q;
-            nm[k] = 0;
-            x += drawTextf(AL_LEFT, x, y, 0.33f, c == w ? gold() : have == all ? green() : grey(), "%s %d/%d", nm, have, all) + 10;
-        }
-        if (y + 11 < 203)
-            drawTextf(AL_LEFT, 26, y + 11, 0.31f, grey(), "Each world forges its own set from its own ores. Perks stack within a set.");
-    }
-    drawTextf(AL_CENTER, 200, 216, 0.38f, grey(), "L/R: tab    Up/Down: pick    A: forge    B: close");
-}
+static void drawPickTab(void);              // the Tools tab, with the other town menus below
 
 // Pet sprites (16 x 14 pixel art) live in scenery.c. Flyers flap all the
 // time; walkers only step while they move.
@@ -7816,81 +7741,6 @@ static void drawPetBottomOne(int id, float bx, float by, int ptx, int pty, int t
 static void drawPetBottom(void) {
     if (petActive >= 0)  drawPetBottomOne(petActive, petBX, petBY, petTX, petTY, petTimer, petFaceL, 0);
     if (petActive2 >= 0) drawPetBottomOne(petActive2, pet2BX, pet2BY, pet2TX, pet2TY, pet2Timer, pet2FaceL, 1);
-}
-
-static void drawPetTab(void) {
-    drawTextf(AL_LEFT, 212, 20, 0.36f, grey(), "%.*s pets", (int)strcspn(CAVES[curCave].name, " "), CAVES[curCave].name);
-    int f = petWorldFirst(curCave);
-    for (int i = f; i < f + PETS_PER_WORLD; i++) {
-        int row = i - f;
-        float y = 39 + row * 30;
-        bool sel = (row == menuSel);
-        const PetInfo* p = &PETS[i];
-        shopRow(y, 28, sel);
-        drawPetAt(38, y + 13, i, 1.0f);
-        int lv = petLevel(i);
-        float w = drawTextf(AL_LEFT, 52, y - 2, 0.46f, white(), "%s", p->name);
-        if (petOwned[i]) {
-            w += drawTextf(AL_LEFT, 57 + w, y - 1, 0.4f, gold(), "Lv %d", lv) + 5;
-            if (PET_ABILITY[i].name)
-                drawTextf(AL_LEFT, 57 + w, y, 0.34f, lv >= PET_ABILITY_LEVEL ? green() : grey(),
-                          lv >= PET_ABILITY_LEVEL ? "%s" : "Lv 5: %s", PET_ABILITY[i].name);
-            int pct = p->dmgPct * (100 + PET_DMG_PER_LEVEL * (lv - 1)) / 100;
-            float x2 = 52 + drawTextf(AL_LEFT, 52, y + 13, 0.37f, grey(), "Every %d.%ds, %d%% tap dmg%s",
-                                      p->interval / 60, p->interval % 60 / 6, pct, p->canCrit ? ", crits" : "");
-            if (lv >= PET_MAX_LEVEL) drawTextf(AL_LEFT, x2 + 8, y + 13, 0.37f, gold(), "MAX LEVEL");
-            else {
-                int lo = petXpFor(lv), hi = petXpFor(lv + 1);
-                rect(x2 + 8, y + 17, 50, 4, 50, 52, 76, 255);
-                rect(x2 + 8, y + 17, 50.0f * (petXp[i] - lo) / (hi - lo), 4, 120, 200, 255, 255);
-                drawTextf(AL_LEFT, x2 + 62, y + 13, 0.34f, grey(), "%d/%d XP", petXp[i], hi);
-            }
-            if (accSel[i] > ACC_NONE)
-                drawTextf(AL_RIGHT, 368, y + 16, 0.34f, C2D_Color32(210, 175, 255, 255), "%s", ACC_INFO[accSel[i]].name);
-        } else
-            drawTextf(AL_LEFT, 52, y + 13, 0.37f, grey(), "Every %d.%ds, %d%% tap dmg%s",
-                      p->interval / 60, p->interval % 60 / 6, p->dmgPct, p->canCrit ? ", crits" : "");
-        if (petActive == i || petActive2 == i) drawTextf(AL_RIGHT, 368, y + 2, 0.45f, green(), "FOLLOWING");
-        else if (petOwned[i])  drawTextf(AL_RIGHT, 368, y + 2, 0.45f, C2D_Color32(185, 185, 195, 255), "RESTING");
-        else {
-            drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= p->cost ? green() : red(), "$%s", moneyStr(p->cost));
-        }
-    }
-    {   // one-time upgrade: Second Pet Slot
-        float y = 39 + PETS_PER_WORLD * 30;
-        bool sel = (menuSel == PETS_PER_WORLD);
-        shopRow(y, 28, sel);
-        rect(31, y + 3, 6, 12, 120, 110, 150, 255);              // two little leash tags
-        rect(39, y + 5, 6, 12, 255, 210, 90, 255);
-        drawTextf(AL_LEFT, 52, y - 2, 0.46f, white(), "Second Pet Slot");
-        drawTextf(AL_LEFT, 52, y + 13, 0.37f, grey(), "Two pets follow you and mine together");
-        if (petSlot2) drawTextf(AL_RIGHT, 368, y + 3, 0.45f, green(), "OWNED");
-        else {
-            char c[24];
-            fmtNum(c, sizeof(c), PET_SLOT2_COST);
-            drawTextf(AL_RIGHT, 368, y + 3, 0.5f, money >= PET_SLOT2_COST ? green() : red(), "$%s", c);
-        }
-    }
-    {   // every world's pets at a glance: the other worlds' pets are raised at their own Pet Corner
-        float x = 26, y = 39 + (PETS_PER_WORLD + 1) * 30 + 4;
-        x += drawTextf(AL_LEFT, x, y, 0.33f, grey(), "Adopted:") + 5;
-        for (int c = 0; c < NUM_CAVES; c++) {
-            int have = 0;
-            for (int k = 0; k < PETS_PER_WORLD; k++) if (petOwned[petWorldFirst(c) + k]) have++;
-            char nm[16]; int k = 0;
-            for (const char* q = CAVES[c].name; *q && *q != ' ' && k < 15; q++) nm[k++] = *q;
-            nm[k] = 0;
-            x += drawTextf(AL_LEFT, x, y, 0.33f, c == curCave ? gold() : have == PETS_PER_WORLD ? green() : grey(), "%s %d/%d", nm, have, PETS_PER_WORLD) + 5;
-        }
-    }
-    int sp = menuSel < PETS_PER_WORLD ? f + menuSel : -1;
-    if (sp >= 0 && PET_ABILITY[sp].name)
-        drawTextf(AL_CENTER, 200, 197, 0.38f, petLevel(sp) >= PET_ABILITY_LEVEL && petOwned[sp] ? green() : grey(),
-                  "%s (Lv %d): %s", PET_ABILITY[sp].name, PET_ABILITY_LEVEL, PET_ABILITY[sp].text);
-    else
-        drawTextf(AL_CENTER, 200, 197, 0.38f, grey(), petSlot2 ? "Pets mine on their own. Two can follow you at once."
-                                                               : "Pets mine on their own. One can follow you at a time.");
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "A: adopt / call / rest   X: tricks + outfits   B: close");
 }
 
 static void statLine(float x, float y, const char* label, const char* value) {
@@ -8088,7 +7938,6 @@ static void drawPlacePanel(const char* title, u32 col) {
     drawTextf(AL_RIGHT, 372, 18, 0.55f, green(), "$%s", moneyStr(money));
 }
 static void drawWardrobeMenu(void) { drawPlacePanel("WARDROBE", gold()); drawWardrobeTab(); }
-static void drawPetMenu(void)      { drawPlacePanel("WILLOW'S PET CORNER", C2D_Color32(255, 190, 150, 255)); drawPetTab(); }
 
 static void drawShopBody(void) {
     const ShopTheme* t = TH;
@@ -8148,64 +7997,77 @@ static u32 brewColor(int world) {               // each World Brew's color (menu
     const u8* c = C[(world - 1) & 3];
     return C2D_Color32(c[0], c[1], c[2], 255);
 }
-static void drawIngredients(int id, float x, float y, float maxW) {
-    float sc = 0.37f, gap = 10;
-    char t[4][40];
-    for (int j = 0; j < 4; j++) {
-        int ore = RECIPES[id].ing[j][0], need = RECIPES[id].ing[j][1];
-        t[j][0] = 0;
-        if (need > 0) snprintf(t[j], sizeof t[j], "%s %d/%d", BLOCKS[ore].name, invFree(ore) < need ? invFree(ore) : need, need);
-    }
-    for (;; sc -= 0.01f) {                         // (the font comes in fixed sizes: measure each one)
-        float w = 0;
-        for (int j = 0; j < 4; j++) if (t[j][0]) w += fontWidth(t[j], sc) + gap;
-        if (w - gap <= maxW) break;
-        if (sc < 0.25f) { gap = 3; break; }
-    }
-    for (int j = 0; j < 4; j++)
-        if (t[j][0]) x += drawTextf(AL_LEFT, x, y, sc, invFree(RECIPES[id].ing[j][0]) >= RECIPES[id].ing[j][1] ? green() : red(), "%s", t[j]) + gap;
+
+// ===================================================================
+//  The town menus (V1.8.1 look): Marketplace, Alchemist, the Shop's Tools tab,
+//  Willow's Pet Corner and the traveling merchant. Frames, rows and buttons are
+//  the menu kit's (ui.h); the scenes and portraits are townart.c's.
+// ===================================================================
+static void twBigIcon(int t, float cx, float cy, bool dim);        // the tool wall's big tool pictures, further down
+static void twOreIcon(int ore, float x, float y);
+static const char* twShort(const char* name);
+
+// The ones that fill the top screen (the Shop leaves its edges open)
+static bool townMenuOpen(void) { return menu == MENU_SELL || menu == MENU_ALCH || menu == MENU_PETS || menu == MENU_MERCHANT; }
+// Frames since this menu opened (for sliding things in)
+static int menuAge(void) {
+    static int which = -1, opened, seen;
+    int f = uiFrame();
+    if (menu != which || f - seen > 2) { which = menu; opened = f; }
+    seen = f;
+    return f - opened;
 }
-static void drawAlchemy(void) {
-    rect(16, 14, 368, 224, 16, 10, 28, 247);
-    rect(16, 14, 368, 2, 170, 110, 240, 255);
-    static const char* const tabs[3] = { "POTIONS", "WORLD BREWS", "MERCHANT'S" };
-    drawTabs(tabs, 3, alchTab);
-    int mins = (potionFrames() + 3599) / 3600;
-    drawTextf(AL_RIGHT, 374, 21, 0.34f, grey(), "%d min each", mins);
-    int rowH = alchTab == 1 ? 42 : 28;
-    for (int r = 0; r < ALCH_ROWS[alchTab]; r++) {
-        int id = ALCH_FIRST[alchTab] + r, k = RECIPES[id].kind;
-        float y = 42 + r * rowH;
-        bool sel = r == menuSel, on = potFrames[k] > 0 && potMult[k] == RECIPES[id].mult;
-        rect(24, y - 2, 352, rowH - 2, sel ? 70 : 32, sel ? 45 : 28, sel ? 110 : 50, 255);
-        if (sel) rect(24, y - 2, 2, rowH - 2, 200, 150, 255, 255);
-        rect(28, y - 1, 24, rowH - 4, 14, 10, 26, 255);
-        drawPotionPic(potionPicOf(id), 31, y + (rowH - 26) / 2, 1, potions[id] <= 0);
-        if (on) drawTextf(AL_RIGHT, 340, y, 0.36f, green(), "Working: %d:%02d", potFrames[k] / 3600, potFrames[k] / 60 % 60);
-        drawTextf(AL_RIGHT, 370, y - 2, 0.46f, potions[id] > 0 ? gold() : grey(), "x%d", potions[id]);
-        if (alchTab == 1) {                                 // a World Brew: name, what it does, its world's ores
-            drawTextf(AL_LEFT, 58, y - 2, 0.48f, canCraft(id) ? white() : grey(), "%s", RECIPES[id].name);
-            drawFit(AL_LEFT, 58, y + 12, 0.38f, 310, brewColor(r + 1), "%s", BREW_INFO[r]);
-            drawIngredients(id, 56, y + 25, 310);
-        } else {
-            drawTextf(AL_LEFT, 58, y - 2, 0.46f, (alchTab == 2 ? potions[id] > 0 : canCraft(id)) ? white() : grey(), "%s", RECIPES[id].name);
-            if (alchTab == 2) drawTextf(AL_LEFT, 58, y + 11, 0.37f, purple(), "%s x%d", KIND_LABELS[k], RECIPES[id].mult);
-            else drawIngredients(id, 56, y + 11, 310);
-        }
-    }
-    drawTextf(AL_CENTER, 200, 217, 0.38f, grey(), alchTab == 2 ? "Left/Right: tab   X: drink (stacks up to %dx)   B: close"
-                                                               : "Left/Right: tab   A: brew   X: drink (stacks %dx)   B: close", POTION_STACK);
+static u32 inkCol(void) { return C2D_Color32(60, 40, 24, 255); }
+static u32 inkBad(void) { return C2D_Color32(150, 30, 24, 255); }
+static u32 inkGood(void) { return C2D_Color32(28, 96, 34, 255); }
+// "$1.2M" with a coin in front; returns the width
+static float moneyTag(int align, float x, float y, float sc, u32 col, long long v) {
+    const char* s = moneyStr(v);
+    float w = fontWidthC(s, sc, col) + 17;
+    x = floorf(align == UI_CENTER ? x - w / 2 : align == UI_RIGHT ? x - w : x);
+    uiIcon(UI_IC_COIN, x, y - 1 + (sc - 0.4f) * 8, 1.0f, 1.0f);
+    uiText(UI_LEFT, x + 17, y, sc, col, "%s", s);
+    return w;
+}
+static void myMoney(float right, float y) { moneyTag(UI_RIGHT, right, y, 0.46f, uiCol(UIC_GOOD), money); }
+// An ore block scaled up or down (15 x 15 at scale 1)
+static void oreIconAt(int ore, float x, float y, float sc) {
+    C2D_ViewTranslate(floorf(x), floorf(y));
+    C2D_ViewScale(sc, sc);
+    drawOreBlock(ore, 0, 0, 100, 0);
+    C2D_ViewReset();
+}
+// A soft dark spot under something that stands on the ground
+static void footShadow(float cx, float y, float w, int a) {
+    for (int i = 0; i < 4; i++) rect(floorf(cx - w / 2 + i * w * 0.08f), y - 2 + i, floorf(w - i * w * 0.16f), 1, 0, 0, 0, a);
+    rect(floorf(cx - w * 0.4f), y - 3, floorf(w * 0.8f), 1, 0, 0, 0, a);
+}
+// A little plate with words on it, over a scene
+static void sceneTag(float x, float y, u32 col, const char* s) {
+    float w = fontWidthC(s, 0.36f, col) + 10;
+    rect(x, y, w, 13, 0, 0, 0, 150);
+    rect(x, y, 2, 13, col & 255, col >> 8 & 255, col >> 16 & 255, 255);
+    uiText(UI_LEFT, x + 6, y, 0.36f, col, "%s", s);
 }
 
+// ---- Marketplace: your ore on the left, the merchant's scale on the right ----
+static const u8 FLY_SPREAD[12] = { 3, 9, 1, 7, 11, 4, 0, 8, 2, 10, 5, 6 };
 static void drawSellMenu(void) {
-    rect(30, 14, 340, 224, 12, 16, 14, 247);
-    rect(30, 14, 340, 2, 120, 220, 120, 255);
-    drawTextf(AL_LEFT,  42,  18, 0.6f, green(), "MARKETPLACE");
-    long long boost = sellBoostPct() * teamSharePct() / 100;   // Money potion / weather / co-op: say so, since every price here is boosted
-    if (boost > 100) {
-        if (boost % 100) drawTextf(AL_RIGHT, 358, 22, 0.4f, gold(), "Ore sells x%lld.%lld right now", boost / 100, boost % 100 / 10);
-        else             drawTextf(AL_RIGHT, 358, 22, 0.4f, gold(), "Ore sells x%lld right now", boost / 100);
-    } else drawTextf(AL_RIGHT, 358, 22, 0.4f, grey(), "Choose what to sell");
+    static float tilt;
+    static int sold = -999;
+    static long long moneyWas;
+    int age = menuAge(), f = uiFrame();
+    if (age == 0) { moneyWas = money; sold = -999; tilt = 0; }
+    if (money > moneyWas) sold = f;                                 // coins fly when a sale lands
+    moneyWas = money;
+
+    uiSetTheme(curCave);
+    uiScreen(400);
+    townAwning(TA_AWN_HAVEN + curCave, 10, 9 + uiSlideIn(age, 14, -22), 380);
+    uiSign(200, 0, "Marketplace", UI_IC_SCALES);
+    uiText(UI_LEFT, 17, 38, 0.4f, uiCol(UIC_DIM), "Whole bag:");
+    moneyTag(UI_LEFT, 80, 37, 0.42f, uiCol(UIC_GOLD), sellTotal());
+    myMoney(384, 37);
 
     int rows = sellRowCount();
     if (menuSel < sellScroll) sellScroll = menuSel;
@@ -8213,26 +8075,531 @@ static void drawSellMenu(void) {
     if (sellScroll > rows - SELL_ROWS_SHOWN) sellScroll = rows - SELL_ROWS_SHOWN;
     if (sellScroll < 0) sellScroll = 0;
 
+    // the ore list
+    const float LX = 14, LY = 54, LW = 196;
+    bool scroll = rows > SELL_ROWS_SHOWN;
+    float rw = LW - (scroll ? 16 : 8);
+    uiWell(LX, LY, LW, 156);
+    if (scroll) uiScroll(LX + LW - 10, LY + 5, 146, sellScroll, SELL_ROWS_SHOWN, rows);
     for (int k = 0; k < SELL_ROWS_SHOWN && sellScroll + k < rows; k++) {
         int row = sellScroll + k, t = sellRowType(row);
-        float y = 44 + k * 22;
-        bool sel = (row == menuSel);
-        rect(40, y - 2, 320, 20, sel ? 45 : 26, sel ? 85 : 32, sel ? 55 : 30, 255);
-        rect(46, y + 2, 12, 12, BLOCKS[t].r, BLOCKS[t].g, BLOCKS[t].b, 255);
-        drawTextf(AL_LEFT, 64, y, 0.45f, white(), "%s", BLOCKS[t].name);
-        drawTextf(AL_LEFT, 170, y, 0.42f, grey(), "x%d", inventory[t]);
-        if (sel) {
-            drawTextf(AL_LEFT, 214, y, 0.45f, gold(), "< %d >", sellQty);
-            drawTextf(AL_RIGHT, 352, y, 0.45f, green(), "$%s", moneyStr(worthOf(t, sellQty)));
+        float y = LY + 4 + k * 21, x = LX + 4;
+        if (t < 0) break;
+        uiRow(x, y, rw, 21, row == menuSel);
+        drawOreBlock(t, x + 5, y + 3, 100, 0);
+    }
+    for (int k = 0; k < SELL_ROWS_SHOWN && sellScroll + k < rows; k++) {
+        int row = sellScroll + k, t = sellRowType(row);
+        float y = LY + 4 + k * 21, x = LX + 4;
+        bool sel = row == menuSel;
+        if (t < 0) break;
+        uiTextFit(UI_LEFT, x + 25, y + 3, 0.42f, 72, uiCol(sel ? UIC_TITLE : UIC_TEXT), "%s", BLOCKS[t].name);
+        uiTextFit(UI_RIGHT, x + 128, y + 4, 0.38f, 32, uiCol(UIC_DIM), "x%d", inventory[t]);
+        uiTextFit(UI_RIGHT, x + rw - 6, y + 4, 0.38f, rw - 144, uiCol(UIC_GOLD), "$%s", moneyStr(worthOf(t, 1)));
+    }
+
+    // the scale
+    const float RX = 216, SX = RX + 3, SY = 57;
+    int type = rows > 0 ? sellRowType(menuSel < rows ? menuSel : rows - 1) : -1, have = type >= 0 ? invFree(type) : 0;
+    uiWell(RX, 54, 170, 92);
+    townPic(TA_MARKET, SX, SY, TOWN_WHITE);
+    float share = have > 0 ? (float)sellQty / have : 0;
+    uiGlide(&tilt, type < 0 ? 0 : 5.0f * (1 - 2 * share));          // more ore on the pan: it sinks
+    float sway = tilt + 0.6f * sinf(f * 0.05f), bx = SX + TOWN_BEAM_X, by = SY + TOWN_BEAM_Y;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = -45; i < 45; i += 3) {                         // the beam, a step at a time
+            float yy = floorf(by + sway * (i + 1.5f) / 44.0f + 0.5f);
+            if (!pass) rect(bx + i, yy - 2, 3, 5, 52, 30, 14, 255);
+            else { rect(bx + i, yy - 1, 3, 3, 214, 158, 52, 255); rect(bx + i, yy - 1, 3, 1, 255, 226, 130, 255); }
+        }
+    rect(bx - 3, by - 3, 6, 6, 52, 30, 14, 255); rect(bx - 2, by - 2, 4, 4, 255, 226, 130, 255);
+    for (int s = 0; s < 2; s++) {
+        float px = bx + (s ? 43 : -43), py = floorf(by + (s ? sway : -sway) + 0.5f);
+        townPic(TA_PAN, px - 23, py, TOWN_WHITE);
+        if (type < 0) continue;
+        if (!s) {                                                   // ore: up to four blocks piled up
+            int n = 1 + (int)(share * 3.01f);
+            static const signed char OX[4] = { -14, 0, -7, -7 }, OY[4] = { 14, 14, 1, -12 };
+            if (n == 1) oreIconAt(type, px - 7, py + 15, 1);
+            else for (int i = 0; i < n; i++) oreIconAt(type, px + OX[i], py + OY[i], 0.94f);
         } else {
-            drawTextf(AL_RIGHT, 352, y + 1, 0.38f, grey(), "$%s each", moneyStr(worthOf(t, 1)));
+            int n = share >= 0.999f ? 4 : (int)(share * 4);
+            townPic(TA_COINS0 + n, px - 18, py + 29 - TOWN_PIECE[TA_COINS0 + n].h, TOWN_WHITE);
+        }
+        townPicPart(TA_PAN, 0, 27, 46, 13, px - 23, py + 27);       // the bowl's front, over what's in it
+    }
+    if (f - sold < 34) for (int i = 0; i < 12; i++) {               // sold: coins hop off the pan to your purse
+        float k = (f - sold - i * 0.7f) / 24.0f;
+        if (k <= 0 || k >= 1) continue;
+        float cx = bx + 43 + (FLY_SPREAD[i] - 5) * 3 + k * 30, cy = by + 24 - 70 * k + 30 * k * k - (i & 1) * 6;
+        rect(cx - 1, cy - 1, 6, 6, 92, 52, 12, 255); rect(cx, cy, 4, 4, 255, 208, 72, 255); rect(cx, cy, 2, 2, 255, 248, 190, 255);
+    }
+    long long boost = sellBoostPct() * teamSharePct() / 100;        // Money potion / weather / co-op: every price here is boosted
+    if (boost > 100) {
+        char s[32];
+        if (boost % 100) snprintf(s, sizeof s, "Prices x%lld.%lld now!", boost / 100, boost % 100 / 10);
+        else             snprintf(s, sizeof s, "Prices x%lld now!", boost / 100);
+        sceneTag(SX, SY, uiCol(UIC_GOLD), s);
+    }
+
+    if (type >= 0) {
+        char q[24];
+        uiTextFit(UI_LEFT, RX + 3, 147, 0.46f, 90, uiCol(UIC_TITLE), "%s", BLOCKS[type].name);
+        uiTextFit(UI_RIGHT, RX + 167, 149, 0.38f, 74, uiCol(UIC_DIM), "$%s each", moneyStr(worthOf(type, 1)));
+        snprintf(q, sizeof q, "%d of %d", sellQty, have);
+        uiPicker(RX, 163, 170, q, true);
+        snprintf(q, sizeof q, "Sell for $%s", moneyStr(worthOf(type, sellQty)));
+        uiButton(RX, 183, 170, 28, q, UI_KEY_A, have > 0 ? UIB_ON : UIB_OFF);
+    } else {
+        uiIcon(UI_IC_BAG, LX + LW / 2 - 16, 106, 2.0f, 0.35f);
+        uiText(UI_CENTER, LX + LW / 2, 144, 0.40f, uiCol(UIC_OFF), "Your bag is empty");
+        uiText(UI_CENTER, RX + 85, 158, 0.44f, uiCol(UIC_TEXT), "Nothing to sell yet");
+        uiText(UI_CENTER, RX + 85, 176, 0.38f, uiCol(UIC_DIM), "Mine some ore and come back!");
+    }
+    uiHint(200, 212, UI_CENTER, type < 0 ? "{B} Close" : "{LR} 1   {L}{R} 10   {X} All   {A} Sell   {B} Close");
+}
+
+// ---- The Alchemist: shelves of bottles on the left, the cauldron on the right ----
+static u32 kindCol(int kind) {                                      // a potion family's color
+    static const u8 C[NUM_PKINDS][3] = { { 96, 176, 255 }, { 255, 206, 84 }, { 126, 232, 120 },
+                                         { 255, 150, 70 }, { 150, 220, 255 }, { 170, 235, 120 }, { 215, 170, 255 } };
+    const u8* c = C[kind < 0 || kind >= NUM_PKINDS ? 0 : kind];
+    return C2D_Color32(c[0], c[1], c[2], 255);
+}
+static void potionBig(int pic, float cx, float cy, bool dim) { drawPotionPic(pic, floorf(cx) - 18, floorf(cy) - 20, 2, dim); }
+static void drawAlchemy(void) {
+    static const char* const TAB[3] = { "Potions", "World Brews", "Merchant's" };
+    static const int ICON[3] = { UI_IC_POTION, UI_IC_GLOBE, UI_IC_STAR };
+    int age = menuAge(), f = uiFrame(), n = ALCH_ROWS[alchTab], first = ALCH_FIRST[alchTab];
+    int id = first + (menuSel < n ? menuSel : n - 1), kind = RECIPES[id].kind;
+    uiSetTheme(curCave);
+    uiScreen(400);
+    uiSign(200, 0, "Alchemist", UI_IC_POTION);
+    uiTabs(14, 34, 372, TAB, ICON, 3, alchTab);
+
+    // the shelf
+    const float LX = 14, LY = 60, LW = 186, H = 150, RH = floorf((H - 8) / n);
+    uiWell(LX, LY, LW, H);
+    for (int r = 0; r < n; r++) {
+        int i = first + r;
+        float y = LY + 4 + r * RH;
+        uiRow(LX + 4, y, LW - 8, RH, r == menuSel);
+        drawPotionPic(potionPicOf(i), LX + 10, floorf(y + (RH - 20) / 2), 1, potions[i] <= 0 && !(alchTab < 2 && canCraft(i)));
+    }
+    for (int r = 0; r < n; r++) {
+        int i = first + r, k = RECIPES[i].kind;
+        float y = LY + 4 + r * RH, x = LX + 32, mid = floorf(y + RH / 2);
+        bool sel = r == menuSel, on = potFrames[k] > 0 && potMult[k] == RECIPES[i].mult, can = alchTab < 2 && canCraft(i);
+        char nm[40];
+        snprintf(nm, sizeof nm, "%s", RECIPES[i].name);
+        char* cut = strstr(nm, " Potion");
+        if (cut) *cut = 0;
+        bool tall = RH > 30;                                        // room for a second line: time left, or what it does
+        uiTextFit(UI_LEFT, x, mid - (tall ? 12 : on ? 10 : 7), 0.42f, on && !tall ? 88 : 112, uiCol(sel ? UIC_TITLE : potions[i] > 0 || can ? UIC_TEXT : UIC_DIM), "%s", nm);
+        if (on) {
+            float k01 = potFrames[k] / (float)(potionFrames() * POTION_STACK);
+            float by = mid + 5, bw = tall ? 60 : 90;
+            u32 c = kindCol(k);
+            rect(x, by, bw, 3, 0, 0, 0, 150);
+            rect(x, by, bw * (k01 > 1 ? 1 : k01), 3, c & 255, c >> 8 & 255, c >> 16 & 255, 255);
+            uiText(tall ? UI_LEFT : UI_RIGHT, tall ? x + 64 : LX + LW - 32, mid - (tall ? 1 : 6), 0.34f, uiCol(UIC_GOOD), "%d:%02d", potFrames[k] / 3600, potFrames[k] / 60 % 60);
+        } else if (tall) uiText(UI_LEFT, x, mid + 1, 0.36f, kindCol(k), "%s x%d", KIND_LABELS[k], RECIPES[i].mult);
+        if (can && !(on && !tall)) uiIcon(UI_IC_PLUS, LX + LW - 44, mid - 8, 1.0f, 0.65f + 0.35f * sinf(f * 0.1f));      // you can brew it
+        uiText(UI_RIGHT, LX + LW - 12, mid - 8, 0.46f, uiCol(potions[i] > 0 ? UIC_GOLD : UIC_OFF), "%d", potions[i]);
+    }
+
+    // the lab
+    const float RX = 205, SX = RX + 3, SY = 63;
+    u32 col = kindCol(kind);
+    bool can = alchTab < 2 && canCraft(id), has = potions[id] > 0;
+    uiWell(RX, 60, 180, 62);
+    townPic(TA_LAB, SX, SY, TOWN_WHITE);
+    float px = SX + TOWN_POT_X, py = SY + TOWN_POT_Y;
+    townPic(TA_LIQUID, px - 29, py - 7, col);
+    uiGlow(px, py, 34, col, 0.22f + 0.05f * sinf(f * 0.07f));
+    for (int i = 0; i < 9; i++) {                                   // bubbles on the brew, then steam
+        int life = 50 + i * 7, t = (f + i * 23) % life;
+        float k = (float)t / life, bx = px - 21 + (i * 17) % 43;
+        if (k < 0.35f) { int s = 2 + (k > 0.15f) + (i & 1); rect(floorf(bx), floorf(py - 2 - (i & 3)), s, s, 255, 255, 255, 120); }
+        else if (py - (k - 0.35f) * 34 > SY + 1)
+            rect(floorf(bx + 3 * sinf(f * 0.06f + i)), floorf(py - 6 - (k - 0.35f) * 24), 2, 2, col & 255, col >> 8 & 255, col >> 16 & 255, (int)(170 * (1 - k)));
+    }
+    townFire(px, SY + 54, 0, C2D_Color32(255, 120, 30, 255), C2D_Color32(255, 232, 130, 255));
+    float ax = SX + TOWN_ARCH_X, ay = SY + TOWN_ARCH_Y + 1.6f * sinf(f * 0.06f);
+    uiGlow(ax, SY + TOWN_ARCH_Y, 30, col, has || can ? 0.5f : 0.2f);
+    potionBig(potionPicOf(id), ax, ay + uiSlideIn(age, 16, 12), !has && !can && alchTab < 2);
+
+    int mins = (potionFrames() + 3599) / 3600;
+    uiTextFit(UI_LEFT, RX + 2, 121, 0.44f, 178, uiCol(UIC_TITLE), "%s", RECIPES[id].name);
+    if (alchTab == 1) uiTextWrap(RX + 2, 134, 178, 0.36f, 11, col, 2, BREW_INFO[menuSel & 3]);
+    else {
+        uiText(UI_LEFT, RX + 2, 134, 0.36f, col, "%s x%d", KIND_LABELS[kind], RECIPES[id].mult);
+        uiText(UI_LEFT, RX + 2, 145, 0.36f, uiCol(UIC_DIM), "%d min, drinks stack %dx", mins, POTION_STACK);
+    }
+
+    uiPaper(RX, 157, 181, 34);
+    if (alchTab < 2) for (int j = 0; j < 4; j++) {                  // the recipe: what it takes, what you have
+        int ore = RECIPES[id].ing[j][0], need = RECIPES[id].ing[j][1], got = invFree(ore);
+        float x = RX + 7 + (j & 1) * 85, y = 160 + (j >> 1) * 13;
+        if (need <= 0) continue;
+        twOreIcon(ore, x, y + 1);
+        float cw = uiText(UI_RIGHT, x + 82, y, 0.36f, got >= need ? inkGood() : inkBad(), "%d/%d", got < need ? got : need, need);
+        uiTextFit(UI_LEFT, x + 14, y, 0.36f, 66 - cw, inkCol(), "%s", BLOCKS[ore].name);
+    } else uiTextWrap(RX + 9, 160, 166, 0.36f, 12, inkCol(), 2, "Can't be brewed. Only the traveling merchant sells it.");
+
+    bool full = potFrames[kind] > potionFrames() * (POTION_STACK - 1) && potMult[kind] == RECIPES[id].mult;
+    if (alchTab < 2) {
+        uiButton(RX, 188, 90, 25, "Brew", UI_KEY_A, can ? UIB_ON : UIB_OFF);
+        uiButton(RX + 91, 188, 90, 25, full ? "Stacked" : "Drink", UI_KEY_X, has && !full ? (can ? UIB_IDLE : UIB_ON) : UIB_OFF);
+    } else uiButton(RX, 188, 181, 25, full ? "Stacked" : "Drink", UI_KEY_X, has && !full ? UIB_ON : UIB_OFF);
+    uiHint(200, 213, UI_CENTER, alchTab < 2 ? "{LR} Tab   {UD} Pick   {A} Brew   {X} Drink   {B} Close" : "{LR} Tab   {UD} Pick   {X} Drink   {B} Close");
+}
+
+// ---- The Shop's Tools tab: this world's set on the left, its forge on the right ----
+static void drawPickTab(void) {
+    static const u8 FIRE[NUM_CAVES][2][3] = { { { 255, 124, 32 }, { 255, 236, 140 } }, { { 255, 66, 18 }, { 255, 204, 80 } },
+        { { 66, 150, 255 }, { 216, 246, 255 } }, { { 58, 200, 96 }, { 220, 255, 160 } }, { { 158, 84, 255 }, { 255, 226, 255 } } };
+    const ShopTheme* t = TH;
+    int w = curCave, first = pickWorldFirst(w), n = pickWorldCount(w), nx = nextPickIn(w), f = uiFrame();
+    int sel = menuSel < n ? menuSel : n - 1, id = first + sel;
+    uiSetTheme(w);
+
+    // the set
+    const float LX = 28, LY = 67, LW = 146, RH = 25;
+    int have = 0, all = 0;
+    for (int i = 0; i < NUM_PICKS; i++) all += pickOwned[i];
+    for (int r = 0; r < n; r++) {
+        int i = first + r;
+        float y = LY + r * RH;
+        bool owned = pickOwned[i], next = i == nx;
+        have += owned;
+        shopListRow(LX, y, LW, 22, r == sel, false);
+        drawToolIcon(LX + 4, y + 2, &PICKS[i]);
+        if (!owned && !next) rect(LX, y, LW, 22, TC(t->rowShadow), 130);
+        uiTextFit(UI_LEFT, LX + 26, y - 1, 0.42f, 98, C2D_Color32(TC(r == sel ? t->title : owned || next ? t->desc : t->tabOffText), 255), "%s", PICKS[i].name);
+        if (i == pickTier)  uiText(UI_LEFT, LX + 26, y + 11, 0.33f, green(), "In your hand");
+        else if (owned)     uiText(UI_LEFT, LX + 26, y + 11, 0.33f, C2D_Color32(TC(t->tabOffText), 255), "On your rack");
+        else if (next)      uiText(UI_LEFT, LX + 26, y + 11, 0.33f, canCraftPick(i) ? green() : gold(), canCraftPick(i) ? "Ready to forge!" : "Next to forge");
+        else                uiText(UI_LEFT, LX + 26, y + 11, 0.33f, C2D_Color32(TC(t->tabOffText), 255), "Locked");
+        if (owned)          uiIcon(UI_IC_CHECK, LX + LW - 19, y + 3, 1.0f, 1.0f);
+        else if (!next)     uiIcon(UI_IC_LOCK, LX + LW - 19, y + 3, 1.0f, 0.7f);
+        else if (canCraftPick(i)) uiBadge(LX + LW - 18, y + 4, -1);
+        else                uiIcon(UI_IC_PICK, LX + LW - 19, y + 3, 1.0f, 0.5f + 0.3f * sinf(f * 0.08f));
+    }
+    float ly = LY + n * RH + 2;
+    if (ly < 160) {                                                 // a short set leaves room for the tool in your hand
+        rect(LX, ly, LW, 1, TC(t->rowHi), 255);
+        uiText(UI_LEFT, LX + 2, ly + 3, 0.36f, C2D_Color32(TC(t->tabOffText), 255), "In your hand");
+        drawToolIcon(LX + 4, ly + 17, &PICKS[pickTier]);
+        uiTextFit(UI_LEFT, LX + 26, ly + 15, 0.40f, LW - 28, C2D_Color32(TC(t->desc), 255), "%s", PICKS[pickTier].name);
+        uiText(UI_LEFT, LX + 26, ly + 27, 0.34f, gold(), "Damage x%d.%02d", PICKS[pickTier].dmgPct / 100, PICKS[pickTier].dmgPct % 100);
+    }
+    uiText(UI_LEFT, LX + 2, 197, 0.36f, have == n ? green() : C2D_Color32(TC(t->title), 255), "Set %d/%d", have, n);
+    uiText(UI_RIGHT, LX + LW - 2, 197, 0.36f, C2D_Color32(TC(t->desc), 255), "All tools %d/%d", all, NUM_PICKS);
+
+    // the forge
+    const PickInfo* pk = &PICKS[id];
+    bool owned = pickOwned[id], next = id == nx, can = !owned && next && canCraftPick(id);
+    const float RX = 182, SX = RX + 3, SY = 69;
+    uiWell(RX, 66, 126, 84);
+    townPic(TA_FORGE, SX, SY, TOWN_WHITE);
+    const u8 *a = FIRE[w][0], *b = FIRE[w][1];
+    u32 hot = C2D_Color32(a[0], a[1], a[2], 255);
+    float fx = SX + TOWN_FIRE_X;
+    uiGlow(fx, SY + 40, 50, hot, 0.42f + 0.06f * sinf(f * 0.11f) + (can ? 0.2f : 0));
+    for (int i = -1; i <= 1; i++) townFire(fx + i * 22, SY + TOWN_FIRE_Y, 0, C2D_Color32(a[0], a[1], a[2], 220), C2D_Color32(b[0], b[1], b[2], 235));
+    townPicPart(TA_FORGE, 0, 58, 120, 20, SX, SY + 58);             // the anvil stands in front of the fire
+    twBigIcon(id, fx, SY + 34 + floorf(1.5f * sinf(f * 0.05f)), !owned && !next);
+    for (int i = 0; i < (can ? 16 : 9); i++) {                      // sparks
+        int life = 40 + i * 5, tt = (f + i * 19) % life;
+        float k = (float)tt / life;
+        rect(floorf(fx - 40 + (i * 37) % 80 + 4 * sinf(f * 0.07f + i)), floorf(SY + 58 - k * 52), 1 + (i & 1), 1 + (i & 1), b[0], b[1], b[2], (int)(230 * (1 - k)));
+    }
+    if (!owned && !next) uiIcon(UI_IC_LOCK, SX + 102, SY + 2, 1.0f, 1.0f);
+
+    // its numbers, beside the fire
+    const float NX = RX + 130;
+    uiWell(NX, 66, 68, 41);
+    uiText(UI_CENTER, NX + 34, 68, 0.35f, uiCol(UIC_DIM), "Damage");
+    uiTextFit(UI_CENTER, NX + 34, 79, 0.52f, 60, uiCol(UIC_GOLD), "x%d.%02d", pk->dmgPct / 100, pk->dmgPct % 100);
+    int diff = pk->dmgPct * 100 / PICKS[pickTier].dmgPct - 100;       // against the tool in your hand
+    if (id != pickTier) uiText(UI_CENTER, NX + 34, 93, 0.34f, uiCol(diff > 0 ? UIC_GOOD : UIC_BAD), "%s%d%%", diff > 0 ? "+" : "", diff);
+    else                uiText(UI_CENTER, NX + 34, 93, 0.34f, uiCol(UIC_GOOD), "in hand");
+    char perk[64];                                                  // "Prospector: +2% lucky drops" -> its name, what it does
+    snprintf(perk, sizeof perk, "%s", pk->perkText);
+    char* what = strchr(perk, ':');
+    if (what) { *what = 0; what += 2; }
+    uiTextFit(UI_CENTER, NX + 34, 107, 0.38f, 68, uiCol(perkActive(id) ? UIC_GOOD : UIC_TITLE), "%s", perk);
+    if (what) uiTextWrap(NX + 1, 119, 68, 0.33f, 10, uiCol(UIC_TEXT), 3, what);
+
+    uiHint(200, 218, UI_CENTER, "{L}{R} Tab   {UD} Pick   {A} Forge   {B} Close");
+
+    // what it takes
+    if (owned) {
+        uiText(UI_CENTER, RX + 99, 157, 0.42f, C2D_Color32(TC(t->title), 255), id == pickTier ? "Your best tool: it's in your hand" : "Yours! You carry your best tool");
+        uiText(UI_CENTER, RX + 99, 171, 0.35f, C2D_Color32(TC(t->desc), 255), "Perks stack with the set in your hand.");
+        uiButton(RX, 184, 198, 27, "Forged", UI_IC_CHECK, UIB_OFF);
+        return;
+    }
+    int cells = 0;
+    for (int j = 0; j < 3; j++) cells += pk->ing[j][1] > 0;
+    float cw = cells ? floorf(198.0f / cells) : 198;
+    for (int j = 0, c = 0; j < 3; j++) {
+        int ore = pk->ing[j][0], need = pk->ing[j][1];
+        if (need <= 0) continue;
+        int got = invFree(ore);
+        float x = RX + c++ * cw;
+        bool ok = got >= need;
+        uiWell(x, 151, cw - 2, 33);
+        uiTextFit(UI_LEFT, x + 5, 151, 0.36f, cw - 10, uiCol(UIC_TEXT), "%s", BLOCKS[ore].name);
+        twOreIcon(ore, x + 5, 163);
+        uiText(UI_LEFT, x + 20, 163, 0.36f, uiCol(ok ? UIC_GOOD : UIC_BAD), "%d/%d", got < need ? got : need, need);
+        rect(x + 5, 177, cw - 12, 3, 0, 0, 0, 170);
+        rect(x + 5, 177, (cw - 12) * (ok ? 1.0f : (float)got / need), 3, ok ? 110 : 255, ok ? 226 : 170, ok ? 110 : 60, 255);
+    }
+    char s[48];
+    if (can)                          snprintf(s, sizeof s, "Forge  $%s", moneyStr(PICK_COST[id]));
+    else if (next && pickHasOres(id)) snprintf(s, sizeof s, "Need $%s more", moneyStr(PICK_COST[id] - money));
+    else if (next)                    snprintf(s, sizeof s, "Costs $%s", moneyStr(PICK_COST[id]));
+    else      snprintf(s, sizeof s, "Forge the %s first", twShort(PICKS[nx >= 0 ? nx : first].name));
+    uiButton(RX, 184, 198, 27, s, next ? UI_KEY_A : UI_IC_LOCK, can ? UIB_ON : UIB_OFF);
+}
+
+// ---- Willow's Pet Corner: every world keeps its pets its own way ----
+static const char* const PEN_NAME[NUM_CAVES] = { "The Meadow Pen", "The Ember Den", "The Frost Kennel", "The Mushroom Burrow", "The Star Nursery" };
+static const char* const PEN_LINE[NUM_CAVES] = {
+    "Fresh grass, warm sun. They love it out here!",
+    "Mind the lava, dear. These little ones nap in it!",
+    "Bundle up! They only come out to play in the snow.",
+    "Hush now... they sleep under the biggest caps.",
+    "They fell from the sky one night. Aren't they lovely?",
+};
+// Weather in front of the pen: butterflies, embers, snow, spores, falling stars
+static void penAir(int w, float x, float y, int W, int H) {
+    int f = uiFrame();
+    for (int i = 0; i < 12; i++) {
+        unsigned q = (unsigned)(i + 1) * 2654435761u >> 7;
+        int life = 150 + q % 110, t = (f + (int)(q % 991)) % life;
+        float k = (float)t / life, px = x + 4 + (q >> 5) % (unsigned)(W - 8), py = y + (q >> 11) % (unsigned)H;
+        int a = (int)(230 * sinf(k * 3.1416f));
+        if (w == 0) {                                               // two butterflies
+            if (i > 1) break;
+            px = x + W * 0.55f + (W * 0.36f) * sinf(f * 0.013f + i * 2.4f); py = y + 48 + 16 * sinf(f * 0.031f + i);
+            int o = (f / 5 + i) & 1;
+            u8 r = i ? 255 : 120, g = i ? 170 : 200, b = i ? 60 : 255;
+            rect(floorf(px) - 2 + o, floorf(py) - 1, 2 - o, 3, r, g, b, 255); rect(floorf(px) + 1, floorf(py) - 1, 2 - o, 3, r, g, b, 255);
+            rect(floorf(px), floorf(py) - 1, 1, 3, 40, 30, 30, 255);
+        } else if (w == 1) { py = y + H - 4 - k * (H - 10); rect(floorf(px + 4 * sinf(f * 0.05f + i)), floorf(py), 1 + (i & 1), 1 + (i & 1), 255, 150 + i * 6, 50, a); }
+        else if (w == 2)   { py = y + 2 + k * (H - 6); rect(floorf(px + 5 * sinf(f * 0.03f + i)), floorf(py), 1 + (i % 3 == 0), 1 + (i % 3 == 0), 255, 255, 255, a); }
+        else if (w == 3)   { py -= k * 10; if (py > y + 2) rect(floorf(px + 4 * sinf(f * 0.02f + i)), floorf(py), 1 + (i & 1), 1 + (i & 1), 150, 255, 200, a); }
+        else if (i < 9)    { py = y + 3 + (q >> 11) % (unsigned)(H / 2); rect(floorf(px), floorf(py), 1, 1, 255, 255, 255, a); }
+        else {                                                      // a star falls now and then
+            float s = (float)((f + i * 211) % 420) / 40.0f;
+            if (s < 1) for (int j = 0; j < 9; j++) rect(floorf(x + 20 + i * 9 + s * 80 - j * 2), floorf(y + 4 + s * 34 - j), 2, 1, 255, 240, 190, 255 - j * 27);
         }
     }
-    if (sellScroll > 0)                    drawTextf(AL_RIGHT, 364, 34, 0.38f, grey(), "^");
-    if (sellScroll + SELL_ROWS_SHOWN < rows) drawTextf(AL_RIGHT, 364, 44 + SELL_ROWS_SHOWN * 22 - 6, 0.38f, grey(), "v");
+}
+// A pet in its pen: breathing, and a hop or an attack now and then. slot = 0..2 within the world
+static void penPet(int w, int slot, float cx, float foot, float sc) {
+    int pet = petWorldFirst(w) + slot, f = uiFrame() + slot * 77, t = f % 260;
+    static const u8 IDLE[4] = { 0, 1, 2, 1 };
+    int k = t >= 200 && t < 230 ? 3 : IDLE[f / 14 % 4];
+    float hop = t >= 200 && t < 230 ? 6 * sinf((t - 200) / 30.0f * 3.1416f) : 0;
+    float fly = PETS[pet].flies ? 9 + 3 * sinf(f * 0.07f) : 0;
+    const UiRect* r = &PEN_PIECE[TP_PET0_0 + slot * (TP_PET1_0 - TP_PET0_0) + k];
+    footShadow(cx, foot - 1, (fly > 0 ? 34 : 46) * sc, 70);
+    townPet(w, TP_PET0_0 + slot * (TP_PET1_0 - TP_PET0_0) + k, cx - r->w * sc / 2, foot - (r->h - 3) * sc - floorf(hop + fly), sc, sc, TOWN_WHITE);
+}
+static void drawPetMenu(void) {
+    int age = menuAge(), w = curCave, first = petWorldFirst(w), f = uiFrame();
+    int slot = menuSel < PETS_PER_WORLD ? menuSel : -1, id = slot >= 0 ? first + slot : -1;
+    uiSetTheme(w);
+    uiScreen(400);
+    uiSign(200, 0, "Willow's Pet Corner", UI_IC_PAW);
+    uiText(UI_LEFT, 18, 37, 0.44f, uiCol(UIC_TITLE), "%s", PEN_NAME[w]);
+    myMoney(384, 37);
 
-    drawTextf(AL_CENTER, 200, 200, 0.42f, green(), "Whole backpack is worth $%s", moneyStr(sellTotal()));
-    drawTextf(AL_CENTER, 200, 218, 0.36f, grey(), "Left/Right: -/+1   L/R: -/+10   X: all   A: sell   B: close");
+    // the pen
+    const float PX = 14, PY = 53, SX = PX + 4, SY = PY + 4;
+    uiWell(PX, PY, 176, 112);
+    townPet(w, TP_PEN, SX, SY, 1, 1, TOWN_WHITE);
+    float px = SX + TOWN_PET_X, foot = SY + TOWN_PET_Y;
+    if (slot >= 0) penPet(w, slot, px, foot, 1);
+    else {                                                          // the Second Pet Slot: a pair of them
+        penPet(w, 0, px - 30, foot - 6, 1);
+        penPet(w, 1, px + 34, foot, 1);
+    }
+    penAir(w, SX, SY, 168, 104);
+    if (id >= 0 && (petActive == id || petActive2 == id)) sceneTag(SX, SY, uiCol(UIC_GOOD), "With you");
+    else if (id >= 0 && !petOwned[id])                    sceneTag(SX, SY, uiCol(UIC_GOLD), "Looking for a home");
+
+    // who it is
+    if (id >= 0) {
+        const PetInfo* p = &PETS[id];
+        int lv = petLevel(id), pct = p->dmgPct * (100 + PET_DMG_PER_LEVEL * (lv - 1)) / 100;
+        float nw = uiText(UI_LEFT, 17, 165, 0.46f, uiCol(UIC_TITLE), "%s", p->name) + 6;
+        if (petOwned[id]) {
+            nw += uiText(UI_LEFT, 17 + nw, 167, 0.4f, uiCol(UIC_GOLD), "Lv %d", lv) + 6;
+            if (lv >= PET_MAX_LEVEL) uiText(UI_LEFT, 17 + nw, 167, 0.36f, uiCol(UIC_GOOD), "Max level!");
+            else {
+                int lo = petXpFor(lv), hi = petXpFor(lv + 1);
+                char xp[24];
+                snprintf(xp, sizeof xp, "%d/%d", petXp[id], hi);
+                float tw = fontWidthC(xp, 0.33f, uiCol(UIC_DIM)), bw = 172 - nw - tw - 4;
+                if (bw < 30) { bw = 172 - nw; xp[0] = 0; }          // a long name: the bar says enough
+                uiBar(17 + nw, 167, bw, (petXp[id] - lo) / (float)(hi - lo), uiCol(UIC_GLOW));
+                uiText(UI_RIGHT, 189, 168, 0.33f, uiCol(UIC_DIM), "%s", xp);
+            }
+        }
+        uiTextFit(UI_LEFT, 17, 178, 0.36f, 174, uiCol(UIC_TEXT), "%d.%ds a hit, %d%% tap damage%s", p->interval / 60, p->interval % 60 / 6, pct, p->canCrit ? ", crits" : "");
+        if (PET_ABILITY[id].name) {
+            bool on = petOwned[id] && lv >= PET_ABILITY_LEVEL;
+            char what[96];
+            if (on) snprintf(what, sizeof what, "%s", PET_ABILITY[id].text); else snprintf(what, sizeof what, "Lv %d: %s", PET_ABILITY_LEVEL, PET_ABILITY[id].text);
+            what[0] = (char)toupper((unsigned char)what[0]);
+            uiIcon(on ? UI_IC_STAR : UI_IC_LOCK, 16, 190, 1.0f, on ? 1.0f : 0.7f);
+            uiTextWrap(35, 189, 158, 0.35f, 11, uiCol(on ? UIC_GOOD : UIC_DIM), 2, what);
+        }
+    } else {
+        uiText(UI_LEFT, 17, 165, 0.46f, uiCol(UIC_TITLE), "Second Pet Slot");
+        uiText(UI_LEFT, 17, 181, 0.37f, uiCol(UIC_TEXT), "Two pets follow you and mine");
+        uiText(UI_LEFT, 17, 194, 0.37f, uiCol(UIC_TEXT), "together. Yours for good.");
+    }
+
+    // the pets of this world
+    const float RX = 195, RW = 191;
+    uiWell(RX, 53, RW, 114);
+    for (int r = 0; r <= PETS_PER_WORLD; r++) {
+        float y = 57 + r * 26.5f;
+        uiRow(RX + 4, y, RW - 8, 26, r == menuSel);
+        if (r < PETS_PER_WORLD) townPet(w, TP_ICO0 + r * (TP_ICO1 - TP_ICO0), RX + 8, y, 1, 1, TOWN_WHITE);
+        else { uiIcon(UI_IC_PAW, RX + 9, y + 3, 1, 1); uiIcon(UI_IC_PAW, RX + 21, y + 8, 1, 1); }
+    }
+    for (int r = 0; r <= PETS_PER_WORLD; r++) {
+        float y = floorf(57 + r * 26.5f + 0.5f), x = RX + 42, R = RX + RW - 11;
+        int i = first + r;
+        bool slot2 = r == PETS_PER_WORLD, own = slot2 ? petSlot2 : petOwned[i];
+        long long cost = slot2 ? PET_SLOT2_COST : PETS[i].cost;
+        float right = 0;
+        if (!own)                                              right = moneyTag(UI_RIGHT, R, y + 5, 0.40f, uiCol(money >= cost ? UIC_GOOD : UIC_BAD), cost);
+        else if (slot2)                                        { uiIcon(UI_IC_CHECK, R - 16, y + 5, 1, 1); right = 18; }
+        else if (petActive == i || petActive2 == i)            { uiIcon(UI_IC_HEART, R - 16, y + 5 + (f / 20 % 2), 1, 1); right = 18; }
+        uiTextFit(UI_LEFT, x, y + 1, 0.42f, R - right - x - 3, uiCol(r == menuSel ? UIC_TITLE : UIC_TEXT), "%s", slot2 ? "Second Pet Slot" : PETS[i].name);
+        if (slot2)    uiTextFit(UI_LEFT, x, y + 12, 0.34f, R - right - x - 3, uiCol(UIC_DIM), own ? "Two pets with you" : "Room for two");
+        else if (own) uiTextFit(UI_LEFT, x, y + 12, 0.34f, R - right - x - 3, uiCol(UIC_DIM), accSel[i] > ACC_NONE ? "Lv %d, %s" : "Lv %d, %s", petLevel(i),
+                                accSel[i] > ACC_NONE ? ACC_INFO[accSel[i]].name : petActive == i || petActive2 == i ? "with you" : "resting");
+        else          uiText(UI_LEFT, x, y + 12, 0.34f, uiCol(UIC_DIM), "Adopt me!");
+    }
+
+    // Willow, and what they think
+    float wy = 209 - 44;
+    townPicPart(f % 340 < 60 || age < 50 ? TA_WILLOW1 : TA_WILLOW0, 0, 0, 54, 44, RX + 1, wy + 1);
+    uiPaper(RX + 57, 169, RW - 57, 41);
+    rect(RX + 53, 184, 5, 2, 92, 66, 40, 255); rect(RX + 55, 186, 3, 2, 92, 66, 40, 255);           // the bubble's tail
+    const char* say = PEN_LINE[w];
+    char buf[96];
+    if (slot < 0) say = petSlot2 ? "Two at once! They'll be the best of friends." : "Room for two? Then you'll need a second lead.";
+    else if (!petOwned[id] && money >= PETS[id].cost) { snprintf(buf, sizeof buf, "The %s keeps looking at you. Take it home?", PETS[id].name); say = buf; }
+    else if (petOwned[id] && petLevel(id) >= PET_MAX_LEVEL) { snprintf(buf, sizeof buf, "Look at your %s! All grown up.", PETS[id].name); say = buf; }
+    uiTextWrap(RX + 65, 172, RW - 72, 0.35f, 11.5f, inkCol(), 3, say);
+
+    uiHint(200, 212, UI_CENTER, slot < 0 ? (petSlot2 ? "{UD} Pick   {B} Close" : "{UD} Pick   {A} Buy   {B} Close")
+                              : !petOwned[id] ? "{UD} Pick   {A} Adopt   {B} Close"
+                              : petActive == id || petActive2 == id ? "{A} Send to rest   {X} Tricks + outfits   {B} Close"
+                              : "{A} Take along   {X} Tricks + outfits   {B} Close");
+}
+
+// ---- The traveling merchant: their wagon by night ----
+static void dealPicAt(int i, float cx, float cy, float sc, bool dim) {
+    static const int IT[NUM_DEAL_KINDS] = { 0, IT_CRATE, IT_TREAT, IT_LURE, 0, IT_BAIT };
+    float x = floorf(cx - 9 * sc), y = floorf(cy - 10 * sc);
+    if (deals[i].kind == DEAL_POTION) drawPotionPic(potionPicOf(deals[i].potion), x, y, sc, dim);
+    else if (deals[i].kind == DEAL_BREW && curCave > 0) {
+        drawPotionPic(potionPicOf(brewPotionOf(curCave)), x - 4 * sc, y - sc, sc, dim);
+        drawPotionPic(potionPicOf(brewPotionOf(curCave)), x + 4 * sc, y + sc, sc, dim);
+    } else drawItemPic(IT[deals[i].kind], x, y, sc, dim);
+}
+static void starPicAt(int i, float cx, float cy, float sc, bool dim) {
+    static const int IT[NUM_SX] = { IT_CACHE, IT_CHARM, IT_STARTREAT, IT_SHARD };
+    drawItemPic(IT[i], floorf(cx - 9 * sc), floorf(cy - 10 * sc), sc, dim);
+}
+static float shardTag(float right, float y, float sc, u32 col, int n) {                // "12" and a Star Shard; returns the width
+    drawItemPic(IT_SHARD, right - 18, y - 3, 1, false);
+    return uiText(UI_RIGHT, right - 20, y, sc, col, "%d", n) + 20;
+}
+static void drawMerchantMenu(void) {
+    static const char* const TAB[2] = { "Tonight's Goods", "Star Exchange" };
+    static const int ICON[2] = { UI_IC_CHEST, UI_IC_STAR };
+    int age = menuAge(), f = uiFrame();
+    bool star = merchantTab == 1;
+    int n = star ? NUM_SX : MERCHANT_SLOTS, sel = menuSel < n ? menuSel : n - 1;
+    uiSetTheme(curCave);
+    uiScreen(400);
+    townAwning(TA_AWN_WAGON, 10, 9 + uiSlideIn(age, 14, -22), 380);
+    uiSign(200, 0, "Traveling Merchant", UI_IC_STAR);
+    uiTabs(14, 36, 250, TAB, ICON, 2, merchantTab);
+    if (star) shardTag(385, 38, 0.46f, uiCol(UIC_GOLD), starShards); else myMoney(384, 37);
+    int s = scenerySecsToSwitch();
+    uiText(UI_RIGHT, 384, 50, 0.34f, uiCol(UIC_DIM), "Leaves in %d:%02d", s / 60, s % 60);
+
+    // the goods
+    const float LX = 14, LY = 62, LW = 196, RH = 35;
+    uiWell(LX, LY, LW, 148);
+    for (int i = 0; i < n; i++) {
+        float y = LY + 4 + i * RH;
+        bool gone = (merchantBought & (star ? mbStar(i) : mbSlot(i))) != 0;
+        uiRow(LX + 4, y, LW - 8, RH, i == sel);
+        uiSocket(LX + 8, y + 4, 27);
+        if (star) starPicAt(i, LX + 21.5f, y + 18, 1, gone); else dealPicAt(i, LX + 21.5f, y + 18, 1, gone);
+    }
+    for (int i = 0; i < n; i++) {
+        float y = LY + 4 + i * RH, x = LX + 40;
+        bool gone = (merchantBought & (star ? mbStar(i) : mbSlot(i))) != 0;
+        char nm[64];
+        if (star) sxName(i, nm, sizeof nm); else snprintf(nm, sizeof nm, "%s", dealName(i));
+        uiTextFit(UI_LEFT, x, y + 3, 0.42f, LW - 52, uiCol(gone ? UIC_OFF : i == sel ? UIC_TITLE : UIC_TEXT), "%s", nm);
+        if (gone)                       uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(UIC_OFF), star ? "Done for tonight" : "Sold out");
+        else if (star && i == SX_TRADE) uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(tradeBottles() >= SX_TRADE_BOTTLES ? UIC_GOOD : UIC_BAD), "%d bottles for 1", SX_TRADE_BOTTLES);
+        else if (star)                  uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(starShards >= sxCost(i) ? UIC_GOLD : UIC_BAD), sxCost(i) == 1 ? "%d Star Shard" : "%d Star Shards", sxCost(i));
+        else                            uiText(UI_LEFT, x, y + 17, 0.40f, uiCol(money >= dealCost(i) ? UIC_GOOD : UIC_BAD), "$%s", moneyStr(dealCost(i)));
+    }
+
+    // the wagon window
+    const float RX = 216, SX = RX + 6, SY = 66;
+    bool gone = (merchantBought & (star ? mbStar(sel) : mbSlot(sel))) != 0;
+    uiWell(RX, 62, 170, 86);
+    townPic(TA_WAGON, SX, SY, TOWN_WHITE);
+    for (int i = 0; i < 7; i++) {                                   // stars twinkling over the river
+        float a = 0.5f + 0.5f * sinf(f * 0.07f + i * 1.9f);
+        rect(SX + 70 + (i * 37) % 60, SY + 18 + (i * 23) % 26, 1 + (i % 3 == 0), 1 + (i % 3 == 0), 255, 244, 214, (int)(255 * a));
+    }
+    townPicPart(f % 300 < 56 || age < 60 ? TA_MERCHANT1 : TA_MERCHANT0, 0, 0, 58, 50, SX + 14 + uiSlideIn(age, 18, -20), SY + 10);
+    float gx = SX + TOWN_GOODS_X, gy = SY + TOWN_GOODS_Y - 17 + (gone ? 0 : 1.6f * sinf(f * 0.06f));
+    uiGlow(gx, gy, 30, uiCol(UIC_GOLD), gone ? 0.1f : 0.42f);
+    if (star) starPicAt(sel, gx, gy, 2, gone); else dealPicAt(sel, gx, gy, 2, gone);
+    if (!gone) for (int i = 0; i < 4; i++) {                        // it glints
+        int tt = (f + i * 31) % 124;
+        if (tt > 16) continue;
+        float qx = gx - 18 + (i * 29) % 37, qy = gy - 14 + (i * 17) % 27;
+        int l = tt < 8 ? tt / 3 : (16 - tt) / 3;
+        rect(qx - l, qy, 2 * l + 1, 1, 255, 255, 230, 255); rect(qx, qy - l, 1, 2 * l + 1, 255, 255, 230, 255);
+    }
+
+    char nm[64], d[96];
+    if (star) { sxName(sel, nm, sizeof nm); sxInfo(sel, d, sizeof d); } else { snprintf(nm, sizeof nm, "%s", dealName(sel)); dealInfo(sel, d, sizeof d); }
+    uiTextFit(UI_LEFT, RX + 3, 147, 0.44f, 166, uiCol(UIC_TITLE), "%s", nm);
+    uiTextWrap(RX + 3, 160, 166, 0.36f, 11, uiCol(UIC_TEXT), 2, d);
+    char b[48];
+    if (gone)                         uiButton(RX, 185, 170, 27, star ? "Done for tonight" : "Sold out", UI_IC_CHECK, UIB_OFF);
+    else if (star && sel == SX_TRADE) uiButton(RX, 185, 170, 27, "Trade for 1 shard", UI_KEY_A, tradeBottles() >= SX_TRADE_BOTTLES ? UIB_ON : UIB_OFF);
+    else if (star) {
+        snprintf(b, sizeof b, sxCost(sel) == 1 ? "Trade %d shard" : "Trade %d shards", sxCost(sel));
+        uiButton(RX, 185, 170, 27, b, UI_KEY_A, starShards >= sxCost(sel) ? UIB_ON : UIB_OFF);
+    } else {
+        snprintf(b, sizeof b, "Buy for $%s", moneyStr(dealCost(sel)));
+        uiButton(RX, 185, 170, 27, b, UI_KEY_A, money >= dealCost(sel) ? UIB_ON : UIB_OFF);
+    }
+    uiHint(200, 212, UI_CENTER, star ? "{LR} Tab   {UD} Pick   {A} Trade   {B} Close" : "{LR} Tab   {UD} Pick   {A} Buy   {B} Close");
 }
 
 static void drawCaves(void) {
@@ -8615,60 +8982,6 @@ static void drawFishLogTop(void) {
     drawFit(AL_CENTER, 200, 193, 0.66f, 210, n <= 0 ? grey() : drip ? rainbow(0) : FISH[i].rare ? gold() : white(), "%s", nm);
     if (n > 0) drawTextf(AL_CENTER, 200, 214, 0.38f, grey(), "Caught %d", n);
     else       drawTextf(AL_CENTER, 200, 214, 0.38f, grey(), "Still out there somewhere");
-}
-
-static void drawDealPic(int i, float x, float y, bool dim) {
-    static const int IT[NUM_DEAL_KINDS] = { 0, IT_CRATE, IT_TREAT, IT_LURE, 0, IT_BAIT };
-    if (deals[i].kind == DEAL_POTION) drawPotionPic(potionPicOf(deals[i].potion), x, y, 1, dim);
-    else if (deals[i].kind == DEAL_BREW && curCave > 0) {
-        drawPotionPic(potionPicOf(brewPotionOf(curCave)), x - 4, y - 1, 1, dim);
-        drawPotionPic(potionPicOf(brewPotionOf(curCave)), x + 4, y + 1, 1, dim);
-    } else drawItemPic(IT[deals[i].kind], x, y, 1, dim);
-}
-static void drawShards(float right, float y, u32 color, int n) {          // "12" and a Star Shard, right-aligned
-    drawItemPic(IT_SHARD, right - 18, y - 3, 1, false);
-    drawTextf(AL_RIGHT, right - 20, y, 0.48f, color, "%d", n);
-}
-static void drawMerchantMenu(void) {
-    bool star = merchantTab == 1;
-    rect(16, 14, 368, 224, star ? 14 : 26, 14, star ? 42 : 36, 247);
-    if (star) for (int k = 0; k < 26; k++) {                               // the exchange is under the stars
-        u32 h = mixHash((u32)k * 77u + 5u);
-        int tw = (int)(h % 50 + frameCount) / 12 % 4;
-        rect(18 + h % 362, 16 + (h >> 10) % 220, 1 + (tw == 0), 1 + (tw == 0), 150 + tw * 20, 140 + tw * 20, 220, 120);
-    }
-    rect(16, 14, 368, 2, 236, 196, 90, 255);
-    static const char* const tabs[2] = { "TONIGHT'S GOODS", "STAR EXCHANGE" };
-    drawTabs(tabs, 2, merchantTab);
-    drawShards(376, 20, gold(), starShards);
-    int s = scenerySecsToSwitch();
-    drawTextf(AL_LEFT, 28, 36, 0.36f, gold(), star ? "\"Star Shards? Real money!\"" : "\"One night only, friend!\"");
-    drawTextf(AL_RIGHT, 372, 37, 0.34f, grey(), "Leaves at sunrise: %d:%02d", s / 60, s % 60);
-
-    for (int i = 0; i < (star ? NUM_SX : MERCHANT_SLOTS); i++) {
-        float y = 54 + i * 40;
-        bool sel = i == menuSel, sold = (merchantBought & (star ? mbStar(i) : mbSlot(i))) != 0;
-        char nm[64], d[96];
-        rect(24, y - 2, 352, 36, sel ? (star ? 66 : 84) : (star ? 30 : 44), sel ? 52 : 30, sel ? 116 : 64, 255);
-        if (sel) rect(24, y - 2, 2, 36, 255, 214, 90, 255);
-        rect(30, y + 1, 30, 30, star ? 12 : 22, 12, star ? 34 : 30, 255);   // its little display case
-        rect(30, y + 30, 30, 1, star ? 90 : 120, star ? 80 : 84, star ? 170 : 50, 255);
-        if (star) {
-            static const int IT[NUM_SX] = { IT_CACHE, IT_CHARM, IT_STARTREAT, IT_SHARD };
-            sxName(i, nm, sizeof nm); sxInfo(i, d, sizeof d);
-            drawItemPic(IT[i], 36, y + 6, 1, sold);
-        } else {
-            snprintf(nm, sizeof nm, "%s", dealName(i)); dealInfo(i, d, sizeof d);
-            drawDealPic(i, 36, y + 6, sold);
-        }
-        drawTextf(AL_LEFT, 68, y, 0.48f, sold ? grey() : white(), "%s", nm);
-        drawFit(AL_LEFT, 68, y + 16, 0.37f, 214, sold ? grey() : C2D_Color32(196, 170, 240, 255), "%s", d);
-        if (sold)                       drawTextf(AL_RIGHT, 370, y + 9, 0.42f, grey(), star ? "TONIGHT: DONE" : "SOLD OUT");
-        else if (star && i == SX_TRADE) drawShards(372, y + 9, tradeBottles() >= SX_TRADE_BOTTLES ? green() : red(), 1);
-        else if (star)                  drawShards(372, y + 9, starShards >= sxCost(i) ? gold() : red(), sxCost(i));
-        else                            drawTextf(AL_RIGHT, 370, y + 8, 0.48f, money >= dealCost(i) ? green() : red(), "$%s", moneyStr(dealCost(i)));
-    }
-    drawTextf(AL_CENTER, 200, 217, 0.38f, grey(), "Left/Right: tab   Up/Down: pick   A: %s   B: close", star ? "trade" : "buy");
 }
 
 static void drawRiversideLabels(void) {
@@ -9269,10 +9582,12 @@ static void drawRoom3DEye(C3D_RenderTarget* t, float iod) {
 static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
     C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(t);
-    gfx3dDrawSkyEye(&cam3, frameCount, iod);
-    gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
-    drawWorldOverlay3(iod);
-    drawShopGuide3(iod);                                // fresh save: arrow to the Shop
+    if (!townMenuOpen()) {                              // (a town menu covers the whole screen: no need to draw the world)
+        gfx3dDrawSkyEye(&cam3, frameCount, iod);
+        gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
+        drawWorldOverlay3(iod);
+        drawShopGuide3(iod);                            // fresh save: arrow to the Shop
+    }
     if (roomFade > 0) rect(0, 0, 400, 240, 0, 0, 0, roomFade * 15);   // walking in / out of the Shop
     drawTownHud();
     if (coopLobbyOpen()) coopDrawLobbyTop();
@@ -11179,6 +11494,7 @@ int main(void) {
     itemArtExit();
     blockArtExit();
     uiExit();
+    townArtExit();
     fontExit();
     C2D_Fini();
     C3D_Fini();
