@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| In-game updates (V1.8.1 item 12) | claude | `claude/project-thread-67z15e` | `update.c`, `updcore.c`, `cacerts.c` (new), `Makefile`, title part of `main.c` | Dec 22 |
 
 ## Up next (unclaimed)
 

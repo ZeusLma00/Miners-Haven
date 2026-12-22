@@ -57,6 +57,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `actors3d.c`, `wardrobe3d.c`, `pets3d.c` | Player model, Wardrobe outfits, tool models, pets |
 | `boss3d.c`, `bossmech.c`, `rebmods.c`, `room3d*.c` | Bosses, boss mechanics, rebirth modifiers, Rebirth Room |
 | `cart3d.c`, `fish3d*.c`, `riverside.c`, `portals3d.c`, `boards3d.c` | Mine Cart, fishing, Riverside, portals, signs/boards |
+| `update.c`, `updcore.c`, `cacerts.c` | In-game updates: finds the newest GitHub release with a `MinersHaven3D...cia`, downloads, checks and installs it. `tools/update_test.py` tests the checks on a PC |
 | `title.c`, `saveslots.c`, `settings.c`, `npcui.c`, `font*.c` | Title screen, unlimited save slots (`saves/` and separate `coop/` list), settings, NPC dialogue box, the game font |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |
 
@@ -66,7 +67,8 @@ gcc) and generators. They're not part of the 3DS build. Old `.3dsx`,
 
 ## Build
 
-Needs devkitPro with devkitARM, libctru, citro2d, citro3d.
+Needs devkitPro with devkitARM, libctru, citro2d, citro3d, and the packages
+`3ds-curl 3ds-mbedtls 3ds-jansson 3ds-zlib` (the Docker image below has them all).
 
 ```sh
 export DEVKITPRO=/opt/devkitpro
@@ -89,6 +91,7 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 ### Release file names (chase's rule)
 - `.3dsx` = debug only: `3DMH Dev Debug Build Vx.y.z.3dsx`, built with
   `make APP_DESCRIPTION="3DMH Dev Debug Build Vx.y.z"`.
+  It is only for chase and the agents: don't offer it to players (chase, Dec 21).
 - `.cia` = real play: `MinersHaven3D Vx.y.z.cia`, normal description.
 - Agents can't publish GitHub Releases; chase does that by hand. Patch notes
   are SLIM: a few short player-facing lines, no technical detail.
@@ -101,6 +104,10 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 - **Don't bump the version on your branch** unless chase asks. Batches of
   work are squashed into one release commit with one bump:
   big feature batches bump MINOR (V1.6.0), small fixes bump MICRO (V1.5.4).
+- **The in-game updater depends on this:** the release tag must be the version
+  (`v1.8.1`), the attached `.cia`'s name must start with `MinersHaven3D`, and the
+  `.cia` must be built from that same version, or players' games will ignore it.
+  MICRO stops at 15 and MINOR at 63 (3DS limit).
 - Keep the `APP_DESCRIPTION` wording exactly as it is (chase's words).
 
 ## Commits and PRs

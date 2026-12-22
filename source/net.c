@@ -6,6 +6,7 @@
 // to every other guest with the sender's id, so netSend() always reaches
 // everyone and every console sees the same messages in each sender's order.
 #include "net.h"
+#include "update.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -127,6 +128,7 @@ static void readLocalName(void) {
 bool netStart(void) {
     if (state != NET_OFF && state != NET_ERROR) return true;
     lastErr[0] = 0;
+    updateNetStop();                           // the update check uses the internet: off before local wireless
     Result r = udsInit(0x3000, NULL);          // NULL = the console's own user name
     if (R_FAILED(r)) {
         setErr("Wireless is off", r);

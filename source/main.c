@@ -23,6 +23,7 @@
 #include "blockart.h"
 #include "riverside.h"
 #include "title.h"
+#include "update.h"
 #include "saveslots.h"
 #include "coop.h"
 #if defined(__has_include)
@@ -10951,7 +10952,13 @@ int main(void) {
                 continue;
             }
 #endif
-            if (titleInCoop()) {           // co-op lobby: it reads the buttons itself
+            updateTick(titleSpot());       // is there a newer version? (update.c, in the background)
+            bool updating = updateActive();
+            if (updateBannerInput(titleSpot(), kDown, touch, playSfx)) updating = true;
+            if (updating) {                // the update screen has the buttons
+                updateInput(kDown, touch, playSfx);
+                if (updateRestart()) break;            // installed: close, and the new version starts
+            } else if (titleInCoop()) {    // co-op lobby: it reads the buttons itself
                 if (coopTakeStart()) {     // everyone in: the picked co-op save is already loaded
                     slotLoaded = true;
                     coopBegin();
@@ -10975,6 +10982,7 @@ int main(void) {
             }
             {   // Play / Co-op / Settings / Quit
                 int pick = titleMenuChoice();
+                if (pick == TM_COOP) updateNetPause();   // co-op will want the wireless
                 if (pick == TM_COOP) refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : 0);   // co-op saves first
                 else if (pick == TM_PLAY) refreshTitleSlots(SAVE_SOLO, saveSlotActive() > 0 ? saveSlotActive() : -1);
 #ifdef HAVE_SETTINGS
@@ -10982,7 +10990,7 @@ int main(void) {
 #endif
                 else if (pick == TM_QUIT) break;
             }
-            bool lobby = titleInCoop() || coopLobbyOpen();
+            bool lobby = updating || titleInCoop() || coopLobbyOpen();
             titleUpdate(!lobby && (kDown & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_TOUCH)),
                         !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playSfx);
             if (!slotLoaded && titleChosenSlot() >= 0) { startSlot(titleChosenSlot()); slotLoaded = true; }
@@ -11011,7 +11019,8 @@ int main(void) {
             C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
             C2D_SceneBegin(bot);
             if (coopLobbyOpen()) coopDrawLobby();   // co-op lobby (title menu > Co-op)
-            else titleDrawBottom();
+            else if (updateActive()) updateDrawBottom();
+            else { titleDrawBottom(); updateDrawBanner(titleSpot()); }
             C3D_FrameEnd(0);
             continue;
         }
@@ -11106,6 +11115,7 @@ int main(void) {
         C3D_FrameEnd(0);
     }
 
+    updateExit();
     if (slotLoaded) saveGame();          // resume exactly where you left off (never over a slot that wasn't opened)
     saveWorkerStop();
     coopExit();
