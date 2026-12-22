@@ -16,6 +16,8 @@ You need a 3DS with custom firmware, or the Azahar emulator.
 2. Install it with FBI.
 3. From V1.8.1 on, the title screen tells you when there's a new version and installs it for you.
 
+No sound? The game needs `dspfirm.cdc` on your SD card (`sdmc:/3ds/`). The DSP1 homebrew app makes it for you.
+
 The "Dev Debug Build" `.3dsx` runs from the Homebrew Launcher and has a cheat menu (ZL, New 3DS only). It's there for testing.
 
 The game is still in development, so a new version may not load your old saves. Saves are in `sdmc:/3ds/MinersHaven3D/`.
