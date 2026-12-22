@@ -641,6 +641,90 @@ def fill(th):
     return p.img()
 
 
+def plate(th):
+    """72x24, corners 12 x 8: the small see-through plaque that floats over the 3D world (top screen)."""
+    W, Hh = 72, 24
+    p = Pic(W, Hh)
+    r = R[th]
+    d = cut_box(W, Hh, 0, 0, W, Hh, 4)
+    X, Y = np.meshgrid(np.arange(W) + 0.5, np.arange(Hh) + 0.5)
+    p.put(OUT[th], (d > 0) * 0.92)
+    q = cut_box(W, Hh, 2, 2, W - 2, Hh - 2, 3)
+    base = np.array(r["body"][2], float) * np.clip(1.5 - 0.9 * Y / Hh, 0.6, 1.5)[..., None]
+    p.c = np.where((q > 0)[..., None], base, p.c)
+    p.a = np.where(q > 0, 0.86, p.a)
+    met = r["metal"]
+    corner = (np.minimum(X, W - X) < 9) & (np.minimum(Y, Hh - Y) < 7)
+    rim = (d > 1) & (d < 2.1)
+    p.put(r["beam"][4], rim * 1.0)
+    p.put(met[2], (rim & (Y > Hh / 2)) * 0.35)
+    p.put(met[4], (rim & corner) * 1.0)
+    p.put(met[5], (rim & corner & (Y < Hh / 2)) * 0.8)
+    p.put(met[3], ((d >= 2.1) & (d < 3.1) & (np.minimum(X, W - X) < 6) & (np.minimum(Y, Hh - Y) < 6)) * 0.9)
+    p.put((255, 255, 255), ((q > 0) & (Y > 3) & (Y < 4)) * 0.10)
+    return p.img()
+
+
+CARD_HEAD = 16
+
+
+def card(th, sel):
+    """56x84, corners 12 x 18: a small framed card, its title strip on top (the bottom screen's boxes)."""
+    W, Hh = 56, 84
+    p = Pic(W, Hh)
+    r = R[th]
+    d = cut_box(W, Hh, 0, 0, W, Hh, 3)
+    X, Y = np.meshgrid(np.arange(W) + 0.5, np.arange(Hh) + 0.5)
+    p.put(OUT[th], d > 0)
+    q = d - 1
+    H = beam_height(th, W, Hh, 170 + th, "x") * 0.25 + np.minimum(np.minimum(np.maximum(q, 0), 2.4 - np.minimum(q, 2.4)) * 1.4, 1.5) * 2.0
+    rim = (q > 0) & (q < 2)
+    p.put(paint(shade(H, 0.14, 0.62 if sel else 0.50), r["metal"] if sel else r["beam"]), rim)
+    body = np.array(r["body"][1], float) * (1.18 - 0.30 * np.clip((Y - CARD_HEAD) / 12, 0, 1))[..., None]
+    p.put(body, q >= 2)
+    head = (q >= 2) & (Y < CARD_HEAD - 1)
+    strip = beam_height(th, W, Hh, 180 + th, "x") * 0.5
+    p.put(paint(shade(strip, 0.10, 0.40), [tuple(int(v * 0.86) for v in c) for c in r["face"]]), head)
+    p.put((0, 0, 0), head * np.clip((Y - 8) / 12, 0, 1) * 0.35)
+    p.put((255, 255, 255), (head & (Y < 4)) * 0.14)
+    met = r["metal"]
+    p.put(met[3], (q >= 2) & (Y > CARD_HEAD - 1) & (Y < CARD_HEAD))
+    p.put((0, 0, 0), ((q >= 2) & (Y > CARD_HEAD) & (Y < CARD_HEAD + 1)) * 0.6)
+    ex, ey = np.minimum(X, W - X), np.minimum(Y, Hh - Y)
+    p.put(met[4], (q > 0) & (q < 1.4) & (ex < 7) & (ey < 7))
+    p.put(met[5], ((q > 0) & (q < 1.4) & (ex < 5) & (Y < 5)) * 0.9)
+    return p.img()
+
+
+def head(th):
+    """72x22: the beam a page's title is carved into. Tiles sideways."""
+    W, Hh = 72, 22
+    p = Pic(W, Hh)
+    r = R[th]
+    Y = np.arange(Hh)[:, None] + 0.5
+    prof = np.minimum(np.minimum(Y, 20 - Y), 2.5) * np.ones((1, W))
+    H = beam_height(th, W, Hh, 190 + th, "x") * (0.7 if th != CELESTIAL else 0.35) + prof * 2.0
+    p.put(paint(shade(H, 0.11, 0.40), r["face"]), 1.0)
+    p.put((0, 0, 0), np.clip((Y - 6) / 16, 0, 1) * 0.30)
+    p.put(r["metal"][4], (Y > 19) & (Y < 20))
+    p.put(r["metal"][2], (Y > 20) & (Y < 21))
+    p.put(OUT[th], Y > 21)
+    p.put(r["glow"], (Y < 1) * 0.5)
+    return p.img()
+
+
+def rail(th):
+    """8x48: the upright beam between the page and its tabs. Tiles downward."""
+    W, Hh = 8, 48
+    p = Pic(W, Hh)
+    X = np.arange(W)[None, :] + 0.5
+    H = beam_height(th, W, Hh, 200 + th, "y") * 0.6 + np.minimum(np.minimum(X, W - X), 2.5) * np.ones((Hh, 1)) * 2.0
+    p.put(paint(shade(H, 0.12, 0.46), R[th]["beam"]), 1.0)
+    p.put(OUT[th], (X < 1) | (X > W - 1))
+    p.put(R[th]["metal"][4], ((X > 1) & (X < 2)) * 0.9)
+    return p.img()
+
+
 def divider(th):
     W, Hh = 64, 9
     p = Pic(W, Hh)
@@ -760,7 +844,8 @@ def theme_sheet(th):
     P += [("BTN", button(th, 0)), ("BTN_ON", button(th, 1)), ("BTN_DOWN", button(th, 2)), ("BTN_OFF", button(th, 3)),
           ("ROW", row(th, 0)), ("ROW_ON", row(th, 1)), ("WELL", well(th)), ("SOCKET", socket(th)), ("SIGN", sign(th)),
           ("TAB", tab(th, 0)), ("TAB_ON", tab(th, 1)), ("GEM", pointer(th)), ("BAR", bar(th)), ("FILL", fill(th)),
-          ("DIVIDER", divider(th)), ("SW_OFF", switch(th, 0)), ("SW_ON", switch(th, 1)), ("KNOB", knob(th)), ("EMBLEM", emblem(th))]
+          ("DIVIDER", divider(th)), ("SW_OFF", switch(th, 0)), ("SW_ON", switch(th, 1)), ("KNOB", knob(th)), ("EMBLEM", emblem(th)),
+          ("PLATE", plate(th)), ("CARD", card(th, 0)), ("CARD_ON", card(th, 1)), ("HEAD", head(th)), ("RAIL", rail(th))]
     return P
 
 
@@ -925,6 +1010,7 @@ def shared_sheet():
     P.append(("KEY_L", cap("L", (196, 198, 212), 16, True).img()))
     P.append(("KEY_R", cap("R", (196, 198, 212), 16, True).img()))
     P.append(("KEY_START", cap("START", (196, 198, 212), 40, True).img()))
+    P.append(("KEY_SELECT", cap("SELECT", (196, 198, 212), 46, True).img()))
     for k in ("DPAD", "UD", "LR", "STICK", "TOUCH"):
         P.append(("KEY_" + k, pad_cap(k).img()))
     P.append(("GLOW", glow_img()))

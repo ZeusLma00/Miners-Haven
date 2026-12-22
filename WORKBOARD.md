@@ -17,6 +17,7 @@ with a local model, branches `hermes/*`).
 | V1.8.1 item 5: Pet Shop path decorations + Shop light post (done, waiting for the V1.8.1 squash) | claude | `claude/project-thread-0wzcxy` | shops3d.c, deco3d.c, wx3d.c | Dec 21 |
 | In-game updates (V1.8.1 item 12) | claude | `claude/project-thread-67z15e` | `update.c`, `updcore.c`, `cacerts.c` (new), `Makefile`, title part of `main.c` | Dec 22 |
 | V1.8.1 item 14: new menu look (the shared menu kit), title bottom screen, pause, Settings, update screens, co-op lobby. Contains naltks, 0wzcxy, ifouhn and 67z15e; the other UI jobs start from it | claude | `claude/project-thread-ui2qjq` | `ui.c`, `ui_data.c`, `tools/make_ui.py`, `tools/ui_icons.py` (new), `title.c`, `settings.c`, `update.c`, `patchnotes.c`, lobby part of `coop.c`, pause part of `main.c` | Dec 22 |
+| V1.8.1 item 14, part a: top screen, Bag, bottom screen tabs (Co-op tab too), fishing + Fish Log in the new look (done, waiting for the V1.8.1 squash) | claude | `claude/project-thread-ib8ahx` (on top of ui2qjq) | `hud.c` (new), `ui.c`, `tools/make_ui.py`, `tools/ui_icons.py`, `main.c` (HUD, info pages, fishing), page part of `coop.c` | Dec 22 |
 
 ## Up next (unclaimed)
 

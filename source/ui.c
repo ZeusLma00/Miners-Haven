@@ -178,7 +178,7 @@ float uiTitle(int align, float x, float y, int big, const char* s) { return uiTi
 // Hints: caps and words, left to right
 #define HINT_SC 0.40f
 static const struct { const char* name; short id; } KEYS[] = {
-    { "A", UI_KEY_A }, { "B", UI_KEY_B }, { "X", UI_KEY_X }, { "Y", UI_KEY_Y }, { "L", UI_KEY_L }, { "R", UI_KEY_R }, { "START", UI_KEY_START },
+    { "A", UI_KEY_A }, { "B", UI_KEY_B }, { "X", UI_KEY_X }, { "Y", UI_KEY_Y }, { "L", UI_KEY_L }, { "R", UI_KEY_R }, { "START", UI_KEY_START }, { "SELECT", UI_KEY_SELECT },
     { "DPAD", UI_KEY_DPAD }, { "UD", UI_KEY_UD }, { "LR", UI_KEY_LR }, { "STICK", UI_KEY_STICK }, { "TOUCH", UI_KEY_TOUCH },
 };
 static float hintRun(float x, float y, const char* s, bool draw) {
@@ -282,6 +282,24 @@ void uiSign(float cx, float y, const char* title, int icon) {
 void uiWell(float x, float y, float w, float h)  { nine(UIP_WELL, x, y, w, h, 8, 8, WHITE); }
 void uiSocket(float x, float y, float s)         { nine(UIP_SOCKET, x, y, s, s, 12, 12, WHITE); }
 void uiPaper(float x, float y, float w, float h) { nineOf(SHARED, &UI_SHARED[UI_PAPER], x, y, w, h, 16, 16, WHITE); }
+void uiPlate(float x, float y, float w, float h, float a) { nine(UIP_PLATE, x, y, w, h, 12, 8, uiFade(WHITE, a)); }
+void uiCard(float x, float y, float w, float h, const char* title, int icon, bool on) {
+    nine(on ? UIP_CARD_ON : UIP_CARD, x, y, w, h, 12, 18, WHITE);
+    float tx = x + 6;
+    if (icon >= 0) { uiIcon(icon, x + 3, y, 1.0f, 1.0f); tx = x + 20; }
+    if (title) uiTextFit(UI_LEFT, tx, y + 1, 0.36f, x + w - 5 - tx, uiCol(UIC_TITLE), "%s", title);
+}
+void uiHead(float w, const char* title, int icon) {
+    const UiRect* r = &UI_PIECE[UIP_HEAD];
+    tile(sheet(), r->x, r->y, r->w, r->h, 0, 0, (int)w, r->h, WHITE);
+    float tx = 7;
+    if (icon >= 0) { uiIcon(icon, 5, 2, 1.0f, 1.0f); tx = 25; }
+    if (title) uiText(UI_LEFT, tx, 2, 0.46f, uiCol(UIC_TEXT), "%s", title);
+}
+void uiRail(float x, float y, float h) {
+    const UiRect* r = &UI_PIECE[UIP_RAIL];
+    tile(sheet(), r->x, r->y, r->w, r->h, x, y, r->w, (int)h, WHITE);
+}
 void uiDivider(float cx, float y, float w) {
     const UiRect* r = &UI_PIECE[UIP_DIVIDER];
     int half = (int)w / 2 - 12, s = sheet();
@@ -340,6 +358,17 @@ void uiButton2(float x, float y, float w, float h, const char* label, const char
     }
     uiTextFit(UI_LEFT, tx, floorf(mid - 17), 0.58f, x + w - 12 - tx, labelCol(state), "%s", label);
     uiTextFit(UI_LEFT, tx, floorf(mid + 1), 0.40f, x + w - 12 - tx, state == UIB_OFF ? uiCol(UIC_OFF) : uiCol(UIC_DIM), "%s", note);
+}
+void uiMini(float x, float y, float w, float h, const char* label, int icon, int state) {
+    bool on = state == UIB_ON || state == UIB_DOWN;
+    nine(on ? UIP_ROW_ON : UIP_ROW, x, y, w, h, 8, 8, state == UIB_OFF ? C2D_Color32(150, 150, 150, 255) : WHITE);
+    if (!on && state != UIB_OFF) rect(x + 3, y + 1, w - 6, 1, uiFade(uiCol(UIC_GLOW), 0.55f));
+    float sc = h >= 19 ? 0.40f : 0.36f, iw = icon >= 0 ? 17 : 0;
+    u32 c = labelCol(state);
+    while (sc > 0.33f && fontWidthC(label, sc, c) + iw > w - 6) sc -= 0.037f;
+    float x0 = floorf(x + (w - fontWidthC(label, sc, c) - iw + 1) / 2);
+    if (icon >= 0) uiIcon(icon, x0, floorf(y + h / 2 - 8), 1.0f, state == UIB_OFF ? 0.4f : 1.0f);
+    fontDraw(label, x0 + iw, floorf(y + h / 2 - sc * 17 + 0.5f), sc, c);
 }
 void uiTile(float x, float y, float w, float h, const char* line1, const char* line2, int icon, int state) {
     buttonBox(x, y, w, h, state);

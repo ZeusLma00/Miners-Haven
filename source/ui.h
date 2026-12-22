@@ -54,7 +54,7 @@ int   uiTextWrap(float x, float y, float w, float scale, float lineH, u32 color,
 float uiTitle(int align, float x, float y, int big, const char* s);
 float uiTitleCol(int align, float x, float y, int big, u32 color, const char* s);
 float uiTitleWidth(int big, const char* s);
-// A line of button hints: "{A} Buy   {B} Close". Names: A B X Y L R START DPAD UD LR STICK TOUCH
+// A line of button hints: "{A} Buy   {B} Close". Names: A B X Y L R START SELECT DPAD UD LR STICK TOUCH
 float uiHint(float x, float y, int align, const char* s);
 float uiHintWidth(const char* s);
 
@@ -66,6 +66,10 @@ void uiSign(float cx, float y, const char* title, int icon);// title sign, 32 hi
 void uiWell(float x, float y, float w, float h);            // dark recess for values, lists, pictures (16 x 16 up)
 void uiSocket(float x, float y, float s);                   // metal-rimmed niche for an icon, 24 px up
 void uiPaper(float x, float y, float w, float h);           // parchment (dark ink text: fontDrawInk), 40 x 40 up
+void uiPlate(float x, float y, float w, float h, float a);  // small see-through plaque for the top screen, over the 3D world, 18 high up (a = fade)
+void uiCard(float x, float y, float w, float h, const char* title, int icon, bool on);   // small framed box, title strip 16 high, contents from y + 19; on = lit frame
+void uiHead(float w, const char* title, int icon);          // a page's title beam across the top, 22 high
+void uiRail(float x, float y, float h);                     // upright beam, 8 wide
 void uiDivider(float cx, float y, float w);                 // a line with a gem, 9 high
 void uiEmblem(int world, float x, float y, float scale);    // that world's sign, 32 x 32 at scale 1
 
@@ -73,6 +77,7 @@ void uiEmblem(int world, float x, float y, float scale);    // that world's sign
 enum { UIB_IDLE, UIB_ON, UIB_DOWN, UIB_OFF };               // idle, picked, pressed, not available
 void uiButton(float x, float y, float w, float h, const char* label, int icon, int state);       // h 26 up (label 0.5 at 30+)
 void uiButton2(float x, float y, float w, float h, const char* label, const char* note, int icon, int state);   // a big one with a second line, h 44 up
+void uiMini(float x, float y, float w, float h, const char* label, int icon, int state);         // a small one for tight spots, h 11 up
 void uiTile(float x, float y, float w, float h, const char* line1, const char* line2, int icon, int state);       // big icon over one or two lines, h 66 up
 void uiRow(float x, float y, float w, float h, bool on);    // a list row, h 16 up
 void uiPointer(float x, float cy);                          // the gem that points at the picked thing (nudges)
