@@ -1434,14 +1434,14 @@ static void outsideForge(int part) {
         static const float ST[3] = { 0.8f, 0.62f, 0.5f };
         tboxT(TEX_DARKWOOD, fx + 0.9f - 0.3f, 0, fz - 0.3f, fx + 0.9f + 0.3f, 0.55f, fz + 0.3f, 0.8f, ST);
         anvil(fx + 0.9f, 0.55f, fz, 1.6f);
-        cbox(FX + 0.05f, 0, 12.4f, FX + 0.85f, 0.9f, 13.2f, 90, 60, 40);
-        cbox(FX + 0.03f, 0.2f, 12.38f, FX + 0.87f, 0.26f, 13.22f, 56, 54, 60);
-        cbox(FX + 0.03f, 0.64f, 12.38f, FX + 0.87f, 0.7f, 13.22f, 56, 54, 60);
-        floorRect(FX + 0.1f, 12.45f, FX + 0.8f, 13.15f, 0.88f, 30, 44, 54);
+        cbox(FX + 0.05f, 0, 13.35f, FX + 0.85f, 0.9f, 14.15f, 90, 60, 40);
+        cbox(FX + 0.03f, 0.2f, 13.33f, FX + 0.87f, 0.26f, 14.17f, 56, 54, 60);
+        cbox(FX + 0.03f, 0.64f, 13.33f, FX + 0.87f, 0.7f, 14.17f, 56, 54, 60);
+        floorRect(FX + 0.1f, 13.4f, FX + 0.8f, 14.1f, 0.88f, 30, 44, 54);
         for (int i = 0; i < 3; i++) {                                                // picks leaning on the wall
-            float z = 12.0f - i * 0.3f;
-            cbox(FX + 0.05f, 0, z - 0.03f, FX + 0.12f, 1.3f, z + 0.03f, 120, 84, 52);
-            cbox(FX + 0.04f, 1.25f, z - 0.22f, FX + 0.14f, 1.34f, z + 0.22f, 120, 120, 130);
+            float z = 14.14f + i * 0.2f, hy = i * 0.12f;
+            cbox(FX + 0.05f, 0, z - 0.03f, FX + 0.12f, 1.3f - hy, z + 0.03f, 120, 84, 52);
+            cbox(FX + 0.04f, 1.25f - hy, z - 0.22f, FX + 0.14f, 1.34f - hy, z + 0.22f, 120, 120, 130);
         }
         // the fire basket's tripod
         for (int k = 0; k < 3; k++) {
@@ -1472,7 +1472,7 @@ static void outsideFrost(int part) {
         for (int k = 0; k < 3; k++) {                                                 // drifts against the wall
             float h = 0.45f - k * 0.14f, d = 0.7f - k * 0.2f;
             cbox(FX, 0, 17.0f + k * 0.2f, FX + d, h, 20.4f - k * 0.3f, 236 + k * 4, 240 + k * 4, 248);
-            cbox(FX, 0, 12.6f + k * 0.15f, FX + d * 0.8f, h * 0.8f, 14.2f - k * 0.2f, 236 + k * 4, 240 + k * 4, 248);
+            cbox(FX, 0, 13.4f + k * 0.15f, FX + d * 0.8f, h * 0.8f, 14.7f - k * 0.2f, 236 + k * 4, 240 + k * 4, 248);
         }
         // a snowman by the corner, with a scarf and a pick
         float sx = FX + 1.0f, sz = 21.3f;
@@ -1490,7 +1490,7 @@ static void outsideFrost(int part) {
         cbox(sx, 0.7f, sz + 0.3f, sx + 0.05f, 1.5f, sz + 0.35f, 140, 100, 64);              // stick arm with a pick
         cbox(sx - 0.15f, 1.45f, sz + 0.28f, sx + 0.2f, 1.52f, sz + 0.37f, 140, 200, 230);
         // a sled with fur bundles
-        float lx = FX + 1.1f, lz = 12.2f;
+        float lx = FX + 1.1f, lz = 14.1f;
         cbox(lx - 0.4f, 0.12f, lz - 0.75f, lx + 0.4f, 0.2f, lz + 0.75f, 150, 104, 60);
         cbox(lx - 0.42f, 0, lz - 0.8f, lx - 0.34f, 0.12f, lz + 0.8f, 90, 90, 100);
         cbox(lx + 0.34f, 0, lz - 0.8f, lx + 0.42f, 0.12f, lz + 0.8f, 90, 90, 100);
@@ -1511,8 +1511,8 @@ static void outsideFungal(int part) {
     if (part == 1) {
         mushroom(FX - 0.3f, 0, 21.4f, 3.4f, 1.5f, 186, 50, 60, false, 0, 0, 0);       // a towering mushroom at the corner
         mushroom(FX + 0.6f, 0, 22.2f, 1.2f, 0.6f, 160, 90, 180, false, 0, 0, 0);
-        mushroom(FX + 0.5f, 0, 12.6f, 1.6f, 0.75f, 230, 150, 70, false, 0, 0, 0);
-        mushroom(FX + 1.1f, 0, 12.0f, 0.8f, 0.4f, 186, 50, 60, false, 0, 0, 0);
+        mushroom(FX + 0.5f, 0, 13.95f, 1.6f, 0.75f, 230, 150, 70, false, 0, 0, 0);
+        mushroom(FX + 1.1f, 0, 13.6f, 0.8f, 0.4f, 186, 50, 60, false, 0, 0, 0);
         // moss on the roof edge and awning, vines hanging down
         roofDress(3);
         cbox(FX, 3.72f, 16.6f, FX + 0.4f, 3.84f, 20.1f, 84, 136, 58);
@@ -1542,7 +1542,7 @@ static void outsideCelestial(int part) {
         float lx = FX + 1.0f, lz = 21.3f;
         cbox(lx - 0.18f, 0, lz - 0.18f, lx + 0.18f, 0.2f, lz + 0.18f, 236, 234, 246);
         cbox(lx - 0.06f, 0.2f, lz - 0.06f, lx + 0.06f, 2.6f, lz + 0.06f, 228, 192, 96);
-        float bx = FX + 1.2f, bz = 12.4f;
+        float bx = FX + 1.2f, bz = 13.95f;
         for (int k = 0; k < 3; k++) {
             float a = k * 2.094f + 0.3f;
             for (int s = 0; s < 6; s++) {
@@ -1589,12 +1589,12 @@ void shops3dBuildOutside(const C3State* s, int part) {
 }
 bool shops3dOutsideSolid(int world, float x, float z) {
     switch (world) {
-    case 1: return (x > FX + 0.4f && x < FX + 2.2f && z > 20.5f && z < 21.6f) || (x < FX + 0.9f && x > FX && z > 12.3f && z < 13.3f)
+    case 1: return (x > FX + 0.4f && x < FX + 2.2f && z > 20.5f && z < 21.6f) || (x < FX + 0.9f && x > FX && z > 13.25f && z < 14.25f)
                 || (x > -15.6f && x < -14.2f && z > 19.7f && z < 20.9f);                     // the chimney
-    case 2: return (x > FX + 0.5f && x < FX + 1.5f && z > 20.8f && z < 21.8f) || (x > FX + 0.65f && x < FX + 1.55f && z > 11.3f && z < 13.1f);
-    case 3: return (x > FX - 0.8f && x < FX + 0.2f && z > 20.9f && z < 21.9f) || (x > FX + 0.3f && x < FX + 0.75f && z > 12.35f && z < 12.85f)
-                || (x > FX + 0.4f && x < FX + 0.8f && z > 22.0f && z < 22.4f) || (x > FX + 0.95f && x < FX + 1.25f && z > 11.85f && z < 12.15f);
-    case 4: return (x > FX + 0.75f && x < FX + 1.25f && z > 21.05f && z < 21.55f) || (x > FX + 0.7f && x < FX + 1.7f && z > 11.9f && z < 12.9f);
+    case 2: return (x > FX + 0.5f && x < FX + 1.5f && z > 20.8f && z < 21.8f) || (x > FX + 0.65f && x < FX + 1.55f && z > 13.2f && z < 15.0f);
+    case 3: return (x > FX - 0.8f && x < FX + 0.2f && z > 20.9f && z < 21.9f) || (x > FX + 0.3f && x < FX + 0.75f && z > 13.7f && z < 14.2f)
+                || (x > FX + 0.4f && x < FX + 0.8f && z > 22.0f && z < 22.4f) || (x > FX + 0.95f && x < FX + 1.25f && z > 13.45f && z < 13.75f);
+    case 4: return (x > FX + 0.75f && x < FX + 1.25f && z > 21.05f && z < 21.55f) || (x > FX + 0.7f && x < FX + 1.7f && z > 13.45f && z < 14.45f);
     default: return false;
     }
 }

@@ -14,6 +14,7 @@ with a local model, branches `hermes/*`).
 |---|---|---|---|---|
 | V1.8.1 menus: A opens Worlds + Rebirth, Save and quit asks first, FPS meter debug-only, battery meter, pickaxe skins removed | claude | claude/project-thread-ifouhn | main.c, settings.c, title.c, battery.c, scenery.c, wardrobe3d.c, toolmat3d.c, actors3d.c, net.h, MinersHaven3D.rsf | Dec 22 |
 | V1.8.1 bug fixes 1-3: choppy characters in caves, full-detail decorations, fewer plaza particles in stereo 3D | claude | `claude/project-thread-naltks` | mesh3d, vox3d, gfx3d, cave3d, deco3d, trophy3d, wx3d, amb3d, main.c (update3dWorld) | Dec 22 |
+| V1.8.1 item 5: Pet Shop path decorations + Shop light post (done, waiting for the V1.8.1 squash) | claude | `claude/project-thread-0wzcxy` | shops3d.c, deco3d.c, wx3d.c | Dec 21 |
 
 ## Up next (unclaimed)
 
