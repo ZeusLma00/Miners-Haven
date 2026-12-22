@@ -282,7 +282,7 @@ static void draw(int k, float x, float y, float z, float yaw, float roll, float 
     float r = m->half * scale;
     if (scale < 0.05f || !inView(x, y - r * (roll != 0), z, r, m->height * scale + r * (roll != 0))) return;
     float dx = x - wEye[0], dz = z - wEye[2], d = sqrtf(dx * dx + dz * dz), ld = lodDist() * lodK * (0.55f + 0.45f * m->height * scale);
-    int lv = d > ld * 2.4f ? 2 : d > ld ? 1 : 0;
+    int lv = d > ld * 2.4f && c3Detail == C3_DETAIL_LOW ? 2 : d > ld ? 1 : 0;   // (the coarsest copy only on Low)
     while (lv > 0 && m->n[lv] < 10) lv--;
     VoxXf xf; voxXfIdent(&xf);
     voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw);
@@ -398,7 +398,7 @@ static void props(int kind, float str, int frame) {
 
 // Market Day: strings hung from lamp post to lamp post (deco3d.c LAMP), lanterns and pennants by turns
 static void strings(float str, int frame) {
-    static const float P[6][2] = { { -9.5f, 4 }, { -9.5f, 18 }, { -9.5f, 32 }, { 9.5f, 32 }, { 9.5f, 12.2f }, { 9.5f, 4 } };
+    static const float P[6][2] = { { -9.5f, 4 }, { -9.5f, 19.05f }, { -9.5f, 32 }, { 9.5f, 32 }, { 9.5f, 12.2f }, { 9.5f, 4 } };
     static const int SEG[7][2] = { { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 4 }, { 4, 5 }, { 5, 0 }, { 1, 4 } };
     float T = (float)frame, ropeC[3] = { 0.42f, 0.3f, 0.22f };
     int segs = c3Detail == C3_DETAIL_LOW ? 6 : 7;

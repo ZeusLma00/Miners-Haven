@@ -181,11 +181,6 @@ static void armAt(const MinerModel* M, int part, float tx, float ty, float tz, f
     *fwd = atan2f(-dz, -dy);
 }
 
-static void hueRgb(float h, VoxCol* c) {
-    float r = clampf(fabsf(fmodf(h, 6) - 3) - 1, 0, 1), g = clampf(2 - fabsf(fmodf(h + 4, 6) - 3), 0, 1), b = clampf(2 - fabsf(fmodf(h + 2, 6) - 3), 0, 1);
-    c->r = (unsigned char)(80 + r * 175); c->g = (unsigned char)(80 + g * 175); c->b = (unsigned char)(80 + b * 175); c->glow = 1;
-}
-
 static void minerPart(MinerModel* M, int part, const VoxXf* xf, const float L[3]) {
     const W3Part* p = &M->w.part[part];
     voxDraw(&M->mesh, p->q0, p->q1, xf, M->w.pal, L);
@@ -267,25 +262,10 @@ static const ImpactFx IMPACT[W3_FIRST_DRILL] = {
     { { 210, 240, 255 }, { 110, 255, 190 }, 8, 6, 18, IK_SHARD },    // Rimesteel: rime and aurora
     { { 120, 170, 255 }, { 225, 242, 255 }, 6, 7, 16, IK_SPARK },    // Everfrost: frost-rune sparks
 };
-// ... and per Wardrobe skin (models W3_SKIN0 + 1..11)
-static const ImpactFx SKIN_IMPACT[W3_NUM_PICKS - W3_PICK_TIERS] = {
-    { { 255, 200, 70 },  { 255, 250, 200 }, 4, 6, 16, IK_GLINT },    // Golden: gold glints
-    { { 235, 50, 60 },   { 255, 255, 255 }, 25, 6, 16, IK_CHIP },    // Candy Cane: candy bits
-    { { 120, 235, 255 }, { 230, 255, 255 }, 22, 6, 18, IK_SHARD },   // Crystal: crystal shards
-    { { 255, 110, 30 },  { 255, 230, 120 }, -6, 7, 22, IK_MOTE },    // Flame: embers, rising
-    { { 230, 222, 200 }, { 255, 255, 248 }, 25, 5, 16, IK_CHIP },    // Bone: bone chips
-    { { 180, 110, 255 }, { 255, 220, 255 }, 4, 6, 16, IK_GLINT },    // Eternium Edge: violet glints
-    { { 255, 220, 110 }, { 170, 200, 255 }, 4, 7, 18, IK_GLINT },    // Starfall: gold and blue stars
-    { { 255, 255, 255 }, { 255, 255, 255 }, 4, 7, 16, IK_GLINT },    // Prism: every color
-    { { 150, 220, 235 }, { 235, 250, 255 }, -4, 6, 20, IK_MOTE },    // Fishbone: bubbles, rising
-    { { 255, 210, 90 },  { 140, 225, 255 }, 6, 6, 14, IK_GLINT },    // Skeleton Key: gold and gem-blue glints
-    { { 255, 130, 200 }, { 255, 255, 255 }, 6, 6, 16, IK_GLINT },    // Couture: pink sparkles
-};
 static void pickImpactFx(const MinerModel* M, const float at[3], const float back[3], int frame, float scale) {
     int t = M->w.tool;
     ImpactFx f;
     if (t >= 0 && t < W3_FIRST_DRILL) f = IMPACT[t];
-    else if (t >= W3_PICK_TIERS && t < W3_NUM_PICKS) f = SKIN_IMPACT[t - W3_PICK_TIERS];
     else {                                                         // (anything else: sparks in the trail color)
         memcpy(f.a, M->w.trailRgb, 3); f.b[0] = f.b[1] = f.b[2] = 255; f.grav = 18; f.n = 5; f.life = 12; f.kind = IK_SPARK;
     }
@@ -298,7 +278,7 @@ static void pickImpactFx(const MinerModel* M, const float at[3], const float bac
         for (int k = 0; k < 3; k++) v[k] *= scale;
         float m = drnd();
         float c[3] = { (f.a[0] + (f.b[0] - f.a[0]) * m) / 255.0f, (f.a[1] + (f.b[1] - f.a[1]) * m) / 255.0f, (f.a[2] + (f.b[2] - f.a[2]) * m) / 255.0f };
-        if (t == 7 || t == W3_PICK_PRISM) {                        // Eternium, Prism: every color
+        if (t == 7) {                                              // Eternium: every color
             float h = (frame * 0.05f + i * 0.9f) - floorf((frame * 0.05f + i * 0.9f) / 6.0f) * 6.0f;
             c[0] = 0.55f + 0.45f * clampf(fabsf(h - 3) - 1, 0, 1); c[1] = 0.55f + 0.45f * clampf(2 - fabsf(h - 2), 0, 1); c[2] = 0.55f + 0.45f * clampf(2 - fabsf(h - 4), 0, 1);
         }
@@ -449,7 +429,6 @@ static float drillPush(float sw, float from) {
 
 // One figure. armOnly: just the right arm + its tool (first-person view), with base = camera space
 static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bool armOnly) {
-    for (int i = 0; i < 3; i++) if (M->w.prismKeys[i]) hueRgb(p->frame * 0.05f + i * 2.0f, &M->w.pal[M->w.prismKeys[i]]);
     float st = clampf(p->stride, 0, 1);
     float ph = p->walk * 6.9f;
     float legA = sinf(ph) * 0.65f * st;
@@ -697,7 +676,7 @@ void actors3dSetLook(const int look[4], const int partnerLook[4]) {
 
 typedef struct { float yaw, stride, swing, busy, lastX, lastZ, from, spin; int lastSwing, sinceSwing; bool init; } Walker;
 static Walker you, mate[C3_MATES];
-static bool lookDrill(const int look[4]) { int t = wardrobe3dPickModel(look[3]); return t >= W3_FIRST_DRILL && t < W3_PICK_TIERS; }
+static bool lookDrill(const int look[4]) { int t = wardrobe3dPickModel(look[3]); return t >= W3_FIRST_DRILL; }
 
 // faceCam: first-person view, the body always turns with the camera (chase: the
 // player model must follow the character in FPV, for you and for teammates)
@@ -1097,16 +1076,18 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     pose.fishing = s->fishing;                                     // the rod in both hands, the pickaxe put away
     if (pose.fishing) { pose.stride = 0; pose.air = false; pose.yaw = c3p.yaw; pose.swing = 0; }
     pose.swing = you.swing; pose.swingFrom = you.from; pose.busy = you.busy; pose.spin = you.spin;
+    if (s->dressing) { pose.yaw = c3p.yaw; pose.stride = 0; pose.air = false; }
     memcpy(pose.look, lookYou, sizeof pose.look);
     pose.headPitch = c3p.pitch * 0.5f;
     pose.frame = s->frame;
     c3pLight(c3p.x, c3p.y + 0.9f, c3p.z, 1.0f, pose.light);
+    if (s->dressing) for (int i = 0; i < 3; i++) if (pose.light[i] < 0.9f) pose.light[i] = 0.9f;   // the wardrobe's lamp: colors read at night
     float ex = cam->eye[0] - c3p.x, ey = cam->eye[1] - (c3p.y + 1.35f), ez = cam->eye[2] - c3p.z;
     bool camAtYou = ex * ex + ey * ey + ez * ez < 0.8f * 0.8f;     // not the fishing camera
     // the whole miner when the camera is behind you, or somewhere else entirely
     // (fishing in first person moves the camera over your shoulder: you must still show)
     if (s->hideYou) { }                                            // the Trophy Walk's camera
-    else if ((c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) {
+    else if (s->dressing || (c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) {
         actors3dDrawMiner(&pose, cam->eye);
         if (s->brews && !s->fishing) brewAura(s->brews, pose.x, pose.y, pose.z, s->frame);
     }

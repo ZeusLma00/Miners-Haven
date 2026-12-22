@@ -511,6 +511,7 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
     }
     const float* M = xf->m;
     const float tx = xf->t[0], ty = xf->t[1], tz = xf->t[2], wu = wuv[0][0], wv = wuv[0][1];
+    const float oz = meshOriginZ();                     // (vertices are stored from here: mesh3d.h)
     Vtx3 one[4], *run;
     int room = meshRun(voxTex, &run), used = 0;
     const VoxQuad* q = &m->q[q0];
@@ -537,11 +538,13 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
             if (mc->stamp != mcolDraw) { matPrep(mc, &MATS[g], col, light, texLod, wn); mc->stamp = mcolDraw; }
             if (perDir && shineLod == 1 && dirDraw != mcolDraw) { dirPrep(xf, wn); dirDraw = mcolDraw; }
             matQuad(&MATS[g], mc, q, k, p, wn[d], texLod, shineLod, perDir, o);
+            for (int i = 0; i < 4; i++) o[i].z -= oz;
         } else {
             float r = U8F[col->r], gr = U8F[col->g], b = U8F[col->b];
             if (g == 1 || model == VM_GLOW || model == VM_HOT || model == VM_AURORA) {   // (a self-lit material far off still glows)
                 r *= 1.12f; gr *= 1.12f; b *= 1.12f;     // a touch over, like the 2D emissive pixels
             } else { const float* l = lit[d]; r *= l[0]; gr *= l[1]; b *= l[2]; }
+            z -= oz;
             o[0].x = x;           o[0].y = y;           o[0].z = z;           o[0].u = wu; o[0].v = wv; o[0].r = r; o[0].g = gr; o[0].b = b;
             x += ux; y += uy; z += uz;
             o[1].x = x;           o[1].y = y;           o[1].z = z;           o[1].u = wu; o[1].v = wv; o[1].r = r; o[1].g = gr; o[1].b = b;
@@ -614,7 +617,7 @@ void voxDrawWorld(const VoxWQ* q, int n, const VoxCol* pal, const float light[3]
     if (U8F[255] == 0.0f) for (int i = 0; i < 256; i++) U8F[i] = i / 255.0f;
     Vtx3 one[4], *run;
     int room = meshRun(voxTex, &run), used = 0;
-    const float wu = wuv[0][0], wv = wuv[0][1];
+    const float wu = wuv[0][0], wv = wuv[0][1], oz = meshOriginZ();
     for (int k = 0; k < n; k++, q++) {
         if (eyeX * q->n[0] + eyeY * q->n[1] + eyeZ * q->n[2] < q->d) continue;   // turned away from the camera
         if (run && used >= room) break;
@@ -625,7 +628,7 @@ void voxDrawWorld(const VoxWQ* q, int n, const VoxCol* pal, const float light[3]
         if (col->glow == 1) { r *= 1.12f; g *= 1.12f; b *= 1.12f; }
         else { float s = q->shade; r *= light[0] * s; g *= light[1] * s; b *= light[2] * s; }
         for (int i = 0; i < 4; i++, o++) {
-            o->x = q->p[i][0]; o->y = q->p[i][1]; o->z = q->p[i][2];
+            o->x = q->p[i][0]; o->y = q->p[i][1]; o->z = q->p[i][2] - oz;
             o->u = wu; o->v = wv; o->r = r; o->g = g; o->b = b;
         }
         if (!run) putQuad(one);                         // (deco3d box-tests each model)

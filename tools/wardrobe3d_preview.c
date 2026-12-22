@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
     // ---- group shots ----
     {
         Fig g[7];
-        static const int LK[7][4] = { { 0, 0, 0, -2 }, { 1, 2, 1, -3 }, { 2, 4, 5, -6 }, { 3, 3, 2, -5 }, { 4, 5, 9, 3 }, { 5, 7, 7, 1 }, { 6, 9, 8, 8 } };
+        static const int LK[7][4] = { { 0, 0, 0, -2 }, { 1, 2, 1, -3 }, { 2, 4, 5, -6 }, { 3, 3, 2, -5 }, { 4, 5, 9, -11 }, { 5, 7, 7, -14 }, { 6, 9, 8, -19 } };
         for (int i = 0; i < 7; i++) {
             memcpy(g[i].look, LK[i], sizeof g[i].look);
             if (!newModels) g[i].look[3] = i;

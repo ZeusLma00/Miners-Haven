@@ -1233,9 +1233,8 @@ void drawRebirthTemple(float x0, int frame) {
 // ===================================================================
 //  The miner (12 x 21, faces the way you last walked). What it looks
 //  like comes from the Wardrobe (see scenerySetLook): a character body,
-//  a hat drawn on top, an outfit (recolors shirt, overalls and boots)
-//  and a pickaxe skin. Characters use their own palette letters; the
-//  outfit owns B b O o K, so no character may use those.
+//  a hat drawn on top, and an outfit (recolors shirt, overalls and boots).
+//  Characters use their own palette letters; the outfit owns B b O o K, so no character may use those.
 // ===================================================================
 typedef struct {
     const char* rows[14];          // rows 0-3: hair/head top (a hat covers it), 4-7 face, 8-13 body
@@ -1398,49 +1397,17 @@ static const char* const PICK_UP[10] = {
 static char pickDownBuf[10][11];            // PICK_UP turned 90 degrees clockwise: grip top-left, head on the right
 static const char* PICK_DOWN[10];
 
-typedef struct { u8 h[3], hs[3], m[3], ms[3], g[3]; bool glow; } PickSkin;
-static const PickSkin PICKSKINS[NUM_PICKSKINS] = {
-    { { 150, 100, 56 }, { 110, 70, 40 },  { 190, 196, 210 }, { 130, 135, 150 }, { 240, 245, 255 }, false },  // Iron
-    { { 120, 72, 40 },  { 90, 52, 30 },   { 250, 210, 70 },  { 200, 150, 40 },  { 255, 250, 200 }, false },  // Golden
-    { { 245, 245, 245 }, { 220, 50, 55 }, { 230, 45, 55 },   { 250, 250, 250 }, { 255, 210, 210 }, false },  // Candy Cane
-    { { 110, 90, 140 }, { 80, 64, 104 },  { 120, 235, 255 }, { 70, 170, 230 },  { 230, 255, 255 }, true },   // Crystal
-    { { 230, 140, 40 }, { 170, 70, 30 },  { 255, 170, 40 },  { 255, 90, 30 },   { 255, 245, 160 }, true },   // Flame
-    { { 228, 220, 200 }, { 188, 178, 158 }, { 242, 236, 220 }, { 196, 188, 168 }, { 255, 255, 255 }, false }, // Bone
-    { { 70, 60, 90 },   { 50, 42, 66 },   { 215, 160, 255 }, { 160, 100, 230 }, { 255, 255, 255 }, true },   // Eternium
-    { { 56, 56, 120 },  { 38, 38, 90 },   { 255, 225, 120 }, { 230, 180, 70 },  { 255, 255, 230 }, true },   // Starfall
-    { { 240, 240, 250 }, { 190, 190, 205 }, { 255, 0, 0 },   { 0, 0, 255 },     { 255, 255, 255 }, true },   // Prism (head cycles colors)
-    { { 150, 130, 100 }, { 110, 94, 70 }, { 236, 230, 210 }, { 196, 188, 166 }, { 255, 255, 255 }, false },  // Fishbone
-    { { 90, 60, 40 },   { 64, 42, 28 },   { 236, 192, 70 },  { 190, 146, 40 },  { 120, 220, 255 }, false },  // Skeleton Key
-    { { 245, 240, 245 }, { 210, 200, 215 }, { 240, 120, 180 }, { 200, 80, 140 }, { 200, 250, 255 }, false }, // Couture
-};
-#define PICKSKIN_PRISM 8                    // new skins go after it
-
-static int lookChar, lookHat, lookOutfit, lookPick;
+static int lookChar, lookHat, lookOutfit;
 
 static int clampi(int v, int n) { return v < 0 || v >= n ? 0 : v; }
-void scenerySetLook(int character, int hat, int outfit, int pickSkin) {
+void scenerySetLook(int character, int hat, int outfit) {
     lookChar = clampi(character, NUM_CHARACTERS);
     lookHat = clampi(hat, NUM_HATS);
     lookOutfit = clampi(outfit, NUM_OUTFITS);
-    lookPick = clampi(pickSkin, NUM_PICKSKINS);
-}
-
-static void hueRgb(float h, u8 out[3]) {          // h 0..6, full saturation, a little pastel
-    float f = h - (int)h, q = 1 - f;
-    float r, g, b;
-    switch ((int)h % 6) {
-        case 0: r = 1; g = f; b = 0; break;
-        case 1: r = q; g = 1; b = 0; break;
-        case 2: r = 0; g = 1; b = f; break;
-        case 3: r = 0; g = q; b = 1; break;
-        case 4: r = f; g = 0; b = 1; break;
-        default: r = 1; g = 0; b = q; break;
-    }
-    out[0] = (u8)(70 + 185 * r); out[1] = (u8)(70 + 185 * g); out[2] = (u8)(70 + 185 * b);
 }
 
 // pose: 0 resting (up), 1 striking (turned clockwise); flip mirrors it
-static void drawPick(int skin, float x, float y, int scale, int pose, bool flip, int frame) {
+static void drawPick(float x, float y, int scale, int pose, bool flip) {
     if (!PICK_DOWN[0]) {
         for (int r = 0; r < 10; r++) {
             for (int c = 0; c < 10; c++) pickDownBuf[r][c] = PICK_UP[9 - c][r];
@@ -1448,26 +1415,19 @@ static void drawPick(int skin, float x, float y, int scale, int pose, bool flip,
             PICK_DOWN[r] = pickDownBuf[r];
         }
     }
-    const PickSkin* s = &PICKSKINS[clampi(skin, NUM_PICKSKINS)];
-    PalEntry pal[5] = {
-        { 'H', s->h[0], s->h[1], s->h[2], false }, { 'h', s->hs[0], s->hs[1], s->hs[2], false },
-        { 'M', s->m[0], s->m[1], s->m[2], s->glow }, { 'm', s->ms[0], s->ms[1], s->ms[2], s->glow },
-        { 'G', s->g[0], s->g[1], s->g[2], true },
+    static const PalEntry pal[5] = {
+        { 'H', 150, 100, 56, false }, { 'h', 110, 70, 40, false },
+        { 'M', 190, 196, 210, false }, { 'm', 130, 135, 150, false }, { 'G', 240, 245, 255, true },
     };
-    if (skin == PICKSKIN_PRISM) {
-        u8 c[3];
-        hueRgb(fmodf(frame * 0.05f, 6.0f), c);        pal[2].r = c[0]; pal[2].g = c[1]; pal[2].b = c[2];
-        hueRgb(fmodf(frame * 0.05f + 2.0f, 6.0f), c); pal[3].r = c[0]; pal[3].g = c[1]; pal[3].b = c[2];
-    }
     drawSprite(pose ? PICK_DOWN : (const char* const*)PICK_UP, 10, 10, pal, 5, x, y, scale, flip);
 }
 
 // Draws the miner with its top-left at (left, top); 21 rows tall * scale.
 // pickPose: -1 none, 0 on the back, 1 raised, 2 striking (raised/striking face right)
-static void drawMinerLook(float left, float top, int scale, int legs, bool faceLeft, int pickPose, int frame,
-                          int ch, int hat, int outfit, int pick) {
+static void drawMinerLook(float left, float top, int scale, int legs, bool faceLeft, int pickPose,
+                          int ch, int hat, int outfit) {
     ch = clampi(ch, NUM_CHARACTERS); hat = clampi(hat, NUM_HATS);
-    outfit = clampi(outfit, NUM_OUTFITS); pick = clampi(pick, NUM_PICKSKINS);
+    outfit = clampi(outfit, NUM_OUTFITS);
     const CharArt* c = &CHARS[ch];
     PalEntry pal[16];
     int n = 0;
@@ -1480,13 +1440,13 @@ static void drawMinerLook(float left, float top, int scale, int legs, bool faceL
 
     int s = scale;
     if (pickPose == 0)                       // slung across the back, behind the body
-        drawPick(pick, faceLeft ? left + 6 * s : left - 4 * s, top + 3 * s, s, 0, !faceLeft, frame);
+        drawPick(faceLeft ? left + 6 * s : left - 4 * s, top + 3 * s, s, 0, !faceLeft);
     drawSprite(c->rows, 14, 12, pal, n, left, top, s, faceLeft);
     drawSprite(PLAYER_LEGS[legs & 1], 7, 12, pal, n, left, top + 14 * s, s, faceLeft);
     const HatArt* h = &HATS[hat];
     if (h->nPal > 0) drawSprite(h->rows, 6, 14, h->pal, h->nPal, left - 1 * s, top - 2 * s, s, faceLeft);
-    if (pickPose == 1) drawPick(pick, left + 8 * s, top - 1 * s, s, 0, false, frame);
-    if (pickPose == 2) drawPick(pick, left + 10 * s, top + 8 * s, s, 1, false, frame);
+    if (pickPose == 1) drawPick(left + 8 * s, top - 1 * s, s, 0, false);
+    if (pickPose == 2) drawPick(left + 10 * s, top + 8 * s, s, 1, false);
 }
 
 void drawPlayerSprite(float x, float feetY, int frame) {
@@ -1500,7 +1460,7 @@ void drawPlayerSprite(float x, float feetY, int frame) {
     int legs = walking ? (walkT / 6) % 2 : 0;
     float left = x - 6, top = feetY - 21;
     R(left + 1, 189, 10, 2, 50, 100, 40);   // shadow on the grass
-    drawMinerLook(left, top, 1, legs, faceLeft, 0, frame, lookChar, lookHat, lookOutfit, lookPick);
+    drawMinerLook(left, top, 1, legs, faceLeft, 0, lookChar, lookHat, lookOutfit);
 
     // helmet lamp beam at night (only the Miner Helmet has a lamp)
     float n = night();
@@ -1514,21 +1474,14 @@ void drawPlayerSprite(float x, float feetY, int frame) {
 }
 
 // Wardrobe preview: any look, unlit, facing right, swinging now and then
-void drawMinerPreview(float x, float feetY, int scale, int frame, int character, int hat, int outfit, int pickSkin) {
+void drawMinerPreview(float x, float feetY, int scale, int frame, int character, int hat, int outfit) {
     float left = x - 6 * scale, top = feetY - 21 * scale;
     int t = frame % 240;
     int pose = t < 180 ? 1 : ((t / 10) % 2 ? 2 : 1);   // holds it up, then a few swings
     bool was = sprUnlit;
     sprUnlit = true;
     E(left + scale, feetY - scale, 10 * scale, 2 * scale, 0, 0, 0, 70);
-    drawMinerLook(left, top, scale, 0, false, pose, frame, character, hat, outfit, pickSkin);
-    sprUnlit = was;
-}
-
-void drawPickSkinIcon(float x, float y, int scale, int pickSkin, int frame) {
-    bool was = sprUnlit;
-    sprUnlit = true;
-    drawPick(pickSkin, x, y, scale, 0, false, frame);
+    drawMinerLook(left, top, scale, 0, false, pose, character, hat, outfit);
     sprUnlit = was;
 }
 
@@ -2999,7 +2952,7 @@ void drawRoomPlayer(float x, float y, int frame) {
     float left = (float)(int)(x - 6), top = (float)(int)(y - 13);
     E(left + 1, top + 20, 10, 2, 0, 0, 0, 80);
     sprUnlit = true;
-    drawMinerLook(left, top, 1, legs, faceLeft, 0, frame, lookChar, lookHat, lookOutfit, lookPick);
+    drawMinerLook(left, top, 1, legs, faceLeft, 0, lookChar, lookHat, lookOutfit);
     sprUnlit = false;
 }
 
@@ -3186,7 +3139,7 @@ void drawRebirthRoomMap3d(int frame) {
 }
 
 // A co-op teammate on the room map: their own Wardrobe look (character, hat,
-// outfit; a crafted pickaxe shows as the basic skin), facing where they look,
+// outfit), facing where they look,
 // legs walking while they move. slot 0..3.
 void drawRoomMate(int slot, float x, float y, float yaw, int frame, const int look[4]) {
     static float lastX[4] = { -1, -1, -1, -1 }, lastY[4];
@@ -3201,7 +3154,7 @@ void drawRoomMate(int slot, float x, float y, float yaw, int frame, const int lo
     E(left + 1, top + 20, 10, 2, 0, 0, 0, 80);
     bool was = sprUnlit;
     sprUnlit = true;
-    drawMinerLook(left, top, 1, legs, faceLeft, 0, frame, look[0], look[1], look[2], look[3] > 0 ? look[3] : 0);
+    drawMinerLook(left, top, 1, legs, faceLeft, 0, look[0], look[1], look[2]);
     sprUnlit = was;
 }
 
@@ -3280,7 +3233,7 @@ static void dvMiner(float x, float feetY, int frame, bool mining) {
     sprUnlit = true;                                   // underground: no sun or moon light
     // pickaxe: raised, then striking the rock face to the right
     bool up = !mining || (frame / 7) % 2 == 0;
-    drawMinerLook(left, top, 1, 0, false, up ? 1 : 2, frame, lookChar, lookHat, lookOutfit, lookPick);
+    drawMinerLook(left, top, 1, 0, false, up ? 1 : 2, lookChar, lookHat, lookOutfit);
     sprUnlit = was;
     if (mining && !up && (frame % 7) < 3) {           // chips fly off the rock
         E(left + 22, top + 10, 2, 2, 255, 230, 160, 255);

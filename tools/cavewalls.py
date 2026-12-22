@@ -657,6 +657,234 @@ def add_details(G, name, rnd):
                 break
 
 
+# V1.8.1 finale walls (chase: "own special finale look", every world's last boss floor): one big
+# emblem per 4 blocks, as tall as the wall, in a frame that runs on from tile to tile.
+def polar(x, y, cx=32, cy=32):
+    dx, dy = x + 0.5 - cx, y + 0.5 - cy
+    return math.hypot(dx, dy), math.atan2(dy, dx)
+
+
+def blocks(G, w, h):
+    """Fitted stone blocks, lit from the top left."""
+    for y in range(T):
+        for x in range(T):
+            bx, by = (x + (w // 2 if (y // h) % 2 else 0)) % w, y % h
+            G.set(x, y, "0" if bx == 0 or by == 0 else "3" if bx == 1 or by == 1 else "1" if bx == w - 1 or by == h - 1 else "2")
+
+
+def bw_finhaven(G, rnd):          # a treasure vault: a golden heart gem on a round shield, crossed pickaxes behind it
+    blocks(G, 16, 8)
+    noise(G, rnd, "13", 260, on=("2",))
+    for x in range(T):            # timber beams with gold studs, top and bottom
+        for y in range(5):
+            c = "0" if y in (0, 4) else "4" if y == 1 else "3" if (x * 3 + y * 7) % 11 else "1"
+            G.set(x, y, c); G.set(x, T - 1 - y, "0" if y in (0, 4) else "3" if y == 3 else "2")
+        if x % 8 == 4:
+            for y in (2, T - 3):
+                G.set(x, y, "A"); G.set(x + 1, y, "a")
+    for side in (-1, 1):          # the pickaxes
+        for i in range(-25, 26):
+            for w in range(-1, 2):
+                G.set(32 + side * i + w, 32 + i, "0" if w == side else "4" if w == -side else "3")
+        for i in range(-10, 11):  # the head: a shallow curve across the top of the handle
+            hx, hy = 32 + side * 21 + side * i * 0.72, 11 + i * 0.72
+            bow = i * i / 24.0
+            for w in range(4 - abs(i) // 4):
+                G.set(int(hx - side * (bow - w) * 0.7), int(hy + (bow - w) * 0.7), "4" if w > 1 else "2" if w else "0")
+    for y in range(T):
+        for x in range(T):
+            d, a = polar(x, y)
+            if d < 19:
+                lit = math.cos(a + 2.36)
+                if d > 18: G.set(x, y, "0")
+                elif d > 16.6: G.set(x, y, "4" if lit > -0.2 else "3")
+                elif d > 15.4: G.set(x, y, "a")
+                elif d > 14.4: G.set(x, y, "0")
+                else: G.set(x, y, "1" if int((a + math.pi) / math.pi * 12) % 2 else "2")
+            hx, hy = (x + 0.5 - 32) / 10.5, -(y + 0.5 - 33) / 10.5      # the heart
+            v = (hx * hx + hy * hy - 0.62) ** 3 - hx * hx * hy ** 3
+            if v < 0:
+                table = abs(hx) + abs(hy - 0.12) < 0.46                  # a cut stone: lit top left, a bright table
+                edge = abs(abs(hx) + abs(hy - 0.12) - 0.52) < 0.06
+                G.set(x, y, "4" if edge else "A" if table or (hx < -0.1 and hy > 0.45) or (hx < -0.62 and hy > 0.1) else "a")
+            elif v < 0.10 and d < 14.4:
+                G.set(x, y, "0")
+    for (x, y) in ((4, 14), (58, 24), (5, 46), (57, 52), (13, 56), (50, 8), (2, 31), (61, 38)):   # nuggets in the mortar
+        for (dx, dy, c) in ((0, 0, "A"), (1, 0, "a"), (0, 1, "a"), (1, 1, "4")):
+            G.set(x + dx, y + dy, c)
+
+
+def bw_fincrimson(G, rnd):        # a black throne hall: pointed windows of burning glass between spiked pillars
+    blocks(G, 16, 8)
+    noise(G, rnd, "01", 420, on=("2", "3"))
+    def arch(x, y, r, top):       # how far inside a pointed window: r wide each side of x = 32, its arch starts at y = top
+        dx = abs(x + 0.5 - 32)
+        if y >= top: return r - dx
+        return 2 * r - math.hypot(dx + r, (y + 0.5 - top))
+    for y in range(T):
+        for x in range(T):
+            v = min(arch(x, y, 19, 32), 58 - y)
+            if v > 0:
+                if v < 1.2: G.set(x, y, "0")
+                elif v < 2.6: G.set(x, y, "4" if x < 32 else "3")
+                elif v < 3.6: G.set(x, y, "2")
+                elif v < 4.6: G.set(x, y, "0")
+                else:             # glass: rays of dark red panes round the flame
+                    d, a = polar(x, y, 32, 38)
+                    k = (a + math.pi) / (2 * math.pi) * 16
+                    lead = abs(k - round(k)) * d * 0.39 < 0.45 or abs(d - 13.5) < 0.5 or abs(d - 21) < 0.5
+                    G.set(x, y, "0" if lead else "321"[(int(k) + (d > 13.5) + (d > 21)) % 3])
+    for y in range(T):            # the flame: three tongues, white hot inside
+        for x in range(T):
+            for (cx, by, h, w) in ((32, 52, 32, 7.0), (25, 53, 19, 4.4), (39, 53, 19, 4.4)):
+                t = (by - y) / h
+                if 0 <= t <= 1:
+                    mid = cx + math.sin(t * 5.0 + cx) * 1.6 * t
+                    hw = w * math.sin(math.pi * min(1, (t * 0.86 + 0.14))) ** 0.8 * (1 - t * 0.45)
+                    q = abs(x + 0.5 - mid)
+                    if q < hw * 0.55 * (1 - (t / 0.66) ** 2): G.set(x, y, "A")
+                    elif q < hw and G.get(x, y) != "A": G.set(x, y, "a")
+    for x in range(T):            # pillars where the tiles meet, with spikes and ember slits
+        dx = min(x + 0.5, T - x - 0.5)
+        if dx < 7:
+            for y in range(T):
+                w = 4.5 + (2.4 if y % 32 in (0, 1, 2, 3) else 0) + (1.2 if y % 32 in (4, 31) else 0)
+                if dx < w:
+                    G.set(x, y, "0" if dx > w - 1 else "4" if x > 32 and dx > w - 2 else "1" if x < 32 and dx > w - 2 else "3" if dx > 1.5 else "2")
+            for y in range(8, 28):
+                if dx < 1.0 and y % 16 not in (8, 9):
+                    G.set(x, y, "a"); G.set(x, y + 32, "a")
+    for x in range(T):            # the sill
+        for y in range(58, 62):
+            if 8 <= x < 56: G.set(x, y, "4" if y == 58 else "0" if y == 61 else "2")
+    for (x, y) in ((12, 10), (51, 10), (20, 5), (43, 5)):
+        for (dx, dy, c) in SHAPES["flare"]:
+            G.set(x + dx - 1, y + dy, c)
+
+
+def bw_finfrost(G, rnd):          # an ice palace: pale cut ice and one huge snowflake
+    for y in range(T):
+        for x in range(T):        # big facets, mirrored, each with its own shade
+            mx = x if x < 32 else 63 - x
+            my = y if y < 32 else 63 - y
+            u, v = (mx + my) // 11, (mx - my + 64) // 11
+            G.set(x, y, "12321232"[(u * 3 + v * 5) % 8])
+            if (mx + my) % 11 == 0 or (mx - my + 64) % 11 == 0:
+                G.set(x, y, "4" if y < 32 else "3")
+    noise(G, rnd, "34", 160, on=("2", "3"))
+    for y in range(T):
+        for x in range(T):
+            d, a = polar(x, y)
+            if d < 29:            # the dark ice the flake is frozen into
+                if d > 28: G.set(x, y, "4")
+                elif d > 26.6: G.set(x, y, "0")
+                else:
+                    k = int((a + math.pi) / math.pi * 6 + 0.5) % 2
+                    G.set(x, y, "0" if d > 24.5 and k else "1" if (d + k * 5) % 10 < 7 else "0")
+    def arm(a0, r0, r1, c, w=0):
+        for i in range(int((r1 - r0) * 3) + 1):
+            r = r0 + i / 3.0
+            for o in range(-w, w + 1):
+                G.set(int(math.floor(32 + math.cos(a0) * r - math.sin(a0) * o * 0.6)), int(math.floor(32 + math.sin(a0) * r + math.cos(a0) * o * 0.6)), c)
+    for k in range(6):
+        a0 = math.pi / 2 + k * math.pi / 3
+        arm(a0, 5, 25, "a", 1)
+        for (r, l) in ((10, 6), (15, 8), (20, 5)):
+            for s in (-1, 1):
+                for i in range(l * 3):
+                    q = i / 3.0
+                    ang = a0 + s * math.pi / 3
+                    G.set(int(math.floor(32 + math.cos(a0) * r + math.cos(ang) * q)), int(math.floor(32 + math.sin(a0) * r + math.sin(ang) * q)), "a")
+        arm(a0, 5, 25, "A")
+    for y in range(T):
+        for x in range(T):
+            d, a = polar(x, y)
+            hexr = d * max(abs(math.cos(a - k * math.pi / 3)) for k in range(3))
+            if hexr < 7: G.set(x, y, "a" if hexr > 5.6 else "4" if hexr > 4 else "A" if hexr < 2.6 else "0")
+    for (cx, cy) in ((1, 1), (1, 32), (32, 1)):    # small diamonds where the tiles meet
+        for yy in range(-4, 5):
+            for xx in range(-4, 5):
+                m = abs(xx) + abs(yy)
+                if m <= 4: G.set(cx + xx, cy + yy, "0" if m == 4 else "A" if m < 2 else "4")
+
+
+def bw_finfungal(G, rnd):         # the oldest flower: rings of petals round a glowing heart, vines in the corners
+    pts = [(rnd.uniform(0, T), rnd.uniform(0, T)) for _ in range(46)]
+    voronoi(G, rnd, 0, edge="0", lit="2", shades=["1", "1", "2"], pts=pts)
+    for y in range(T):
+        for x in range(T):
+            d, a = polar(x, y)
+            for (n, r0, r1, off) in ((10, 14, 30.5, 0.0), (10, 9, 22.5, 0.5), (8, 4, 14.5, 0.0)):   # back ring first
+                k = (a / (2 * math.pi) * n + off) % 1.0 - 0.5          # across the petal, -0.5..0.5
+                t = (d - r0) / (r1 - r0)
+                if d >= r1 or d < 3: continue
+                tt = max(0.0, min(1.0, t))
+                wide = 0.5 * math.sqrt(max(0.0, 1 - tt ** 2.6))        # round tip
+                e = (wide - abs(k)) * 2 * math.pi * d / n              # pixels to its edge
+                if e <= 0: continue
+                if e < 1.0: G.set(x, y, "0")
+                elif e < 2.0 and tt > 0.35: G.set(x, y, "a" if n != 10 or off else "4")
+                elif abs(k) * 2 * math.pi * d / n < 0.55 and tt < 0.75: G.set(x, y, "1" if n != 8 else "A")
+                else: G.set(x, y, "4" if tt > 0.72 else "3" if tt > 0.3 else "2")
+            if d < 5.4: G.set(x, y, "0" if d > 4.6 else "A" if d < 3.0 or (x + y) % 2 else "a")
+    for (sx, sy) in ((1, 1), (-1, 1), (1, -1), (-1, -1)):              # curling vines
+        for i in range(60):
+            q = i / 59.0
+            ang = 0.3 + q * 5.2
+            r = 7.5 * (1 - q * 0.72)
+            x, y = 6.5 + math.cos(ang) * r, 6.0 + math.sin(ang) * r
+            px, py = int(x if sx > 0 else 63 - x), int(y if sy > 0 else 63 - y)
+            if polar(px, py)[0] > 30:
+                G.set(px, py, "a")
+                if polar(px, py + 1)[0] > 30 and G.get(px, py + 1) not in "aA": G.set(px, py + 1, "0")
+        G.set(6 if sx > 0 else 57, 5 if sy > 0 else 58, "A")
+
+
+def bw_fincelestial(G, rnd):      # a temple of the sky: pale marble, a golden sun with the moon's phases round it
+    for y in range(T):
+        for x in range(T):        # marble: soft veins
+            v = math.sin((x + 7 * math.sin(y * 2 * math.pi / T)) * 2 * math.pi / T * 2 + y * 2 * math.pi / T) + 0.35 * math.sin((x * 3 - y * 5) * 2 * math.pi / T)
+            G.set(x, y, "2" if abs(v) < 0.10 else "3" if v < 0.75 else "4")
+    noise(G, rnd, "3", 120, on=("4",))
+    for i in range(T):            # slab joints and a gold inlay round every slab
+        for (o, c) in ((0, "0"), (1, "4"), (63, "1"), (3, "a"), (60, "a")):
+            if o in (3, 60) and not 3 <= i <= 60: continue
+            G.set(o, i, c); G.set(i, o, c)
+    for (cx, cy) in ((3, 3), (60, 3), (3, 60), (60, 60)):
+        for (dx, dy, c) in ((0, 0, "A"), (1, 0, "a"), (-1, 0, "a"), (0, 1, "a"), (0, -1, "a")):
+            G.set(cx + dx, cy + dy, c)
+    for y in range(T):
+        for x in range(T):
+            d, a = polar(x, y)
+            if d > 27.5: continue
+            k = (a / (2 * math.pi) * 16) % 1.0
+            tri = 1 - abs(k * 2 - 1)                                   # 0 at a ray's edge, 1 on its middle
+            big = int(a / (2 * math.pi) * 16 + 16) % 2 == 0
+            if d > 26.4: G.set(x, y, "1")
+            elif d > 25.2: G.set(x, y, "a")
+            elif d > 24.2: G.set(x, y, "0")
+            elif d > 17.5: G.set(x, y, "0")                            # night-blue band for the moons
+            elif d > 16.4: G.set(x, y, "a")
+            elif d < 7: G.set(x, y, "A" if d < 5.2 else "a" if d > 6.2 else "4")
+            elif d < 8: G.set(x, y, "0")
+            else:
+                reach = (d - 8) / (8.4 if big else 5.6)
+                G.set(x, y, ("a" if k < 0.5 else "A") if tri > reach else "1")
+    for k in range(8):            # the phases: new, growing, full, shrinking
+        a = -math.pi / 2 + k * math.pi / 4
+        cx, cy = 32 + math.cos(a) * 20.8, 32 + math.sin(a) * 20.8
+        for yy in range(-4, 5):
+            for xx in range(-4, 5):
+                x, y = int(math.floor(cx)) + xx, int(math.floor(cy)) + yy
+                dx, dy = x + 0.5 - cx, y + 0.5 - cy
+                if math.hypot(dx, dy) >= 2.9: continue
+                ph = (k + 4) % 8 / 4.0 - 1                             # -1 new .. 0 full .. 1 new
+                lit = abs(ph) < 0.1 or (dx > ph * 0 + (abs(ph) * 2 - 1) * 2.6 if ph < 0 else -dx > (abs(ph) * 2 - 1) * 2.6)
+                G.set(x, y, "4" if lit else "1")
+        a += math.pi / 8
+        G.set(int(math.floor(32 + math.cos(a) * 20.8)), int(math.floor(32 + math.sin(a) * 20.8)), "A")
+
+
 PAINTERS = {k[3:]: v for k, v in dict(globals()).items() if k.startswith("bw_")}
 
 # Texture animations (blockart.c, BWA_*): what the glow pixels (a/A) do
@@ -710,5 +938,11 @@ SECTIONS = [
     ("Eclipse Chamber",  [(2, 2, 4), (8, 6, 12), (16, 12, 22), (40, 30, 30), (80, 60, 40)], (255, 170, 60), (255, 245, 210), "eclipse", 1026, RIPPLE),
     ("Quasar Core",      [(4, 2, 14), (10, 6, 28), (18, 12, 44), (40, 34, 80), (80, 76, 130)], (120, 200, 255), (255, 255, 255), "quasar", 1027, RIPPLE),
     ("Event Horizon",    [(0, 0, 0), (8, 4, 14), (18, 10, 30), (32, 20, 50), (52, 34, 76)], (255, 140, 60), (255, 230, 170), "horizon", 1028, SHIFT),
+    # Every world's last boss floor (100, 150, 200, 250, 300)
+    ("Heart of the Haven", [(24, 16, 12), (44, 32, 24), (66, 50, 36), (96, 74, 52), (140, 110, 74)], (226, 150, 34), (255, 228, 130), "finhaven", 1101, PULSE),
+    ("Throne of Cinders", [(8, 3, 6), (28, 10, 14), (50, 17, 22), (80, 26, 30), (124, 48, 44)], (240, 78, 20), (255, 206, 96), "fincrimson", 1102, FLOW),
+    ("Crown of Winter",  [(26, 50, 92), (52, 88, 138), (88, 132, 180), (130, 174, 214), (188, 220, 244)], (120, 232, 255), (255, 255, 255), "finfrost", 1103, RIPPLE),
+    ("The Elder Bloom",  [(12, 8, 22), (30, 20, 48), (58, 34, 84), (98, 54, 126), (150, 88, 172)], (90, 226, 140), (226, 255, 190), "finfungal", 1104, PULSE),
+    ("Throne of the Cosmos", [(38, 28, 78), (92, 74, 134), (150, 132, 180), (190, 178, 212), (224, 216, 234)], (236, 170, 50), (255, 240, 180), "fincelestial", 1105, RIPPLE),
 ]
 # Old walls keep their old seed (si * 101 + 5 of the old 12-section list)

@@ -170,7 +170,7 @@ void saveSlotScanId(int kind, int id, SlotSummary* out) {
     out->rebirths   = (int)keyInt("rebirths", 0);
     out->playFrames = keyInt("stat.playFrames", 0);
     out->savedAt    = keyInt("savedAt", 0);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         char k[16];
         snprintf(k, sizeof k, "look.%d", i);
         out->look[i] = (int)keyInt(k, 0);

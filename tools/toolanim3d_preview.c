@@ -1,5 +1,5 @@
 // PC preview of the pickaxe / drill animations (actors3d.c): a miner mining with crafted tool
-// `tool` (0..17, or 18..28 a Wardrobe skin), frame by frame, holding the button down (a tap every 9 frames, like main.c's
+// `tool` (0..17), frame by frame, holding the button down (a tap every 9 frames, like main.c's
 // held mining), then letting go. Modes:
 //   fp    first person, at the face of a cave floor, through the real c3Build pipeline
 //   tp    third person, the same
@@ -15,8 +15,8 @@
 #include "actors3d.h"
 #include "vox3d.h"
 
-// look[3] for tool model t: crafted tools 0..17 = -(2 + t), skins 18..28 = skin 1..11
-#define LOOK_TOOL(t) ((t) < 18 ? -(2 + (t)) : (t) - 17)
+// look[3] for tool model t (0..17)
+#define LOOK_TOOL(t) (-(2 + (t)))
 
 static int TAPS[] = { 4, 13, 22, 31 };
 #define NTAPS 4
@@ -94,7 +94,7 @@ static void studioFrame(const char* dir, const char* name, const Miner3dPose* p,
 static void studioSeq(const char* dir, const char* tag, int tool, int n, float d, float a, float h) {
     Sim w; memset(&w, 0, sizeof w);
     w.since = 999;
-    bool drill = tool >= 11 && tool < 18;
+    bool drill = tool >= 11;
     for (int f = 0; f < n; f++) {
         bool tap = false;
         for (int i = 0; i < NTAPS; i++) if (TAPS[i] == f) tap = true;

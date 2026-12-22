@@ -100,9 +100,6 @@ static int text(int x, int y, int sz, int r, int g, int b, int chalk, const char
 static int textC(int cx, int y, int sz, int r, int g, int b, int chalk, const char* s) {
     return text(cx - textW(sz, s) / 2, y, sz, r, g, b, chalk, s);
 }
-static int textR(int rx, int y, int sz, int r, int g, int b, int chalk, const char* s) {
-    return text(rx - textW(sz, s), y, sz, r, g, b, chalk, s);
-}
 static void copyStr(char* d, size_t n, const char* s) {     // strcpy that cuts to fit (no gcc truncation warnings)
     size_t l = strlen(s);
     if (l >= n) l = n - 1;
@@ -209,6 +206,7 @@ static void paw(int x, int y, int r, int g, int b) {
 // every second, and repainting the whole chalkboard (noise, smudges) each time made the CPU
 // time jump up and down while you stood at the board. Now only the lines that changed are
 // wiped back to the clean board and written again.
+#define STAT_DY 37                       // from one row of stats to the next
 static uint32_t statsBg[384 * 184], questBg[384 * 188];   // = AREA[BOARD_STATS] / AREA[BOARD_QUEST] sizes
 static int statsBgPerCol = -1;
 static bool questBgReady;
@@ -234,27 +232,27 @@ static void statsBase(int perCol) {                  // the clean board: chalk, 
     chalkboard(A);
     textC(A->x + A->w / 2, A->y + 5, SZ18, 244, 244, 236, 1, "STATS BOARD");
     chalkLine(A->x + 110, A->y + 30, 164);
-    for (int y = A->y + 38; y < A->y + 36 + perCol * 19 - 4; y += 2) {   // dotted divider between the columns
+    for (int y = A->y + 38; y < A->y + 34 + perCol * STAT_DY - 4; y += 2) {   // dotted divider between the columns
         unsigned q = hsh((unsigned)y * 7u);
         put(A->x + 192, y, 220, 230, 220, 60 + (int)(q % 70));
     }
     saveBg(A, statsBg);
     statsBgPerCol = perCol;
 }
-// Where stat line i sits; its writing stays inside [x - 2, x + 176) x [y - 1, y + 17)
+// Where stat i sits: its name with the number, bigger, under it. The board in town is small and
+// you read it from a few steps away. The writing stays inside [x - 2, x + 176) x [y - 1, y + STAT_DY - 1)
 static void statPos(int perCol, int i, int* x0, int* y) {
     const Area* A = &AREA[BOARD_STATS];
-    *x0 = A->x + 12 + (i / perCol) * 186; *y = A->y + 36 + (i % perCol) * 19;
+    *x0 = A->x + 12 + (i / perCol) * 186; *y = A->y + 34 + (i % perCol) * STAT_DY;
 }
 static void statLine(int perCol, int i, const BoardStat* s) {
     int x0, y;
     statPos(perCol, i, &x0, &y);
-    text(x0, y, SZ13, 192, 220, 202, 1, s->label);
-    int vs = SZ13, room = 172 - textW(SZ13, s->label) - 6;   // a long value (e.g. Rebirths + boost) writes smaller
-    while (vs > SZ10 && textW(vs, s->value) > room) vs--;
-    int vy = y + (SZ13 - vs);                                 // keep it on the label's baseline, roughly
-    if (s->gold) textR(x0 + 172, vy, vs, 252, 232, 140, 1, s->value);
-    else         textR(x0 + 172, vy, vs, 252, 252, 244, 1, s->value);
+    textC(x0 + 87, y, SZ14, 196, 226, 206, 1, s->label);
+    int vs = SZ22;                                            // a long number writes smaller
+    while (vs > SZ10 && textW(vs, s->value) > 170) vs--;
+    if (s->gold) textC(x0 + 87, y + 14, vs, 252, 232, 140, 1, s->value);
+    else         textC(x0 + 87, y + 14, vs, 252, 252, 244, 1, s->value);
 }
 static void statsFoot(const BoardsInput* in) {
     const Area* A = &AREA[BOARD_STATS];
@@ -287,10 +285,10 @@ static void paintStatsDiff(const BoardsInput* in, const BoardsInput* was, int* y
         if (!strcmp(a->label, b->label) && !strcmp(a->value, b->value) && a->gold == b->gold) continue;
         int x0, y;
         statPos(perCol, i, &x0, &y);
-        restoreBg(A, statsBg, x0 - 2, y - 1, 178, 18);
+        restoreBg(A, statsBg, x0 - 2, y - 1, 178, STAT_DY);
         statLine(perCol, i, a);
         if (y - 1 < *y0) *y0 = y - 1;
-        if (y + 17 > *y1) *y1 = y + 17;
+        if (y - 1 + STAT_DY > *y1) *y1 = y - 1 + STAT_DY;
     }
     if (strcmp(in->statsFoot, was->statsFoot)) {
         int y = A->y + A->h - 17;

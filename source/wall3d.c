@@ -208,6 +208,27 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
     [SEC_HORIZON]   = { W_FLOW, 3.6f, 18.0f, 0.30f, { 0.20f, 0.08f, 0.02f }, { 0.04f, 0.02f, 0.10f },
                         8, { 1.9f, 1.3f, 0.6f }, { 1.9f, 1.8f, 1.3f }, 0.18f,
                         P_EMBER, 10, { 1.9f, 0.9f, 0.4f }, { 1.6f, 0.6f, 1.2f }, 0.05f },
+    // ---- Finale caves (each world's last boss) ----
+    // Heart of the Haven: the golden heart beats down the hall, gold dust hangs in the air
+    [SEC_FINALE]    = { W_HEART, 2.4f, 40.0f, 0.26f, { 0.20f, 0.13f, 0.03f }, { 0 },
+                        12, { 1.9f, 1.6f, 0.7f }, { 1.9f, 1.8f, 1.2f }, 0.24f,
+                        P_SPORE, 14, { 1.8f, 1.4f, 0.5f }, { 1.9f, 1.7f, 0.9f }, 0.05f },
+    // Throne of Cinders: firelight rolls along the windows, thick embers
+    [SEC_FINALE + 1] = { W_FLOW, 1.8f, 7.0f, 0.34f, { 0.28f, 0.08f, 0.01f }, { 0.05f, 0.0f, 0.02f },
+                        6, { 1.9f, 1.1f, 0.4f }, { 1.9f, 1.6f, 0.8f }, 0.2f,
+                        P_EMBER, 18, { 1.9f, 0.9f, 0.2f }, { 1.9f, 1.5f, 0.5f }, 0.06f },
+    // Crown of Winter: light sweeps through the cut ice, snow falls
+    [SEC_FINALE + 2] = { W_SHIMMER, 2.6f, 10.0f, 0.34f, { 0.08f, 0.16f, 0.22f }, { 0 },
+                        16, { 1.4f, 1.8f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.26f,
+                        P_SNOW, 18, { 1.4f, 1.7f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.055f },
+    // The Elder Bloom: green light and violet dusk breathe in turn, pollen drifts
+    [SEC_FINALE + 3] = { W_BREATHE, 3.6f, 0, 0.18f, { 0.04f, 0.17f, 0.07f }, { 0.12f, 0.03f, 0.16f },
+                        8, { 1.1f, 1.9f, 1.2f }, { 1.7f, 1.0f, 1.9f }, 0.22f,
+                        P_SPORE, 18, { 1.0f, 1.9f, 1.0f }, { 1.8f, 1.1f, 1.9f }, 0.06f },
+    // Throne of the Cosmos: gold light sweeps the marble, stardust rises
+    [SEC_FINALE + 4] = { W_SHIMMER, 3.0f, 12.0f, 0.30f, { 0.22f, 0.15f, 0.04f }, { 0.02f, 0.01f, 0.06f },
+                        18, { 1.9f, 1.7f, 0.9f }, { 1.7f, 1.6f, 1.9f }, 0.28f,
+                        P_EMBER, 16, { 1.9f, 1.6f, 0.7f }, { 1.6f, 1.4f, 1.9f }, 0.055f },
 };
 
 // ---------------------------------------------------------------------------
@@ -220,7 +241,8 @@ static float bump(float d) {                       // a short pulse around d = 0
     float b = 1.0f - d * 7.0f;
     return b > 0 ? b * b : 0;
 }
-void wall3dTint(int section, float x, float y, float z, int frame, float c[3]) {
+void wall3dGlow(int section, float x, float y, float z, int frame, float* mul, float add[3]) {
+    *mul = 1.0f; add[0] = add[1] = add[2] = 0.0f;
     if (section < 0 || section >= NUM_SECTIONS) return;
     const WallAnim* a = &ANIM[section];
     if (a->wave == W_NONE) return;
@@ -255,11 +277,8 @@ void wall3dTint(int section, float x, float y, float z, int frame, float c[3]) {
         break;
     }
     }
-    float m = 1.0f + a->mul * GLOW_GAIN * swing;
-    for (int i = 0; i < 3; i++) {
-        float v = c[i] * m + (a->emit[i] * w + a->emit2[i] * (1.0f - w)) * GLOW_GAIN;
-        c[i] = v < 0 ? 0 : v > 1.5f ? 1.5f : v;
-    }
+    *mul = 1.0f + a->mul * GLOW_GAIN * swing;
+    for (int i = 0; i < 3; i++) add[i] = (a->emit[i] * w + a->emit2[i] * (1.0f - w)) * GLOW_GAIN;
 }
 
 // ---------------------------------------------------------------------------

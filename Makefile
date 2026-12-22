@@ -46,8 +46,11 @@ APP_TITLE   :=  Miner's Haven 3D
 # description, the title-screen corner text and the CIA version.
 APP_VER_MAJOR := 1
 APP_VER_MINOR := 8
-APP_VER_MICRO := 0
+APP_VER_MICRO := 1
 APP_VERSION := V$(APP_VER_MAJOR).$(APP_VER_MINOR).$(APP_VER_MICRO)
+# The number the 3DS itself compares (written into the .cia by assets/tools/cia_version.py,
+# because makerom loses the middle part: V1.8.0 was packed as 1.0.0).
+TITLE_VER := $(shell expr $(APP_VER_MAJOR) \* 1024 + $(APP_VER_MINOR) \* 16 + $(APP_VER_MICRO))
 APP_DESCRIPTION := 3D version of Miner's Haven, a game where cave out floors inside a cave and sell ores for money. $(APP_VERSION)
 APP_AUTHOR  := CB Games Studio
 ICON        := assets/icon.png
@@ -72,18 +75,25 @@ CFLAGS	:=	-g -Wall -O2 -mword-relocations \
 
 CFLAGS	+=	$(INCLUDE) -D__3DS__ -DAPP_VERSION_STR=\"$(APP_VERSION)\" -DDEBUG_CHEATS=$(DEBUG_CHEATS)
 
+# make cia UPD_TEST=1 (with a low APP_VER_* and TITLE_VER): a build that can update to V1.8.0,
+# to try the updater before a newer release exists. Never for a release.
+ifneq ($(strip $(UPD_TEST)),)
+CFLAGS	+=	-DUPD_TEST
+endif
+
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:= -lcitro2d -lcitro3d -lctru -lm
+# curl, mbedtls, jansson, zlib: in-game updates (devkitPro packages 3ds-curl 3ds-mbedtls 3ds-jansson 3ds-zlib)
+LIBS	:= -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lz -ljansson -lcitro2d -lcitro3d -lctru -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
 # include and lib
 #---------------------------------------------------------------------------------
-LIBDIRS	:= $(CTRULIB)
+LIBDIRS	:= $(CTRULIB) $(PORTLIBS)
 
 
 #---------------------------------------------------------------------------------
@@ -213,11 +223,13 @@ clean:
 #---------------------------------------------------------------------------------
 RELEASE_TARGET := $(TARGET)-release
 cia:
+	@test $(APP_VER_MICRO) -le 15 -a $(APP_VER_MINOR) -le 63 || { echo "make cia: a 3DS version stops at Vx.63.15, bump the number before it instead"; exit 1; }
 	@test -f $(RSF) || { echo "make cia: $(RSF) is missing (see assets/README.md, step 2b)"; exit 1; }
 	@$(MAKE) --no-print-directory BUILD=build-release TARGET=$(RELEASE_TARGET) DEBUG_CHEATS=0 all
 	@bannertool makebanner -i $(BANNER_IMAGE) -a $(BANNER_AUDIO) -o build-release/banner.bnr
 	@bannertool makesmdh -s "$(APP_TITLE)" -l "$(APP_TITLE)" -p "$(APP_AUTHOR)" -i $(ICON) -o build-release/icon.icn
-	@makerom -f cia -o $(TARGET).cia -target t -exefslogo -elf $(RELEASE_TARGET).elf -rsf $(RSF) -icon build-release/icon.icn -banner build-release/banner.bnr -major $(APP_VER_MAJOR) -minor $(APP_VER_MINOR) -micro $(APP_VER_MICRO)
+	@makerom -f cia -o $(TARGET).cia -target t -exefslogo -elf $(RELEASE_TARGET).elf -rsf $(RSF) -icon build-release/icon.icn -banner build-release/banner.bnr -ver $(TITLE_VER)
+	@python3 assets/tools/cia_version.py $(TARGET).cia $(TITLE_VER)
 	@echo built ... $(TARGET).cia
 
 #---------------------------------------------------------------------------------
@@ -239,7 +251,7 @@ $(OFILES_SOURCES) : $(HFILES)
 $(OUTPUT).elf	:	$(OFILES)
 
 # A version bump in this Makefile rebuilds the title text and the app description
-main.o $(OUTPUT).smdh : $(TOPDIR)/Makefile
+main.o update.o $(OUTPUT).smdh : $(TOPDIR)/Makefile
 
 #---------------------------------------------------------------------------------
 # you need a rule like this for each extension you use as binary data

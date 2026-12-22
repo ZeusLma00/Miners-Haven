@@ -1,4 +1,5 @@
 #include "tex3d.h"
+#include "celdeco3d.h"
 #include "toolmat3d.h"
 #include <string.h>
 #include <stdbool.h>
@@ -397,6 +398,7 @@ static void misc(uint32_t* o, const Tex3dPalette* p) {
             int v = 255 - 45 * x / 15 - 50 * y / 15;
             mp(MT_TRAIL, x, y, a > 128 ? rgba(v, v, v, a) : 0);
         }
+    celDecoTiles(o);                           // the Celestial World's decorations (celdeco3d.c)
     toolmat3dBake(o);                          // the crafted tools' materials fill the rest of the atlas
 }
 

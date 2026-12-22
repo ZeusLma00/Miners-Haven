@@ -9,18 +9,20 @@
 
 typedef struct {
     int world;                // 0..4 = curCave: whose sky the title shows
-    int look[4];              // character, hat, outfit, pickaxe skin (Wardrobe)
+    int look[3];              // character, hat, outfit (Wardrobe)
     char line[64];            // under the prompt, e.g. "Continue - Haven World - Floor 12"
     const char* version;      // small text in the corner, e.g. "v1.0.2"
 } TitleInfo;
 
 void titleStart(const TitleInfo* info);
+bool titleIntroDone(void);    // the intro animation is over (the title, its menus or the lobby show)
 bool titleActive(void);       // true until the player pressed A / START and the fade-out ended
 
 // Call once per frame while titleActive() (and for a few frames after, so the
 // game fades in). skip = any button or touch (skips the intro),
 // confirm = A, START or touch (leaves the title). play() plays an SFX_* id.
 void titleUpdate(bool skip, bool confirm, void (*play)(int sfx));
+int  titleWorld(void);        // 0..4: the world the title is showing (its menus wear that world's look)
 int  titleMusic(void);        // MUS_* the title wants right now
 
 void titleDrawTop(void);      // whole top screen (400x240)
@@ -43,7 +45,7 @@ typedef struct {
     int  id;                  // the save's number (saveslots.c)
     bool used, damaged;
     int  world;               // 0..4, sky + ore color on the card
-    int  look[4];             // that save's miner
+    int  look[3];             // that save's miner
     char name[32];            // "Haven World" (or "Empty")
     char line1[48];           // "Floor 37  -  Rebirth 2"
     char line2[48];           // "$1.2M  -  3h 12m played"
@@ -55,7 +57,7 @@ void titleSetSlots(const TitleSlot* slots, int n, int selId);
 bool titlePickerCoop(void);   // the picker is showing (or about to show) the co-op list
 
 // Buttons for the slot picker (main.c maps 3DS keys to these)
-enum { TK_UP = 1, TK_DOWN = 2, TK_A = 4, TK_B = 8, TK_X = 16, TK_Y = 32, TK_TOUCH = 64 };
+enum { TK_UP = 1, TK_DOWN = 2, TK_A = 4, TK_B = 8, TK_X = 16, TK_Y = 32, TK_TOUCH = 64, TK_LEFT = 128, TK_RIGHT = 256 };
 // Call every frame before titleUpdate(); tx/ty = touch point when TK_TOUCH
 void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx));
 
@@ -73,6 +75,7 @@ enum { TM_NONE = -1, TM_PLAY = 0, TM_COOP, TM_SETTINGS, TM_QUIT, TM_COUNT };
 void titleEnableMenu(bool on);    // call after titleStart(); off = old behavior
 void titleMenuInput(unsigned keys, int tx, int ty, void (*play)(int sfx));
 int  titleMenuChoice(void);       // TM_* once after a pick, else TM_NONE
+int  titleSpot(void);             // where the player is, for the update button: UPT_* (update.h)
 bool titleInCoop(void);           // Co-op picked: main.c draws the co-op lobby on the bottom screen
 void titleBackToMenu(void);       // co-op lobby closed without starting (to the menu)
 void titleBackToCoopPicker(void); // co-op lobby closed without starting (to the co-op saves)

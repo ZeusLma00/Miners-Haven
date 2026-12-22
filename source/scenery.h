@@ -58,11 +58,8 @@ void drawPlayerSprite(float x, float feetY, int frame);
 #define NUM_OUTFITS    17       // Classic, Ranger, Fisher, Diamond, Ninja, Dragon, Speedrunner, Golden, Royal, Starweave,
                                 // Drip Tracksuit, Keybearer Armor, Trader's Vest (V1.4.0), Emberforge Plate, Glacier Parka,
                                 // Mycelium Mantle, Star Voyager Suit (V1.7.0 rebirth worlds)
-#define NUM_PICKSKINS  12       // Iron, Golden, Candy Cane, Crystal, Flame, Bone, Eternium, Starfall, Prism,
-                                // Fishbone, Skeleton Key, Couture (V1.4.0)
-void scenerySetLook(int character, int hat, int outfit, int pickSkin);   // what the miner wears everywhere
-void drawMinerPreview(float x, float feetY, int scale, int frame, int character, int hat, int outfit, int pickSkin);
-void drawPickSkinIcon(float x, float y, int scale, int pickSkin, int frame);   // 10x10 * scale, unlit
+void scenerySetLook(int character, int hat, int outfit);   // what the miner wears everywhere
+void drawMinerPreview(float x, float feetY, int scale, int frame, int character, int hat, int outfit);
 
 // ---- Mine (bottom screen) ----
 // Theme changes with the cave and how deep you are.

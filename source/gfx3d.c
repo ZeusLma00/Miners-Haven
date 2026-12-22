@@ -224,11 +224,12 @@ void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int y0, int y1) {
     boardPix = pix; boardW = w; boardH = h; boardY0 = y0 < 0 ? 0 : y0; boardY1 = y1 > h ? h : y1;
 }
 
-static void viewMtx(const C3Camera* cam, C3D_Mtx* v) {
+// originZ: where the vertices' z = 0 is in the world (meshOriginZ for the batches)
+static void viewMtx(const C3Camera* cam, float originZ, C3D_Mtx* v) {
     Mtx_Identity(v);
     Mtx_RotateX(v, -cam->pitch, true);
     Mtx_RotateY(v, -cam->yaw, true);
-    Mtx_Translate(v, -cam->eye[0], -cam->eye[1], -cam->eye[2], true);
+    Mtx_Translate(v, -cam->eye[0], -cam->eye[1], originZ - cam->eye[2], true);
 }
 
 bool gfx3dReady(void) { return ready; }
@@ -383,22 +384,26 @@ void gfx3dRestore2D(void) {
 void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
     if (!ready) return;
     C2D_Flush();
-    C3D_Mtx proj, view;
+    C3D_Mtx proj, view, bview;                      // world coordinates; the batches' own (mesh3d.h meshSetOriginZ)
     Mtx_PerspStereoTilt(&proj, C3D_AngleFromDegrees(C3_FOVY_DEG), C3D_AspectRatioTop, 0.1f, 200.0f, iod, 3.0f, false);
-    viewMtx(cam, &view);
+    viewMtx(cam, 0.0f, &view);
+    viewMtx(cam, meshOriginZ(), &bview);
     float inv = 1.0f / (cam->fogFar - cam->fogNear);
 
-    bindWorld(&proj, &view, cam, false);
+    bindWorld(&proj, &bview, cam, false);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, 0.0f, 0.0f, 0.0f, 0.0f);       // the skyline never fogs
     drawBatch(TEX_SKYLINE);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
     for (int t = 0; t < NUM_TEX3; t++)
         if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t);
-    drawStatic(cam);
+    if (meshStaticOn()) {
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &view);
+        drawStatic(cam);
+    }
 
     if (hook) { hook(0, &proj, &view); bindWorld(&proj, &view, cam, false); }
     if (vcount[TEX_WATER] > 0) {
-        bindWorld(&proj, &view, cam, true);
+        bindWorld(&proj, &bview, cam, true);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
         drawBatch(TEX_WATER);
     }

@@ -28,10 +28,10 @@ typedef struct {
 } BackWallArt;
 
 extern const OreArt ORE_ART[ORE_ART_COUNT];
-extern const char* const CRACK_ART[3][15];
+extern const char* const CRACK_ART[BLOCKART_CRACKS][15];   // blockart_cracks.c, tools/crack_gen.py
 extern const BackWallArt BACKWALL_ART[NUM_SECTIONS];
 extern const char* const ORE_HD[ORE_ART_COUNT][32];   // 32x32 HD ores for the 3D view (blockart_hd.c, tools/orehd_gen.py)
-extern const char* const CRACK_HD[3][32];
+extern const char* const CRACK_HD[BLOCKART_CRACKS][32];
 
 // Call once after C2D_Prepare() (builds the texture atlas), and blockArtExit() at the end.
 void blockArtInit(void);
@@ -44,18 +44,19 @@ void blockArtBake(int cave, const unsigned char rgb[][3], int tintPct, int tr, i
 
 // Living back walls: the glow in the walls moves (lava flows, crystals twinkle,
 // water drips, worms crawl...). Call every frame with the current world + floor:
-// the floor's cave type (and the one before it) are animated.
+// the floor's cave type and the ones the 3D view shows (blockArtView) are animated, one wall a frame.
 void blockArtAnimate(int cave, int floor, int frame);
 
 // One ore block, 15x15 at (x, y). shadePct darkens it (100 = untouched),
-// crackStage 0 = no cracks, 1-3 = more and more cracked.
+// crackStage 0 = no cracks, 1-7 = more and more cracked (blockCrackStage).
 // The blocks are one textured quad each (C2D_TintMult darkens them).
 void drawOreBlock(int ore, float x, float y, int shadePct, int crackStage);
 
 // Back wall behind one dug-out cell (16x16 at x, y). cx, cy = cell position:
 // each cell shows its own 16x16 piece of the section's 64x64 wall, so the
-// design flows across neighbors. seed shifts the wall per floor.
-void drawBackWall(int section, float x, float y, int cx, int cy, unsigned seed);
+// design flows across neighbors. seed shifts the wall per floor. (Lead-in floors: the wall
+// blockArtAnimate made for that floor, already showing some of the next cave type.)
+void drawBackWall(int cave, int floor, float x, float y, int cx, int cy, unsigned seed);
 
 // For the 3D view: the atlas pixels (0xRRGGBBAA, row 0 = top) and, on the
 // 3DS, the GPU texture itself (NULL before blockArtInit).

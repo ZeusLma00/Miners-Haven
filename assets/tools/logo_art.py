@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Miner's Haven 3D logo, HOME Menu icon and CIA banner, drawn pixel by pixel.
+"""Miner's Haven 3D logo, drawn pixel by pixel.
 
 Same look as the 2D game's logo (chunky gold 5x7 letters, outline, cave
 backdrop, the miner, one ore per world), redone for the 3D beta: the letters
@@ -8,8 +8,8 @@ the ores are 3D cubes and the cave floor runs off into the distance.
 
 Same rules as source/scenery.c: hard-edged pixels only, no anti-aliasing,
 colors picked from the game's palette. Run:  python3 logo_art.py <out_dir>
-Writes logo.png (+ big/transparent variants), icon.png (48x48),
-banner.png (256x128) and preview sheets.
+Writes logo.png, logo_transparent.png and logo_native.png. The HOME Menu icon
+and banner picture come from icon_art.py (make_home_art.sh).
 """
 import os
 import sys
@@ -370,75 +370,6 @@ def rock_frame(cv, thick=4, seed=3):
                 cv.px(x, y, c)
 
 
-# ---------------------------------------------------------------- big miner head (icon)
-def miner_head(cv, ox, oy, lamp_dx=-4):
-    """28x30 close-up miner: hard hat with glowing lamp, face, blue collar."""
-    W = 28
-    # hard hat dome: half ellipse
-    cxh, top, rx, ry = ox + 14, oy + 2, 11, 10
-    for y in range(top, top + ry + 1):
-        for x in range(cxh - rx, cxh + rx + 1):
-            dx, dy = (x - cxh) / rx, (y - (top + ry)) / ry
-            d = dx * dx + dy * dy
-            if d <= 1.0:
-                c = GOLD
-                if dx < -0.45 or d > 0.82:
-                    c = GOLD_MID if dx > -0.6 else GOLD
-                if dx > 0.45:
-                    c = GOLD_MID
-                if dx > 0.75 or (d > 0.86 and dx > 0):
-                    c = GOLD_DK
-                if -0.62 < dx < -0.35 and -0.85 < dy < -0.35:
-                    c = GOLD_HI
-                cv.px(x, y, c)
-    # ridge down the middle
-    for y in range(top + 1, top + ry):
-        cv.px(cxh + 3, y, GOLD_MID)
-    # brim
-    by = top + ry + 1
-    cv.rect(ox + 1, by, W - 2, 2, GOLD_MID)
-    cv.rect(ox + 1, by, W - 2, 1, GOLD)
-    cv.rect(ox + 1, by + 2, W - 2, 1, GOLD_DK)
-    # lamp on the front of the hat
-    lx, ly = cxh + lamp_dx, top + 3
-    cv.rect(lx - 1, ly - 1, 7, 7, (90, 90, 100))
-    cv.rect(lx, ly, 5, 5, (255, 236, 150))
-    cv.rect(lx + 1, ly + 1, 3, 3, LAMP)
-    cv.px(lx + 1, ly + 1, (255, 255, 255))
-    # face
-    fy = by + 3
-    fx = ox + 5
-    fw, fh = 18, 11
-    cv.rect(fx, fy, fw, fh, SKIN)
-    cv.rect(fx, fy, fw, 1, SKIN_DK)                 # brim shadow
-    cv.rect(fx + fw - 2, fy, 2, fh, SKIN_DK)
-    cv.px(fx, fy + fh - 1, (0, 0, 0, 0))
-    cv.p[fx, fy + fh - 1] = (0, 0, 0, 0)
-    # ears
-    cv.rect(fx - 1, fy + 3, 1, 3, SKIN_DK)
-    cv.rect(fx + fw, fy + 3, 1, 3, SKIN_DK)
-    # eyes
-    for ex in (fx + 4, fx + 11):
-        cv.rect(ex, fy + 3, 2, 3, EYE)
-        cv.px(ex, fy + 3, (255, 255, 255))
-    # cheeks + smile + soot
-    cv.rect(fx + 2, fy + 6, 2, 1, (236, 140, 120))
-    cv.rect(fx + 14, fy + 6, 2, 1, (236, 140, 120))
-    cv.rect(fx + 7, fy + 8, 4, 1, (150, 70, 60))
-    cv.px(fx + 6, fy + 7, (150, 70, 60))
-    cv.px(fx + 11, fy + 7, (150, 70, 60))
-    cv.px(fx + 13, fy + 2, (170, 130, 110))
-    cv.px(fx + 3, fy + 8, (170, 130, 110))
-    # collar / shoulders
-    sy = fy + fh
-    cv.rect(ox + 2, sy, W - 4, 4, SHIRT)
-    cv.rect(ox + 2, sy, W - 4, 1, (110, 160, 230))
-    cv.rect(ox + W - 5, sy, 3, 4, SHIRT_DK)
-    cv.rect(ox + 8, sy, 2, 4, WOOD)      # overall straps
-    cv.rect(ox + 18, sy, 2, 4, WOOD)
-    return by
-
-
 def outline_alpha(cv, col=OUTLINE, region=None):
     """1px outline around every non-transparent pixel of a sprite layer."""
     src = cv.img.copy()
@@ -455,43 +386,6 @@ def outline_alpha(cv, col=OUTLINE, region=None):
 
 def paste(dst, src, x=0, y=0):
     dst.img.alpha_composite(src.img, (x, y))
-
-
-# ================================================================ ICON 48x48
-def badge_3d(cv, cx, y, scale=2, extrude=2):
-    """Small crystal "3D" stamp (icon corner), 3x5 letters."""
-    draw_title(cv, "qp", cx, y, scale, ramp=CRYSTAL_RAMP[:4], side=CRYSTAL_SIDE,
-               shadow=1, extrude=extrude, gap=scale)
-
-
-def make_icon():
-    cv = Canvas(48, 48)
-    cave_backdrop(cv, top=(46, 34, 52), bottom=(18, 12, 22), seed=5,
-                  glow=(24, 14, 26, (255, 230, 150)))
-    # five world ores along the bottom, half buried (flat: cubes get muddy at 48 px)
-    for i, w in enumerate(WORLDS):
-        ore_block(cv, 1 + i * 9, 38 + (i % 2), w, size=10, seed=i + 1)
-    cv.rect(0, 47, 48, 1, (10, 8, 12))
-    # character layer
-    ch = Canvas(48, 48)
-    big = Canvas(48, 48)
-    big.sprite(PICK, PICK_PAL, 22, 4, scale=2)
-    outline_alpha(big)
-    paste(ch, big)
-    head = Canvas(48, 48)
-    miner_head(head, 6, 6, lamp_dx=0)           # lamp a bit right of centre: the 3D stamp sits top-left
-    outline_alpha(head)
-    paste(ch, head)
-    paste(cv, ch)
-    # crystal "3D" stamp in the top-left corner, over the hat
-    badge_3d(cv, 9, 2, scale=2, extrude=2)
-    sparkle(cv, 41, 37)
-    sparkle(cv, 22, 44)
-    # border: 1px dark frame so it reads on the HOME menu
-    for x in range(48):
-        cv.px(x, 0, (12, 8, 14)); cv.px(x, 47, (12, 8, 14))
-        cv.px(0, x, (12, 8, 14)); cv.px(47, x, (12, 8, 14))
-    return cv
 
 
 # ================================================================ LOGO
@@ -535,74 +429,8 @@ def make_logo(transparent=False):
     return cv
 
 
-# ================================================================ BANNER 256x128
-def make_banner():
-    W, H = 256, 128
-    cv = Canvas(W, H)
-    cave_backdrop(cv, seed=8, glow=(W // 2, 34, 130, (255, 210, 120)))
-    # five world strips in the floor, each running off into the distance
-    ground = [(98, 76, 60), (120, 40, 44), (200, 214, 230), (70, 60, 80), (120, 100, 170)]
-    seg = W // 5 + 1
-    floor = Canvas(W, H)
-    for i, g in enumerate(ground):
-        strip = Canvas(W, H)
-        perspective_floor(strip, H - 24, g, tuple(int(v * 0.45) for v in g), seed=6 + i, vx=W // 2)
-        for y in range(H - 24, H):
-            for x in range(i * seg, min(W, (i + 1) * seg)):
-                floor.p[x, y] = strip.p[x, y]
-    paste(cv, floor)
-    rock_frame(cv, thick=3, seed=9)
-    # crystal glow behind the 3D
-    gx, gy, r = W // 2, 60, 40
-    for y in range(cv.h):
-        for x in range(cv.w):
-            d = ((x - gx) ** 2 + (y - gy) ** 2) ** 0.5
-            if d < r:
-                a = (int(56 * (1 - d / r)) // 12) * 12
-                if a > 0:
-                    cv.px(x, y, (120, 210, 255, a))
-    draw_title(cv, "MINER'S HAVEN", W // 2, 10, 3, shadow=2, gap=2, extrude=2)
-    draw_title(cv, "3d", W // 2, 40, 5, ramp=CRYSTAL_RAMP, side=CRYSTAL_SIDE, shadow=2, extrude=5)
-    # one ore cube per world sitting on its own strip
-    by = H - 24
-    for i, w in enumerate(WORLDS):
-        x = i * seg + seg // 2 - 8
-        if i == 0:
-            x += 12
-        ore_cube(cv, x, by - 12, w, size=14, seed=i + 20)
-        sparkle(cv, x + 3, by - 17, big=(i % 2 == 0))
-    # the miner, left of Haven's ore, mid-swing
-    ml = Canvas(W, H)
-    ml.sprite(MINER, MINER_PAL, 6, by - 42 + 2, scale=2)
-    ml.sprite(PICK, PICK_PAL, 22, by - 44, scale=2)
-    outline_alpha(ml)
-    paste(cv, ml)
-    for (x, y) in [(30, 30), (226, 26), (84, 52), (172, 56)]:
-        sparkle(cv, x, y, big=True)
-    return cv
-
-
-def sheet(items, scale_to=None, pad=12, bg=(30, 24, 34)):
-    imgs = [i for i in items]
-    w = sum(i.width for i in imgs) + pad * (len(imgs) + 1)
-    h = max(i.height for i in imgs) + pad * 2
-    s = Image.new("RGBA", (w, h), bg + (255,))
-    x = pad
-    for i in imgs:
-        s.alpha_composite(i, (x, pad + (h - 2 * pad - i.height) // 2))
-        x += i.width + pad
-    return s
-
-
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    pv = os.path.join(OUT, "previews")
-    os.makedirs(pv, exist_ok=True)
-
-    icon = make_icon()
-    icon.save(os.path.join(OUT, "icon.png"))
-    icon.save(os.path.join(pv, "icon_x8.png"), 8)
-
     logo = make_logo()
     logo.save(os.path.join(OUT, "logo_native.png"))
     logo.save(os.path.join(OUT, "logo.png"), 6)            # 1488x936 for sharing
@@ -612,14 +440,4 @@ if __name__ == "__main__":
     tl.w, tl.h = tl.img.size
     tl.save(os.path.join(OUT, "logo_transparent.png"), 6)
 
-    banner = make_banner()
-    banner.save(os.path.join(OUT, "banner.png"))
-    banner.save(os.path.join(pv, "banner_x4.png"), 4)
-
-    # HOME menu mock: icon at 1x and 2x next to banner at 2x
-    i1 = icon.img
-    i2 = icon.img.resize((96, 96), Image.NEAREST)
-    i4 = icon.img.resize((192, 192), Image.NEAREST)
-    b2 = banner.img.resize((512, 256), Image.NEAREST)
-    sheet([i1, i2, i4, b2]).save(os.path.join(pv, "home_menu_mock.png"))
     print("ok")

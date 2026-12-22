@@ -1367,10 +1367,9 @@ typedef struct {
     unsigned char c[12][3];         // H h M m L a b c d e f g
     unsigned short glow;            // bit per color that lights itself
 } PickDef;
-// Profiles: the 11 crafted pickaxes (models 0..10), then the 11 Wardrobe skins. The drills
+// Profiles: the 11 crafted pickaxes (models 0..10). The drills
 // (models 11..17) are built in 3D below (DRILLDEF); pickDefOf() maps a model to its profile.
-#define W3_PROFILE_PICKS 11
-static const PickDef PICKDEF[W3_PROFILE_PICKS + 11] = {
+static const PickDef PICKDEF[W3_FIRST_DRILL] = {
     { // 0 Wooden
       { ".....mLm",
         "....mLMMm",
@@ -1601,236 +1600,6 @@ static const PickDef PICKDEF[W3_PROFILE_PICKS + 11] = {
         "........LM",
         ".........c" },
       "6424663", { {44,54,96}, {30,38,72}, {80,130,255}, {50,86,190}, {170,205,255}, {200,210,230}, {30,50,120}, {190,240,255}, {0,0,0}, {120,190,255}, {230,250,255}, {200,210,230} }, 0x680 },
-    { // Golden (skin)
-      { "......Lm",
-        ".....LMm",
-        "....LLMm",
-        "....LMMm",
-        "...LLMm",
-        "...LMMm",
-        "...LMMm",
-        "..LLMMMm",
-        "..bbbbbb",
-        "..bbeebbHHHaHHHHHaHHHHHaHH",
-        "..bbeebbHhHaHhHHHaHhHHHaHh",
-        "..bbbbbb",
-        "..MMMMmm",
-        "...MMMm",
-        "...MMmm",
-        "...MMm",
-        "....Mmm",
-        "....mMm",
-        ".....mm" },
-      "4644862", { {124,74,42}, {90,52,30}, {252,212,72}, {202,152,40}, {255,250,200}, {236,190,60}, {206,156,44}, {0,0,0}, {0,0,0}, {225,40,64}, {0,0,0}, {0,0,0} }, 0x200 },
-    { // Candy Cane (skin)
-      { "....mmMM",
-        "...mm..MM",
-        "..MM....mm",
-        "..MM....mm",
-        "..mm....MM",
-        "..mm",
-        "..MM",
-        "..MM",
-        "..aaaa",
-        "..abbaHHhhHHhhHHhhHHhhHHhh",
-        "..abbahHHhhHHhhHHhhHHhhHHh",
-        "..aaaa",
-        "..mm",
-        "..MM",
-        "..mm",
-        "...MM",
-        "...mm",
-        "....M" },
-      "6644662", { {245,245,245}, {222,50,56}, {245,245,245}, {222,50,56}, {255,255,255}, {80,200,120}, {50,150,90}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
-    { // Crystal (skin)
-      { ".....c",
-        "....cL.c",
-        "....cLcL",
-        "...cLMLm",
-        "..c.LMm",
-        "...LMMm",
-        "..LMMm.c",
-        "..LMMMcm",
-        "..aaaaaa",
-        "..abLLbaHHHhHHHHhHHHHhHHHH",
-        "..abLLbaHhHHhHHHHhHHHhHHHh",
-        "..aaaaaa",
-        "..mMMMcm",
-        "..mMMm.c",
-        "...mMMm",
-        "..c.mMm",
-        "...cmMLm",
-        "....cmL.c",
-        ".....c" },
-      "6624662", { {112,92,142}, {80,64,104}, {120,235,255}, {70,170,230}, {230,255,255}, {80,64,104}, {150,130,190}, {190,150,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x09c },
-    { // Flame (skin)
-      { "....f..e",
-        "...fe.ef",
-        "...eLef",
-        "..feLLe",
-        "..eLLMe",
-        "...LMMe",
-        "..eLMMm",
-        "..eLMMMm",
-        "..aaaaaa",
-        "..aLLLLaHgHHHgHHHgHHHgHHHg",
-        "..aLLLLaHHgHHHgHHHgHHHgHHH",
-        "..aaaaaa",
-        "..eLMMMm",
-        "..eLMMm",
-        "...LMMe",
-        "..eLLMe",
-        "..feLLe",
-        "...fe.ef",
-        "....f..e" },
-      "6444222", { {62,42,36}, {40,28,24}, {255,170,40}, {255,90,30}, {255,246,160}, {80,50,40}, {0,0,0}, {0,0,0}, {0,0,0}, {230,60,20}, {255,200,60}, {255,120,40} }, 0xe1c },
-    { // Bone (skin)
-      { "......MM",
-        ".....MMm",
-        ".....Mm",
-        "....MMm",
-        "....Mm",
-        "...MMm",
-        "...Mm",
-        "..LMMMMm",
-        ".LMaaMaaM..............MM",
-        ".LMaaMaaMHHhHHHHhHHHHhHHMm",
-        ".LMMMaMMMHhHHHHhHHHHhHHHMm",
-        "..mMbMbMm..............Mm",
-        "...mbmbm",
-        "...MMm",
-        "....Mm",
-        "....MMm",
-        ".....Mm",
-        ".....MMm",
-        "......MM" },
-      "4444662", { {228,220,200}, {188,178,158}, {242,236,220}, {196,188,168}, {255,255,248}, {56,46,46}, {250,250,240}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
-    { // Eternium Edge (skin)
-      { "..L",
-        "..LM",
-        "..LMm",
-        "..LMMm",
-        "..LMMm",
-        "..LMMMm",
-        "..LMMMm",
-        "..LMMMMm",
-        "..aaaaaa",
-        "..abbbbaHHHHaHHHHHHaHHHHHH",
-        "..abbbbaHhHHaHhHHHHaHhHHHh",
-        "..aaaaaa",
-        "...LMMm",
-        "....LMm",
-        ".....LMm",
-        "......Lm" },
-      "6644662", { {70,60,90}, {50,42,66}, {120,96,160}, {84,66,120}, {215,160,255}, {40,34,52}, {160,100,230}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x050 },
-    { // Starfall (skin)
-      { ".......cb",
-        "......cbb",
-        ".....cbb",
-        "....cbb",
-        "....bM",
-        "....MM",
-        "...MLLM",
-        "MMMMLLLMMM",
-        ".MMLLLLLM",
-        "..MLLLLMHHHaHHHHHaHHHHHaHH",
-        "..MLLLLMHhHaHhHHHaHhHHHaHh",
-        ".MMLMMLMM",
-        ".MM...MM",
-        "MM....cbb",
-        ".....cbb",
-        "......cb",
-        "......cbb",
-        ".......cb",
-        "........c" },
-      "4224662", { {56,56,120}, {38,38,90}, {255,225,120}, {230,180,70}, {255,255,230}, {236,196,90}, {200,220,255}, {130,160,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x0dc },
-    { // Prism (skin)
-      { ".......L",
-        "......LM",
-        ".....LMm",
-        ".....LMm",
-        "....LMmm",
-        "....LMm",
-        "...LMMm",
-        "..LMMmm",
-        "..aaaaaa",
-        "..abbbbaHHHaHHHHHaHHHHHaHH",
-        "..abbbbaHhHaHhHHHaHhHHHaHh",
-        "..aaaaaa",
-        "..mMMLL",
-        "...mMML",
-        "....mML",
-        "....mmML",
-        ".....mML",
-        ".....mML",
-        "......mL" },
-      "6644662", { {240,240,250}, {190,190,205}, {255,80,80}, {80,255,80}, {80,120,255}, {200,200,215}, {255,255,255}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x05c },
-    { // 15 Fishbone (skin, Reel Legend): a fish skeleton for a head (skull with an eye socket up top,
-      // ribs off the spine, a forked tail fin below), bound to a driftwood handle with kelp
-      { ".....mLm",
-        "....mLMa",
-        "....LMMm",
-        "...MbMbM",
-        "...MMMMm",
-        "...M.M.M",
-        "...MMMMm",
-        "..M.M.M.M",
-        "..cccccc",
-        "..cMMMMcHHHhHHcHHHHhHHcHHH",
-        "..cMMmmcHhHHHHcHHHhHHHcHHh",
-        "..cccccc",
-        "..M.M.M.M",
-        "...MMMMm",
-        "...M.M.M",
-        "...MMMm",
-        "..LMm.mML",
-        ".LMm...mML",
-        "Lm.......mL" },
-      "4266662", { {150,130,100}, {110,94,70}, {236,230,210}, {196,188,166}, {255,252,240}, {50,44,44}, {170,160,140}, {60,130,80}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x000 },
-    { // 16 Skeleton Key (skin, Keymaster): the head is a golden key: the bow (a ring with a glowing
-      // gem in the hole) points up, the bit with its teeth points down
-      { "...LLLL",
-        "..LMbbML",
-        "..MbaabM",
-        "..MbaabM",
-        "..LMbbMm",
-        "...mMMm",
-        "....Mm",
-        "....Mm",
-        "..cccccc",
-        "..cMMMMcHHHhHHHHhHHHHhHHHH",
-        "..cMMmmcHhHHHHhHHHHhHHHHHh",
-        "..cccccc",
-        "....Mm",
-        "....Mm",
-        "..MMMm",
-        "....Mm",
-        "..MMMm",
-        "...MMm",
-        "....mm" },
-      "2464662", { {90,60,40}, {64,42,28}, {236,192,70}, {190,146,40}, {255,240,170}, {120,220,255}, {150,110,30}, {170,176,190}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x020 },
-    { // 17 Couture (skin, Style Icon): a glossy pink head studded with diamonds, a gold collar
-      // and a ribbon bow tied at the handle
-      { ".....Lm",
-        "....LMb",
-        "....LMm",
-        "...LMbm",
-        "...LMMm",
-        "..bLMMm",
-        "...LMMm",
-        "..LMbMMm",
-        "..aaaaaa.c",
-        "..aLbbLacHHHhHHHHhHHHHhHHH",
-        "..aMbbMacHhHHHHhHHHHhHHHHh",
-        "..aaaaaa.c",
-        "..MMbMmm",
-        "...MMMm",
-        "...MbMm",
-        "...MMm",
-        "....Mbm",
-        "....mMm",
-        ".....mm" },
-      "6664662", { {245,240,245}, {210,200,215}, {240,120,180}, {200,80,140}, {255,200,230}, {240,200,90}, {200,250,255}, {230,60,120}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }, 0x040 },
 };
 
 // ===================================================================
@@ -2068,9 +1837,7 @@ static char pickAt(const PickDef* d, int r, int c) {
     return d->row[r][c];
 }
 static const PickDef* pickDefOf(int pk) {   // NULL for the drills
-    if (pk < W3_FIRST_DRILL) return &PICKDEF[pk];
-    if (pk < W3_PICK_TIERS) return NULL;
-    return &PICKDEF[pk - (W3_PICK_TIERS - W3_PROFILE_PICKS)];
+    return pk < W3_FIRST_DRILL ? &PICKDEF[pk] : NULL;
 }
 static void buildPick(int pk) {
     const PickDef* d = pickDefOf(pk);
@@ -2091,13 +1858,12 @@ static void buildPick(int pk) {
                 idx = 5 + (ch - 'a'); w = d->thick[ch - 'a'] - '0';
                 break;
             }
-            if (idx >= 2 && idx <= 4) {                   // head: bevel the outline, Prism bands its colors
+            if (idx >= 2 && idx <= 4) {                   // head: bevel the outline
                 const int N[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
                 for (int k = 0; k < 4; k++) {
                     char n = pickAt(d, r + N[k][0], c + N[k][1]);
                     if (n == '.' || n == 0 || n == 'H' || n == 'h') { w = 2; break; }
                 }
-                if (pk == W3_PICK_PRISM) idx = 2 + ((r / 3 + c / 2) % 3);
             }
             int y = HYc + 9 - r, z = c - PICK_HAND;
             for (int x = -w / 2; x < w - w / 2; x++) V(HX + x, y, z, KP(idx));
@@ -2112,14 +1878,11 @@ static void buildPickRing(int pk) {                       // Eternium: a glowing
         if (abs(y) > 2 || abs(x) > 2) V(HX + x, HYc + y, RING_Z, KP(7));
     }
 }
-// The trail / spark color of each tool: the crafted ones, then the skins
-static const unsigned char TRAIL[W3_NUM_PICKS][3] = {
+// The trail / spark color of each tool
+static const unsigned char TRAIL[W3_PICK_TIERS][3] = {
     { 230, 200, 150 }, { 255, 170, 90 }, { 255, 110, 70 }, { 150, 240, 255 }, { 255, 110, 220 }, { 170, 210, 255 },
     { 190, 110, 255 }, { 170, 245, 255 }, { 170, 230, 255 }, { 140, 255, 200 }, { 130, 180, 255 },
-    { 255, 210, 140 }, { 150, 255, 90 }, { 255, 150, 215 }, { 200, 180, 255 }, { 255, 130, 230 }, { 255, 240, 170 }, { 255, 160, 60 },
-    // Golden, Candy Cane, Crystal, Flame, Bone, Eternium Edge, Starfall, Prism, Fishbone, Skeleton Key, Couture
-    { 255, 214, 90 }, { 255, 120, 130 }, { 140, 235, 255 }, { 255, 150, 50 }, { 236, 230, 212 }, { 200, 140, 255 },
-    { 255, 226, 120 }, { 235, 235, 255 }, { 150, 220, 225 }, { 255, 214, 100 }, { 255, 140, 200 } };
+    { 255, 210, 140 }, { 150, 255, 90 }, { 255, 150, 215 }, { 200, 180, 255 }, { 255, 130, 230 }, { 255, 240, 170 }, { 255, 160, 60 } };
 // The head's top and bottom tips (model voxels, the hand at HX, HYc)
 static void pickTips(int pk, float a[3], float b[3]) {
     const PickDef* d = pickDefOf(pk);
@@ -2138,7 +1901,7 @@ static void pickTips(int pk, float a[3], float b[3]) {
 }
 
 // A tool's palette keys, with their materials (toolmat3d.c)
-_Static_assert(W3_NUM_PICKS == TM_TOOLS, "toolmat3d.c needs a row of materials per tool model");
+_Static_assert(W3_PICK_TIERS == TM_TOOLS, "toolmat3d.c needs a row of materials per tool model");
 static void toolPalette(int pk) {
     const PickDef* pd = pickDefOf(pk);
     const unsigned char (*cc)[3] = pd ? pd->c : DRILLDEF[pk - W3_FIRST_DRILL].c;
@@ -2156,7 +1919,6 @@ static void toolPalette(int pk) {
 int wardrobe3dPickModel(int code) {
     if (code == -1) return -1;
     if (code <= -2) { int t = -code - 2; return t >= W3_PICK_TIERS ? W3_PICK_TIERS - 1 : t; }
-    if (code >= 1 && W3_SKIN0 + code < W3_NUM_PICKS) return W3_SKIN0 + code;
     return 0;
 }
 
@@ -2222,7 +1984,6 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     for (int i = 0; i < 8; i++) pc(KH(i), HATDEF[HAT].c[i][0], HATDEF[HAT].c[i][1], HATDEF[HAT].c[i][2], (HATDEF[HAT].glow >> i) & 1);
     if (HAT == 8) { pc(KH(5), 250, 246, 236, 0); pc(KH(6), 90, 170, 255, 1); }   // Crown: pearls, and a blue gem
     if (pk >= 0) toolPalette(pk);
-    if (pk == W3_PICK_PRISM) { o->prismKeys[0] = KP(2); o->prismKeys[1] = KP(3); o->prismKeys[2] = KP(4); }
 
     // ---- head (pivot at the neck) ----
     partBegin(-15, HY0 - 18, -13, 15, HY0 + 25, 17);
@@ -2259,9 +2020,9 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     o->part[MP_ROTOR].q0 = o->part[MP_ROTOR].q1 = m->n;
     o->drillStyle = -1; o->glowKey = 0;
     o->tool = pk;
-    o->drill = pk >= W3_FIRST_DRILL && pk < W3_PICK_TIERS;
+    o->drill = pk >= W3_FIRST_DRILL;
     o->handY = (float)HYc - (NECK - 2.0f);
-    if (pk >= 0 && pk < W3_NUM_PICKS) memcpy(o->trailRgb, TRAIL[pk], 3);
+    if (pk >= 0) memcpy(o->trailRgb, TRAIL[pk], 3);
     if (o->drill) {
         int st = pk - W3_FIRST_DRILL;
         partBegin(HX - 7, HYc - 6, -15, HX + 7, HYc + 17, 7);
@@ -2341,7 +2102,7 @@ bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]) {
 //  A tool alone (the Shop's wall racks): same voxels as in your hand
 // ===================================================================
 bool wardrobe3dToolMesh(int tool, VoxMesh* m, VoxCol pal[W3_PAL]) {
-    if (tool < 0 || tool >= W3_NUM_PICKS) return false;
+    if (tool < 0 || tool >= W3_PICK_TIERS) return false;
     PAL = pal; memset(pal, 0, sizeof(VoxCol) * W3_PAL);
     const PickDef* pd = pickDefOf(tool);
     toolPalette(tool);

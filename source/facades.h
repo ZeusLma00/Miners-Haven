@@ -36,7 +36,7 @@ typedef struct {
 
 typedef struct {
     int  world;             // 0..4 (= curCave)
-    int  look[4];           // character, hat, outfit, pickaxe skin
+    int  look[4];           // character, hat, outfit, pickaxe code (the baked sprites don't use it)
     int  partnerLook[4];    // co-op partner's look (FAC_PARTNER frames)
     const bool* trophies;   // achievements done (Trophy Hall art)
     int  nTrophies;

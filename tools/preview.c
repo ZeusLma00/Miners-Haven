@@ -29,7 +29,8 @@ int main(int argc, char** argv) {
                                                  "break_stone2", "break_stone3", "break_metal1", "break_metal2", "break_metal3",
                                                  "break_gem1", "break_gem2", "break_gem3", "break_ice1", "break_ice2", "break_ice3",
                                                  "break_fungal1", "break_fungal2", "break_fungal3",
-                                                 "break_cosmic1", "break_cosmic2", "break_cosmic3" };
+                                                 "break_cosmic1", "break_cosmic2", "break_cosmic3",
+                                                 "intro_3d", "boss_start", "boss_tick", "boss_timeup", "gong" };
     char path[512];
     for (int i = 0; i < NUM_SFX; i++) {
         int n = sfx_length(i);

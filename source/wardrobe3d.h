@@ -1,5 +1,5 @@
 // The 3D beta's Wardrobe art: the miner's voxel model in every character,
-// hat, outfit and pickaxe (crafted tiers + skins). Builds one look into a
+// hat, outfit and crafted tool. Builds one look into a
 // VoxMesh split into body parts; actors3d.c caches the result and animates
 // the parts. Plain C (vox3d.h), no 3DS headers.
 //
@@ -15,17 +15,13 @@
 // LOOK_CHARS, LOOK_HATS, LOOK_OUTFITS). look[3] is the pickaxe CODE that
 // main.c and co-op send: -1 = empty hands (NPCs), -(2 + tier) = the crafted
 // tool of that index (main.c PICKS: 0 Wooden .. 10 Everfrost pickaxes, 11 .. 17 the
-// Fungal + Celestial drills), 1..11 = a Wardrobe pickaxe skin (LOOK_PICKS: Golden ..
-// Prism, Fishbone, Skeleton Key, Couture), 0 = Wooden.
-// Inside, every tool is a MODEL: 0..17 the crafted tools, W3_SKIN0 + n skin n.
+// Fungal + Celestial drills), anything else = Wooden.
+// Inside, every tool is a MODEL: 0..17, the same order.
 #define W3_NUM_CHARS   7
 #define W3_NUM_HATS   18    // = scenery.h NUM_HATS (14-17: the rebirth-world hats)
 #define W3_NUM_OUTFITS 17    // = scenery.h NUM_OUTFITS (13-16: the rebirth-world outfits)
 #define W3_PICK_TIERS  18                     // = main.c NUM_PICKS
 #define W3_FIRST_DRILL 11                     // models 11..17 are drills (spinning bit, thrust animation)
-#define W3_SKIN0       (W3_PICK_TIERS - 1)    // skin n (1..11) = model W3_SKIN0 + n
-#define W3_NUM_PICKS   (W3_PICK_TIERS + 11)
-#define W3_PICK_PRISM  (W3_SKIN0 + 8)          // skins 9..11 (V1.4.0) come after it
 
 enum { MP_TORSO, MP_HEAD, MP_HAT, MP_ARM_L, MP_ARM_R, MP_PICK, MP_LEG_L, MP_LEG_R, MP_BACK, MP_BIT, MP_ROTOR, NUM_MP };
 // MP_BIT: a drill's bit (spins); MP_ROTOR: a drill's ring round the chuck (orbit ring, halo, gear, petals: turns),
@@ -42,9 +38,8 @@ typedef struct {
     float  height;          // top of the head
     int    back;            // W3_BACK_*: how MP_BACK moves
     bool   hatFloats;       // the Halo bobs over the head
-    int    prismKeys[3];    // palette keys the Prism pick cycles through (0 = unused)
     bool   drill;           // the tool is a drill: MP_PICK = grip + motor, MP_BIT = the bit
-    int    tool;            // the tool's model (wardrobe3dPickModel: 0..17 crafted, then skins; -1 = none)
+    int    tool;            // the tool's model (wardrobe3dPickModel: 0..17; -1 = none)
     float  handY;           // the grip, relative to the MP_PICK / MP_BIT pivot (model voxels, y)
     float  headA[3], headB[3];  // pickaxes: the head's two tips, same space (swing trail, impact sparks)
     unsigned char trailRgb[3];  // the color of the tool's swing trail and impact sparks
@@ -73,7 +68,7 @@ int  wardrobe3dPickModel(int pickCode);      // look[3] -> pickaxe model (-1 = n
 #define W3_ICON_Y1 19
 bool wardrobe3dToolIcon(int tool, unsigned char out[W3_ICON_H][W3_ICON_W][4]);
 
-// Tool model t on its own (0..17 crafted, then the skins), exactly as it's held: appended to m
+// Tool model t on its own (0..17), exactly as it's held: appended to m
 // in model voxels (1 unit = 1 voxel, the hand at 0,0,0, the head / bit toward -z), its palette
 // in pal. Drills come whole (body + rotor + bit, not spinning). For the Shop's wall racks.
 #define W3_TOOL_MAX_QUADS 1400
