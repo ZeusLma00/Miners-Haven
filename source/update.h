@@ -3,8 +3,10 @@
 // it right there. Playing never waits for it, and nothing installs unasked.
 //
 //   title screen, every frame:  updateTick(titleAtMenu())
-//   updateActive()              the update screen is open: it takes the buttons
-//   updateBannerInput / updateDrawBanner   the "X: Update to V1.8.1" button on the title
+//   updateInit()                once: is there a save already (= not a brand new player)
+//   updateActive()              the update or patch notes screen is open: it takes the buttons
+//   updateBannerInput / updateDrawBanner   the "X: Update" and "Y: Patch notes" buttons on the title
+//   updateGameStarted()         a game is running: patch notes that were on offer are gone for good
 //   updateRestart()             installed: leave the main loop, the new version starts by itself
 //   updateNetPause / updateNetStop   co-op needs the wireless: drop the check / and wait until it's gone
 #ifndef UPDATE_H
@@ -14,12 +16,15 @@
 
 enum { UPT_ELSEWHERE, UPT_FRONT, UPT_MENU };    // where the title screen is (titleSpot in title.h)
 
+void updateInit(bool hasSaves);
 void updateTick(int spot);
 bool updateActive(void);
 void updateInput(u32 kDown, touchPosition t, void (*sfx)(int));
+bool updateDrawTop(void);                       // patch notes on the top screen; false: draw the title there
 void updateDrawBottom(void);                    // whole bottom screen (320x240)
 bool updateBannerInput(int spot, u32 kDown, touchPosition t, void (*sfx)(int));   // true: it used the press
 void updateDrawBanner(int spot);
+void updateGameStarted(void);
 bool updateRestart(void);
 void updateNetPause(void);
 void updateNetStop(void);

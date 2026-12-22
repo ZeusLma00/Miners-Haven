@@ -17,11 +17,11 @@ class H(http.server.BaseHTTPRequestHandler):
         p, port = self.path.strip("/"), self.server.server_address[1]
         good, debug = asset("MinersHaven3D.V1.8.0.cia", "file/MinersHaven3D.V1.8.0.cia", port), asset("3DMH.Dev.Debug.Build.V1.8.0.3dsx", "debug", port)
         try:
-            if p == "list": self.send(json.dumps([rel("tag", [debug]), rel("v1.6.0", [asset("MinersHaven3D.V1.6.0.cia", "old", port)]), rel("v1.8.0", [debug, good])]).encode())
+            if p == "list": self.send(json.dumps([rel("tag", [debug]), rel("v1.6.0", [asset("MinersHaven3D.V1.6.0.cia", "old", port)]), rel("v1.8.0", [debug, good], body="notes 1.8.0")]).encode())
             elif p == "odd":
                 nodigest = dict(good); nodigest.pop("digest")
                 self.send(json.dumps([rel("v1.9.0", [debug]), rel("v1.9.1", [good], draft=True), rel("v1.9.2", [good], prerelease=True),
-                                      rel("v1.9.3", [nodigest]), rel("v1.9.4", [dict(good, browser_download_url="ftp://x/a.cia")]), rel("v1.9.5", None), {}, 3]).encode())
+                                      rel("v1.9.3", [nodigest]), rel("v1.9.4", [dict(good, browser_download_url="ftp://x/a.cia")]), rel("v1.9.5", None), rel("v1.9.6", [good], body=None, tag_name=7), {}, 3]).encode())
             elif p == "html": self.send(b"<html>Sign in to this Wi-Fi</html>")
             elif p in ("403", "404"): self.send(b"no", int(p))
             elif p == "empty": self.send(b"")

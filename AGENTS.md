@@ -57,6 +57,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `actors3d.c`, `wardrobe3d.c`, `pets3d.c` | Player model, Wardrobe outfits, tool models, pets |
 | `boss3d.c`, `bossmech.c`, `rebmods.c`, `room3d*.c` | Bosses, boss mechanics, rebirth modifiers, Rebirth Room |
 | `cart3d.c`, `fish3d*.c`, `riverside.c`, `portals3d.c`, `boards3d.c` | Mine Cart, fishing, Riverside, portals, signs/boards |
+| `patchnotes.c` | The one-time patch notes after an update: sorts the GitHub release text into pages (short unindented lines are headings, the lines under them are notes) |
 | `update.c`, `updcore.c`, `cacerts.c` | In-game updates: finds the newest GitHub release with a `MinersHaven3D...cia`, downloads, checks and installs it. `tools/update_test.py` tests the checks on a PC |
 | `title.c`, `saveslots.c`, `settings.c`, `npcui.c`, `font*.c` | Title screen, unlimited save slots (`saves/` and separate `coop/` list), settings, NPC dialogue box, the game font |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |

@@ -12,6 +12,7 @@ static char apiUrl[256];
 #define GAME 0x000400000F4A3D00ULL
 static const char* const N[] = { "OK", "NONE", "CANCELLED", "OFFLINE", "SECURE", "SERVER", "CUTOFF", "BADFILE", "MEMORY" };
 static int bad;
+static char mine[UPD_NOTES];
 static void want(const char* what, int gotE, int e) {
     printf("%-4s %-44s %s\n", gotE == e ? "ok" : "FAIL", what, N[gotE]);
     bad += gotE != e;
@@ -30,17 +31,19 @@ int main(int argc, char** argv) {
     printf("     %d certificates, result %d\n", n, r);
     want("certificates", r == 0 && n == 21 ? 0 : 7, 0);
     UpdRelease rel; uint8_t* cia;
-    #define CHECK(path, cur) (snprintf(apiUrl, sizeof apiUrl, "%s/%s", base, path), updCheck(cur, &rel, NULL))
+    #define CHECK(path, cur) (snprintf(apiUrl, sizeof apiUrl, "%s/%s", base, path), updCheck(cur, &rel, mine, NULL))
     want("up to date", CHECK("list", c180), UPE_NONE);
+    want("...with its own patch notes", strcmp(mine, "notes 1.8.0") ? 7 : 0, 0);
     want("older version sees V1.8.0", CHECK("list", c179), UPE_OK);
     want("...picked V1.8.0's release .cia", strstr(rel.url, "MinersHaven3D.V1.8.0.cia") && rel.ver[1] == 8 ? 0 : 7, 0);
+    want("...and V1.8.0's patch notes, none of its own", strcmp(rel.notes, "notes 1.8.0") || mine[0] ? 7 : 0, 0);
     want("newest has no .cia / draft / prerelease", CHECK("odd", c179), UPE_NONE);
     want("page isn't a release list", CHECK("html", c179), UPE_SERVER);
     want("rate limited (403)", CHECK("403", c179), UPE_SERVER);
     want("empty answer", CHECK("empty", c179), UPE_SERVER);
     want("endless answer", CHECK("endless", c179), UPE_BADFILE);
     snprintf(apiUrl, sizeof apiUrl, "http://127.0.0.1:1/");
-    want("offline", updCheck(c179, &rel, NULL), UPE_OFFLINE);
+    want("offline", updCheck(c179, &rel, mine, NULL), UPE_OFFLINE);
     if (CHECK("list", c179) != UPE_OK) return 1;
     UpdRelease good = rel;
     want("good download", updDownload(&good, GAME, &cia, NULL), UPE_OK); free(cia);

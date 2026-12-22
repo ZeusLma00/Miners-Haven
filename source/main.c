@@ -10916,6 +10916,7 @@ int main(void) {
     settingsInit();                     // settings.cfg (look speed, volumes, hide controls...)
     resetToNewGame();
     bool slotLoaded = false;
+    updateInit(saveList(SAVE_SOLO, &(int){ 0 }, NULL, 1) + saveList(SAVE_COOP, &(int){ 0 }, NULL, 1) > 0);   // patch notes after an update (update.c)
     openTitle(false);                   // title screen + intro (title.c): shows your last slot's world sky and miner
     saveWorkerStart();
 
@@ -11007,12 +11008,12 @@ int main(void) {
                 gfxSet3D(st3);
                 C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
                 C2D_SceneBegin(top);
-                titleDrawTopEye(st3 ? -sl : 0.0f);
+                if (!updateDrawTop()) titleDrawTopEye(st3 ? -sl : 0.0f);
                 drawDebugBadge();
                 if (st3) {
                     C2D_TargetClear(topR, C2D_Color32(0, 0, 0, 255));
                     C2D_SceneBegin(topR);
-                    titleDrawTopEye(sl);
+                    if (!updateDrawTop()) titleDrawTopEye(sl);
                     drawDebugBadge();
                 }
             }
@@ -11026,6 +11027,7 @@ int main(void) {
         }
 
         if (!slotLoaded) { startSlot(saveSlotActive()); slotLoaded = true; }
+        updateGameStarted();
 
         // START: pause menu. Paused, your buttons only drive the menu.
         if (!paused && (kDown & KEY_START) && fxTimer == 0) { paused = true; pauseSel = 0; playSfx(SFX_CURSOR); kDown = 0; }

@@ -67,7 +67,13 @@ static bool readAsset(json_t* rel, UpdRelease* r) {
     return false;
 }
 
-UpdError updPickRelease(const char* json, size_t len, const int cur[3], UpdRelease* out) {
+static void copyNotes(json_t* rel, char out[UPD_NOTES]) {
+    const char* b = json_string_value(json_object_get(rel, "body"));
+    snprintf(out, UPD_NOTES, "%s", b ? b : "");
+}
+
+UpdError updPickRelease(const char* json, size_t len, const int cur[3], UpdRelease* out, char* mine) {
+    mine[0] = 0;
     json_t* root = json_loadb(json, len, 0, NULL);
     if (!json_is_array(root)) { json_decref(root); return UPE_SERVER; }
     bool found = false;
@@ -76,8 +82,13 @@ UpdError updPickRelease(const char* json, size_t len, const int cur[3], UpdRelea
         UpdRelease r;
         const char* tag = json_string_value(json_object_get(rel, "tag_name"));
         if (json_is_true(json_object_get(rel, "draft")) || json_is_true(json_object_get(rel, "prerelease"))) continue;
-        if (!tag || !updParseVersion(tag, r.ver) || updCompare(r.ver, found ? out->ver : cur) <= 0) continue;
-        if (!readAsset(rel, &r)) continue;
+        if (!tag || !updParseVersion(tag, r.ver)) continue;
+        if (updCompare(r.ver, cur) == 0) copyNotes(rel, mine);
+#ifdef UPD_TEST
+        if (r.ver[1] == 8 && r.ver[2] == 0) copyNotes(rel, mine);      // the test build has no release: show V1.8.0's
+#endif
+        if (updCompare(r.ver, found ? out->ver : cur) <= 0 || !readAsset(rel, &r)) continue;
+        copyNotes(rel, r.notes);
         *out = r;
         found = true;
     }
@@ -156,10 +167,11 @@ static UpdError load(const char* url, Load* l, long maxSeconds) {
     }
 }
 
-UpdError updCheck(const int cur[3], UpdRelease* out, UpdProgress progress) {
+UpdError updCheck(const int cur[3], UpdRelease* out, char* mine, UpdProgress progress) {
+    mine[0] = 0;
     Load l = { .max = UPD_MAX_JSON, .progress = progress };
     UpdError e = load(UPD_API_URL, &l, 60);
-    if (e == UPE_OK) e = l.got ? updPickRelease((const char*)l.data, l.got, cur, out) : UPE_SERVER;
+    if (e == UPE_OK) e = l.got ? updPickRelease((const char*)l.data, l.got, cur, out, mine) : UPE_SERVER;
     free(l.data);
     return e;
 }

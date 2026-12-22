@@ -4,6 +4,7 @@
 // the new one in the last step, so anything that stops before it leaves the old one.
 #include "update.h"
 #include "updcore.h"
+#include "patchnotes.h"
 #include <citro2d.h>
 #include <curl/curl.h>
 #include <malloc.h>
@@ -15,7 +16,8 @@
 #include "font.h"
 #include "sound.h"
 
-#define SKIP_PATH "sdmc:/3ds/MinersHaven3D/update.cfg"      // the version the player said "Later" to
+#define CFG_PATH   "sdmc:/3ds/MinersHaven3D/update.cfg"     // skip = the version the player said "Later" to, seen = the last patch notes
+#define NOTES_PATH "sdmc:/3ds/MinersHaven3D/notes.txt"      // the new version's notes, kept by the version that installed it
 #define SOC_SIZE  0x100000
 #define CHUNK     (128 * 1024)
 
@@ -40,7 +42,63 @@ static bool          touchedGame;               // it failed while the system wa
 static Thread        thread;
 static bool          open_, asked, restart_;
 static int           openT;
-static int           skip[3];
+static int           skip[3], seen[3], cur[3];
+static char          mine[UPD_NOTES];           // this version's notes, from GitHub (the check fills it)
+static bool          notesWanted;               // this version's notes haven't been seen
+static bool          notesReady, notesShown;    // their button is on the title / the player has had it in front of them
+
+static void saveCfg(void) {
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/MinersHaven3D", 0777);
+    FILE* f = fopen(CFG_PATH, "w");
+    if (!f) return;
+    fprintf(f, "skip=%d.%d.%d\nseen=%d.%d.%d\n", skip[0], skip[1], skip[2], seen[0], seen[1], seen[2]);
+    fclose(f);
+}
+// Before the restart: the next version finds its notes here, even with Wi-Fi off
+static void keepNotes(void) {
+    FILE* f = fopen(NOTES_PATH, "w");
+    if (!f) return;
+    fprintf(f, "V%d.%d.%d\n%s", rel.ver[0], rel.ver[1], rel.ver[2], rel.notes);
+    fclose(f);
+}
+static bool loadNotes(void) {
+    static char text[UPD_NOTES];
+    char ver[32] = "";
+    int v[3];
+    FILE* f = fopen(NOTES_PATH, "r");
+    if (!f) return false;
+    bool ok = fgets(ver, sizeof ver, f) != NULL;
+    ver[strcspn(ver, "\r\n")] = 0;
+    text[ok ? fread(text, 1, sizeof text - 1, f) : 0] = 0;
+    fclose(f);
+    return ok && updParseVersion(ver, v) && updCompare(v, cur) == 0 && notesParse(text);
+}
+static void notesDone(void) {
+    notesWanted = notesReady = false;
+    memcpy(seen, cur, sizeof seen);
+    saveCfg();
+    remove(NOTES_PATH);
+}
+
+void updateInit(bool hasSaves) {
+    updParseVersion(APP_VERSION_STR, cur);
+    FILE* f = fopen(CFG_PATH, "r");
+    if (f) {
+        char line[48];
+        int v[3];
+        while (fgets(line, sizeof line, f)) {
+            if (sscanf(line, "skip=%d.%d.%d", &v[0], &v[1], &v[2]) == 3) memcpy(skip, v, sizeof skip);
+            if (sscanf(line, "seen=%d.%d.%d", &v[0], &v[1], &v[2]) == 3) memcpy(seen, v, sizeof seen);
+        }
+        fclose(f);
+    }
+    if (updCompare(seen, cur) == 0) return;
+    if (!seen[0] && !hasSaves) { notesDone(); return; }     // a new player: nothing is "new" to them
+    notesWanted = true;
+    notesReady = loadNotes();
+    if (!notesReady) remove(NOTES_PATH);        // another version's, or unreadable: ask GitHub instead
+}
 
 static bool busy(void) { int s = state; return s == US_CHECKING || s == US_DOWNLOADING || s == US_INSTALLING; }
 static void finish(int s) { __sync_synchronize(); state = s; }
@@ -76,9 +134,9 @@ static void checkThread(void* arg) {
     (void)arg;
     // right after the console starts the game, Wi-Fi may still be connecting
     for (int i = 0; i < 40 && !wifiOn() && !cancel; i++) svcSleepThread(250000000LL);
-    int cur[3], end = US_NONE;
-    if (!cancel && wifiOn() && updParseVersion(APP_VERSION_STR, cur) && netOpen()) {
-        UpdError e = updCheck(cur, &rel, onLoad);
+    int end = US_NONE;
+    if (!cancel && wifiOn() && netOpen()) {
+        UpdError e = updCheck(cur, &rel, mine, onLoad);
         if (e == UPE_OK) end = US_READY;
         badClock = e == UPE_SECURE;
         netClose();
@@ -153,7 +211,7 @@ static void updateThread(void* arg) {
     bool ok = false;
     if (R_SUCCEEDED(amInit())) { ok = installCia(cia, rel.size, titleId); amExit(); }
     free(cia);
-    if (ok) finish(US_DONE);
+    if (ok) { keepNotes(); finish(US_DONE); }
     else fail("The console couldn't install the update.", "Try again.");
 }
 
@@ -183,15 +241,13 @@ static void startThread(void (*fn)(void*), int first, int onError) {
 static void openPrompt(void) { open_ = asked = true; openT = 0; }
 
 void updateTick(int spot) {
-    static bool loaded, home = true, sleep = true;
-    if (!loaded) {
-        loaded = true;
-        FILE* f = fopen(SKIP_PATH, "r");
-        if (f) { if (fscanf(f, "%d.%d.%d", &skip[0], &skip[1], &skip[2]) != 3) skip[0] = 0; fclose(f); }
+    static bool home = true, sleep = true;
+    if (thread && !busy()) {                    // it's done (or about to return)
+        joinThread();
+        if (notesWanted && !notesReady && mine[0]) notesReady = notesParse(mine);
     }
-    if (thread && !busy()) joinThread();        // it's done (or about to return)
     if (state == US_IDLE && !thread && spot != UPT_ELSEWHERE) startThread(checkThread, US_CHECKING, US_NONE);
-    if (state == US_READY && spot == UPT_MENU && !open_ && !asked && updCompare(rel.ver, skip) != 0) openPrompt();
+    if (state == US_READY && spot == UPT_MENU && !updateActive() && !asked && updCompare(rel.ver, skip) != 0) openPrompt();
     if (open_) openT++;
     // no HOME button while the system is writing the new version
     bool h = state != US_INSTALLING;
@@ -201,7 +257,8 @@ void updateTick(int spot) {
     if (h != sleep) { sleep = h; aptSetSleepAllowed(h); }
 }
 
-bool updateActive(void) { return open_; }
+bool updateActive(void) { return open_ || notesActive(); }
+void updateGameStarted(void) { if (notesReady && notesShown) notesDone(); }
 bool updateRestart(void) { return restart_; }
 
 void updateNetPause(void) { if (state == US_CHECKING) cancel = true; }
@@ -235,13 +292,11 @@ static bool hit(touchPosition t, float x) { return t.px >= x && t.px < x + BTN_W
 static void later(void) {
     open_ = false;
     memcpy(skip, rel.ver, sizeof skip);
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/MinersHaven3D", 0777);
-    FILE* f = fopen(SKIP_PATH, "w");
-    if (f) { fprintf(f, "%d.%d.%d\n", skip[0], skip[1], skip[2]); fclose(f); }
+    saveCfg();
 }
 
 void updateInput(u32 kDown, touchPosition t, void (*sfx)(int)) {
+    if (notesActive()) { notesInput(kDown, t, sfx); return; }
     if (!open_ || openT < 20) return;           // it can pop up mid-press: don't take that press
     Btns b = buttons();
     bool touch = kDown & KEY_TOUCH;
@@ -276,31 +331,54 @@ static void plank(float x, float y, float w, float h, bool lit) {       // wood 
     rect(x, y, w, 3, lit ? rgb(240, 200, 110) : rgb(140, 98, 60));
 }
 
-#define BAN_X 60
+// The buttons under the title menu: Update, Patch notes, or both side by side
 #define BAN_Y 207
-#define BAN_W 200
 #define BAN_H 20
-static bool banner(int spot) { return state == US_READY && !open_ && spot != UPT_ELSEWHERE; }
+typedef struct { float x, w; } Ban;             // w 0 = not there
+static bool banOn(int spot) { return !updateActive() && spot != UPT_ELSEWHERE; }
+static Ban banUpdate(int spot) {
+    if (!banOn(spot) || state != US_READY) return (Ban){ 0, 0 };
+    return notesReady ? (Ban){ 14, 126 } : (Ban){ 60, 200 };
+}
+static Ban banNotes(int spot) {
+    if (!banOn(spot) || !notesReady) return (Ban){ 0, 0 };
+    return state == US_READY ? (Ban){ 146, 126 } : (Ban){ 60, 200 };
+}
+static bool banHit(Ban b, u32 kDown, u32 key, touchPosition t) {
+    if (!b.w) return false;
+    return (kDown & key) || ((kDown & KEY_TOUCH) && t.px >= b.x && t.px < b.x + b.w && t.py >= BAN_Y && t.py < BAN_Y + BAN_H);
+}
 
 bool updateBannerInput(int spot, u32 kDown, touchPosition t, void (*sfx)(int)) {
-    if (!banner(spot)) return false;
-    bool tap = (kDown & KEY_TOUCH) && t.px >= BAN_X && t.px < BAN_X + BAN_W && t.py >= BAN_Y && t.py < BAN_Y + BAN_H;
-    if (!(kDown & KEY_X) && !tap) return false;
-    openPrompt();
+    if (banHit(banUpdate(spot), kDown, KEY_X, t)) openPrompt();
+    else if (banHit(banNotes(spot), kDown, KEY_Y, t)) { notesOpen(); notesDone(); }    // opened = seen
+    else return false;
     if (sfx) sfx(SFX_TAB);
     return true;
 }
+static void drawBan(Ban b, const char* s) {
+    if (!b.w) return;
+    plank(b.x, BAN_Y, b.w, BAN_H, true);
+    fontDraw(s, b.x + b.w / 2 - fontWidth(s, 0.46f) / 2, BAN_Y + 3, 0.46f, rgb(255, 245, 220));
+}
 void updateDrawBanner(int spot) {
-    if (state == US_NONE && badClock && spot == UPT_MENU)
-        text(BAN_Y + 3, 0.36f, C2D_Color32(220, 210, 190, 255), "Can't check for updates: is the console's date right?");
-    if (!banner(spot)) return;
     char s[48];
-    snprintf(s, sizeof s, "X: Update to V%d.%d.%d", rel.ver[0], rel.ver[1], rel.ver[2]);
-    plank(BAN_X, BAN_Y, BAN_W, BAN_H, true);
-    text(BAN_Y + 3, 0.46f, rgb(255, 245, 220), s);
+    Ban u = banUpdate(spot), n = banNotes(spot);
+    if (state == US_NONE && badClock && !n.w && spot == UPT_MENU)
+        text(BAN_Y + 3, 0.36f, C2D_Color32(220, 210, 190, 255), "Can't check for updates: is the console's date right?");
+    snprintf(s, sizeof s, n.w ? "X: Get V%d.%d.%d" : "X: Update to V%d.%d.%d", rel.ver[0], rel.ver[1], rel.ver[2]);
+    drawBan(u, s);
+    drawBan(n, "Y: Patch notes");
+    if (n.w) notesShown = true;
 }
 
+bool updateDrawTop(void) {
+    if (!notesActive()) return false;
+    notesDrawTop(APP_VERSION_STR);
+    return true;
+}
 void updateDrawBottom(void) {
+    if (notesActive()) { notesDrawBottom(); return; }
     const u32 gold = rgb(255, 215, 110), white = rgb(255, 255, 255), dim = rgb(205, 205, 222), green = rgb(140, 238, 140);
     char ver[24], s[64];
     int st = state;

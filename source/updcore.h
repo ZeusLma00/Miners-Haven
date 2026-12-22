@@ -8,11 +8,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define UPD_NOTES 6001          // patchnotes.h NOTES_MAX + the ending 0
+
 typedef struct {
     int      ver[3];            // V1.8.1 -> { 1, 8, 1 }
     char     url[512];          // the .cia on GitHub
     uint8_t  sha256[32];        // GitHub's own checksum of that file
     uint32_t size;              // bytes
+    char     notes[UPD_NOTES];  // the release's text, for the patch notes screen
 } UpdRelease;
 
 typedef enum {
@@ -33,8 +36,9 @@ typedef bool (*UpdProgress)(uint32_t got, uint32_t total);
 bool     updParseVersion(const char* s, int ver[3]);          // "v1.8.1", "V1.8.1" or "1.8.1", nothing else
 int      updCompare(const int a[3], const int b[3]);          // < 0, 0, > 0
 // Newest published release above cur that has a "MinersHaven3D....cia" in it
-UpdError updPickRelease(const char* json, size_t len, const int cur[3], UpdRelease* out);
-UpdError updCheck(const int cur[3], UpdRelease* out, UpdProgress progress);
+// mine (UPD_NOTES bytes) gets the text of the release you're already on, "" if there is none
+UpdError updPickRelease(const char* json, size_t len, const int cur[3], UpdRelease* out, char* mine);
+UpdError updCheck(const int cur[3], UpdRelease* out, char* mine, UpdProgress progress);
 // The whole .cia into memory, checked against rel (*out: free() it). titleId 0 = don't check the game id
 UpdError updDownload(const UpdRelease* rel, uint64_t titleId, uint8_t** out, UpdProgress progress);
 UpdError updCheckCia(const uint8_t* cia, uint32_t size, const UpdRelease* rel, uint64_t titleId);
