@@ -8237,14 +8237,14 @@ static void drawAlchemy(void) {
         uiText(UI_LEFT, RX + 2, 145, 0.36f, uiCol(UIC_DIM), "%d min, drinks stack %dx", mins, POTION_STACK);
     }
 
-    uiPaper(RX, 157, 181, 34);
+    uiPaper(RX - 2, 157, 184, 34);
     if (alchTab < 2) for (int j = 0; j < 4; j++) {                  // the recipe: what it takes, what you have
         int ore = RECIPES[id].ing[j][0], need = RECIPES[id].ing[j][1], got = invFree(ore);
-        float x = RX + 7 + (j & 1) * 85, y = 160 + (j >> 1) * 13;
+        float x = RX + 3 + (j & 1) * 83, w = j & 1 ? 90 : 81, y = 160 + (j >> 1) * 13;
         if (need <= 0) continue;
         twOreIcon(ore, x, y + 1);
-        float cw = uiText(UI_RIGHT, x + 82, y, 0.36f, got >= need ? inkGood() : inkBad(), "%d/%d", got < need ? got : need, need);
-        uiTextFit(UI_LEFT, x + 14, y, 0.36f, 66 - cw, inkCol(), "%s", BLOCKS[ore].name);
+        float cw = uiText(UI_RIGHT, x + w, y, 0.36f, got >= need ? inkGood() : inkBad(), "%d/%d", got < need ? got : need, need);
+        uiTextFit(UI_LEFT, x + 13, y, 0.36f, w - 14 - cw, inkCol(), "%s", BLOCKS[ore].name);
     } else uiTextWrap(RX + 9, 160, 166, 0.36f, 12, inkCol(), 2, "Can't be brewed. Only the traveling merchant sells it.");
 
     bool full = potFrames[kind] > potionFrames() * (POTION_STACK - 1) && potMult[kind] == RECIPES[id].mult;
