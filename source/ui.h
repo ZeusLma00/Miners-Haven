@@ -12,7 +12,8 @@
 //
 // Rules: whole pixels (the kit rounds), sizes in the comments are the smallest that
 // look right, text over the kit is fontDraw / uiText in uiCol() colors. Everything is
-// textured quads: a full screen costs about 60, less than the plain rectangles did.
+// textured quads: a full menu costs about 300 to 900 with its text (the title's old one
+// was 1000). Drawing all the shapes first and then the text saves texture switches.
 #ifndef UI_H
 #define UI_H
 #include <3ds.h>
