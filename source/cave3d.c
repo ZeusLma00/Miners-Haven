@@ -103,6 +103,7 @@ typedef struct {
     float bodyW, bodyH, bodyD;   // the box behind the art: fraction of art width/height, depth in units
     int   bodyTex;
     int   spot;
+    float scale;         // drawn at this fraction of the 2D art's size (0 = full size)
 } Placed;
 
 enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL_TROPHY, PL_WAGON, NUM_PLACED };
@@ -112,13 +113,15 @@ static const Placed PLACED[NUM_PLACED] = {
     { FAC_ALCH,   -12.0f, 26.0f, 1, 0.85f, 0.55f, 4.0f, TEX_WALL,     SPOT_ALCH },
     { FAC_PORTAL,  12.0f,  8.0f, 3, 0.90f, 0.75f, 1.4f, TEX_STONE,    SPOT_PORTAL },
     { FAC_TEMPLE,  12.0f, 17.0f, 3, 0.95f, 0.95f, 1.2f, TEX_STONE,    SPOT_TEMPLE },
-    { FAC_QUEST,  -11.0f, 37.0f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_QUEST },
-    { FAC_STATS,    0.0f, 37.5f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_STATS },
-    { FAC_TROPHY,  10.5f, 37.0f, 2, 0.92f, 0.62f, 4.0f, TEX_STONE,    SPOT_TROPHY },
+    // the boards and the hall are smaller than their art, to suit a 1.6 tall player. The Quest Board's
+    // x keeps its right edge next to the Big Job's post (bigjob3d.h): -6.93 - 4.07 * scale
+    { FAC_QUEST,  -9.78f, 37.0f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_QUEST,  0.70f },
+    { FAC_STATS,    0.0f, 37.5f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_STATS,  0.70f },
+    { FAC_TROPHY,  10.5f, 37.0f, 2, 0.92f, 0.62f, 3.0f, TEX_STONE,    SPOT_TROPHY, 0.75f },
     { FAC_WAGON,   17.0f, 30.0f, 3, 0.80f, 0.45f, 2.5f, TEX_PLANK,    SPOT_MERCHANT },
 };
 // Facade sizes in world units (from the baked art; set by c3Build, used by collision)
-static float facW[NUM_FACADES] = { 6.2f, 6.4f, 5.7f, 5.3f, 3.8f, 8.1f, 8.1f, 7.4f, 9.1f, 8.7f, 5.0f };
+static float facW[NUM_FACADES] = { 6.2f, 6.4f, 5.7f, 5.3f, 3.8f, 5.7f, 5.7f, 5.2f, 6.8f, 8.7f, 5.0f };
 static float facH[NUM_FACADES];
 
 #define COOP_X  12.0f
@@ -142,6 +145,7 @@ static float facH[NUM_FACADES];
 #define TOWN_Z1  41.0f
 #define CLIFF_H  10.0f
 
+static float placedScale(const Placed* p) { return p->scale > 0 ? p->scale : 1.0f; }
 static void dirVec(int dir, float* nx, float* nz) {
     static const float X[4] = { 0, 1, 0, -1 }, Z[4] = { 1, 0, -1, 0 };
     *nx = X[dir & 3]; *nz = Z[dir & 3];
@@ -1470,7 +1474,8 @@ static void buildPlaced(int part) {
         if (i == PL_WAGON && !s->merchantHere) fac = FAC_CAMP;
         const FacRect* r = &FR[fac];
         if (r->w <= 0) continue;
-        float w = r->w * PX_TO_UNIT, h = r->h * PX_TO_UNIT, below = (r->h - r->foot) * PX_TO_UNIT;
+        float sc = placedScale(p), px = PX_TO_UNIT * sc;
+        float w = r->w * px, h = r->h * px, below = (r->h - r->foot) * px;
         facW[p->fac] = w; facH[p->fac] = h - below;
         if (i == PL_WAGON) { facH[p->fac] = 2.75f; continue; }   // a real 3D wagon now (places3d.c buildWagon), label over its roof
         if (portal) {                                              // animated 3D portals (portals3d.c)
@@ -1497,8 +1502,8 @@ static void buildPlaced(int part) {
         if (p->bodyD < 1.0f) {                                     // boards: two posts holding them up
             float px0 = p->x - rx * w * 0.42f, pz0 = p->z - rz * w * 0.42f;
             float px1 = p->x + rx * w * 0.42f, pz1 = p->z + rz * w * 0.42f;
-            box(TEX_DARKWOOD, px0 - 0.12f - nx * 0.4f, 0, pz0 - 0.12f - nz * 0.4f, px0 + 0.12f - nx * 0.15f, h - below - 0.5f, pz0 + 0.12f - nz * 0.15f, 0.5f, 0);
-            box(TEX_DARKWOOD, px1 - 0.12f - nx * 0.4f, 0, pz1 - 0.12f - nz * 0.4f, px1 + 0.12f - nx * 0.15f, h - below - 0.5f, pz1 + 0.12f - nz * 0.15f, 0.5f, 0);
+            box(TEX_DARKWOOD, px0 - 0.12f - nx * 0.4f, 0, pz0 - 0.12f - nz * 0.4f, px0 + 0.12f - nx * 0.15f, h - below - 0.5f * sc, pz0 + 0.12f - nz * 0.15f, 0.5f, 0);
+            box(TEX_DARKWOOD, px1 - 0.12f - nx * 0.4f, 0, pz1 - 0.12f - nz * 0.4f, px1 + 0.12f - nx * 0.15f, h - below - 0.5f * sc, pz1 + 0.12f - nz * 0.15f, 0.5f, 0);
         }
     }
     // (the co-op camp tent is gone: co-op is started from the title menu)
@@ -1882,6 +1887,10 @@ void c3pCamera(float eye[3], float* rightX, float* rightZ) {
     if (eye) { eye[0] = camX; eye[1] = camY; eye[2] = camZ; }
     if (rightX) *rightX = camRX;
     if (rightZ) *rightZ = camRZ;
+}
+float c3pPlacedScale(int fac) {                        // its size next to the 2D art's (1 = full size)
+    for (int i = 0; i < NUM_PLACED; i++) if (PLACED[i].fac == fac) return placedScale(&PLACED[i]);
+    return 1.0f;
 }
 // Where a PLACED facade stands: center of its front at ground level, facing dir (0 +z, 1 +x, 2 -z, 3 -x)
 bool c3pPlaced(int fac, float* x, float* z, int* dir) {

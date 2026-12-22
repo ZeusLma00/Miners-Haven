@@ -17,6 +17,8 @@ with a local model, branches `hermes/*`).
 | V1.8.1 item 5: Pet Shop path decorations + Shop light post (done, waiting for the V1.8.1 squash) | claude | `claude/project-thread-0wzcxy` | shops3d.c, deco3d.c, wx3d.c | Dec 21 |
 | In-game updates (V1.8.1 item 12) | claude | `claude/project-thread-67z15e` | `update.c`, `updcore.c`, `cacerts.c` (new), `Makefile`, title part of `main.c` | Dec 22 |
 | V1.8.1 item 14: new menu look (the shared menu kit), title bottom screen, pause, Settings, update screens, co-op lobby. Contains naltks, 0wzcxy, ifouhn and 67z15e; the other UI jobs start from it | claude | `claude/project-thread-ui2qjq` | `ui.c`, `ui_data.c`, `tools/make_ui.py`, `tools/ui_icons.py` (new), `title.c`, `settings.c`, `update.c`, `patchnotes.c`, lobby part of `coop.c`, pause part of `main.c` | Dec 22 |
+| V1.8.1 item 11: smaller Stats Board, Quest Board (0.70) and Trophy Hall (0.75) (done, waiting for the V1.8.1 squash) | claude | `claude/project-thread-iw793t` | cave3d.c (PLACED, buildPlaced), places3d.c (boardOnFacade), c3parts.h | Dec 22 |
+| V1.8.1 item 14, part 3: Worlds, Rebirth, Stats Board, Trophy Hall, Trophy Walk and Wardrobe menus (on top of ui2qjq and iw793t) | claude | `claude/project-thread-x7hx9s` | those menus in `main.c`, `boards3d.c`, `ui_icons.py`, `make_ui.py` | Dec 22 |
 
 ## Up next (unclaimed)
 
