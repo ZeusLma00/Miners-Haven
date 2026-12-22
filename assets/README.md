@@ -20,8 +20,6 @@ own voxel models, so they match what you see in the game.
 | `tools/banner_jingle.c` | The jingle |
 | `tools/logo_art.py` | Regenerates the three logo files: `python3 tools/logo_art.py assets` (needs Pillow) |
 
-The sound when the game opens isn't a file: it's `SFX_GAME_START` in `source/sound.c`.
-
 ## 1. Put the icon on the .3dsx (do this whenever you like)
 
 The Makefile already supports a custom icon, it just isn't pointed at one.

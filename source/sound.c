@@ -70,7 +70,6 @@ static const float SFX_SECONDS[NUM_SFX] = {
     0.12f,                 // boss clock tick
     1.70f,                 // boss time's up
     2.60f,                 // Boss Gong
-    2.70f,                 // game start (over before HAVEN lands)
 };
 
 // Loudness of each effect (1.0 = full scale)
@@ -103,7 +102,6 @@ static const float SFX_PEAK[NUM_SFX] = {
     0.40f,                 // boss clock tick (every second for 10 s)
     0.82f,                 // boss time's up
     0.80f,                 // Boss Gong
-    0.52f,                 // game start: under the intro's pickaxe strikes
 };
 
 int sfx_length(int id) { return (int)(SFX_SECONDS[id] * SR); }
@@ -747,58 +745,6 @@ static void renderGong(float* out, int n) {
     }
 }
 
-// The game opens (title.c plays it on the intro's first frame): a lantern flares up in
-// the dark, the Mine Cart's bell goes ding-ding, and the Haven hook (C E G C, how the title
-// song begins) climbs on a warm marimba in the gaps between the three pickaxe strikes.
-// It lands on the high C as the wall shatters, so the strikes sound like its drums.
-// Times are the intro's: strikes at 0.50, 1.03 and 1.57 s, the wall at 2.03 s (title.c T_*).
-static void renderGameStart(float* out, int n) {
-    typedef struct { float t, f, v; } N;
-    static const N tune[] = {
-        { 0.50f,  523.3f, 0.55f }, { 0.77f,  659.3f, 0.75f },     // C5 on the strike, E5
-        { 1.03f,  523.3f, 0.45f }, { 1.30f,  784.0f, 0.85f },     // C5, G5
-        { 1.57f,  587.3f, 0.45f }, { 1.70f,  784.0f, 0.70f },     // the run up: D5 G5 B5 D6
-        { 1.83f,  987.8f, 0.80f }, { 1.93f, 1174.7f, 0.85f },
-        { 2.03f, 1046.5f, 1.00f }, { 2.03f, 1318.5f, 0.55f }, { 2.03f, 1568.0f, 0.50f },   // home: C6 E6 G6
-    };
-    static const float padF[4][3] = { { 130.8f, 196.0f, 329.6f }, { 174.6f, 220.0f, 349.2f },   // C, F, G, C
-                                      { 196.0f, 246.9f, 392.0f }, { 130.8f, 261.6f, 392.0f } };
-    static const float padT[5] = { 0.0f, 1.03f, 1.57f, 2.03f, 9.0f };
-    float lp = 0.0f, lp2 = 0.0f, ph[4][3] = { { 0 } };
-    for (int i = 0; i < n; i++) {
-        float t = i / SR, s = 0.0f;
-        // the lantern: a soft breath of flame, no hiss
-        lp += (noise() - lp) * 0.10f; lp2 += (lp - lp2) * 0.10f;
-        s += lp2 * 2.6f * (1.0f - expf(-t * 40.0f)) * expf(-t * 6.0f);
-        // ding-ding: the cart's bell
-        s += bell(t, 0.06f, 1568.0f, 6.0f) * 0.42f + bell(t, 0.06f, 2093.0f, 8.0f) * 0.20f;
-        s += bell(t, 0.24f, 1568.0f, 4.5f) * 0.42f + bell(t, 0.24f, 2093.0f, 6.0f) * 0.20f;
-        // a warm chord swelling under it, a new one at every other strike
-        float swell = t < 2.03f ? 0.25f + 0.75f * t / 2.03f : expf(-(t - 2.03f) * 4.0f);
-        for (int c = 0; c < 4; c++) {
-            float a = (t - padT[c]) / 0.06f, b = (padT[c + 1] - t) / 0.06f + 1.0f;    // short crossfades
-            a = a < 0 ? 0 : a > 1 ? 1 : a; b = b < 0 ? 0 : b > 1 ? 1 : b;
-            for (int k = 0; k < 3; k++) {
-                ph[c][k] += padF[c][k] / SR; if (ph[c][k] >= 1.0f) ph[c][k] -= 1.0f;
-                s += (sinf(TWO_PI * ph[c][k]) + 0.22f * sinf(TWO_PI * 2.0f * ph[c][k])) * 0.17f * a * b * swell;
-            }
-        }
-        // the hook on a marimba: a round tone, its bar's high partial, a woody knock
-        for (unsigned k = 0; k < sizeof tune / sizeof tune[0]; k++) {
-            float u = t - tune[k].t;
-            if (u < 0.0f) continue;
-            float d = tune[k].t > 2.0f ? 4.5f : 7.0f, at = u < 0.003f ? u / 0.003f : 1.0f;
-            s += at * tune[k].v * (sinf(TWO_PI * tune[k].f * u) * expf(-u * d) * 0.62f
-                                 + sinf(TWO_PI * tune[k].f * 3.93f * u) * expf(-u * 26.0f) * 0.16f
-                                 + sinf(TWO_PI * 260.0f * u) * expf(-u * 80.0f) * 0.12f);
-        }
-        // gem glitter as the light breaks through
-        static const float glit[5] = { 2093.0f, 2637.0f, 3136.0f, 4186.0f, 5274.0f };
-        for (int k = 0; k < 5; k++) s += bell(t, 2.07f + k * 0.055f, glit[k], 10.0f) * 0.11f;
-        out[i] = s;
-    }
-}
-
 void sfx_render(int id, int16_t* out) {
     int n = sfx_length(id);
     float* buf = (float*)malloc(n * sizeof(float));
@@ -829,7 +775,6 @@ void sfx_render(int id, int16_t* out) {
     case SFX_BOSS_TICK:     renderBossTick(buf, n);     break;
     case SFX_BOSS_TIMEUP:   renderBossTimeUp(buf, n);   break;
     case SFX_GONG:          renderGong(buf, n);         break;
-    case SFX_GAME_START:    renderGameStart(buf, n);    break;
     case SFX_BREAK_STONE2: case SFX_BREAK_STONE3:
         renderBreakStone(buf, n, id - SFX_BREAK_STONE2 + 1); break;
     case SFX_BREAK_METAL1: case SFX_BREAK_METAL2: case SFX_BREAK_METAL3:

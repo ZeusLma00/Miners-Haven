@@ -400,7 +400,6 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
         if (skip && t > 4) { endIntro(); if (play) play(SFX_INTRO_LOGO); }
         else {
             t++;
-            if (t == 1 && play) play(SFX_GAME_START);          // the game just opened (its tune is timed to the strikes)
             if (t == T_HIT1 || t == T_HIT2 || t == T_HIT3) {
                 if (play) play(SFX_INTRO_STRIKE);
                 float k = t == T_HIT3 ? 1.5f : 1.0f;
