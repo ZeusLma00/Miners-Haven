@@ -91,7 +91,7 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 ### Release file names (chase's rule)
 - `.3dsx` = debug only: `3DMH Dev Debug Build Vx.y.z.3dsx`, built with
   `make APP_DESCRIPTION="3DMH Dev Debug Build Vx.y.z"`.
-  It is only for chase and the agents: don't offer it to players (chase, Dec 21).
+  Published next to the .cia for people who want to debug test; the in-game updater only ever uses the .cia (chase, Dec 21).
 - `.cia` = real play: `MinersHaven3D Vx.y.z.cia`, normal description.
 - Agents can't publish GitHub Releases; chase does that by hand. Patch notes
   are SLIM: a few short player-facing lines, no technical detail.
