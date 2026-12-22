@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
         { 40, "title_1_first_strike" }, { 100, "title_2_cracks" }, { 128, "title_3_shatter" },
         { 140, "title_3b_burst" }, { 172, "title_4_letters" }, { 207, "title_5_haven_slam" },
         { 221, "title_5b_3d_flies_out" }, { 231, "title_5c_3d_lands" }, { 248, "title_6_shine" }, { 0, 0 } };
-    TitleInfo in = { 0, { 0, 0, 0, 0 }, "Continue - Haven World - Floor 12", "v.6" };
+    TitleInfo in = { 0, { 0, 0, 0 }, "Continue - Haven World - Floor 12", "v.6" };
     fakeMs = 300 * 1000; sceneryUpdate();
     titleStart(&in);
     int s = 0;
@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
     static const char* cn[5] = { "Haven World", "Crimson World", "Frost World", "Fungal World", "Celestial World" };
     for (int w = 0; w < 5; w++) {
         TitleInfo i2 = in;
-        i2.world = w; i2.look[0] = w; i2.look[1] = w * 2; i2.look[2] = w; i2.look[3] = w;
+        i2.world = w; i2.look[0] = w; i2.look[1] = w * 2; i2.look[2] = w;
         snprintf(i2.line, sizeof i2.line, "Continue - %s - Floor %d", cn[w], 20 + w * 17);
         fakeMs = (u64)(w == 0 ? 900 : worldSecs[w]) * 1000; sceneryUpdate();
         titleStart(&i2);

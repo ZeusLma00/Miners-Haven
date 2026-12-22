@@ -344,6 +344,7 @@ void titleStart(const TitleInfo* in) {
 }
 
 bool titleActive(void) { return phase != PH_DONE; }
+bool titleIntroDone(void) { return phase != PH_INTRO; }
 
 int titleMusic(void) {
     if (phase == PH_IDLE || phase == PH_SLOTS || phase == PH_MENU || phase == PH_COOP) return MUS_TITLE;
@@ -780,7 +781,7 @@ void titleDrawTopEye(float eye) {
         if (k->used && !k->damaged) { world = k->world; look = k->look; }
     }
     if (world != skyWorld) { skyWorld = world; skyFade = 10; }
-    scenerySetLook(look[0], look[1], look[2], look[3]);
+    scenerySetLook(look[0], look[1], look[2]);
     scenerySetWorld(world);
     drawOutsideBack(frame + 4000);
     // the miner strolls along the ground under the logo
@@ -945,7 +946,7 @@ static void chooseSlot(void (*play)(int)) {
     chosenSlot = id;
     if (S && S->used && !S->damaged) {
         info.world = S->world;
-        for (int i = 0; i < 4; i++) info.look[i] = S->look[i];
+        for (int i = 0; i < 3; i++) info.look[i] = S->look[i];
     } else {
         memset(info.look, 0, sizeof info.look);       // a new miner
     }
@@ -1076,7 +1077,7 @@ static void drawCard(int row, float x, float y) {
         const unsigned char* oc = WORLD_ORE[S->world < 0 || S->world > 4 ? 0 : S->world][0];
         R(px, py + ph - 6, pw, 6, oc[0] / 3, oc[1] / 3, oc[2] / 3, 255);   // world-tinted floor
         int pose = sel && phase == PH_SLOTS ? idleT : 0;
-        drawMinerPreview(px + pw / 2, py + ph - 2, 2, pose, S->look[0], S->look[1], S->look[2], S->look[3]);
+        drawMinerPreview(px + pw / 2, py + ph - 2, 2, pose, S->look[0], S->look[1], S->look[2]);
     } else {
         R(px + 11, py + 19, 12, 3, 160, 130, 90, 220);                   // a chalk "+"
         R(px + 15, py + 15, 4, 11, 160, 130, 90, 220);
@@ -1203,7 +1204,7 @@ void titleDrawBottom(void) {
                                        (t >= T_HIT3 - 4 && t < T_HIT3 + 6));
     if (phase == PH_LEAVE) swing = (leaveT / 6) % 2 == 0;
     int pose = swing ? 190 : (phase == PH_INTRO ? 0 : frame);    // drawMinerPreview: 0 = raised, 190 = swung
-    drawMinerPreview(160 + ox, 198 + oy, 3, pose, info.look[0], info.look[1], info.look[2], info.look[3]);
+    drawMinerPreview(160 + ox, 198 + oy, 3, pose, info.look[0], info.look[1], info.look[2]);
 
     drawChunks(true);
     drawParts(true, ox, oy);

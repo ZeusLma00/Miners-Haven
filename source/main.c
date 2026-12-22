@@ -28,6 +28,7 @@
 #if defined(__has_include)
 #if __has_include("settings.h")
 #include "settings.h"
+#include "battery.h"
 #define HAVE_SETTINGS 1
 #endif
 #endif
@@ -1013,18 +1014,13 @@ static int achBonusPct(void) {
 #endif
 }
 static int  looksUnlockedCount(void);
-static bool achAllSolo(void) {         // the Prism Pick: every achievement except the co-op ones
-    for (int i = 0; i < NUM_ACH; i++) if (!achDone[i] && !achIsCoop(i)) return false;
-    return true;
-}
-
 // ===================================================================
-//  Wardrobe: characters, hats, outfits and pickaxe skins. Cosmetic only.
+//  Wardrobe: characters, hats and outfits. Cosmetic only.
 //  Unlocked by achievements, bosses, worlds and other progress; worn in
 //  the Shop's WARDROBE tab. Art is in scenery.c (same order as here).
 // ===================================================================
-enum { UL_FREE, UL_ACH, UL_WORLD, UL_BOSSES, UL_GOLDEN, UL_FISH, UL_ALLACH, UL_DRIP };
-enum { LOOK_CHAR, LOOK_HAT, LOOK_OUTFIT, LOOK_PICK, NUM_LOOK_SLOTS };
+enum { UL_FREE, UL_ACH, UL_WORLD, UL_BOSSES, UL_GOLDEN, UL_FISH, UL_DRIP };
+enum { LOOK_CHAR, LOOK_HAT, LOOK_OUTFIT, NUM_LOOK_SLOTS };
 typedef struct {
     const char* name;
     int kind;            // UL_*
@@ -1083,23 +1079,9 @@ static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
     { "Mycelium Mantle",   UL_ACH,    "fungal_key",    0, "Beat Fungal World's final boss" },
     { "Star Voyager Suit", UL_ACH,    "celestial_key", 0, "Beat Celestial World's final boss" },
 };
-static const LookInfo LOOK_PICKS[NUM_PICKSKINS] = {
-    { "Crafted Pickaxe", UL_FREE,  0, 0, "" },        // you hold the pickaxe you crafted; the skins below need a rebirth too
-    { "Golden Pick",    UL_ACH,    "pick_1", 0, "Craft your first pickaxe" },
-    { "Candy Cane",     UL_ACH,    "pet_1", 0, "Adopt a pet" },
-    { "Crystal Pick",   UL_ACH,    "floor_100", 0, "Reach floor 100" },
-    { "Flame Pick",     UL_ACH,    "crit_100", 0, "Land 100 critical hits" },
-    { "Bone Pick",      UL_BOSSES, 0, 25, "Defeat 25 bosses" },
-    { "Eternium Edge",  UL_ACH,    "pick_max", 0, "Craft the Eternium Pickaxe" },
-    { "Starfall Pick",  UL_ACH,    "money_1t", 0, "Earn $1 trillion in total" },
-    { "Prism Pick",     UL_ALLACH, 0, 0, "Unlock every solo achievement" },
-    { "Fishbone Pick",  UL_ACH,    "fish_500", 0, "Catch 500 fish" },
-    { "Skeleton Key",   UL_ACH,    "key_1", 0, "Earn your first world key" },
-    { "Couture Pick",   UL_ACH,    "looks_30", 0, "Unlock 30 Wardrobe items" },
-};
-static const LookInfo* const LOOKS[NUM_LOOK_SLOTS] = { LOOK_CHARS, LOOK_HATS, LOOK_OUTFITS, LOOK_PICKS };
-static const int LOOK_N[NUM_LOOK_SLOTS] = { NUM_CHARACTERS, NUM_HATS, NUM_OUTFITS, NUM_PICKSKINS };
-static const char* const LOOK_SLOT_NAMES[NUM_LOOK_SLOTS] = { "CHARACTER", "HAT", "OUTFIT", "PICKAXE SKIN" };
+static const LookInfo* const LOOKS[NUM_LOOK_SLOTS] = { LOOK_CHARS, LOOK_HATS, LOOK_OUTFITS };
+static const int LOOK_N[NUM_LOOK_SLOTS] = { NUM_CHARACTERS, NUM_HATS, NUM_OUTFITS };
+static const char* const LOOK_SLOT_NAMES[NUM_LOOK_SLOTS] = { "CHARACTER", "HAT", "OUTFIT" };
 
 static int  lookSel[NUM_LOOK_SLOTS];       // what you wear (saved as look.*)
 static int  wardBrowse[NUM_LOOK_SLOTS];    // what the Wardrobe shows (can be a locked try-on)
@@ -2703,7 +2685,7 @@ static int buildTitleSlots(int kind, TitleSlot* out) {
         for (int c = 0; c < NUM_CAVES; c++)
             if (strcmp(ss->cave, CAVES[c].name) == 0 || strcmp(ss->cave, CAVE_OLD_NAMES[c]) == 0) T->world = c;
         if (T->world > 4) T->world = 4;                 // title.c draws 5 worlds
-        for (int k = 0; k < 4 && k < NUM_LOOK_SLOTS; k++)
+        for (int k = 0; k < NUM_LOOK_SLOTS; k++)
             T->look[k] = ss->look[k] < LOOK_N[k] ? ss->look[k] : 0;
         snprintf(T->name, sizeof T->name, "%s", CAVES[T->world].name);
         if (ss->rebirths > 0) snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", ss->floor, ss->rebirths);
@@ -2759,7 +2741,7 @@ static void openTitle(bool coopLobby) {
     memset(&ti, 0, sizeof ti);
     if (li >= 0 && titleSlots[li].used && !titleSlots[li].damaged) {
         ti.world = titleSlots[li].world;
-        for (int s = 0; s < 4; s++) ti.look[s] = titleSlots[li].look[s];
+        for (int s = 0; s < NUM_LOOK_SLOTS; s++) ti.look[s] = titleSlots[li].look[s];
         snprintf(ti.line, sizeof ti.line, "Last played: Save %d - %s", last, titleSlots[li].name);
     } else if (n > 0) {
         snprintf(ti.line, sizeof ti.line, n == 1 ? "1 save" : "%d saves", n);
@@ -3874,9 +3856,9 @@ bool mhcRebirthEligible(char* why, int n) {
     return true;
 }
 void mhcStartRebirth(void) { startRebirth(); }
-// look[3] as the 3D models and co-op read it: a skin (1..), or -(2 + tier) = the crafted pickaxe you hold
-static int lookPickCode(void) { return lookSel[LOOK_PICK] > 0 ? lookSel[LOOK_PICK] : -(2 + pickTier); }
-void mhcGetLook(int look[4]) { for (int i = 0; i < 4; i++) look[i] = i < NUM_LOOK_SLOTS ? lookSel[i] : 0; look[LOOK_PICK] = lookPickCode(); }
+// look[3] as the 3D models and co-op read it: -(2 + tier) = the crafted tool you hold
+static int lookPickCode(void) { return -(2 + pickTier); }
+void mhcGetLook(int look[4]) { for (int i = 0; i < NUM_LOOK_SLOTS; i++) look[i] = lookSel[i]; look[3] = lookPickCode(); }
 void mhcPack(int* used, int* cap) { *used = backpackOre(); *cap = backpackCap(); }
 // trading on the Co-op tab (coop.c)
 int  mhcOreTypes(void) { return NUM_TYPES; }
@@ -4576,7 +4558,6 @@ static bool lookUnlocked(int slot, int i) {
     if (slot < 0 || slot >= NUM_LOOK_SLOTS || i < 0 || i >= LOOK_N[slot]) return false;
     const LookInfo* L = &LOOKS[slot][i];
     if (L->kind == UL_FREE || looksCheat) return true;
-    if (slot == LOOK_PICK && rebirths < 1) return false;         // pickaxe skins open up after your first rebirth
     switch (L->kind) {
         case UL_ACH:
             return lookAch(slot, i) >= 0 && achDone[lookAch(slot, i)];
@@ -4584,7 +4565,6 @@ static bool lookUnlocked(int slot, int i) {
         case UL_BOSSES: return statBosses >= L->n;
         case UL_GOLDEN: return statGolden >= L->n;
         case UL_FISH:   return statFish >= L->n;
-        case UL_ALLACH: return achAllSolo();
         case UL_DRIP:   return dripSpecies() >= L->n;
     }
     return false;
@@ -4672,7 +4652,7 @@ static void looksTick(void) {                          // every frame: tell the 
         if (!lookUnlocked(s, lookSel[s])) lookSel[s] = 0;
         if (!inWardrobe) wardBrowse[s] = lookSel[s];
     }
-    scenerySetLook(lookSel[LOOK_CHAR], lookSel[LOOK_HAT], lookSel[LOOK_OUTFIT], lookSel[LOOK_PICK]);
+    scenerySetLook(lookSel[LOOK_CHAR], lookSel[LOOK_HAT], lookSel[LOOK_OUTFIT]);
     if (frameCount % 30 != 15 || toastTimer > 0) return;
     for (int s = 0; s < NUM_LOOK_SLOTS; s++)
         for (int i = 0; i < LOOK_N[s]; i++) {
@@ -6387,6 +6367,8 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
                 places3dSay(NPC_WILLOW, petActive >= 0 ? "How's your buddy doing?" : "Which one catches your eye?");
             }
         }
+        else if (nearPortal()) { menu = MENU_CAVES; menuSel = curCave; invOpen = false; playSfx(SFX_SHOP_OPEN); }
+        else if (nearDoor())  enterRoom();             // the Rebirth Room
         else if (nearAlch())  { menu = MENU_ALCH;  menuSel = 0; invOpen = false; playSfx(SFX_ALCH_OPEN); }
         else if (nearBoard())    { menu = MENU_STATS; statsTab = 0; menuSel = 0; invOpen = false; resetConfirm = false; }
         else if (nearTrophies()) { menu = MENU_STATS; statsTab = 1; menuSel = 0; invOpen = false; }
@@ -6428,11 +6410,9 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         else if (nearTrophies()) openTrophyMenu();
     }
 
-    // ---- X: doors, portals, the rail cart ----
+    // ---- X: the rail cart ----
     if ((kDown & KEY_X) && !lHeld) {
-        if (nearDoor())        enterRoom();
-        else if (nearPortal()) { menu = MENU_CAVES; menuSel = curCave; invOpen = false; }
-        else if (c3CanRide(&g3)) {                     // Mine Cart upgrade: ride the rails
+        if (c3CanRide(&g3)) {                     // Mine Cart upgrade: ride the rails
             c3p.riding = true;
             float face = -c3FloorFrontZ(&g3);   // blocks from the mouth to the dig
             c3p.rideDir = c3DistToTown() > face * 0.5f ? 1.0f : -1.0f;               // deep half: up, else down
@@ -6804,7 +6784,7 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
     int sp = r3Spot(c3p.x, c3p.z);
     if ((kDown & KEY_A) && sp == R3_SPOT_GUIDE) roomTalk();
     if ((kDown & KEY_A) && sp == R3_SPOT_ALTAR) { roomPrompt = PROMPT_ALTAR; playSfx(SFX_ALCH_OPEN); }
-    if (((kDown & KEY_X) && sp == R3_SPOT_DOOR) || r3InPortal(c3p.x, c3p.z)) leaveRoom();
+    if (((kDown & (KEY_A | KEY_B)) && sp == R3_SPOT_DOOR) || r3InPortal(c3p.x, c3p.z)) leaveRoom();
 }
 
 // Top screen camera: slides down into the depth view once you've been mining
@@ -8053,7 +8033,7 @@ static void drawHallLabels(void) {
     drawTextf(AL_RIGHT, 396, 226, 0.36f, white(), "TOWN >");
 }
 
-// Wardrobe tab: a tall mirror with your miner on the left, the four
+// Wardrobe tab: a tall mirror with your miner on the left, the three
 // look slots on the right. Browsing a locked item tries it on in the mirror.
 static void drawWardrobeTab(void) {
     rect(24, 42, 116, 168, 30, 22, 16, 255);                 // mirror: dark wood frame
@@ -8064,7 +8044,7 @@ static void drawWardrobeTab(void) {
     rect(29, 186, 106, 19, 92, 66, 44, 255);                 // floorboards
     rect(29, 186, 106, 1, 128, 96, 62, 255);
     rect(29, 195, 106, 1, 70, 50, 34, 255);
-    drawMinerPreview(74, 198, 4, frameCount, wardBrowse[0], wardBrowse[1], wardBrowse[2], wardBrowse[3]);
+    drawMinerPreview(74, 198, 4, frameCount, wardBrowse[0], wardBrowse[1], wardBrowse[2]);
     bool tryOn = false;
     for (int s = 0; s < NUM_LOOK_SLOTS; s++) if (!lookUnlocked(s, wardBrowse[s])) tryOn = true;
     if (tryOn) {
@@ -8073,7 +8053,7 @@ static void drawWardrobeTab(void) {
     }
 
     for (int s = 0; s < NUM_LOOK_SLOTS; s++) {
-        float y = 44 + s * 38;
+        float y = 50 + s * 46;
         bool sel = (s == menuSel);
         int id = wardBrowse[s];
         bool open = lookUnlocked(s, id);
@@ -8087,12 +8067,10 @@ static void drawWardrobeTab(void) {
         drawTextf(AL_RIGHT, 370, y, 0.34f, C2D_Color32(200, 180, 150, 255), "%d / %d", id + 1, LOOK_N[s]);
         drawTextf(AL_LEFT, 152, y + 9, 0.46f, open ? white() : grey(), sel ? "< %s >" : "%s", LOOKS[s][id].name);
         if (open) drawTextf(AL_LEFT, 152, y + 21, 0.34f, green(), "Wearing");
-        else if (s == LOOK_PICK && rebirths < 1) drawTextf(AL_LEFT, 152, y + 21, 0.34f, red(), "Locked: Rebirth once to use skins");
         else      drawTextf(AL_LEFT, 152, y + 21, 0.34f, red(), "Locked: %s", LOOKS[s][id].how);
-        if (s == LOOK_PICK) drawPickSkinIcon(354, y + 13, 2, id, frameCount);
     }
     drawTextf(AL_CENTER, 260, 196, 0.38f, gold(), "Looks unlocked: %d / %d", looksUnlockedCount(),
-              NUM_CHARACTERS + NUM_HATS + NUM_OUTFITS + NUM_PICKSKINS);
+              NUM_CHARACTERS + NUM_HATS + NUM_OUTFITS);
     drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: slot   A/R: next   Y/L: back   B: close");
 }
 
@@ -8742,8 +8720,8 @@ static void drawTownScene(void) {
     if (nearSeller())      { hint = "A: Sell everything    Y: Choose what to sell"; hintCol = white(); }
     else if (nearShop())   { hint = "A: Open shop"; hintCol = white(); }
     else if (nearAlch())   { hint = "A: Alchemist"; hintCol = white(); }
-    else if (nearPortal()) { hint = "X: Choose a world"; hintCol = white(); }
-    else if (nearDoor())   { hint = "X: Enter the Rebirth Room"; hintCol = purple(); }
+    else if (nearPortal()) { hint = "A: Choose a world"; hintCol = white(); }
+    else if (nearDoor())   { hint = "A: Enter the Rebirth Room"; hintCol = purple(); }
     else if (nearBoard())    { hint = "A: Read the Stats Board"; hintCol = white(); }
     else if (nearTrophies()) { hint = "A: Hall of Fame    Y: Arrange the Trophy Walk"; hintCol = gold(); }
     else if (nearQuestBoard()) { hint = anyQuestReady() ? "A: Claim your quest reward!" : "A: Read the Quest Board"; hintCol = anyQuestReady() ? gold() : white(); }
@@ -8863,7 +8841,7 @@ static void drawTownHud(void) {
     // (no dark band: the outlined text reads fine over the 3D world)
 
     if (noticeTimer > 0)
-        drawTextf(AL_CENTER, 200, 218, 0.42f, purple(), "Rebirthing has been unlocked! Walk to the right and press X.");
+        drawTextf(AL_CENTER, 200, 218, 0.42f, purple(), "Rebirthing has been unlocked! Walk to the right and press A.");
     if (keyBanner > 0) {                     // a world key: slides in, bobs, fades out
         int age = 360 - keyBanner;
         float in = age < 20 ? age / 20.0f : 1.0f;
@@ -8996,8 +8974,8 @@ static void hint3d(char* out, size_t n, u32* col) {
     else if (spot3 == SPOT_WARDROBE) { snprintf(out, n, "A: Change your look"); *col = gold(); }
     else if (spot3 == SPOT_PETS)     { snprintf(out, n, petIntroSeen ? "A: See Willow's pets" : "A: Talk to Willow"); *col = C2D_Color32(255, 190, 150, 255); }
     else if (nearAlch())   { snprintf(out, n, "A: Alchemist"); *col = white(); }
-    else if (nearPortal()) { snprintf(out, n, "X: Choose a world"); *col = white(); }
-    else if (nearDoor())   { snprintf(out, n, "X: Enter the Rebirth Room"); *col = purple(); }
+    else if (nearPortal()) { snprintf(out, n, "A: Choose a world"); *col = white(); }
+    else if (nearDoor())   { snprintf(out, n, "A: Enter the Rebirth Room"); *col = purple(); }
     else if (nearBoard())    { snprintf(out, n, "A: Ore collection + more stats"); *col = white(); }
     else if (nearTrophies()) { snprintf(out, n, "A: Hall of Fame    Y: Arrange the Trophy Walk"); *col = gold(); }
     else if (nearQuestBoard()) { snprintf(out, n, anyQuestReady() ? "A: Claim your quest reward!" : "A: Open the Quest Board"); *col = anyQuestReady() ? gold() : white(); }
@@ -9222,7 +9200,7 @@ static void drawRoomHud3(float iod) {
             bool here = sp == k && roomPrompt == PROMPT_NONE;
             const char* name = k == R3_SPOT_GUIDE ? "THE GUIDE" : k == R3_SPOT_ALTAR ? "STAR ALTAR" : "EXIT";
             drawTextf(AL_CENTER, sx, sy - 8, here ? 0.5f : 0.42f, here ? gold() : purple(), "%s", name);
-            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : k == R3_SPOT_ALTAR ? "A: Upgrade modifiers" : "X: Leave");
+            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : k == R3_SPOT_ALTAR ? "A: Upgrade modifiers" : "A: Leave");
         }
     drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
     // the guide speaks (the choice itself is on the touch screen too)
@@ -9260,7 +9238,7 @@ static void drawRoomHud3(float iod) {
             drawTextf(AL_LEFT, 34, 192, 0.4f, grey(), "You will all be reborn together.");
         }
     } else if (gSettings.showControls) {
-        const char* h = sp == R3_SPOT_GUIDE ? "A: Speak to the guide" : sp == R3_SPOT_DOOR ? "X: Leave the Rebirth Room"
+        const char* h = sp == R3_SPOT_GUIDE ? "A: Speak to the guide" : sp == R3_SPOT_DOOR ? "A: Leave the Rebirth Room"
                       : sp == R3_SPOT_ALTAR ? "A: The Star Altar (modifier upgrades)"
                                             : "Walk up the carpet to the guide";
         drawTextf(AL_CENTER, 200, 220, 0.42f, grey(), "%s", h);
@@ -10767,6 +10745,8 @@ static void drawFx(float cx, float cy) {
 // ===================================================================
 static bool paused;
 static int  pauseSel;
+static int  pauseAsk;                    // PA_TITLE / PA_QUIT while "Are you sure?" is up, else PA_NONE
+static bool pauseYes;                    // the highlighted answer (starts on No)
 enum { PA_NONE, PA_RESUME, PA_SETTINGS, PA_TITLE, PA_QUIT, NUM_PAUSE };
 // Teleport (Home tab buttons): in the cave -> the plaza; in town -> in front of the floor you're digging.
 // Not from a room (Shop, Rebirth Room), the Mine Cart, or while fishing.
@@ -10793,9 +10773,26 @@ static const char* pauseLabel(int item) {
 #define PAUSE_BTN_W 240
 #define PAUSE_BTN_H 32
 #define PAUSE_BTN_GAP 38
-// Returns PA_TITLE / PA_QUIT when main() has to act, else PA_NONE
+// "Are you sure?": No sits over the old buttons and Yes below them, so a double tap can't quit
+#define ASK_NO_Y  134
+#define ASK_YES_Y 180
+// Returns PA_TITLE / PA_QUIT when main() has to act (after "Are you sure?"), else PA_NONE
 static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
     if (settingsActive()) { settingsInput(kDown, kHeld, touch, playSfx); return PA_NONE; }
+    if (pauseAsk) {
+        int ans = -1;                                            // 1 yes, 0 no
+        if (kDown & (KEY_START | KEY_B)) ans = 0;
+        else if (kDown & KEY_A) ans = pauseYes;
+        else if (kDown & KEY_TOUCH) {
+            if (inRect(touch, PAUSE_BTN_X, ASK_NO_Y, PAUSE_BTN_W, PAUSE_BTN_H)) ans = 0;
+            else if (inRect(touch, PAUSE_BTN_X, ASK_YES_Y, PAUSE_BTN_W, PAUSE_BTN_H)) ans = 1;
+        } else if (kDown & (KEY_DUP | KEY_CPAD_UP | KEY_DDOWN | KEY_CPAD_DOWN)) { pauseYes = !pauseYes; playSfx(SFX_CURSOR); }
+        if (ans < 0) return PA_NONE;
+        int act = ans ? pauseAsk : PA_NONE;
+        pauseAsk = PA_NONE;
+        playSfx(ans ? SFX_TAB : SFX_CURSOR);
+        return act;
+    }
     int pick = PA_NONE;
     if (kDown & (KEY_START | KEY_B)) { paused = false; playSfx(SFX_CURSOR); return PA_NONE; }
     if (kDown & (KEY_DUP | KEY_CPAD_UP))     { pauseSel = (pauseSel + NUM_PAUSE - 2) % (NUM_PAUSE - 1); playSfx(SFX_CURSOR); }
@@ -10806,12 +10803,19 @@ static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
             if (inRect(touch, PAUSE_BTN_X, PAUSE_BTN_Y + i * PAUSE_BTN_GAP, PAUSE_BTN_W, PAUSE_BTN_H)) { pauseSel = i; pick = PA_RESUME + i; }
     if (pick == PA_RESUME)   { paused = false; playSfx(SFX_CURSOR); }
     if (pick == PA_SETTINGS) { settingsOpen(); playSfx(SFX_TAB); }
-    if (pick == PA_TITLE || pick == PA_QUIT) { playSfx(SFX_TAB); return pick; }
+    if (pick == PA_TITLE || pick == PA_QUIT) { pauseAsk = pick; pauseYes = false; playSfx(SFX_TAB); }   // asks first
     return PA_NONE;
+}
+static void drawPauseButton(float y, bool on, const char* label) {
+    rect(PAUSE_BTN_X, y, PAUSE_BTN_W, PAUSE_BTN_H, on ? 92 : 46, on ? 66 : 36, on ? 34 : 30, 255);
+    rect(PAUSE_BTN_X, y, PAUSE_BTN_W, 2, on ? 255 : 120, on ? 200 : 96, on ? 70 : 50, 255);
+    rect(PAUSE_BTN_X, y + PAUSE_BTN_H - 2, PAUSE_BTN_W, 2, 20, 14, 10, 255);
+    drawTextf(AL_CENTER, 160, y + 6, 0.55f, on ? C2D_Color32(255, 230, 150, 255) : white(), "%s", label);
 }
 static void drawPauseTop(void) {
     if (settingsActive()) { settingsDrawTop(); return; }
     rect(0, 0, 400, 240, 0, 0, 0, 120);
+    batteryDraw(394, 6);
     rect(120, 84, 160, 56, 20, 16, 30, 230);
     rect(120, 84, 160, 2, 200, 150, 60, 255);
     rect(120, 138, 160, 2, 200, 150, 60, 255);
@@ -10824,22 +10828,28 @@ static void drawPauseBottom(void) {
     rect(0, 0, 320, 24, 60, 40, 24, 255);
     rect(0, 24, 320, 2, 200, 150, 60, 255);
     drawTextf(AL_CENTER, 160, 4, 0.5f, gold(), "Paused");
+    if (pauseAsk) {
+        drawTextf(AL_CENTER, 160, 48, 0.75f, gold(), "Are you sure?");
+        drawTextf(AL_CENTER, 160, 80, 0.45f, white(), pauseAsk == PA_QUIT ? "This closes the game." : coopActive() ? "You'll leave your team." : "You'll go back to the title screen.");
+        drawTextf(AL_CENTER, 160, 98, 0.45f, grey(), "Your progress gets saved first.");
+        drawPauseButton(ASK_NO_Y, !pauseYes, "No, keep playing");
+        drawPauseButton(ASK_YES_Y, pauseYes, pauseLabel(pauseAsk));
+        drawTextf(AL_CENTER, 160, 222, 0.38f, grey(), "Up/Down: choose   A: select   B: go back");
+        return;
+    }
     for (int i = 0; i < NUM_PAUSE - 1; i++) {
         float y = PAUSE_BTN_Y + i * PAUSE_BTN_GAP;
-        bool on = i == pauseSel;
-        rect(PAUSE_BTN_X, y, PAUSE_BTN_W, PAUSE_BTN_H, on ? 92 : 46, on ? 66 : 36, on ? 34 : 30, 255);
-        rect(PAUSE_BTN_X, y, PAUSE_BTN_W, 2, on ? 255 : 120, on ? 200 : 96, on ? 70 : 50, 255);
-        rect(PAUSE_BTN_X, y + PAUSE_BTN_H - 2, PAUSE_BTN_W, 2, 20, 14, 10, 255);
-        drawTextf(AL_CENTER, 160, y + 6, 0.55f, on ? C2D_Color32(255, 230, 150, 255) : white(), "%s", pauseLabel(PA_RESUME + i));
+        drawPauseButton(y, i == pauseSel, pauseLabel(PA_RESUME + i));
     }
     drawTextf(AL_CENTER, 160, 222, 0.38f, grey(), "START / B: resume");
 }
 
 // ===================================================================
-//  Performance meter (Settings > Show FPS): frames per second, and how long
+//  Performance meter (Settings > Show FPS, debug builds only): frames per second, and how long
 //  the last frames took on the CPU (game logic + building the draw lists)
 //  and on the GPU. 60 fps = 16.7 ms a frame; the bigger of CPU/GPU decides.
 // ===================================================================
+#if DEBUG_CHEATS
 static u64   perfLoopTick, perfDrawTick;   // start of this frame / of its drawing
 static float perfUpdMs, perfCpuMs, perfGpuMs, perfFps = 60.0f;
 static float perfWorstMs;                  // slowest CPU frame in the last second
@@ -10866,6 +10876,15 @@ static void perfDrawEnd(void) {
         perfSecStart = now;
     }
 }
+static void drawPerfMeter(void) {
+    if (!gSettings.showFps) return;
+    u32 c = perfFps >= 57.0f ? C2D_Color32(140, 238, 140, 255) : perfFps >= 45.0f ? C2D_Color32(255, 215, 110, 255) : C2D_Color32(255, 125, 120, 255);
+    rect(272, 182, 124, 30, 0, 0, 0, 150);
+    drawTextf(AL_RIGHT, 392, 183, 0.38f, c, "%d fps", (int)(perfFps + 0.5f));
+    drawTextf(AL_RIGHT, 392, 197, 0.32f, white(), "CPU %.1f (max %.0f)  GPU %.1f ms", perfCpuMs, perfWorstMs, perfGpuMs);
+}
+#endif
+
 // Debug builds (DEBUG_CHEATS 1): a small reminder in the top screen's bottom-left corner
 static void drawDebugBadge(void) {
 #if DEBUG_CHEATS
@@ -10874,14 +10893,6 @@ static void drawDebugBadge(void) {
     rect(2, 225, 2, 13, 255, 110, 110, 255);              // red edge
     drawTextf(AL_LEFT, 7, 226, 0.34f, C2D_Color32(255, 150, 150, 255), "DEBUG MODE");
 #endif
-}
-
-static void drawPerfMeter(void) {
-    if (!gSettings.showFps) return;
-    u32 c = perfFps >= 57.0f ? C2D_Color32(140, 238, 140, 255) : perfFps >= 45.0f ? C2D_Color32(255, 215, 110, 255) : C2D_Color32(255, 125, 120, 255);
-    rect(272, 182, 124, 30, 0, 0, 0, 150);
-    drawTextf(AL_RIGHT, 392, 183, 0.38f, c, "%d fps", (int)(perfFps + 0.5f));
-    drawTextf(AL_RIGHT, 392, 197, 0.32f, white(), "CPU %.1f (max %.0f)  GPU %.1f ms", perfCpuMs, perfWorstMs, perfGpuMs);
 }
 
 // ===================================================================
@@ -10912,6 +10923,7 @@ int main(void) {
     srand(time(NULL));
     audioInit();
     saveSlotsInit();                    // save slots: the game is loaded once you pick one on the title
+    batteryInit();                      // battery % on the title and pause screens (battery.c)
     settingsInit();                     // settings.cfg (look speed, volumes, hide controls...)
     resetToNewGame();
     bool slotLoaded = false;
@@ -10919,7 +10931,9 @@ int main(void) {
     saveWorkerStart();
 
     while (aptMainLoop()) {
+#if DEBUG_CHEATS
         perfFrameStart();
+#endif
         hidScanInput();
         u32 kDown = hidKeysDown();
         u32 kHeld = hidKeysHeld();
@@ -11000,11 +11014,13 @@ int main(void) {
                 C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
                 C2D_SceneBegin(top);
                 titleDrawTopEye(st3 ? -sl : 0.0f);
+                if (titleIntroDone()) batteryDraw(394, 6);
                 drawDebugBadge();
                 if (st3) {
                     C2D_TargetClear(topR, C2D_Color32(0, 0, 0, 255));
                     C2D_SceneBegin(topR);
                     titleDrawTopEye(sl);
+                    if (titleIntroDone()) batteryDraw(394, 6);
                     drawDebugBadge();
                 }
             }
@@ -11019,7 +11035,7 @@ int main(void) {
         if (!slotLoaded) { startSlot(saveSlotActive()); slotLoaded = true; }
 
         // START: pause menu. Paused, your buttons only drive the menu.
-        if (!paused && (kDown & KEY_START) && fxTimer == 0) { paused = true; pauseSel = 0; playSfx(SFX_CURSOR); kDown = 0; }
+        if (!paused && (kDown & KEY_START) && fxTimer == 0) { paused = true; pauseSel = 0; pauseAsk = PA_NONE; playSfx(SFX_CURSOR); kDown = 0; }
         else if (paused) {
             int act = pauseInput(kDown, kHeld, touch);
             kDown = kHeld = 0;
@@ -11045,6 +11061,7 @@ int main(void) {
         if (coopTakeEnded()) {          // co-op game over (you or your partner left): save coop.sav, back to the title
             saveGame();
             saveWorkerWait();
+            paused = false;             // (the session can end while you're in the pause menu)
             slotLoaded = false;
             openTitle(true);
             continue;
@@ -11077,9 +11094,13 @@ int main(void) {
                       && menu == MENU_NONE && !coopLobbyOpen() && !paused;
         gfxSet3D(stereo);
 
+#if DEBUG_CHEATS
         perfUpdateEnd();
+#endif
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+#if DEBUG_CHEATS
         perfDrawStart();
+#endif
         C2D_TextBufClear(textBuf);
         if (scene == SCENE_TOWN || (scene == SCENE_ROOM && gfx3dReady())) gfx3dUpload();
         if (scene == SCENE_ROOM) room3dGpuUpload();
@@ -11094,15 +11115,19 @@ int main(void) {
         C2D_SceneBegin(bot);
         drawFx(160, 120);
         titleDrawFadeIn(320);
+#if DEBUG_CHEATS
         if (gSettings.showFps) {        // Settings > Show FPS
             C2D_SceneBegin(top);
             drawPerfMeter();
             if (stereo) { C2D_SceneBegin(topR); drawPerfMeter(); }
         }
+#endif
         C2D_SceneBegin(top);            // Debug mode reminder (bottom-left, both eyes)
         drawDebugBadge();
         if (stereo) { C2D_SceneBegin(topR); drawDebugBadge(); }
+#if DEBUG_CHEATS
         perfDrawEnd();
+#endif
         C3D_FrameEnd(0);
     }
 
@@ -11110,6 +11135,7 @@ int main(void) {
     saveWorkerStop();
     coopExit();
     audioExit();
+    batteryExit();
     C2D_TextBufDelete(textBuf);
     fish3dExit();
     room3dGpuExit();

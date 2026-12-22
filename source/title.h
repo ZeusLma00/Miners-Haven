@@ -9,12 +9,13 @@
 
 typedef struct {
     int world;                // 0..4 = curCave: whose sky the title shows
-    int look[4];              // character, hat, outfit, pickaxe skin (Wardrobe)
+    int look[3];              // character, hat, outfit (Wardrobe)
     char line[64];            // under the prompt, e.g. "Continue - Haven World - Floor 12"
     const char* version;      // small text in the corner, e.g. "v1.0.2"
 } TitleInfo;
 
 void titleStart(const TitleInfo* info);
+bool titleIntroDone(void);    // the intro animation is over (the title, its menus or the lobby show)
 bool titleActive(void);       // true until the player pressed A / START and the fade-out ended
 
 // Call once per frame while titleActive() (and for a few frames after, so the
@@ -43,7 +44,7 @@ typedef struct {
     int  id;                  // the save's number (saveslots.c)
     bool used, damaged;
     int  world;               // 0..4, sky + ore color on the card
-    int  look[4];             // that save's miner
+    int  look[3];             // that save's miner
     char name[32];            // "Haven World" (or "Empty")
     char line1[48];           // "Floor 37  -  Rebirth 2"
     char line2[48];           // "$1.2M  -  3h 12m played"

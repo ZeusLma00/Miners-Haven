@@ -27,7 +27,6 @@
 #define scenerySetLook      bk_scenerySetLook
 #define drawPlayerSprite    bk_drawPlayerSprite
 #define drawMinerPreview    bk_drawMinerPreview
-#define drawPickSkinIcon    bk_drawPickSkinIcon
 #define mineTheme           bk_mineTheme
 #define mineEmptyColor      bk_mineEmptyColor
 #define drawMineFrame       bk_drawMineFrame
@@ -59,7 +58,7 @@ void facSetup(int world, const int look[4], const int partnerLook[4], const bool
     for (int i = 0; i < 4; i++) { facLook[i] = look[i]; facPartner[i] = partnerLook[i]; }
     bk_sceneryUpdate();                 // facTime() is always noon: full daylight, no warm tint
     bk_scenerySetWorld(world);
-    bk_scenerySetLook(look[0], look[1], look[2], look[3]);
+    bk_scenerySetLook(look[0], look[1], look[2]);
     facTrophies = trophies;
     facNTrophies = nTrophies;
 }
@@ -114,11 +113,11 @@ void facBakeScenery(int id, int frame) {
         else if (id >= FAC_MINER && id < FAC_PARTNER + 4) {
             int k = (id - FAC_MINER) % 4;
             const int* lk = id >= FAC_PARTNER ? facPartner : facLook;
-            bk_scenerySetLook(lk[0], lk[1], lk[2], lk[3]);
+            bk_scenerySetLook(lk[0], lk[1], lk[2]);
             int legs = k == FAC_MINER_WALK ? 1 : 0;
             int pose = k == FAC_MINER_UP ? 1 : k == FAC_MINER_DOWN ? 2 : 0;
             sprUnlit = true;
-            drawMinerLook(x0 - 6, 190 - 21, 1, legs, false, pose, frame, lookChar, lookHat, lookOutfit, lookPick);
+            drawMinerLook(x0 - 6, 190 - 21, 1, legs, false, pose, lookChar, lookHat, lookOutfit);
             sprUnlit = false;
         }
         break;

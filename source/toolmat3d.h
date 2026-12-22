@@ -1,5 +1,5 @@
-// Tool materials (3D beta): what the crafted pickaxes and drills (and the Wardrobe's
-// pickaxe skins) are made of.
+// Tool materials (3D beta): what the crafted pickaxes and drills are
+// made of.
 //
 // Every part of a tool (handle, head, collar, gems, housing, bit...) gets a texture
 // tile painted here -- oak grain, twine, hammered copper, polished steel, diamond
@@ -22,8 +22,8 @@
 void toolmat3dBake(uint32_t* atlas);
 
 // The VoxCol.glow a tool's palette key should get: tool = wardrobe3d.c's model (0..17 the
-// crafted tools in main.c PICKS order, 18..28 the Wardrobe pickaxe skins), key 0..11
+// crafted tools in main.c PICKS order), key 0..11
 // (wardrobe3d.c KP(key)). A material slot (2..), or `glow` (0 / 1) for a part with no material.
-#define TM_TOOLS 29
+#define TM_TOOLS 18
 int  toolmat3dGlow(int tool, int key, int glow);
 

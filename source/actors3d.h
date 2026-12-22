@@ -35,7 +35,7 @@ typedef struct {
     float swing;               // 0 = idle, 0..1 = swing progress (pickaxes land at 0.36, drill pushes peak at 0.55)
     float swingFrom;           // the swing that this one cut short (its progress then; 0 = none): eases out of it
     float busy;                // 0..1: mining right now (eased). Drills hold up, thrust and spin their bit with it
-    int   look[4];             // character, hat, outfit, pickaxe code (wardrobe3d.h: -1 = empty hands, e.g. NPCs; -(2+tier) = crafted; 1.. = skin)
+    int   look[4];             // character, hat, outfit, pickaxe code (wardrobe3d.h: -1 = empty hands, e.g. NPCs; -(2+tier) = crafted)
     float light[3];            // lighting multiplier (c3LightAt, or 1,1,1 for full light)
     float headPitch;           // radians, + looks up
     int   frame;               // for idle breathing / prism colors

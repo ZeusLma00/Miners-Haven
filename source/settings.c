@@ -7,6 +7,9 @@
 #include "font.h"
 #include "sound.h"
 
+#ifndef DEBUG_CHEATS
+#define DEBUG_CHEATS 0
+#endif
 #define SETTINGS_PATH "sdmc:/3ds/MinersHaven3D/settings.cfg"
 
 Settings gSettings;
@@ -14,10 +17,18 @@ static bool open_;
 static int  sel;
 static int  flash;                 // frames of the "Saved" note after Defaults
 
-enum { ST_CAMERA, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_DETAIL, ST_FPS, ST_DEFAULTS, NUM_ST };
+enum { ST_CAMERA, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_DETAIL,
+#if DEBUG_CHEATS
+       ST_FPS,                     // debug builds only: the release has no FPS meter
+#endif
+       ST_DEFAULTS, NUM_ST };
 static const char* const NAMES[NUM_ST] = {
     "Camera view", "Show controls", "Building names", "Ore pop-ups", "Crosshair", "Screen shake",
-    "Look speed", "Invert look", "3D depth", "Music volume", "Sound volume", "Graphics detail", "Show FPS", "Reset to defaults",
+    "Look speed", "Invert look", "3D depth", "Music volume", "Sound volume", "Graphics detail",
+#if DEBUG_CHEATS
+    "Show FPS",
+#endif
+    "Reset to defaults",
 };
 static const char* const HELP[NUM_ST] = {
     "3rd person: camera behind you. 1st person: through your miner's eyes.",
@@ -32,7 +43,9 @@ static const char* const HELP[NUM_ST] = {
     "Music loudness.",
     "Loudness of mining, selling, menus and everything else.",
     "Low runs smoother on an Old 3DS: simpler trees and props, fewer particles.",
+#if DEBUG_CHEATS
     "Frames per second and how long each frame takes (CPU / GPU), top right.",
+#endif
     "Put every setting back the way it started.",
 };
 
@@ -94,7 +107,9 @@ static bool* boolOf(int row) {
     case ST_CROSS:    return &gSettings.crosshair;
     case ST_SHAKE:    return &gSettings.shake;
     case ST_INVERT:   return &gSettings.invertY;
+#if DEBUG_CHEATS
     case ST_FPS:      return &gSettings.showFps;
+#endif
     case ST_CAMERA:   return &gSettings.thirdPerson;
     default:          return NULL;
     }
@@ -117,7 +132,7 @@ static bool change(int row, int dir) {
 }
 
 #define ROW_Y0  28
-#define ROW_H   15              // 14 rows: 28 + 14 * 15 = 238
+#define ROW_H   15              // 14 rows in debug builds: 28 + 14 * 15 = 238
 #define ARROW_L 196             // "<" and ">" touch areas on the bottom screen
 #define ARROW_R 290
 

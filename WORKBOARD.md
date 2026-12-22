@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.8.1 menus: A opens Worlds + Rebirth, Save and quit asks first, FPS meter debug-only, battery meter, pickaxe skins removed | claude | claude/project-thread-ifouhn | main.c, settings.c, title.c, battery.c, scenery.c, wardrobe3d.c, toolmat3d.c, actors3d.c, net.h, MinersHaven3D.rsf | Dec 22 |
 
 ## Up next (unclaimed)
 
