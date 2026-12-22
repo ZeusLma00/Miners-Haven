@@ -43,6 +43,8 @@
 #include "bossmech.h"       // each world's boss fights its own way (chase #49)
 #include "rebmods.h"        // Rebirth Room modifiers + the Star Altar (chase #50)
 #include "gfx3d.h"
+#include "mesh3d.h"         // meshSetOriginZ
+#include "amb3d.h"          // amb3dKeep
 #include "room3d.h"         // the 3D Rebirth Room (room3d.c) and its GPU side
 #include "room3d_gpu.h"
 #include "wx3d.h"            // weather event props + the color they cast
@@ -6580,6 +6582,7 @@ static void boards3dFeed(void) {
 }
 
 // Runs every frame in town (menus open or not): the world keeps moving
+#define AMB_STEREO_KEEP 0.35f
 static void update3dWorld(void) {
     if (deny3Timer > 0) deny3Timer--;
     fill3d();
@@ -6632,6 +6635,8 @@ static void update3dWorld(void) {
     boards3dFeed();                                    // the Stats + Quest Boards' writing
     if (roomFade > 0) roomFade--;
     c3Detail = gSettings.detail;        // Settings > Graphics detail (chase #48)
+    amb3dKeep = osGet3DSliderState() > 0.01f ? AMB_STEREO_KEEP : 1.0f;   // 3D slider up: everything is drawn twice, so fewer particles in town
+    meshSetOriginZ(cam3.eye[2] < -32.0f ? floorf(cam3.eye[2]) : 0.0f);   // down in the mine: keep the GPU's numbers small
     c3Build(&g3, &cam3, gfx3dFacRects());
 
     // co-op: where you are and what you aim at

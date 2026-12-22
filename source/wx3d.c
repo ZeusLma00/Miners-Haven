@@ -282,7 +282,7 @@ static void draw(int k, float x, float y, float z, float yaw, float roll, float 
     float r = m->half * scale;
     if (scale < 0.05f || !inView(x, y - r * (roll != 0), z, r, m->height * scale + r * (roll != 0))) return;
     float dx = x - wEye[0], dz = z - wEye[2], d = sqrtf(dx * dx + dz * dz), ld = lodDist() * lodK * (0.55f + 0.45f * m->height * scale);
-    int lv = d > ld * 2.4f ? 2 : d > ld ? 1 : 0;
+    int lv = d > ld * 2.4f && c3Detail == C3_DETAIL_LOW ? 2 : d > ld ? 1 : 0;   // (the coarsest copy only on Low)
     while (lv > 0 && m->n[lv] < 10) lv--;
     VoxXf xf; voxXfIdent(&xf);
     voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw);

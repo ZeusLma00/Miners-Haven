@@ -675,13 +675,14 @@ static void decoPlace(int model, float x, float y, float z, float scale, float y
     float r = m->half * scale, h = m->height * scale;
     int vis = meshBoxView(x - r, y - 0.1f, z - r, x + r, y + h, z + r);
     if (!vis) return;
-    float dx = x - EYE[0], dz = z - EYE[2], d2 = dx * dx + dz * dz;
-    float lod = DECO_LOD_DIST * (0.6f + 0.4f * scale * m->height / 2.4f);   // big trees keep detail a little further
-    if (c3Detail == C3_DETAIL_MED) lod *= 0.6f;            // Settings > Graphics detail: simpler models sooner
-    else if (c3Detail == C3_DETAIL_LOW) lod *= 0.3f;
-    int lv = d2 > 4.0f * lod * lod ? 2 : d2 > lod * lod ? 1 : 0;
+    // Medium and High: always the full model, however far away (chase: the simpler copies were an eyesore)
+    int lv = 0;
+    if (c3Detail == C3_DETAIL_LOW) {                       // Settings > Graphics detail Low: the half copy, further off the quarter one
+        float dx = x - EYE[0], dz = z - EYE[2], d2 = dx * dx + dz * dz;
+        float lod = DECO_LOD_DIST * (0.6f + 0.4f * scale * m->height / 2.4f);   // (bigger models a little further)
+        lv = d2 > 4.0f * lod * lod ? 2 : 1;
+    }
     if (forceLod >= 0) lv = forceLod;
-    if (c3Detail == C3_DETAIL_LOW && lv == 0) lv = 1;      // Low: never the full-resolution copy
     voxSetBatch(TEX_VOXW);
     if (vis == 1) meshViewSkip(true);
     while (lv > 0 && m->n[lv] < 8) lv--;                   // thin models lose everything at quarter size: keep the half one

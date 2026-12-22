@@ -12,7 +12,7 @@ const int MESH_CAP[NUM_TEX3] = {
     64,     // TEX_BOARD: board writing, shop signs
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
     8,      // TEX_DECO: the medallion
-    4096,   // TEX_VOXW: voxel town models (deco3d.c)
+    10240,  // TEX_VOXW: voxel town models (deco3d.c)
 };
 static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];
@@ -22,6 +22,8 @@ static Batch3 bat[NUM_TEX3];
 static Vtx3* sets[2][NUM_TEX3];
 static int   nSets, curSet;
 static unsigned buildId;
+static float originZ, nextOriginZ;       // see meshSetOriginZ
+static bool  recOn;                      // recording (meshRecBegin)
 
 void meshInit(void) {
     if (nSets == 2) return;
@@ -36,6 +38,7 @@ void meshSetBuffers(Vtx3* const a[NUM_TEX3], Vtx3* const b[NUM_TEX3]) {
 void meshReset(void) {
     if (nSets == 2) curSet ^= 1;
     for (int t = 0; t < NUM_TEX3; t++) { arr[t] = sets[curSet][t]; cnt[t] = 0; }
+    originZ = nextOriginZ;
     buildId++;
 }
 unsigned meshBuildId(void) { return buildId; }
@@ -159,8 +162,9 @@ void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const floa
     if (stPass) { stCapture(tex, p, uv, c); return; }
     if (tex < 0 || tex >= NUM_TEX3 || !arr[tex] || cnt[tex] + 4 > 4 * MESH_CAP[tex]) return;
     Vtx3* v = &arr[tex][cnt[tex]];
+    const float oz = recOn ? 0.0f : originZ;
     for (int i = 0; i < 4; i++) {
-        v[i].x = p[i][0]; v[i].y = p[i][1]; v[i].z = p[i][2];
+        v[i].x = p[i][0]; v[i].y = p[i][1]; v[i].z = p[i][2] - oz;
         v[i].u = uv[i][0]; v[i].v = uv[i][1];
         v[i].r = c[i][0]; v[i].g = c[i][1]; v[i].b = c[i][2];
     }
@@ -184,8 +188,10 @@ void meshQuad(int tex, const float p[4][3], const float uv[4][2], const float c[
 // ---- recorded geometry (see mesh3d.h) ----
 #define REC_CHUNK 24                      // quads per chunk: small enough to cull well
 static int  recStart[NUM_TEX3];
-static bool recViewWas, recOn;
+static bool recViewWas;
 bool meshAllSides(void) { return recOn || stPass != 0; }
+void  meshSetOriginZ(float z) { nextOriginZ = z; }
+float meshOriginZ(void) { return meshAllSides() ? 0.0f : originZ; }
 int meshBoxSides(float x0, float y0, float z0, float x1, float y1, float z1, bool closed) {
     if (recOn || stPass || !(x0 <= x1 && y0 <= y1 && z0 <= z1)) return 63;
     if (!vOn && !vSkipped) return 63;
@@ -237,6 +243,8 @@ void meshRecPlay(const MeshRec* r) {
         if (!arr[t] || cnt[t] + 4 * c->quads > 4 * MESH_CAP[t]) continue;
         if (!meshBoxView(c->box[0], c->box[1], c->box[2], c->box[3], c->box[4], c->box[5])) continue;
         memcpy(&arr[t][cnt[t]], &r->v[c->first * 4], sizeof(Vtx3) * 4 * c->quads);
+        if (originZ != 0.0f)
+            for (int k = 0; k < 4 * c->quads; k++) arr[t][cnt[t] + k].z -= originZ;
         cnt[t] += 4 * c->quads;
     }
 }
