@@ -2,7 +2,7 @@
 // three props per world, the trees / bushes around town (each world's own kind:
 // pines, dead trees, snowy pines, giant mushrooms, crystal spires) and the lamp
 // posts, plus a painted stone medallion in the middle of the plaza (TEX_DECO).
-// Models are meshed once per world (deco3dBake) and drawn into TEX_VOXW.
+// Models are meshed once per world (deco3dBake) and drawn into TEX_VOXW. The Celestial World's are in celdeco3d.c.
 // Plain C, no 3DS headers (the PC preview builds it too).
 #pragma once
 #include <stdbool.h>
