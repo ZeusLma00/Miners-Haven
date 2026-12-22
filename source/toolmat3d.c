@@ -645,7 +645,6 @@ enum {
     R_NEBULA, R_PINKGLOW, R_RINGICE, R_PINKBIT,
     R_IVORY, R_DIVINEGOLD, R_GOLDMARBLE, R_SUNGLOW, R_HALO, R_WHITEGOLD,
     R_SCORCHED, R_MOLTEN, R_BLACKIRON, R_HOTBAND, R_VENT, R_HOTBIT,
-    R_POLGOLD, R_CANDY, R_RIBBON, R_CRYSTALGLOW, R_PRISMGLASS,
     NUM_R
 };
 _Static_assert(NUM_R + 2 <= VOX_MATS, "every recipe needs a vox3d material slot");
@@ -731,12 +730,6 @@ static const Recipe REC[NUM_R] = {
     [R_HOTBAND]     = { T_BRUSH,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.0f, 0.15f, 0.07f, 12.0f },
     [R_VENT]        = { T_GLASS,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.0f, 0.30f, 0.21f, 5.0f },
     [R_HOTBIT]      = { T_HOTMETAL,   VM_HOT,   0, 0, 0, 0, 0.0f, 0.0f, 0.20f, 0.12f, 7.0f },
-    // the Wardrobe skins' own
-    [R_POLGOLD]     = { T_POLISH,     VM_METAL, 0, 1, 1.10f, 0.95f, 1.3f, 0.0f, 0, 0, 0 },
-    [R_CANDY]       = { T_GLASS,      VM_GEM,   0, 0, 0.80f, 0.10f, 0.9f, 0.0f, 0, 0, 0 },
-    [R_RIBBON]      = { T_VELVET,     VM_SATIN, 0, 0, 0.55f, 0.7f, 0.2f, 0.0f, 0, 0, 0 },
-    [R_CRYSTALGLOW] = { T_FACET,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.8f, 0.14f, 0.05f, 10.0f },
-    [R_PRISMGLASS]  = { T_GLASS,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.8f, 0.12f, 0.05f, 10.0f },
 };
 
 // Which recipe each palette key of each tool uses (-1: plain color). Pickaxes: keys
@@ -764,18 +757,6 @@ static const signed char USE[TM_TOOLS][12] = {
     { R_VELVET,      R_STARSILVER, R_NEBULA,       R_NEBULA,     R_NEBULA,     R_DARKMETAL,  R_PINKGLOW,   R_STARGLOW,   R_RINGICE,    R_PINKBIT,    R_PINKBIT,    R_EDGEGLOW }, // Nebula Drill
     { R_IVORY,       R_DIVINEGOLD, R_GOLDMARBLE,   R_GOLDMARBLE, R_GOLDMARBLE, R_DIVINEGOLD, R_DIVINEGOLD, R_SUNGLOW,    R_HALO,       R_WHITEGOLD,  R_WHITEGOLD,  R_EDGEGLOW }, // Celestium Drill
     { R_SCORCHED,    R_SCORCHED,   R_MOLTEN,       R_MOLTEN,     R_MOLTEN,     R_BLACKIRON,  R_HOTBAND,    R_VENT,       R_VENT,       R_HOTBIT,     R_HOTBIT,     R_HOTBIT },   // Starforge Drill
-    // the Wardrobe skins (wardrobe3d.c models W3_SKIN0 + 1..11), keys as the pickaxes'
-    { R_WOOD,        R_WOOD,       R_POLGOLD,      R_POLGOLD,    R_POLGOLD,    R_GOLD,       R_GOLD,       _,            _,            R_GEMGLOW,    _,            _ },          // Golden
-    { R_CANDY,       R_CANDY,      R_CANDY,        R_CANDY,      R_CANDY,      R_RIBBON,     R_RIBBON,     _,            _,            _,            _,            _ },          // Candy Cane
-    { R_DARKMETAL,   R_DARKMETAL,  R_CRYSTALGLOW,  R_CRYSTALGLOW, R_CRYSTALGLOW, R_DARKIRON, R_SILVER,     R_CRYSTALGLOW, _,           _,            _,            _ },          // Crystal
-    { R_SCORCHED,    R_SCORCHED,   R_HOTBIT,       R_HOTBIT,     R_HOTBIT,     R_BLACKIRON,  _,            _,            _,            R_VENT,       R_VENT,       R_VENT },     // Flame
-    { R_HORN,        R_HORN,       R_HORN,         R_HORN,       R_HORN,       _,            R_IVORY,      _,            _,            _,            _,            _ },          // Bone
-    { R_ETERNHANDLE, R_ETERNHANDLE, R_ETERNIUM,    R_ETERNIUM,   R_EDGEGLOW,   R_DARKIRON,   R_EDGEGLOW,   _,            _,            _,            _,            _ },          // Eternium Edge
-    { R_VELVET,      R_VELVET,     R_SUNGLOW,      R_SUNGLOW,    R_SUNGLOW,    R_GOLD,       R_BANDGLOW,   R_BANDGLOW,   _,            _,            _,            _ },          // Starfall
-    { R_PEARL,       R_PEARL,      R_PRISMGLASS,   R_PRISMGLASS, R_PRISMGLASS, R_STEEL,      R_EDGEGLOW,   _,            _,            _,            _,            _ },          // Prism
-    { R_WOOD,        R_WOOD,       R_HORN,         R_HORN,       R_HORN,       _,            R_HORN,       R_LEAF,       _,            _,            _,            _ },          // Fishbone
-    { R_WOOD,        R_WOOD,       R_POLGOLD,      R_POLGOLD,    R_POLGOLD,    R_GEMGLOW,    R_GOLD,       R_SILVER,     _,            _,            _,            _ },          // Skeleton Key
-    { R_PEARL,       R_PEARL,      R_CANDY,        R_CANDY,      R_CANDY,      R_GOLD,       R_DIAMOND,    R_RIBBON,     _,            _,            _,            _ },          // Couture
 };
 #undef _
 

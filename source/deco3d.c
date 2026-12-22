@@ -4,12 +4,13 @@
 //   Crimson:   lava rock (glowing cracks), ember brazier, thorn bramble, dead trees
 //   Frost:     snowman, ice crystals (glow at night), snowy rock with icicles, snowy pines
 //   Fungal:    glowcap cluster, spotted puffball (glow at night), mossy stump, giant mushrooms
-//   Celestial: floating crystal shard, star lantern, meteorite with glowing veins, crystal spires
+//   Celestial: its own models, celdeco3d.c (crystal shrine, moon lantern, geode, crystal clusters, starlight trees)
 // Every world also gets voxel trees / bushes (colors from scenery.c's world looks)
 // and voxel lamp posts. Models are greedy-meshed once per world (deco3dBake),
 // with a half-resolution copy for far away (LOD), and drawn through vox3d into
 // their own TEX_VOXW batch. The plaza medallion stays a painted ground decal (TEX_DECO).
 #include "deco3d.h"
+#include "celdeco3d.h"
 #include "mesh3d.h"
 #include "places3d.h"
 #include "vox3d.h"
@@ -226,19 +227,6 @@ static void spireDiamond(float cx, float cz, float r, int y, int c) {
         for (int x = (int)(cx - r - 1); x <= (int)(cx + r + 1); x++)
             if (fabsf(x + 0.5f - cx) + fabsf(z + 0.5f - cz) <= r) voxSet(x, y, z, c);
 }
-static void spire(const TreeLook* t, int H, float R, bool twin) {
-    float c = GW_ * 0.5f;
-    int leaf = colA(t->leaf, G_NONE), lit = colA(t->leafLit, G_NONE), tip = col(255, 255, 255, G_ALWAYS);
-    for (int y = 0; y < H; y++) spireDiamond(c, c, R * powf(1.0f - (float)y / H, 0.85f) + 0.35f, y, leaf);
-    if (twin) {
-        int h2 = H / 2;
-        for (int y = 0; y < h2; y++) spireDiamond(c + 2.5f + y * 0.18f, c + 1.5f, (R * 0.55f) * (1.0f - (float)y / h2) + 0.3f, y, leaf);
-        for (int y = 0; y < H / 3; y++) spireDiamond(c - 2.2f - y * 0.15f, c - 1.8f, (R * 0.4f) * (1.0f - (float)y / (H / 3)) + 0.3f, y, leaf);
-    }
-    litSide(leaf, lit, GW_, GH_, GD_);
-    voxSet((int)c, H - 1, (int)c, tip); voxSet((int)c, H - 2, (int)c, tip);
-}
-
 static void bush(const TreeLook* t, int seed) {
     float c = GW_ * 0.5f;
     int b = colA(t->bush, G_NONE), top = colA(t->bushTop, G_NONE), lit = colA(t->bushLit, G_NONE);
@@ -481,51 +469,15 @@ static void fungalProps(void) {
     finish(M_PROP2);
 }
 
-static void celestialProps(void) {
-    begin(10, 20, 10, 0.15f);                                  // floating crystal shard (hovers + turns, see deco3dBuild)
-    {
-        int cr = col(170, 130, 255, G_NONE), lit = col(236, 210, 255, G_NONE), dk = col(100, 60, 190, G_NONE), ridge = col(225, 205, 255, G_ALWAYS);
-        for (int y = 0; y < 20; y++) {
-            float r = y < 7 ? 4.2f * (y + 1) / 8.0f : 4.2f * (1.0f - (y - 7) / 13.0f) + 0.3f;
-            spireDiamond(5, 5, r, y, cr);
-        }
-        litSide(cr, lit, GW_, GH_, GD_);
-        for (int y = 0; y < 20; y++) for (int z = 0; z < 10; z++) for (int x = 0; x < 10; x++) {
-            int v = voxGet(x, y, z);
-            if (v == cr && (!voxGet(x + 1, y, z) || !voxGet(x, y, z + 1))) voxSet(x, y, z, dk);
-            if (v && (x == 5 || z == 5) && (!voxGet(x + 1, y, z) || !voxGet(x - 1, y, z) || !voxGet(x, y, z + 1) || !voxGet(x, y, z - 1))) voxSet(x, y, z, ridge);
-        }
-    }
-    finish(M_PROP0);
-    begin(10, 23, 10, 0.15f);                                  // star lantern on a post
-    {
-        int post = col(90, 80, 130, G_NONE), base = col(110, 100, 150, G_NONE), frame = col(60, 50, 100, G_NONE), gold = col(255, 230, 140, G_NONE);
-        int glass = colDN(190, 180, 230, 255, 240, 180), star = col(255, 240, 170, G_ALWAYS);
-        voxBox(2, 0, 2, 8, 2, 8, base); voxBox(4, 2, 4, 6, 13, 6, post);
-        voxBox(2, 13, 2, 8, 14, 8, gold); voxBox(2, 14, 2, 8, 19, 8, frame); voxBox(2, 19, 2, 8, 20, 8, gold);
-        for (int y = 15; y < 18; y++) for (int i = 3; i < 7; i++) { voxSet(i, y, 2, glass); voxSet(i, y, 7, glass); voxSet(2, y, i, glass); voxSet(7, y, i, glass); }
-        voxBox(4, 20, 4, 6, 23, 6, star); voxBox(3, 21, 4, 7, 22, 6, star); voxBox(4, 21, 3, 6, 22, 7, star);
-    }
-    finish(M_PROP1);
-    begin(16, 10, 14, 0.15f);                                  // meteorite with glowing veins
-    {
-        int rock = col(54, 46, 78, G_NONE), lt = col(84, 72, 120, G_NONE);
-        blob(8, 1.5f, 7, 6.8f, 7.0f, 6.0f, rock, 41, true);
-        topCap(rock, lt, GW_, GH_, GD_);
-        cracks(col(255, 200, 255, G_ALWAYS), 3, 7);
-        voxSet(5, 6, 3, col(255, 255, 220, G_ALWAYS)); voxSet(11, 4, 10, col(255, 255, 220, G_ALWAYS));
-    }
-    finish(M_PROP2);
-}
-
 static void buildModels(int world) {
     MESH.n = 0; nPal = 1;
+    bakedWorld = world;
+    if (world == 4) { celDecoBake(); return; }                 // (celdeco3d.c)
     const TreeLook* t = &TL[world < 0 || world > 4 ? 0 : world];
     switch (world) {
     case 1:  crimsonProps(); break;
     case 2:  frostProps(); break;
     case 3:  fungalProps(); break;
-    case 4:  celestialProps(); break;
     default: havenProps(); break;
     }
     switch (world) {
@@ -539,11 +491,6 @@ static void buildModels(int world) {
         begin(14, 18, 14, 0.33f); giantShroom(t, 18, 1.3f, 6.4f); finish(M_TREE);
         begin(11, 14, 11, 0.26f); giantShroom(t, 14, 1.1f, 5.0f); finish(M_TREE_SMALL);
         break;
-    case 4:      // crystal spires
-        begin(12, 22, 12, 0.37f); spire(t, 22, 3.7f, true); finish(M_TREE_BIG);
-        begin(8, 18, 8, 0.33f);   spire(t, 18, 2.4f, false); finish(M_TREE);
-        begin(8, 14, 8, 0.26f);   spire(t, 14, 2.3f, false); finish(M_TREE_SMALL);
-        break;
     default:     // Haven / Frost pines (Frost's lit color is snow)
         begin(16, 22, 16, 0.37f); pine(t, 22, 16, 4, 1.2f); finish(M_TREE_BIG);
         begin(12, 18, 12, 0.33f); pine(t, 18, 12, 3, 0.9f); finish(M_TREE);
@@ -552,7 +499,6 @@ static void buildModels(int world) {
     }
     begin(12, 5, 10, 0.18f); bush(t, world * 13 + 1); finish(M_BUSH);
     begin(8, 34, 8, 0.12f); lamp(); finish(M_LAMP);
-    bakedWorld = world;
 }
 // ---------------- plaza medallion ----------------
 static void medallion(int world) {
@@ -589,7 +535,7 @@ static void decoCacheClear(void);
 void deco3dBake(int world, uint32_t* pix) {
     A = pix;
     memset(pix, 0, sizeof(uint32_t) * DECO_ATLAS * DECO_ATLAS);
-    medallion(world);
+    if (world == 4) celDecoMedallion(pix, DECO_ATLAS); else medallion(world);
     buildModels(world);
     decoCacheClear();
 }
@@ -603,8 +549,13 @@ static const Deco SPOTS[] = {
     { -5.5f, 37.6f, 2, 1.0f }, { 5.0f, 37.8f, 1, 0.95f }, { 18.0f, 11.3f, 0, 1.0f }, { 17.6f, 17.4f, 2, 1.0f },
 };
 #define NUM_SPOTS_D ((int)(sizeof SPOTS / sizeof SPOTS[0]))
-static const float LAMP[8][2] = { { -9.5f, 4 }, { 9.5f, 4 }, { -9.5f, 32 }, { 9.5f, 32 }, { -3, 1.5f }, { 3, 1.5f }, { -9.5f, 18 }, { 9.5f, 12.2f } };
+static const float LAMP[8][2] = { { -9.5f, 4 }, { 9.5f, 4 }, { -9.5f, 32 }, { 9.5f, 32 }, { -3, 1.5f }, { 3, 1.5f }, { -9.5f, 19.05f }, { 9.5f, 12.2f } };
 
+static void spotAt(int world, int i, float* x, float* z) {      // Celestial's are wider: two stand a little further from the buildings
+    *x = SPOTS[i].x; *z = SPOTS[i].z;
+    if (world == 4 && i == 6) *x = -11.0f;
+    if (world == 4 && i == 7) { *x = 11.0f; *z = 3.8f; }
+}
 static bool spotUsable(int i) { return !places3dKeepClear(SPOTS[i].x, SPOTS[i].z); }
 
 static void quad(const float o[3], const float U[3], const float V[3], int px, int py, int w, int h, const float col3[3]) {
@@ -630,6 +581,7 @@ void deco3dBegin(const C3State* s, const float eye[3]) {
     PAL = s->night ? palNight : palDay;
     frameOn = bakedWorld >= 0;
     voxFrame(eye);
+    if (bakedWorld == 4) celDecoBegin(eye, LIT, s->night, s->frame);
 }
 
 // Placed models that never move are kept in world space (perf, V1.3.1): the first time a model is
@@ -640,7 +592,11 @@ static DInst  dinst[DC_MAX];
 static int    nDinst;
 static VoxWQ* dq;
 static int    dqN, dqCap;
-static void decoCacheClear(void) { nDinst = 0; dqN = 0; }
+static void decoCacheClear(void) {
+    nDinst = 0; dqN = 0;
+    if (bakedWorld == 4) { free(dq); dq = NULL; dqCap = 0; }     // (the Celestial models keep their own)
+    else celDecoForget();
+}
 static const DInst* decoCached(int model, float x, float y, float z, float scale, float yaw) {
     for (int i = 0; i < nDinst; i++) {
         const DInst* d = &dinst[i];
@@ -667,25 +623,32 @@ static const DInst* decoCached(int model, float x, float y, float z, float scale
     }
     return d;
 }
-static void decoPlace(int model, float x, float y, float z, float scale, float yaw, bool still);
-void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) { decoPlace(model, x, y, z, scale, yaw, true); }
-static void decoPlace(int model, float x, float y, float z, float scale, float yaw, bool still) {
+void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
     if (!frameOn || model < 0 || model >= NUM_MODELS) return;
     const Model* m = &MOD[model];
+    Model cel;
+    if (bakedWorld == 4) { memset(&cel, 0, sizeof cel); celDecoSize(model, &cel.half, &cel.height); m = &cel; }
     float r = m->half * scale, h = m->height * scale;
     int vis = meshBoxView(x - r, y - 0.1f, z - r, x + r, y + h, z + r);
     if (!vis) return;
-    float dx = x - EYE[0], dz = z - EYE[2], d2 = dx * dx + dz * dz;
-    float lod = DECO_LOD_DIST * (0.6f + 0.4f * scale * m->height / 2.4f);   // big trees keep detail a little further
-    if (c3Detail == C3_DETAIL_MED) lod *= 0.6f;            // Settings > Graphics detail: simpler models sooner
-    else if (c3Detail == C3_DETAIL_LOW) lod *= 0.3f;
-    int lv = d2 > 4.0f * lod * lod ? 2 : d2 > lod * lod ? 1 : 0;
+    // Medium and High: always the full model, however far away (chase: the simpler copies were an eyesore)
+    int lv = 0;
+    if (c3Detail == C3_DETAIL_LOW) {                       // Settings > Graphics detail Low: the half copy, further off the quarter one
+        float dx = x - EYE[0], dz = z - EYE[2], d2 = dx * dx + dz * dz;
+        float lod = DECO_LOD_DIST * (0.6f + 0.4f * scale * m->height / 2.4f);   // (bigger models a little further)
+        lv = d2 > 4.0f * lod * lod ? 2 : 1;
+    }
     if (forceLod >= 0) lv = forceLod;
-    if (c3Detail == C3_DETAIL_LOW && lv == 0) lv = 1;      // Low: never the full-resolution copy
+    if (bakedWorld == 4) {
+        if (vis == 1) meshViewSkip(true);
+        celDecoDraw(TEX_VOXW, model, x, y, z, scale, yaw, lv);
+        if (vis == 1) meshViewSkip(false);
+        return;
+    }
     voxSetBatch(TEX_VOXW);
     if (vis == 1) meshViewSkip(true);
     while (lv > 0 && m->n[lv] < 8) lv--;                   // thin models lose everything at quarter size: keep the half one
-    const DInst* ci = still ? decoCached(model, x, y, z, scale, yaw) : NULL;
+    const DInst* ci = decoCached(model, x, y, z, scale, yaw);
     if (ci) voxDrawWorld(dq + ci->q[lv], ci->n[lv], PAL, LIT);
     else {
         VoxXf xf; voxXfIdent(&xf);
@@ -703,25 +666,23 @@ void deco3dBuildPart(const C3State* s, const float eye[3], int part) {
     if (stat) {
         float lit[3] = { s->outside[0], s->outside[1], s->outside[2] };
         float o[3] = { -3.0f, 0.035f, 15.0f }, U[3] = { 6.0f, 0, 0 }, V[3] = { 0, 0, 6.0f };
-        quad(o, U, V, 0, 64, 64, 64, lit);
+        if (bakedWorld == 4) quad(o, U, V, 0, 0, DECO_ATLAS, DECO_ATLAS, lit);     // (sharper: it has the whole atlas)
+        else quad(o, U, V, 0, 64, 64, 64, lit);
     }
     deco3dBegin(s, eye);
     for (int i = 0; i < NUM_SPOTS_D; i++) {
         const Deco* d = &SPOTS[i];
         if (!spotUsable(i)) continue;
-        float yaw = (float)(hh(i * 31 + 5) % 628) / 100.0f, y = 0.0f;
-        bool moves = s->cave == 4 && d->slot == 0;
-        if (moves ? !dyn : !stat) { if (!(dyn && s->cave == 1 && d->slot == 1)) continue; goto embers; }
-        if (moves) {                 // the shard hovers and slowly turns
-            y = 0.45f + 0.15f * sinf(s->frame * 0.05f + i);
-            yaw += s->frame * 0.012f;
-        }
-        decoPlace(M_PROP0 + d->slot, d->x, y, d->z, d->scale, yaw, !moves);
-    embers:
+        float dx, dz;
+        spotAt(bakedWorld, i, &dx, &dz);
+        float yaw = (float)(hh(i * 31 + 5) % 628) / 100.0f;
+        if (bakedWorld == 4)                                       // these have a front (+x; the moon lantern +z): turned to the plaza
+            yaw = atan2f(dz - 18.0f, -dx) + (d->slot == 1 ? -1.5708f : 0.0f) + (yaw - 3.14f) * 0.12f;
+        if (stat) deco3dPlace(M_PROP0 + d->slot, dx, 0, dz, d->scale, yaw);
         if (dyn && s->cave == 1 && d->slot == 1 && frameOn) {      // embers rising off the brazier
             for (int k = 0; k < 3; k++) {
                 int t = (s->frame + k * 23 + i * 7) % 70;
-                float c[3] = { d->x + 0.25f * sinf(t * 0.11f + k * 2.1f), 1.6f * d->scale + t * 0.022f, d->z + 0.25f * cosf(t * 0.09f + k) };
+                float c[3] = { dx + 0.25f * sinf(t * 0.11f + k * 2.1f), 1.6f * d->scale + t * 0.022f, dz + 0.25f * cosf(t * 0.09f + k) };
                 float f = 1.0f - t / 70.0f, rgb[3] = { 1.1f, 0.45f + 0.4f * f, 0.12f };
                 if (meshBoxView(c[0] - 0.1f, c[1] - 0.1f, c[2] - 0.1f, c[0] + 0.1f, c[1] + 0.1f, c[2] + 0.1f)) voxGlowCube(c, 0.035f * (0.4f + f), rgb);
             }
@@ -732,9 +693,10 @@ void deco3dBuildPart(const C3State* s, const float eye[3], int part) {
 }
 
 bool deco3dSolid(int world, float x, float z) {
-    (void)world;
     for (int i = 0; i < NUM_SPOTS_D; i++) {
-        float r = 0.5f * SPOTS[i].scale, dx = x - SPOTS[i].x, dz = z - SPOTS[i].z;
+        float sx, sz;
+        spotAt(world, i, &sx, &sz);
+        float r = (world == 4 ? 0.62f : 0.5f) * SPOTS[i].scale, dx = x - sx, dz = z - sz;
         if (dx * dx + dz * dz < r * r && spotUsable(i)) return true;
     }
     for (int i = 0; i < 8; i++) {

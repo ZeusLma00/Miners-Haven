@@ -54,8 +54,9 @@ static bool seen(float x, float z, const float eye[3], float fx, float fz, float
 }
 static unsigned cellSalt(int cx, int cz) { return (unsigned)cx * 73856093u ^ (unsigned)cz * 19349663u; }
 // how many of a layer's `count` (per AREA) one square holds: whole part + a hashed chance of one more
+float amb3dKeep = 1.0f;
 static int perCell(float count, unsigned salt) {
-    float q = count * CELL * CELL / AREA;
+    float q = count * amb3dKeep * CELL * CELL / AREA;
     int n = (int)q;
     if ((ahash(salt) & 0xffff) / 65535.0f < q - n) n++;
     return n;

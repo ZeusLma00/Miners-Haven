@@ -1,4 +1,4 @@
-// Renders the Wardrobe looks (characters, hats, outfits, pickaxe skins) and
+// Renders the Wardrobe looks (characters, hats, outfits) and
 // the miner in town / the depth view to PPM screenshots on a PC.
 //   gcc -O2 -DSCENERY_PREVIEW -Itools -Isource tools/wardrobe_preview.c source/scenery.c -lm -o wardrobe_preview
 //   ./wardrobe_preview outdir
@@ -37,22 +37,19 @@ int main(int argc, char** argv) {
     fakeMs = 300 * 1000; sceneryUpdate();
     // characters: no hat (top row is drawn with the helmet in the town shots)
     panel();
-    for (int c = 0; c < NUM_CHARACTERS; c++) drawMinerPreview(30 + c * 56, 120, 2, 0, c, 1, 0, 0);
-    for (int c = 0; c < NUM_CHARACTERS; c++) drawMinerPreview(30 + c * 56, 200, 2, 0, c, 0, 0, 0);
+    for (int c = 0; c < NUM_CHARACTERS; c++) drawMinerPreview(30 + c * 56, 120, 2, 0, c, 1, 0);
+    for (int c = 0; c < NUM_CHARACTERS; c++) drawMinerPreview(30 + c * 56, 200, 2, 0, c, 0, 0);
     save(dir, "ward_characters");
     panel();
-    for (int h = 0; h < NUM_HATS; h++) drawMinerPreview(24 + (h % 5) * 78, h < 5 ? 112 : 206, 3, 0, 0, h, 0, 0);
+    for (int h = 0; h < NUM_HATS; h++) drawMinerPreview(24 + (h % 5) * 78, h < 5 ? 112 : 206, 3, 0, 0, h, 0);
     save(dir, "ward_hats");
     panel();
-    for (int o = 0; o < NUM_OUTFITS; o++) drawMinerPreview(24 + (o % 5) * 78, o < 5 ? 112 : 206, 3, 0, 0, 0, o, 0);
+    for (int o = 0; o < NUM_OUTFITS; o++) drawMinerPreview(24 + (o % 5) * 78, o < 5 ? 112 : 206, 3, 0, 0, 0, o);
     save(dir, "ward_outfits");
-    panel();
-    for (int p = 0; p < NUM_PICKSKINS; p++) drawPickSkinIcon(14 + (p % 5) * 78, p < 5 ? 40 : 140, 5, p, 40);
-    save(dir, "ward_pickaxes");
     // mixed looks, swinging (frame 220 = strike pose)
     panel();
-    static const int mix[6][4] = { { 1, 2, 1, 1 }, { 2, 4, 5, 4 }, { 3, 3, 2, 2 }, { 4, 5, 9, 3 }, { 5, 7, 4, 5 }, { 6, 9, 8, 8 } };
-    for (int i = 0; i < 6; i++) drawMinerPreview(28 + (i % 3) * 130, i < 3 ? 112 : 206, 3, i % 2 ? 230 : 120, mix[i][0], mix[i][1], mix[i][2], mix[i][3]);
+    static const int mix[6][3] = { { 1, 2, 1 }, { 2, 4, 5 }, { 3, 3, 2 }, { 4, 5, 9 }, { 5, 7, 4 }, { 6, 9, 8 } };
+    for (int i = 0; i < 6; i++) drawMinerPreview(28 + (i % 3) * 130, i < 3 ? 112 : 206, 3, i % 2 ? 230 : 120, mix[i][0], mix[i][1], mix[i][2]);
     save(dir, "ward_mixed");
     // town, day and night, with a few looks walking
     static const int ws[2] = { 300, 900 };
@@ -63,24 +60,24 @@ int main(int argc, char** argv) {
         drawOutsideBack(500);
         drawShopHouse(100);
         for (int i = 0; i < 5; i++) {
-            scenerySetLook(i + (k ? 2 : 0), (i * 3 + k) % NUM_HATS, (i * 2 + k) % NUM_OUTFITS, (i + k * 4) % NUM_PICKSKINS);
+            scenerySetLook(i + (k ? 2 : 0), (i * 3 + k) % NUM_HATS, (i * 2 + k) % NUM_OUTFITS);
             float x = 40 + i * 76;
             drawPlayerSprite(x + (i % 2 ? 3 : -3), 190, 500); drawPlayerSprite(x, 190, 500);
         }
         drawOutsideFront(500);
         save(dir, k ? "ward_town_night" : "ward_town_day");
     }
-    // depth view: Bolt in Dragon Scale with the Flame Pick, mid-swing
+    // depth view: Bolt in Dragon Scale, mid-swing
     scenerySetWorld(0);
     W = 400; H = 240; memset(fb, 0, sizeof fb);
     DepthView v; memset(&v, 0, sizeof v);
     v.cave = 0; v.floor = 30; v.minFloor = 1; v.maxFloor = 100; v.scroll = 30; v.mining = true; v.oreColorAt = oreColor;
-    scenerySetLook(5, 4, 5, 4);
+    scenerySetLook(5, 4, 5);
     drawDepthView(&v, 7);
     save(dir, "ward_depth_mining");
     // Rebirth Room bottom with Nova
     W = 320; H = 240; memset(fb, 0, sizeof fb);
-    scenerySetLook(6, 9, 9, 8);
+    scenerySetLook(6, 9, 9);
     drawRebirthRoomBottom(300); drawRoomPlayer(160, 200, 300); drawRoomPlayer(160, 200, 300);
     save(dir, "ward_rebirth_room");
     return 0;

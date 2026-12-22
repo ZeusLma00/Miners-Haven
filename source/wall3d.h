@@ -12,9 +12,9 @@
 
 #define WALL3D_MAX_MOTES 40
 
-// Animate one wall corner's light (c = lit color, changed in place).
+// The glow on one wall corner: its lit color becomes color * (*mul) + add.
 // section = blockart.h SEC_*, x/y/z = the corner, frame = game frame (60 / s).
-void wall3dTint(int section, float x, float y, float z, int frame, float c[3]);
+void wall3dGlow(int section, float x, float y, float z, int frame, float* mul, float add[3]);
 
 // A camera-facing sprite (tile = tex3d.h MT_*, col = color multiplier, may go over 1)
 typedef struct { float x, y, z, size, col[3]; int tile; } WallMote;

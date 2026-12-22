@@ -103,6 +103,7 @@ typedef struct {
     float bodyW, bodyH, bodyD;   // the box behind the art: fraction of art width/height, depth in units
     int   bodyTex;
     int   spot;
+    float scale;         // drawn at this fraction of the 2D art's size (0 = full size)
 } Placed;
 
 enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL_TROPHY, PL_WAGON, NUM_PLACED };
@@ -112,13 +113,15 @@ static const Placed PLACED[NUM_PLACED] = {
     { FAC_ALCH,   -12.0f, 26.0f, 1, 0.85f, 0.55f, 4.0f, TEX_WALL,     SPOT_ALCH },
     { FAC_PORTAL,  12.0f,  8.0f, 3, 0.90f, 0.75f, 1.4f, TEX_STONE,    SPOT_PORTAL },
     { FAC_TEMPLE,  12.0f, 17.0f, 3, 0.95f, 0.95f, 1.2f, TEX_STONE,    SPOT_TEMPLE },
-    { FAC_QUEST,  -11.0f, 37.0f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_QUEST },
-    { FAC_STATS,    0.0f, 37.5f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_STATS },
-    { FAC_TROPHY,  10.5f, 37.0f, 2, 0.92f, 0.62f, 4.0f, TEX_STONE,    SPOT_TROPHY },
+    // the boards and the hall are smaller than their art, to suit a 1.6 tall player. The Quest Board's
+    // x keeps its right edge next to the Big Job's post (bigjob3d.h): -6.93 - 4.07 * scale
+    { FAC_QUEST,  -9.78f, 37.0f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_QUEST,  0.70f },
+    { FAC_STATS,    0.0f, 37.5f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_STATS,  0.70f },
+    { FAC_TROPHY,  10.5f, 37.0f, 2, 0.92f, 0.62f, 3.0f, TEX_STONE,    SPOT_TROPHY, 0.75f },
     { FAC_WAGON,   17.0f, 30.0f, 3, 0.80f, 0.45f, 2.5f, TEX_PLANK,    SPOT_MERCHANT },
 };
 // Facade sizes in world units (from the baked art; set by c3Build, used by collision)
-static float facW[NUM_FACADES] = { 6.2f, 6.4f, 5.7f, 5.3f, 3.8f, 8.1f, 8.1f, 7.4f, 9.1f, 8.7f, 5.0f };
+static float facW[NUM_FACADES] = { 6.2f, 6.4f, 5.7f, 5.3f, 3.8f, 5.7f, 5.7f, 5.2f, 6.8f, 8.7f, 5.0f };
 static float facH[NUM_FACADES];
 
 #define COOP_X  12.0f
@@ -142,6 +145,7 @@ static float facH[NUM_FACADES];
 #define TOWN_Z1  41.0f
 #define CLIFF_H  10.0f
 
+static float placedScale(const Placed* p) { return p->scale > 0 ? p->scale : 1.0f; }
 static void dirVec(int dir, float* nx, float* nz) {
     static const float X[4] = { 0, 1, 0, -1 }, Z[4] = { 1, 0, -1, 0 };
     *nx = X[dir & 3]; *nz = Z[dir & 3];
@@ -415,6 +419,7 @@ void c3PlaceBeforeFloor(const C3State* s) {
 }
 // A block you can reach from open space (one of its faces touches air)
 bool c3CellExposed(const C3State* s, int cx, int cy) {
+    if (!s->grid) return false;                            // the very first frame: nothing drawn yet
     int x = cx, y = c3CellY(cy), z = c3CellZ(cy);
     if (!vox(s, x, y, z)) return false;
     if (z == 0) return true;                               // the front face of the floor
@@ -718,15 +723,15 @@ static float glowAt[2][5], glowRgb[2][3];
 static unsigned  lstamp = 1;                               // this frame's lighting (see LCACHE)
 static void lightRaw(float x, float y, float z, float c, float l[3]) {
     l[0] = 0.13f; l[1] = 0.12f; l[2] = 0.16f;            // cave darkness
-    // lanterns: the cave mouth, and one pair on every floor's support beam
-    static float lz[8], lx[8], zNear, zFar;               // (the same ones for a whole floor: kept from the last corner)
+    // lanterns: the cave mouth, and one pair where every floor starts
+    static float lz[12], lx[12], zNear, zFar;               // (the same ones for a whole floor: kept from the last corner)
     static int n; static unsigned have;
     if (have != lstamp || z > zNear || z <= zFar) {
         int k0 = z < -ENTRY_LEN ? chunkAt(S, z, NULL) : 0;
         int fi1 = floorIdx(S) + 1;
         n = 0;
         lx[n] = -2.9f; lz[n++] = 0.4f; lx[n] = 2.9f; lz[n++] = 0.4f;
-        for (int k = k0 - 1; k <= k0 + 1; k++) {
+        for (int k = k0 - 1; k <= k0 + 2; k++) {              // (+ 2: boss floors are only 4 long)
             if (k < 1 || k > fi1) continue;
             lx[n] = -6.4f; lz[n++] = zTopS(S, k); lx[n] = 6.4f; lz[n++] = zTopS(S, k);
         }
@@ -758,26 +763,83 @@ static void lightRaw(float x, float y, float z, float c, float l[3]) {
 // Neighbouring faces share corners, so each frame's cave lighting is remembered by
 // position (most cave corners are lit 3-4 times otherwise). Cleared every c3Build.
 #define LCACHE 2048                                        // power of two
-typedef struct { int x, y, z; unsigned stamp; float l[3]; } LightSlot;
+typedef struct { int x, y, z; unsigned stamp; float l[3]; bool glowing; float mul, add[3]; } LightSlot;   // (mul, add: a wall corner's glow)
 static LightSlot lcache[LCACHE];
 
+static LightSlot* lightSlot(float x, float y, float z, float c) {
+    int ix = (int)(x * 64.0f + 262144.5f), iy = (int)(y * 64.0f + 262144.5f), iz = (int)(z * 64.0f + 262144.5f);   // (offset: positive, so the cast rounds)
+    unsigned h = ((unsigned)ix * 73856093u) ^ ((unsigned)iy * 19349663u) ^ ((unsigned)iz * 83492791u);
+    LightSlot* e = &lcache[(h ^ (h >> 13)) & (LCACHE - 1)];
+    if (e->stamp != lstamp || e->x != ix || e->y != iy || e->z != iz) {
+        lightRaw(x, y, z, c, e->l);
+        e->x = ix; e->y = iy; e->z = iz; e->stamp = lstamp; e->glowing = false;
+    }
+    return e;
+}
 static void lightAt(float x, float y, float z, float shade, float out[3]) {
     const C3Room* rm = roomOf(S);
     if (rm && rm->light) { rm->light(x, y, z, shade, out); return; }
     float c = caveAmountAt(z);
     float o[3] = { S->outside[0] * shade, S->outside[1] * shade, S->outside[2] * shade };
     if (c <= 0.001f) { out[0] = o[0]; out[1] = o[1]; out[2] = o[2]; return; }
-    int ix = (int)(x * 64.0f + 262144.5f), iy = (int)(y * 64.0f + 262144.5f), iz = (int)(z * 64.0f + 262144.5f);   // (offset: positive, so the cast rounds)
-    unsigned h = ((unsigned)ix * 73856093u) ^ ((unsigned)iy * 19349663u) ^ ((unsigned)iz * 83492791u);
-    LightSlot* e = &lcache[(h ^ (h >> 13)) & (LCACHE - 1)];
-    if (e->stamp != lstamp || e->x != ix || e->y != iy || e->z != iz) {
-        lightRaw(x, y, z, c, e->l);
-        e->x = ix; e->y = iy; e->z = iz; e->stamp = lstamp;
-    }
+    const LightSlot* e = lightSlot(x, y, z, c);
     for (int i = 0; i < 3; i++) {
         float v = e->l[i] * shade;
         if (v > 1.25f) v = 1.25f;
         out[i] = o[i] + (v - o[i]) * c;
+    }
+}
+
+// ---- Where the cave changes type (every 25 floors): chase V1.8.1, no edge to see ----
+// The last LEAD_FLOORS floors before the change already show some of the next type, more and more,
+// and it takes over in the first SEAM_LAST blocks after (blockart.c's seam walls, blockArtView).
+// The living-wall glow and what floats in the air mix the same way.
+static bool  seamOn;                                       // there's a change in or near view
+static int   seamA, seamB, seamZ0, seamLen;                // from / to, where it starts (going down), blocks long
+static void seamSync(int here, int k0, int k1) {
+    const C3State* s = S;
+    seamOn = false;
+    int kv = 0;
+    for (int k = k0 < 0 ? 0 : k0; k <= k1 + 1 && s->minFloor + k <= s->maxFloor && !seamOn; k++) {
+        // (the first floor after a change still shows the end of it: look back at the floor before too)
+        for (int j = k; j >= k - 1 && j >= 0 && !seamOn; j--) {
+            int f = s->minFloor + j, last, to = mineLeadsTo(s->cave, f, &last);
+            if (to < 0) continue;
+            int k2 = last - s->minFloor;                   // the last floor of this type
+            kv = k2 - LEAD_FLOORS + 1;
+            if (kv < 0) continue;
+            seamOn = true;
+            seamA = mineSection(s->cave, f); seamB = to;
+            seamZ0 = (int)lroundf(zTopS(s, kv));
+            seamLen = seamZ0 - (int)lroundf(zTopS(s, k2 + 1)) + (to >= SEC_FINALE ? 0 : SEAM_LAST);   // (all of a finale floor is its own)
+            if (seamLen > SEAM_TILES * SEAM_TILE) seamLen = SEAM_TILES * SEAM_TILE;
+        }
+    }
+    blockArtView(mineSection(s->cave, s->minFloor + here), seamOn ? seamA : -1, seamB, seamZ0, seamLen, camZ, seamOn && kv <= k1);
+}
+static float seamAt(float z) { return seamOn ? seamMix((seamZ0 - z) / seamLen) : 0.0f; }   // how much of the next type at z
+// A wall corner: its light plus the living-wall glow of its cave type (wall3d.c). Each corner's
+// glow is worked out once a frame, however many faces meet there.
+static void wallLight(int sec, float x, float y, float z, float shade, float out[3]) {
+    float c = z < -ENTRY_LEN - 1.0f ? 1.0f : caveAmountAt(z);   // (1: no daylight left in here)
+    LightSlot* e = lightSlot(x, y, z, c);
+    if (!e->glowing) {
+        float t = seamAt(z);
+        if (t > 0.0f && t < 1.0f) {
+            float m1, a1[3];
+            wall3dGlow(seamA, x, y, z, S->frame, &e->mul, e->add);
+            wall3dGlow(seamB, x, y, z, S->frame, &m1, a1);
+            e->mul += (m1 - e->mul) * t;
+            for (int i = 0; i < 3; i++) e->add[i] += (a1[i] - e->add[i]) * t;
+        } else wall3dGlow(sec, x, y, z, S->frame, &e->mul, e->add);
+        e->glowing = true;
+    }
+    for (int i = 0; i < 3; i++) {
+        float v = e->l[i] * shade;
+        if (v > 1.25f) v = 1.25f;
+        if (c < 1.0f) { float day = S->outside[i] * shade; v = day + (v - day) * c; }
+        v = v * e->mul + e->add[i];
+        out[i] = v < 0 ? 0 : v > 1.5f ? 1.5f : v;
     }
 }
 
@@ -838,6 +900,14 @@ static void faceOne(int tex, const float o[3], const float U[3], const float V[3
     }
     meshQuadSeen(tex, p, uv, c);
 }
+// faceOne with its own texture place for each corner
+static void faceCorners(int tex, const float o[3], const float U[3], const float V[3], const float uv[4][2], float shade) {
+    float p[4][3], c[4][3];
+    for (int i = 0; i < 3; i++) { p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i]; }
+    if (meshHidden(p)) return;
+    for (int k = 0; k < 4; k++) lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
+    meshQuadSeen(tex, p, uv, c);
+}
 static void faceTint(int tex, const float o[3], const float U[3], const float V[3],
                      float u0, float v0, float u1, float v1, float shade, const float tint[3]) {
     float p[4][3], uv[4][2], c[4][3];
@@ -856,15 +926,24 @@ static void faceTint(int tex, const float o[3], const float U[3], const float V[
 
 // A piece of a mine section's back wall: lit like faceOne, then the section's
 // living-wall glow on top (wall3d.c: flowing magma, shimmering ice, ...)
-#define WALL_LOD_DIST 9.0f              // walls further than this from the eye: one light + glow lookup per quad
 int c3Detail = C3_DETAIL_HIGH;          // Settings > Graphics detail (cave3d.h)
-static const float WALL_LOD_BY_DETAIL[3] = { 3.5f, 6.0f, WALL_LOD_DIST };   // Low / Medium / High
-static void wallUV(int section, int a, int b, float* u0, float* v0, float* u1, float* v1);
+static void wallUV(int slot, int a, int b, float* u0, float* v0, float* u1, float* v1);
+// Walls further than this take their light and glow once, at the middle (the plaza's view into the
+// cave). Inside the mine the fog has swallowed them by then: closer, the glow went in square steps
+// that didn't match between the floor you dig and the ones before it.
+#define WALL_FLAT_DIST 14.0f
+// Which wall of the atlas (wallUV) a face shows: its cave type's own, or a seam wall while
+// one cave type grows into the next. seam = SEAM_*: the way the face is turned, z = its middle.
+static int wallSlot(int sec, int seam, float z) {
+    if (seamOn && z < seamZ0 && z > seamZ0 - seamLen)
+        return WALL_SLOT_SEAM + (int)((seamZ0 - z) / SEAM_TILE) * NUM_SEAM_DIRS + seam;
+    return blockArtWallSlot(sec);
+}
 // The texture piece comes from where the face sits in the world, along its own U and V (V1.3.1):
 // the next face along U always shows the next 16x16 piece, whichever way the face is turned. The
 // pieces used to be picked by cell number, which ran backwards on the left wall, the floor and the
 // end walls, so their pattern broke at every block edge (chase: walls look split up).
-static void wallFace(int sec, const float o[3], const float U[3], const float V[3], float shade) {
+static void wallFace(int sec, int slot, const float o[3], const float U[3], const float V[3], float shade) {
     float p[4][3], uv[4][2], c[4][3], u0, v0, u1, v1;
     for (int i = 0; i < 3; i++) {
         p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i];
@@ -873,26 +952,17 @@ static void wallFace(int sec, const float o[3], const float U[3], const float V[
     {
         float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]), lv = sqrtf(V[0] * V[0] + V[1] * V[1] + V[2] * V[2]);
         float a = (o[0] * U[0] + o[1] * U[1] + o[2] * U[2]) / (lu * lu), b = (o[0] * V[0] + o[1] * V[1] + o[2] * V[2]) / (lv * lv);
-        wallUV(sec, (int)floorf(a + 0.5f), (int)floorf(b + 0.5f), &u0, &v0, &u1, &v1);
+        wallUV(slot, (int)floorf(a + 0.5f), (int)floorf(b + 0.5f), &u0, &v0, &u1, &v1);
     }
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0;
     uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
-    // Far walls (down the tunnel, or seen from town through the cave mouth) take their light and
-    // living-wall glow once, at the middle: the fog and distance hide the difference, and it
-    // saves 3 of the 4 light + glow lookups on most of the wall quads you see from the plaza
     float mx = (p[0][0] + p[2][0]) * 0.5f, my = (p[0][1] + p[2][1]) * 0.5f, mz = (p[0][2] + p[2][2]) * 0.5f;
     float ex = mx - camX, ey = my - camY, ez = mz - camZ;
-    float lodD = WALL_LOD_BY_DETAIL[c3Detail < 0 ? 0 : c3Detail > 2 ? 2 : c3Detail];
-    if (ex * ex + ey * ey + ez * ez > lodD * lodD) {
-        lightAt(mx, my, mz, shade, c[0]);
-        wall3dTint(sec, mx, my, mz, S->frame, c[0]);
+    if (ex * ex + ey * ey + ez * ez > WALL_FLAT_DIST * WALL_FLAT_DIST) {
+        wallLight(sec, mx, my, mz, shade, c[0]);
         for (int k = 1; k < 4; k++) { c[k][0] = c[0][0]; c[k][1] = c[0][1]; c[k][2] = c[0][2]; }
-    } else {
-        for (int k = 0; k < 4; k++) {
-            lightAt(p[k][0], p[k][1], p[k][2], shade, c[k]);
-            wall3dTint(sec, p[k][0], p[k][1], p[k][2], S->frame, c[k]);
-        }
-    }
+    } else
+        for (int k = 0; k < 4; k++) wallLight(sec, p[k][0], p[k][1], p[k][2], shade, c[k]);
     meshQuadSeen(TEX_ORES, p, uv, c);
 }
 
@@ -904,10 +974,11 @@ void c3OreUV(int slot, float uv[4][2]) {
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0; uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
 }
 // One 16x16 piece of a section's 64x64 back wall (a, b pick the piece so walls flow).
-// The atlas holds the current world's walls (blockArtWallSlot).
-static void wallUV(int section, int a, int b, float* u0, float* v0, float* u1, float* v1) {
-    int slot = blockArtWallSlot(section);
-    int px = (slot % 4) * 64 + (a & 3) * 16, py = BLOCKART_WALL_Y0 + (slot / 4) * 64 + (b & 3) * 16;
+// The atlas holds the current world's walls (blockArtWallSlot) and the seam walls (wallSlot).
+static void wallUV(int slot, int a, int b, float* u0, float* v0, float* u1, float* v1) {
+    int px, py;
+    blockArtSlotXY(slot, &px, &py);
+    px += (a & 3) * 16; py += (b & 3) * 16;
     *u0 = (px + 0.05f) / ATLAS_W; *u1 = (px + 15.95f) / ATLAS_W;
     *v0 = 1.0f - (py + 0.05f) / ATLAS_H; *v1 = 1.0f - (py + 15.95f) / ATLAS_H;
 }
@@ -1071,7 +1142,8 @@ static const FacRect* FR;          // facade rects of this frame
 // so the mine looks endless (main.c rolls the next floor ahead of time; what you see is what
 // you get). A boss floor next shows its chamber instead: the boss ore's face glowing in a
 // timber frame with red lanterns. After a world's last floor it's plain rock.
-static void buildNextFace(float z0, int secNext) {
+// (Bare rock is this floor's own, so the corner it makes with the walls doesn't show.)
+static void buildNextFace(float z0, int sec) {
     const C3State* s = S;
     float o[3], U[3], V[3], uv[4][2];
     const float zf = z0 - curD(s);                                 // the face's plane
@@ -1095,7 +1167,7 @@ static void buildNextFace(float z0, int secNext) {
                 faceTint(TEX_ORES, o, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], 0.68f, T);
                 continue;
             }
-            wallFace(secNext, o, U, V, boss ? 0.42f : 0.68f);
+            wallFace(sec, blockArtWallSlot(sec), o, U, V, boss ? 0.42f : 0.68f);
         }
     if (boss) {                                                    // the chamber's frame + lanterns
         const float H = (float)CHUNK_H, xl = -CHUNK_W * 0.5f + bx0, xr = -CHUNK_W * 0.5f + bx1;
@@ -1125,19 +1197,21 @@ static const float WALL_MERGE_BY_DETAIL[3] = { 6.0f, 9.0f, 14.0f };   // Low / M
 // WALL_MERGE_BY_DETAIL each 2 x 2 block of cells is one quad: the wall art is a 4 x 4 grid of
 // 16 px pieces, so a block is one 32 px piece of it.
 #define WG_MAX 16
-static void wallGrid(int sec, const float base[3], const float U[3], const float V[3], int a0, int a1, int b0, int b1, float shade) {
+static void wallGrid(int sec, int slot, const float base[3], const float U[3], const float V[3], int a0, int a1, int b0, int b1, float shade) {
     static float vp[WG_MAX + 1][WG_MAX + 1][3], vc[WG_MAX + 1][WG_MAX + 1][3];     // corners: where, their light
     static short vk[WG_MAX + 1][WG_MAX + 1];                                       // their view code
     static unsigned char have[WG_MAX + 1][WG_MAX + 1];                             // 1 = place + code, 2 = light
     if (a1 - a0 >= WG_MAX || b1 - b0 >= WG_MAX) return;
     int det = c3Detail < 0 ? 0 : c3Detail > 2 ? 2 : c3Detail;
-    const float md = WALL_MERGE_BY_DETAIL[det] * WALL_MERGE_BY_DETAIL[det], ld = WALL_LOD_BY_DETAIL[det] * WALL_LOD_BY_DETAIL[det];
+    const float md = WALL_MERGE_BY_DETAIL[det] * WALL_MERGE_BY_DETAIL[det];
     memset(have, 0, sizeof have);
-    int slot = blockArtWallSlot(sec);
-    const float px0 = (float)((slot % 4) * 64), py0 = (float)(BLOCKART_WALL_Y0 + (slot / 4) * 64);
+    int sx, sy;
+    blockArtSlotXY(slot, &sx, &sy);
+    const float px0 = (float)sx, py0 = (float)sy;
     Vtx3* run;
     int room = meshRun(TEX_ORES, &run), used = 0;
     if (!run) return;
+    const float oz = meshOriginZ();
     for (int b = b0; b <= b1; b++) {
         if (b == b0 || (b & 1) == 0) {                             // a strip of 2 rows all off screen (or hidden
             int s0 = b, s1 = b == b0 && (b & 1) ? b : b + 1;       // by the tunnel's hole from town): skip it whole
@@ -1182,20 +1256,16 @@ static void wallGrid(int sec, const float base[3], const float U[3], const float
             const float *p0 = vp[ib][ia], *p2 = vp[ib + n][ia + n];
             float mx = (p0[0] + p2[0]) * 0.5f, my = (p0[1] + p2[1]) * 0.5f, mz = (p0[2] + p2[2]) * 0.5f;
             float ex = mx - camX, ey = my - camY, ez = mz - camZ, mc[3];
-            bool one = n == 2 || ex * ex + ey * ey + ez * ez > ld;  // far: one light + glow for the whole quad (see wallFace)
-            if (one) { lightAt(mx, my, mz, shade, mc); wall3dTint(sec, mx, my, mz, S->frame, mc); }
+            bool flat = ex * ex + ey * ey + ez * ez > WALL_FLAT_DIST * WALL_FLAT_DIST;   // (see wallFace)
+            if (flat) wallLight(sec, mx, my, mz, shade, mc);
             for (int k = 0; k < 4; k++, o++) {
                 int x = ca[k], y = cb[k];
-                const float *p = vp[y][x], *c = mc;
-                if (!one) {
-                    if (have[y][x] == 1) {
-                        lightAt(p[0], p[1], p[2], shade, vc[y][x]);
-                        wall3dTint(sec, p[0], p[1], p[2], S->frame, vc[y][x]);
-                        have[y][x] = 2;
-                    }
-                    c = vc[y][x];
+                const float *p = vp[y][x], *c = flat ? mc : vc[y][x];
+                if (!flat && have[y][x] == 1) {
+                    wallLight(sec, p[0], p[1], p[2], shade, vc[y][x]);
+                    have[y][x] = 2;
                 }
-                o->x = p[0]; o->y = p[1]; o->z = p[2];
+                o->x = p[0]; o->y = p[1]; o->z = p[2] - oz;
                 o->r = c[0]; o->g = c[1]; o->b = c[2];
             }
         }
@@ -1206,7 +1276,7 @@ static void wallGrid(int sec, const float base[3], const float U[3], const float
 static void buildChunkShell(int k, bool current) {
     const C3State* s = S;
     int f = s->minFloor + k;
-    int sec = mineSection(s->cave, f), secNext = mineSection(s->cave, f + 1 > s->maxFloor ? f : f + 1);
+    int sec = mineSection(s->cave, f);
     float z0 = zTopS(s, k);
     float o[3], U[3], V[3];
     const int D = lenAt(s, k);                                     // 6-8 long (boss floors 4)
@@ -1215,10 +1285,20 @@ static void buildChunkShell(int k, bool current) {
         static const float UX[3] = { 1, 0, 0 }, UZ[3] = { 0, 0, 1 }, UNZ[3] = { 0, 0, -1 }, VNY[3] = { 0, -1, 0 };
         const float bFloor[3] = { 0, 0, 0 }, bCeil[3] = { 0, (float)CHUNK_H, 0 };
         const float bLeft[3] = { (float)-hw, 0, 0 }, bRight[3] = { (float)hw, 0, 0 };
-        wallGrid(sec, bFloor, UX, UZ, -hw, hw - 1, zt - D, zt - 1, 0.62f);    // floor (o = (a, 0, b))
-        wallGrid(sec, bCeil, UX, UNZ, -hw, hw - 1, -zt, -zt + D - 1, 0.45f);  // ceiling (o = (a, H, -b))
-        wallGrid(sec, bLeft, UNZ, VNY, -zt, -zt + D - 1, -CHUNK_H, -1, 0.8f);  // left wall (o = (-7, -b, -a))
-        wallGrid(sec, bRight, UZ, VNY, zt - D, zt - 1, -CHUNK_H, -1, 0.75f);   // right wall (o = (7, -b, a))
+        for (int z1 = zt, zb; z1 > zt - D; z1 = zb) {               // cut where the wall's art changes (see wallSlot)
+            zb = zt - D;
+            if (seamOn && z1 > seamZ0) zb = zb > seamZ0 ? zb : seamZ0;
+            else if (seamOn && z1 > seamZ0 - seamLen) {
+                int next = seamZ0 - ((seamZ0 - z1) / SEAM_TILE + 1) * SEAM_TILE;
+                if (next < seamZ0 - seamLen) next = seamZ0 - seamLen;
+                if (zb < next) zb = next;
+            }
+            float zm = zb + 0.5f;
+            wallGrid(sec, wallSlot(sec, SEAM_FLOOR, zm), bFloor, UX, UZ, -hw, hw - 1, zb, z1 - 1, 0.62f);       // floor (o = (a, 0, b))
+            wallGrid(sec, wallSlot(sec, SEAM_CEIL, zm), bCeil, UX, UNZ, -hw, hw - 1, -z1, -zb - 1, 0.45f);      // ceiling (o = (a, H, -b))
+            wallGrid(sec, wallSlot(sec, SEAM_LEFT, zm), bLeft, UNZ, VNY, -z1, -zb - 1, -CHUNK_H, -1, 0.8f);     // left wall (o = (-7, -b, -a))
+            wallGrid(sec, wallSlot(sec, SEAM_RIGHT, zm), bRight, UZ, VNY, zb, z1 - 1, -CHUNK_H, -1, 0.75f);     // right wall (o = (7, -b, a))
+        }
     } else
     for (int z3 = 0; z3 < D; z3++) {
         float wz = z0 - z3 - 1;                                    // min z of this slice
@@ -1237,11 +1317,11 @@ static void buildChunkShell(int k, bool current) {
             bool bossHere = current && inBossVox(s, x3, z3);       // the boss ore is beveled: show the floor + ceiling round it
             if (floorSeen && (!current || !vox(s, x3, 0, z3) || bossHere)) {      // floor
                 voxFace(F_PY, wx, -1, wz, 1, o, U, V);
-                wallFace(sec, o, U, V, 0.62f);
+                wallFace(sec, wallSlot(sec, SEAM_FLOOR, wz + 0.5f), o, U, V, 0.62f);
             }
             if (ceilSeen && (!current || !vox(s, x3, CHUNK_H - 1, z3) || bossHere)) {   // ceiling
                 voxFace(F_NY, wx, CHUNK_H, wz, 1, o, U, V);
-                wallFace(sec, o, U, V, 0.45f);
+                wallFace(sec, wallSlot(sec, SEAM_CEIL, wz + 0.5f), o, U, V, 0.45f);
             }
         }
         bool leftSeen = rx0 <= -CHUNK_W * 0.5f, rightSeen = rx1 >= CHUNK_W * 0.5f;
@@ -1249,20 +1329,19 @@ static void buildChunkShell(int k, bool current) {
             if (y3 + 1.0f < ry0 || y3 > ry1) continue;
             if (leftSeen && (!current || !vox(s, 0, y3, z3))) {
                 voxFace(F_PX, -CHUNK_W * 0.5f - 1, (float)y3, wz, 1, o, U, V);
-                wallFace(sec, o, U, V, 0.8f);
+                wallFace(sec, wallSlot(sec, SEAM_LEFT, wz + 0.5f), o, U, V, 0.8f);
             }
             if (rightSeen && (!current || !vox(s, CHUNK_W - 1, y3, z3))) {
                 voxFace(F_NX, CHUNK_W * 0.5f, (float)y3, wz, 1, o, U, V);
-                wallFace(sec, o, U, V, 0.75f);
+                wallFace(sec, wallSlot(sec, SEAM_RIGHT, wz + 0.5f), o, U, V, 0.75f);
             }
         }
     }
-    if (current) buildNextFace(z0, secNext);                       // the rock at the far end: the next floor's first layer
-    if (k >= 1) {                                                  // support beam + lanterns between floors
-        const float H = (float)CHUNK_H;
-        box(TEX_DARKWOOD, -7.0f, 0.0f, z0 - 0.15f, -6.72f, H, z0 + 0.15f, 0.5f, 0);
-        box(TEX_DARKWOOD, 6.72f, 0.0f, z0 - 0.15f, 7.0f, H, z0 + 0.15f, 0.5f, 0);
-        box(TEX_DARKWOOD, -7.0f, H - 0.26f, z0 - 0.16f, 7.0f, H, z0 + 0.16f, 0.5f, 0);
+    if (current) buildNextFace(z0, sec);                       // the rock at the far end: the next floor's first layer
+    if (k >= 1) {                                                  // a pair of lanterns on wooden arms where every floor starts
+        const float H = (float)CHUNK_H;                            // (V1.8.1: the timber arch is gone, it marked every floor)
+        box(TEX_DARKWOOD, -7.0f, H - 0.62f, z0 - 0.05f, -6.38f, H - 0.52f, z0 + 0.05f, 0.5f, 0);
+        box(TEX_DARKWOOD, 6.38f, H - 0.62f, z0 - 0.05f, 7.0f, H - 0.52f, z0 + 0.05f, 0.5f, 0);
         float lc[3] = { 1.3f, 1.2f, 1.0f };
         spriteMisc(MT_LANTERN, -6.45f, H - 0.85f, z0, 0.42f, lc);
         spriteMisc(MT_LANTERN, 6.45f, H - 0.85f, z0, 0.42f, lc);
@@ -1305,7 +1384,7 @@ static void buildCurrentOres(void) {
                     int left = (int)(100LL * h / mh);
                     float f = (55 + 45 * left / 100) / 100.0f;
                     tint[0] = tint[1] = tint[2] = f;
-                    crack = left > 75 ? 1 : left > 40 ? 2 : 3;
+                    crack = blockCrackStage(h, mh);
                 }
                 if (boss && s->bossFlash > 0) { tint[0] = 1.6f; tint[1] = tint[2] = 0.8f; }
                 bool target = x3 == s->targetCx && row == s->targetCy;
@@ -1332,8 +1411,16 @@ static void buildCurrentOres(void) {
                         static const float SG[6] = { 1, -1, 1, -1, 1, -1 };
                         n[AX[fc]] = SG[fc] * 0.012f;
                         float oo[3] = { o[0] + n[0], o[1] + n[1], o[2] + n[2] };
+                        float cu[4][2];
                         c3OreUV(SLOT_CRACK + crack - 1, uv);
-                        face(TEX_ORES, oo, U, V, uv[0][0], uv[0][1], uv[2][0], uv[2][1], FSHADE[fc], 0);
+                        // turned and flipped by where the block is, so no two neighbours crack alike
+                        // (the same on every screen in co-op, and it stays put while the cracks grow)
+                        unsigned turn = hash32((unsigned)(s->floor * 911 + idx * 37 + fc * 5)) >> 9;
+                        for (int i = 0; i < 4; i++) {
+                            int from = (int)((turn & 4 ? 4u - (unsigned)i : (unsigned)i) + (turn & 3)) & 3;
+                            cu[i][0] = uv[from][0]; cu[i][1] = uv[from][1];
+                        }
+                        faceCorners(TEX_ORES, oo, U, V, cu, FSHADE[fc]);
                     }
                 }
             }
@@ -1358,6 +1445,9 @@ static int wallSecAt(float z, float* halfW) {             // the section of the 
     int k = chunkAt(s, z, NULL);
     if (k > floorIdx(s)) return -1;
     *halfW = CHUNK_W * 0.5f;
+    int sl = (int)floorf(z * 0.5f);                       // where one cave type turns into the next: each 2-block slice is one of them
+    float t = seamAt(sl * 2 + 1.0f);
+    if (t > 0.0f && t < 1.0f) return hashf((unsigned)(sl * 733 + 90001)) < t ? seamB : seamA;
     return mineSection(s->cave, s->minFloor + k);
 }
 static bool wallAir(float x, float y, float z) {          // nothing solid at this point (ore blocks, the boss)
@@ -1385,12 +1475,12 @@ static void buildEntrance(void) {
     for (int z = 0; z < (int)ENTRY_LEN; z++) {
         float wz = -1.0f - z;
         for (int x = -2; x < 2; x++) {
-            voxFace(F_PY, (float)x, -1, wz, 1, o, U, V); wallFace(sec, o, U, V, 0.62f);
-            voxFace(F_NY, (float)x, 3, wz, 1, o, U, V);  wallFace(sec, o, U, V, 0.45f);
+            voxFace(F_PY, (float)x, -1, wz, 1, o, U, V); wallFace(sec, blockArtWallSlot(sec), o, U, V, 0.62f);
+            voxFace(F_NY, (float)x, 3, wz, 1, o, U, V);  wallFace(sec, blockArtWallSlot(sec), o, U, V, 0.45f);
         }
         for (int y = 0; y < 3; y++) {
-            voxFace(F_PX, -3.0f, (float)y, wz, 1, o, U, V); wallFace(sec, o, U, V, 0.8f);
-            voxFace(F_NX, 2.0f, (float)y, wz, 1, o, U, V);  wallFace(sec, o, U, V, 0.75f);
+            voxFace(F_PX, -3.0f, (float)y, wz, 1, o, U, V); wallFace(sec, blockArtWallSlot(sec), o, U, V, 0.8f);
+            voxFace(F_NX, 2.0f, (float)y, wz, 1, o, U, V);  wallFace(sec, blockArtWallSlot(sec), o, U, V, 0.75f);
         }
     }
     // the first floor chunk's front wall around the opening
@@ -1398,7 +1488,7 @@ static void buildEntrance(void) {
         for (int x = -7; x < 7; x++) {
             if (x >= -2 && x < 2 && y < (int)ENTRY_H) continue;      // the opening (the floors are taller: wall over it)
             voxFace(F_PZ, (float)x, (float)y, -ENTRY_LEN - 1, 1, o, U, V);
-            wallFace(sec, o, U, V, 0.68f);
+            wallFace(sec, blockArtWallSlot(sec), o, U, V, 0.68f);
         }
     // timber frame at the cave mouth + lanterns
     box(TEX_DARKWOOD, -2.45f, 0.0f, -0.25f, -2.0f, 3.3f, 0.3f, 0.5f, 0);
@@ -1469,7 +1559,8 @@ static void buildPlaced(int part) {
         if (i == PL_WAGON && !s->merchantHere) fac = FAC_CAMP;
         const FacRect* r = &FR[fac];
         if (r->w <= 0) continue;
-        float w = r->w * PX_TO_UNIT, h = r->h * PX_TO_UNIT, below = (r->h - r->foot) * PX_TO_UNIT;
+        float sc = placedScale(p), px = PX_TO_UNIT * sc;
+        float w = r->w * px, h = r->h * px, below = (r->h - r->foot) * px;
         facW[p->fac] = w; facH[p->fac] = h - below;
         if (i == PL_WAGON) { facH[p->fac] = 2.75f; continue; }   // a real 3D wagon now (places3d.c buildWagon), label over its roof
         if (portal) {                                              // animated 3D portals (portals3d.c)
@@ -1496,8 +1587,8 @@ static void buildPlaced(int part) {
         if (p->bodyD < 1.0f) {                                     // boards: two posts holding them up
             float px0 = p->x - rx * w * 0.42f, pz0 = p->z - rz * w * 0.42f;
             float px1 = p->x + rx * w * 0.42f, pz1 = p->z + rz * w * 0.42f;
-            box(TEX_DARKWOOD, px0 - 0.12f - nx * 0.4f, 0, pz0 - 0.12f - nz * 0.4f, px0 + 0.12f - nx * 0.15f, h - below - 0.5f, pz0 + 0.12f - nz * 0.15f, 0.5f, 0);
-            box(TEX_DARKWOOD, px1 - 0.12f - nx * 0.4f, 0, pz1 - 0.12f - nz * 0.4f, px1 + 0.12f - nx * 0.15f, h - below - 0.5f, pz1 + 0.12f - nz * 0.15f, 0.5f, 0);
+            box(TEX_DARKWOOD, px0 - 0.12f - nx * 0.4f, 0, pz0 - 0.12f - nz * 0.4f, px0 + 0.12f - nx * 0.15f, h - below - 0.5f * sc, pz0 + 0.12f - nz * 0.15f, 0.5f, 0);
+            box(TEX_DARKWOOD, px1 - 0.12f - nx * 0.4f, 0, pz1 - 0.12f - nz * 0.4f, px1 + 0.12f - nx * 0.15f, h - below - 0.5f * sc, pz1 + 0.12f - nz * 0.15f, 0.5f, 0);
         }
     }
     // (the co-op camp tent is gone: co-op is started from the title menu)
@@ -1799,6 +1890,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     int k0 = here - 2, k1 = here + 4;
     if (k0 < 0) k0 = 0;
     if (k1 > fi) k1 = fi;
+    seamSync(here, k0 - 1, k1);
     // boss floors: the boss ore lights the tunnel in its own color (pulsing like the 2D aura),
     // the Boss Gong glows warm while it waits to be rung
     nGlow = 0;
@@ -1881,6 +1973,10 @@ void c3pCamera(float eye[3], float* rightX, float* rightZ) {
     if (eye) { eye[0] = camX; eye[1] = camY; eye[2] = camZ; }
     if (rightX) *rightX = camRX;
     if (rightZ) *rightZ = camRZ;
+}
+float c3pPlacedScale(int fac) {                        // its size next to the 2D art's (1 = full size)
+    for (int i = 0; i < NUM_PLACED; i++) if (PLACED[i].fac == fac) return placedScale(&PLACED[i]);
+    return 1.0f;
 }
 // Where a PLACED facade stands: center of its front at ground level, facing dir (0 +z, 1 +x, 2 -z, 3 -x)
 bool c3pPlaced(int fac, float* x, float* z, int* dir) {

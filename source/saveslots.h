@@ -28,7 +28,7 @@ typedef struct {
     int       rebirths;
     long long playFrames;    // stat.playFrames (60 per second)
     long long savedAt;       // time() of the last save
-    int       look[4];       // look.0..3: character, hat, outfit, pickaxe skin
+    int       look[3];       // look.0..2: character, hat, outfit
 } SlotSummary;
 
 void        saveSlotsInit(void);                 // once at launch: makes the folders, moves old saves in, reads slots.cfg

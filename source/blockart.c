@@ -1,8 +1,9 @@
 // Pixel-art ore blocks and mine back walls. See blockart.h / blockart_layout.h.
 // The text maps (blockart_data.c, blockart_hd.c) are painted into one RGBA8 atlas:
-//   left half:  16x16 slots for the bottom screen (ores 0-40, cracks 41-43), then the
+//   left half:  16x16 slots for the bottom screen (ores 0-40, cracks 41-47), then the
 //               current world's back walls (64x64, 4 per row, from y = 64)
 //   right half: 32x32 HD ores + cracks for the 3D view
+//   bottom half: walls made from the others (seams between cave types, lead-in floors)
 // The bottom-screen ores are shrunk from the HD ones, so both match.
 #include "blockart.h"
 #include <string.h>
@@ -11,7 +12,7 @@
 #define ATLAS_W    BLOCKART_W
 #define ATLAS_H    BLOCKART_H
 #define SLOT_CRACK (ORE_ART_COUNT)
-#define NUM_SLOTS  (ORE_ART_COUNT + 3)
+#define NUM_SLOTS  (ORE_ART_COUNT + BLOCKART_CRACKS)
 #define WALL_Y0    BLOCKART_WALL_Y0
 #define HD         BLOCKART_HD
 
@@ -42,6 +43,7 @@ static void blend(int* c, int r, int g, int b, int a) {
 static const int WORLD_FIRST[5] = { SEC_TOPSOIL, SEC_ASHEN, SEC_FROST, SEC_FUNGAL, SEC_RIFT };
 static const int WORLD_SECS[5]  = { 4, 6, 8, 10, 12 };
 static int worldOfSection(int s) {
+    if (s >= SEC_FINALE) return s - SEC_FINALE;
     int w = 4;
     while (w > 0 && s < WORLD_FIRST[w]) w--;
     return w;
@@ -51,11 +53,21 @@ int mineSection(int cave, int floor) {
     if (cave > 4) cave = 4;
     int band = (floor - 1) / SEC_FLOORS;
     if (band < 0) band = 0;
-    if (band >= WORLD_SECS[cave]) band = WORLD_SECS[cave] - 1;
+    if (floor >= WORLD_SECS[cave] * SEC_FLOORS) return SEC_FINALE + cave;
     return WORLD_FIRST[cave] + band;
+}
+static int bakedWorld = -1;                    // the world in the atlas
+int mineLeadsTo(int cave, int floor, int* last) {
+    int sec = mineSection(cave, floor);
+    if (sec >= SEC_FINALE) return -1;
+    int end = ((floor - 1) / SEC_FLOORS + 1) * SEC_FLOORS;
+    if (mineSection(cave, end) != sec) end--;      // (the finale cave starts on the last boss floor, not after it)
+    if (last) *last = end;
+    return floor > end - LEAD_FLOORS ? mineSection(cave, end + 1) : -1;
 }
 int blockArtWallSlot(int section) {
     if (section < 0 || section >= NUM_SECTIONS) return 0;
+    if (section >= SEC_FINALE) return WALL_SLOT_FINALE;
     return section - WORLD_FIRST[worldOfSection(section)];
 }
 const char* mineSectionName(int section) {
@@ -124,28 +136,34 @@ static void shrinkOre(int i) {
         }
 }
 
+// Crack letters: X deep gap, x crack, y lit lip, s hollow. (The 3D view only draws pixels over half
+// solid, so every alpha here is above 128.)
+static unsigned crackColor(char ch) {
+    switch (ch) {
+    case 'X': return rgba(8, 5, 4, 240);
+    case 'x': return rgba(14, 9, 6, 185);
+    case 'y': return rgba(225, 215, 200, 135);
+    case 's': return rgba(20, 14, 10, 140);
+    default:  return 0;
+    }
+}
 static void bakeCracks(void) {
-    for (int s = 0; s < 3; s++) {
-        for (int y = 0; y < 16; y++)
-            for (int x = 0; x < 16; x++)
-                put(SLOT_CRACK + s, x, y, 0, 0, 0, (x < 15 && y < 15 && CRACK_ART[s][y][x] == 'x') ? 150 : 0);
-        for (int y = 0; y < HD; y++)
-            for (int x = 0; x < HD; x++) {
-                char ch = CRACK_HD[s][y][x];
-                putHD(SLOT_CRACK + s, x, y, ch == 'x' ? rgba(10, 6, 4, 170) : ch == 'y' ? rgba(255, 255, 255, 50) : 0u);
+    for (int s = 0; s < BLOCKART_CRACKS; s++) {
+        for (int y = 0; y < 15; y++)
+            for (int x = 0; x < 15; x++) {
+                unsigned c = crackColor(CRACK_ART[s][y][x]);
+                put(SLOT_CRACK + s, x, y, c >> 24, (c >> 16) & 255, (c >> 8) & 255, c & 255);
             }
+        for (int y = 0; y < HD; y++)
+            for (int x = 0; x < HD; x++) putHD(SLOT_CRACK + s, x, y, crackColor(CRACK_HD[s][y][x]));
     }
 }
 
 // ---------------------------------------------------------------------------
 //  Back walls of the baked world + their animation
 // ---------------------------------------------------------------------------
-static int bakedWorld = -1;
-
 static void wallOrigin(int section, int* ax, int* ay) {
-    int slot = blockArtWallSlot(section);
-    *ax = (slot % 4) * 64;
-    *ay = WALL_Y0 + (slot / 4) * 64;
+    blockArtSlotXY(blockArtWallSlot(section), ax, ay);
 }
 static unsigned wallColor(const BackWallArt* w, char ch) {
     const unsigned char* pal[7] = { w->pal[0], w->pal[1], w->pal[2], w->pal[3], w->pal[4], w->glow, w->glowHi };
@@ -153,8 +171,8 @@ static unsigned wallColor(const BackWallArt* w, char ch) {
     return rgba(pal[k][0], pal[k][1], pal[k][2], 255);
 }
 static void bakeWalls(int cave) {
-    for (int k = 0; k < WORLD_SECS[cave]; k++) {
-        int s = WORLD_FIRST[cave] + k, ax, ay;
+    for (int k = 0; k <= WORLD_SECS[cave]; k++) {
+        int s = k < WORLD_SECS[cave] ? WORLD_FIRST[cave] + k : SEC_FINALE + cave, ax, ay;
         const BackWallArt* w = &BACKWALL_ART[s];
         wallOrigin(s, &ax, &ay);
         for (int y = 0; y < 64; y++)
@@ -241,6 +259,8 @@ static const unsigned char FMODE[NUM_SECTIONS][2] = {
     { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_ORBIT }, { FM_SPARKLE, FM_DRIFT }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_NONE },
     { FM_ORBIT, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE }, { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_ORBIT },
     { FM_SPARKLE, FM_SPARKLE }, { FM_ORBIT, FM_NONE },
+    // The finale caves: Heart of the Haven, Throne of Cinders, Crown of Winter, The Elder Bloom, Throne of the Cosmos
+    { FM_SPARKLE, FM_NONE }, { FM_RISE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_SWAY }, { FM_SPARKLE, FM_NONE },
 };
 #define FEAT_MAX     96
 #define FEAT_PIXMAX  1400
@@ -249,11 +269,12 @@ static const unsigned char FMODE[NUM_SECTIONS][2] = {
 #define FEAT_BIG     10
 typedef struct { unsigned char x0, y0, mode, ph; short start, n; } Feat;
 typedef struct { signed char dx, dy; unsigned char hi; } FeatPix;
-static Feat     feat[2][FEAT_MAX];
-static FeatPix  featPix[2][FEAT_PIXMAX];
-static int      nFeat[2], featSec[2] = { -1, -1 };
-static unsigned featBg[2][64 * 64];            // the wall with its moving shapes lifted off
-static unsigned char featMask[2][64 * 64];     // 1 = this pixel belongs to a moving shape (glowFind skips it)
+#define WALLS_LIVE 3            // walls that move at once: both sides of a change of cave type + the floor you dig
+static Feat     feat[WALLS_LIVE][FEAT_MAX];
+static FeatPix  featPix[WALLS_LIVE][FEAT_PIXMAX];
+static int      nFeat[WALLS_LIVE], featSec[WALLS_LIVE] = { -1, -1, -1 };
+static unsigned featBg[WALLS_LIVE][64 * 64];            // the wall with its moving shapes lifted off
+static unsigned char featMask[WALLS_LIVE][64 * 64];     // 1 = this pixel belongs to a moving shape (glowFind skips it)
 
 static unsigned hsh(unsigned n);
 static void featFind(int k, int sec) {
@@ -333,8 +354,8 @@ static void featFind(int k, int sec) {
 // Glow pixels of one wall, found once per wall (positions + whether it's the bright 'A')
 #define GLOW_MAX 1400
 typedef struct { unsigned char x, y, hi, ph; } GlowPix;
-static GlowPix glowPix[2][GLOW_MAX];
-static int     glowN[2], glowSec[2] = { -1, -1 };
+static GlowPix glowPix[WALLS_LIVE][GLOW_MAX];
+static int     glowN[WALLS_LIVE], glowSec[WALLS_LIVE] = { -1, -1, -1 };
 
 static unsigned hsh(unsigned n) { n ^= n >> 16; n *= 0x7feb352du; n ^= n >> 15; n *= 0x846ca68bu; n ^= n >> 16; return n; }
 static void glowFind(int k, int sec) {
@@ -546,27 +567,122 @@ static bool wormsPaint(int frame) {
     return changed;
 }
 
-// Which walls animate now (the floor's cave type, and the one before it you see down the tunnel).
-// Calls send(section) for every wall that changed.
+// ---------------------------------------------------------------------------
+//  Seam walls: where one cave type turns into the next (the last two floors before a
+//  change and the first blocks after it), the next wall grows into this one pixel by
+//  pixel, in clumps that get bigger, so there's no edge to see. Both walls keep
+//  moving: the seam copies their live pixels.
+// ---------------------------------------------------------------------------
+static int viewEye = -1, viewA = -1, viewB = -1, viewZ, viewLen;   // see blockArtView
+static float viewEyeZ;
+#define SEAM_STEP 1024                                     // pixels worked out per frame, ahead of time
+static int seamDone;                                       // seam pixels worked out so far (of NUM_SEAMS * 64 * 64)
+static int seamSrc[NUM_SEAMS][64 * 64];                    // each seam pixel's place in pix, in the texture's own order
+static int leadSec = -1, leadTo = -1, leadPart;            // the floor you dig, if it's a lead-in floor
+static int leadSrc[64 * 64];                               // same, for the bottom screen's wall of that floor
+static void seamXY(int k, int* x, int* y) {                // k-th pixel of a 64x64 wall in 8x8 Morton tiles
+    int m = k & 63, t = k >> 6;
+    *x = (t & 7) * 8 + ((m & 1) | ((m >> 1) & 2) | ((m >> 2) & 4));
+    *y = (t >> 3) * 8 + (((m >> 1) & 1) | ((m >> 2) & 2) | ((m >> 3) & 4));
+}
+static float seamNoise(int x, int y, int wrapX, int cell, unsigned salt) {   // smooth 0..1; y wraps every 64 pixels, x every wrapX
+    int nx = wrapX / cell, ny = 64 / cell, x0 = x / cell, y0 = y / cell;
+    float fx = (float)(x % cell) / cell, fy = (float)(y % cell) / cell, v[4];
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    for (int i = 0; i < 4; i++)
+        v[i] = (float)(hsh((unsigned)(((y0 + (i >> 1)) % ny) * 256 + (x0 + (i & 1)) % nx) + salt) & 1023) / 1023.0f;
+    return (v[0] + (v[1] - v[0]) * fx) * (1 - fy) + (v[2] + (v[3] - v[2]) * fx) * fy;
+}
+// Which pixel of pix a seam pixel shows: wall a's or wall b's (x, y) once the mix passes this spot's height
+static int seamPick(int a, int b, int x, int y, int along, int across, int wrap, float mix, unsigned salt) {
+    // (bent a little, so no edge runs dead straight along the noise's grid)
+    along = (along + wrap + (int)floorf(3.0f * sinT(across / 32.0f) + 2.0f * sinT(across * 3 / 64.0f + 0.3f) + 0.5f)
+             + (int)(hsh((unsigned)across + salt) % 5u)) % wrap;
+    float n = 0.62f * seamNoise(along, across, wrap, 16, salt) + 0.38f * seamNoise(along, across, wrap, 4, salt + 991u);
+    char ch = BACKWALL_ART[b].rows[y][x];
+    n += ch == '0' ? -0.10f : ch == 'a' || ch == 'A' ? -0.05f : ch >= '3' ? 0.05f : 0.0f;   // its dark lines come first
+    n = 0.5f + (n - 0.5f) * 1.8f;
+    n = n < 0.03f ? 0.03f : n > 0.97f ? 0.97f : n;
+    int ox, oy;
+    wallOrigin(mix > n ? b : a, &ox, &oy);
+    return (oy + y) * ATLAS_W + ox + x;
+}
+static void madePaint(int slot, const int* src);
+static void seamNext(void) {                               // the next SEAM_STEP pixels; a finished wall is painted
+    int v = seamDone / (64 * 64), k0 = seamDone % (64 * 64), dir = v % NUM_SEAM_DIRS, tile = v / NUM_SEAM_DIRS, ph = (viewZ & 3) * 16;
+    unsigned salt = 7000u * (unsigned)(dir + 1) + (unsigned)viewB;
+    for (int k = k0; k < k0 + SEAM_STEP; k++) {
+        int x, y;
+        seamXY(k, &x, &y);
+        // d = pixels past the start of this tile, going down the mine (which way the art runs: wallFace in cave3d.c)
+        int d = dir == SEAM_LEFT ? x + ph : dir == SEAM_RIGHT ? ph - 1 - x : dir == SEAM_FLOOR ? ph - 1 - y : y + ph;
+        d = (d & 63) + tile * 64;
+        float mix = seamMix((d + 0.5f) / (viewLen * 16.0f));
+        seamSrc[v][k] = seamPick(viewA, viewB, x, y, d, dir == SEAM_LEFT || dir == SEAM_RIGHT ? y : x, 1024, mix, salt);
+    }
+    seamDone += SEAM_STEP;
+    if (seamDone % (64 * 64) == 0) madePaint(WALL_SLOT_SEAM + v, seamSrc[v]);
+}
+static void leadFind(void) {
+    for (int k = 0; k < 64 * 64; k++) {
+        int x, y;
+        seamXY(k, &x, &y);
+        leadSrc[k] = seamPick(leadSec, leadTo, x, y, x, y, 64, leadPart ? 0.5f : 0.27f, 77u + (unsigned)leadTo);
+    }
+}
+
+// Which walls move now: the ones in the 3D view and the floor's own (the bottom screen shows it).
+// One wall a frame, each every 3rd frame, and up to 3 made walls. Calls send(section) when a wall
+// changed.
 static void animateWalls(int cave, int floor, int frame, void (*send)(int)) {
-    if (cave != bakedWorld || frame % 3) return;
-    int secs[2] = { mineSection(cave, floor), mineSection(cave, floor > SEC_FLOORS ? floor - SEC_FLOORS : floor) };
-    for (int k = 0; k < 2; k++) {
-        int sec = secs[k];
-        if (k == 1 && sec == secs[0]) break;
+    if (cave != bakedWorld) return;
+    int last = 0, to = mineLeadsTo(cave, floor, &last), sec0 = mineSection(cave, floor), part = floor == last;
+    if (to < 0) leadSec = -1;
+    else if (leadSec != sec0 || leadTo != to || leadPart != part) {
+        leadSec = sec0; leadTo = to; leadPart = part;
+        leadFind();
+        madePaint(WALL_SLOT_LEAD, leadSrc);
+    }
+    int want[5] = { viewEye, viewA, viewB, sec0, to }, secs[WALLS_LIVE], n = 0;
+    for (int i = 0; i < 5; i++) {
+        bool dup = want[i] < 0 || worldOfSection(want[i]) != cave;
+        for (int j = 0; j < n; j++) dup = dup || secs[j] == want[i];
+        if (!dup && n < WALLS_LIVE) secs[n++] = want[i];
+    }
+    int turn = frame % 3;
+    if (turn < n) {
+        int sec = secs[turn];
         const BackWallArt* w = &BACKWALL_ART[sec];
-        bool changed = false;
+        bool changed = true;
         if (w->anim == BWA_WORMS) {
             if (wormSec != sec) wormsFind(sec);
             changed = wormsPaint(frame);
         } else {
+            int k = -1;                             // where its shapes are kept, or a place nobody needs now
+            for (int i = 0; i < WALLS_LIVE; i++) if (featSec[i] == sec) k = i;
+            for (int i = 0; i < WALLS_LIVE && k < 0; i++) {
+                bool used = false;
+                for (int j = 0; j < n; j++) used = used || featSec[i] == secs[j];
+                if (!used) k = i;
+            }
             if (featSec[k] != sec) { featFind(k, sec); glowSec[k] = -1; }
             if (glowSec[k] != sec) glowFind(k, sec);
             featPaint(k, frame);                    // (moving shapes + the big shapes' glow)
-            changed = true;
         }
         if (changed && send) send(sec);
     }
+    if (leadSec >= 0 && frame % 6 == 0) madePaint(WALL_SLOT_LEAD, leadSrc);
+    if (viewA < 0) return;
+    if (seamDone < NUM_SEAMS * 64 * 64) { seamNext(); return; }   // still working them out, ahead of time
+    // the 8 round you every 4th frame, the 8 further off (in the dark) every 8th
+    int near = (int)floorf((viewZ - viewEyeZ) / SEAM_TILE - 0.5f);
+    near = near < 0 ? 0 : near > SEAM_TILES - 2 ? SEAM_TILES - 2 : near;
+    for (int i = 0; i < 2; i++) {
+        int v = near * NUM_SEAM_DIRS + (frame & 3) * 2 + i;
+        madePaint(WALL_SLOT_SEAM + v, seamSrc[v]);
+    }
+    int v = ((near + 2) * NUM_SEAM_DIRS + (frame & 7)) % NUM_SEAMS;
+    madePaint(WALL_SLOT_SEAM + v, seamSrc[v]);
 }
 
 static void bakeStatic(void) {
@@ -581,8 +697,13 @@ static int wallPiece(int cx, int cy, unsigned seed) {
     return ((cy + oy) & 3) * 4 + ((cx + ox) & 3);
 }
 static void wallPieceXY(int slot, int piece, int* px, int* py) {
-    *px = (slot % 4) * 64 + (piece & 3) * 16;
-    *py = WALL_Y0 + (slot / 4) * 64 + (piece >> 2) * 16;
+    blockArtSlotXY(slot, px, py);
+    *px += (piece & 3) * 16;
+    *py += (piece >> 2) * 16;
+}
+static int backWallSlot(int cave, int floor) {
+    int sec = mineSection(cave, floor);
+    return leadSec == sec && mineLeadsTo(cave, floor, NULL) >= 0 ? WALL_SLOT_LEAD : blockArtWallSlot(sec);
 }
 
 const unsigned int* blockArtPixels(void) { return pix; }
@@ -593,9 +714,21 @@ static void bakeAll(int cave, const unsigned char rgb[][3], int tintPct, int tr,
     if (cave > 4) cave = 4;
     bakeWalls(cave);
     bakedWorld = cave;
-    glowSec[0] = glowSec[1] = -1;
-    featSec[0] = featSec[1] = -1;
+    for (int k = 0; k < WALLS_LIVE; k++) glowSec[k] = featSec[k] = -1;
+    viewEye = viewA = viewB = leadSec = -1;
     wormSec = -1;
+}
+
+void blockArtView(int secEye, int secA, int secB, int z0, int len, float eyeZ, bool now) {
+    if (bakedWorld < 0 || worldOfSection(secEye) != bakedWorld) return;
+    viewEye = secEye;
+    viewEyeZ = eyeZ;
+    if (secA < 0) { viewA = viewB = -1; return; }
+    if (secA != viewA || secB != viewB || z0 != viewZ || len != viewLen) {
+        viewA = secA; viewB = secB; viewZ = z0; viewLen = len;
+        seamDone = 0;
+    }
+    while (now && seamDone < NUM_SEAMS * 64 * 64) seamNext();
 }
 
 #ifdef SCENERY_PREVIEW
@@ -612,6 +745,15 @@ static void blitAt(int ax, int ay, float x, float y, int w, int h, int shadePct)
 }
 void blockArtInit(void) { bakeStatic(); }
 void blockArtAnimate(int cave, int floor, int frame) { animateWalls(cave, floor, frame, NULL); }
+static void madePaint(int slot, const int* src) {
+    int ax, ay;
+    blockArtSlotXY(slot, &ax, &ay);
+    for (int k = 0; k < 64 * 64; k++) {
+        int x, y;
+        seamXY(k, &x, &y);
+        pix[(ay + y) * ATLAS_W + ax + x] = pix[src[k]];
+    }
+}
 void blockArtExit(void) {}
 void blockArtBake(int cave, const unsigned char rgb[][3], int tintPct, int tr, int tg, int tb) {
     bakeStatic();
@@ -620,20 +762,19 @@ void blockArtBake(int cave, const unsigned char rgb[][3], int tintPct, int tr, i
 void drawOreBlock(int ore, float x, float y, int shadePct, int crackStage) {
     if (ore < 0 || ore >= ORE_ART_COUNT) return;
     blitAt((ore % 16) * 16, (ore / 16) * 16, x, y, 15, 15, shadePct);
-    int c = SLOT_CRACK + (crackStage > 3 ? 2 : crackStage - 1);
+    int c = SLOT_CRACK + (crackStage > BLOCKART_CRACKS ? BLOCKART_CRACKS : crackStage) - 1;
     if (crackStage > 0) blitAt((c % 16) * 16, (c / 16) * 16, x, y, 15, 15, 100);
 }
-void drawBackWall(int section, float x, float y, int cx, int cy, unsigned seed) {
-    if (section < 0 || section >= NUM_SECTIONS) section = 0;
+void drawBackWall(int cave, int floor, float x, float y, int cx, int cy, unsigned seed) {
     int px, py;
-    wallPieceXY(blockArtWallSlot(section), wallPiece(cx, cy, seed), &px, &py);
+    wallPieceXY(backWallSlot(cave, floor), wallPiece(cx, cy, seed), &px, &py);
     blitAt(px, py, x, y, 16, 16, 100);
 }
 #else
 // ---- 3DS: one texture, one quad per cell ----
 static C3D_Tex atlas;
 static bool ready;
-static Tex3DS_SubTexture subs[NUM_SLOTS + WALL_SLOTS_MAX * 16];
+static Tex3DS_SubTexture subs[NUM_SLOTS + WALL_SLOT_SEAM * 16];
 static void setSub(Tex3DS_SubTexture* t, int px, int py, int w) {
     t->width  = (u16)w;
     t->height = (u16)w;
@@ -649,7 +790,7 @@ static inline u32 swz(int x, int y) {
 }
 static void upload(void) {
     u32* dst = (u32*)atlas.data;
-    for (int y = 0; y < ATLAS_H; y++)
+    for (int y = 0; y < 256 + 64; y++)             // (the made walls below go straight into the texture)
         for (int x = 0; x < ATLAS_W; x++) dst[swz(x, y)] = pix[y * ATLAS_W + x];
     C3D_TexFlush(&atlas);
 }
@@ -660,7 +801,7 @@ void blockArtInit(void) {
     memset(pix, 0, sizeof pix);
     bakeStatic();
     for (int s = 0; s < NUM_SLOTS; s++) setSub(&subs[s], (s % 16) * 16, (s / 16) * 16, 15);
-    for (int s = 0; s < WALL_SLOTS_MAX; s++)
+    for (int s = 0; s < WALL_SLOT_SEAM; s++)
         for (int p = 0; p < 16; p++) {
             int px, py;
             wallPieceXY(s, p, &px, &py);
@@ -691,6 +832,18 @@ void blockArtAnimate(int cave, int floor, int frame) {
     if (!ready) return;
     animateWalls(cave, floor, frame, sendWall);
 }
+// Copy a made wall's pixels from the walls it mixes straight into the texture (8 rows of 8 tiles)
+static void madePaint(int slot, const int* src) {
+    if (!ready) return;
+    int ax, ay;
+    blockArtSlotXY(slot, &ax, &ay);
+    for (int ty = 0; ty < 8; ty++) {
+        u32* dst = (u32*)atlas.data + swz(ax, ay + ty * 8);
+        for (int k = 0; k < 8 * 64; k++) dst[k] = pix[src[k]];
+        GSPGPU_FlushDataCache(dst, 8 * 64 * sizeof(u32));
+        src += 8 * 64;
+    }
+}
 void blockArtExit(void) {
     if (ready) C3D_TexDelete(&atlas);
     ready = false;
@@ -711,11 +864,10 @@ void drawOreBlock(int ore, float x, float y, int shadePct, int crackStage) {
     int s = shadePct < 0 ? 0 : shadePct > 100 ? 100 : shadePct;
     int v = s * 255 / 100;
     drawSlot(ore, x, y, C2D_Color32(v, v, v, 255));
-    if (crackStage > 0) drawSlot(SLOT_CRACK + (crackStage > 3 ? 2 : crackStage - 1), x, y, C2D_Color32(255, 255, 255, 255));
+    if (crackStage > 0) drawSlot(SLOT_CRACK + (crackStage > BLOCKART_CRACKS ? BLOCKART_CRACKS : crackStage) - 1, x, y, C2D_Color32(255, 255, 255, 255));
 }
-void drawBackWall(int section, float x, float y, int cx, int cy, unsigned seed) {
+void drawBackWall(int cave, int floor, float x, float y, int cx, int cy, unsigned seed) {
     if (!ready) return;
-    if (section < 0 || section >= NUM_SECTIONS) section = 0;
-    drawSlot(NUM_SLOTS + blockArtWallSlot(section) * 16 + wallPiece(cx, cy, seed), x, y, C2D_Color32(255, 255, 255, 255));
+    drawSlot(NUM_SLOTS + backWallSlot(cave, floor) * 16 + wallPiece(cx, cy, seed), x, y, C2D_Color32(255, 255, 255, 255));
 }
 #endif

@@ -53,10 +53,16 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `coop.c/.h`, `net.c/.h` | Co-op: lobby, floor sync, trading, chat, boss votes (`coop.c`); UDS wireless transport with reliable queue (`net.c`). `coop.h` lists the `mhc*` bridge functions main.c exposes to coop.c |
 | `cave3d.c`, `wall3d.c`, `cavefx.c`, `blockart*.c` | Cave floors, living walls, block textures |
 | `world3d` (`gfx3d.c`, `mesh3d.c`, `tex3d.c`, `vox3d.c`, `*.v.pica`) | 3D renderer, meshes, textures, voxel models, GPU shaders |
-| `places3d.c`, `shops3d.c`, `shopkeep3d.c`, `facades*.c`, `deco3d.c`, `amb3d.c` | Town buildings, per-world Shops and keepers, decorations, ambient particles |
+| `places3d.c`, `shops3d.c`, `shopkeep3d.c`, `facades*.c`, `deco3d.c`, `celdeco3d.c` (Celestial), `amb3d.c` | Town buildings, per-world Shops and keepers, decorations, ambient particles |
 | `actors3d.c`, `wardrobe3d.c`, `pets3d.c` | Player model, Wardrobe outfits, tool models, pets |
 | `boss3d.c`, `bossmech.c`, `rebmods.c`, `room3d*.c` | Bosses, boss mechanics, rebirth modifiers, Rebirth Room |
 | `cart3d.c`, `fish3d*.c`, `riverside.c`, `portals3d.c`, `boards3d.c` | Mine Cart, fishing, Riverside, portals, signs/boards |
+| `patchnotes.c` | The one-time patch notes after an update: sorts the GitHub release text into pages (short unindented lines are headings, the lines under them are notes) |
+| `update.c`, `updcore.c`, `cacerts.c` | In-game updates: finds the newest GitHub release with a `MinersHaven3D...cia`, downloads, checks and installs it. `tools/update_test.py` tests the checks on a PC |
+| `ui.c`, `ui.h`, `ui_data.c` | The menu kit: framed panels, signs, buttons, rows, tabs, switches, icons and title letters in each world's look. Build every menu from it (how-to at the top of `ui.h`). `ui_data.c` is generated: `python3 tools/make_ui.py source/ui_data.c source/ui_data.h`, icons in `tools/ui_icons.py` |
+| `progress_menus.h` | Part of `main.c` (included once): the Worlds, Stats Board, Trophy Hall, Wardrobe and Rebirth Room menus |
+| `hud.c/.h` | The top screen while you play: money and Bag plaques, notification cards (the words pick icon and size: `NOTES`), ore pickups flying to the Bag, boss bar, timers, button hints. main.c feeds it through `hudTick` / `hudNote` / `hudGot`; the draw functions change nothing (stereo 3D draws twice) |
+| `townart.c`, `townart.h`, `townart_data.c` | The town menus' scenes and portraits (Marketplace scale, Alchemist lab, forge, merchant's wagon, a pen per world, all 15 pets, Willow). The menus themselves are in `main.c` under "The town menus". `townart_data.c` is generated: `cd tools && python3 make_town_ui.py ../source/townart_data.c ../source/townart_data.h` (pictures the pets from their 3D models with `pet_portraits.c`; run it again when a pet model changes) |
 | `title.c`, `saveslots.c`, `settings.c`, `npcui.c`, `font*.c` | Title screen, unlimited save slots (`saves/` and separate `coop/` list), settings, NPC dialogue box, the game font |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |
 
@@ -66,7 +72,8 @@ gcc) and generators. They're not part of the 3DS build. Old `.3dsx`,
 
 ## Build
 
-Needs devkitPro with devkitARM, libctru, citro2d, citro3d.
+Needs devkitPro with devkitARM, libctru, citro2d, citro3d, and the packages
+`3ds-curl 3ds-mbedtls 3ds-jansson 3ds-zlib` (the Docker image below has them all).
 
 ```sh
 export DEVKITPRO=/opt/devkitpro
@@ -89,6 +96,7 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 ### Release file names (chase's rule)
 - `.3dsx` = debug only: `3DMH Dev Debug Build Vx.y.z.3dsx`, built with
   `make APP_DESCRIPTION="3DMH Dev Debug Build Vx.y.z"`.
+  Published next to the .cia for people who want to debug test; the in-game updater only ever uses the .cia (chase, Dec 21).
 - `.cia` = real play: `MinersHaven3D Vx.y.z.cia`, normal description.
 - Agents can't publish GitHub Releases; chase does that by hand. Patch notes
   are SLIM: a few short player-facing lines, no technical detail.
@@ -101,6 +109,10 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 - **Don't bump the version on your branch** unless chase asks. Batches of
   work are squashed into one release commit with one bump:
   big feature batches bump MINOR (V1.6.0), small fixes bump MICRO (V1.5.4).
+- **The in-game updater depends on this:** the release tag must be the version
+  (`v1.8.1`), the attached `.cia`'s name must start with `MinersHaven3D`, and the
+  `.cia` must be built from that same version, or players' games will ignore it.
+  MICRO stops at 15 and MINOR at 63 (3DS limit).
 - Keep the `APP_DESCRIPTION` wording exactly as it is (chase's words).
 
 ## Commits and PRs

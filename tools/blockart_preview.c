@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
             unsigned h = (unsigned)(x * 2654435761u) ^ (unsigned)(y * 40503u) ^ (unsigned)(s * 977u);
             h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
             bool dug = (y < 4 && x > 3 && x < 11) || (y < 9 && (x == 6 || x == 7)) || (y >= 7 && y < 10 && x > 2 && x < 12) || (h % 7 == 0);
-            if (dug) { drawBackWall(mineSection(curCave, SECFLOOR[s]), 48 + x * 16, y * 16, x, y, 7); continue; }
+            if (dug) { drawBackWall(curCave, SECFLOOR[s], 48 + x * 16, y * 16, x, y, 7); continue; }
             int t = POOLS[s][h % 6];
             dmg = (h >> 8) % 5 == 0 ? 60 : 100;
             drawOreBlock(t, 48 + x * 16, y * 16, dmg, dmg < 100 ? 2 : 0);

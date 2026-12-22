@@ -2,7 +2,7 @@
 // three props per world, the trees / bushes around town (each world's own kind:
 // pines, dead trees, snowy pines, giant mushrooms, crystal spires) and the lamp
 // posts, plus a painted stone medallion in the middle of the plaza (TEX_DECO).
-// Models are meshed once per world (deco3dBake) and drawn into TEX_VOXW.
+// Models are meshed once per world (deco3dBake) and drawn into TEX_VOXW. The Celestial World's are in celdeco3d.c.
 // Plain C, no 3DS headers (the PC preview builds it too).
 #pragma once
 #include <stdbool.h>
@@ -10,7 +10,7 @@
 #include "cave3d.h"
 
 #define DECO_ATLAS 128            // 128 x 128 RGBA, row 0 = top (just the medallion now)
-#define DECO_LOD_DIST 15.0f       // past this (world units) models use their half-resolution copy
+#define DECO_LOD_DIST 4.5f        // Graphics detail Low: past twice this (world units) models use their quarter-resolution copy
 
 // The models anyone can place (deco3dPlace)
 enum { DECO_PROP0, DECO_PROP1, DECO_PROP2, DECO_TREE_BIG, DECO_TREE, DECO_TREE_SMALL, DECO_BUSH, DECO_LAMP };

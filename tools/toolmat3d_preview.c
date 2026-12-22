@@ -1,5 +1,5 @@
-// PC preview of the tools' materials (toolmat3d.c on wardrobe3d.c's pickaxes, drills and
-// pickaxe skins): every tool alone, close up, from a few angles, and short animation strips of
+// PC preview of the tools' materials (toolmat3d.c on wardrobe3d.c's pickaxes and
+// drills): every tool alone, close up, from a few angles, and short animation strips of
 // the glints, glows and gem flashes. Compiles against older sources too (no materials there), for
 // before / after pictures. Build like tools3d_preview.c (same file list + toolmat3d.c):
 //   ./toolmat3d_preview outdir      (writes .ppm files + quads.txt)
@@ -42,7 +42,7 @@ static void beauty(const char* dir, const char* name, int tool, float spin, floa
     VoxMesh m = { toolQ, 0, W3_TOOL_MAX_QUADS };
     VoxCol pal[W3_PAL];
     wardrobe3dToolMesh(tool, &m, pal);
-    bool drill = tool >= W3_FIRST_DRILL && tool < W3_PICK_TIERS;
+    bool drill = tool >= W3_FIRST_DRILL;
     float cy = drill ? 5.0f : 0.0f, cz = drill ? -10.0f : -9.5f;
     backdrop();
     meshReset(); meshNoView();
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
     c3Init(); blockArtInit(); C3State s; fakeMs = 300ull * 1000; setupWorld(0, &s); fixTex();
     char nm[96]; snprintf(nm, sizeof nm, "%s/quads.txt", dir); qlog = fopen(nm, "w");
-    for (int k = 0; k < W3_NUM_PICKS; k++) {
+    for (int k = 0; k < W3_PICK_TIERS; k++) {
         // side on (the head / bit to the left), a three-quarter view from above, and from the back
         // as big as in first person (about 5 px a voxel) and as in third person (about 2.5)
         snprintf(nm, sizeof nm, "side_%02d", k);  beauty(dir, nm, k, 1.5708f, 0.0f, 40, 1.0f, 1.43f);
