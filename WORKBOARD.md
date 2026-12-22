@@ -13,6 +13,7 @@ with a local model, branches `hermes/*`).
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
 | V1.8.1 bug fixes 1-3: choppy characters in caves, full-detail decorations, fewer plaza particles in stereo 3D | claude | `claude/project-thread-naltks` | mesh3d, vox3d, gfx3d, cave3d, deco3d, trophy3d, wx3d, amb3d, main.c (update3dWorld) | Dec 22 |
+| V1.8.1 item 5: Pet Shop path decorations + Shop light post (done, waiting for the V1.8.1 squash) | claude | `claude/project-thread-0wzcxy` | shops3d.c, deco3d.c, wx3d.c | Dec 21 |
 
 ## Up next (unclaimed)
 
