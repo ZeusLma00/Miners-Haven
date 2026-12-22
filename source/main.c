@@ -1564,9 +1564,20 @@ static void playExplosion(void) {
     ndspChnWaveBufAdd(0, &sfxWave);
 }
 
+// Cuts an effect short, if it's playing
+static void stopSfx(int id) {
+    for (int k = 0; k < SFX_CH_COUNT; k++) {
+        if (!fxData[id] || fxWave[k].data_vaddr != fxData[id]) continue;
+        if (fxWave[k].status != NDSP_WBUF_QUEUED && fxWave[k].status != NDSP_WBUF_PLAYING) continue;
+        ndspChnWaveBufClear(SFX_CH_FIRST + k);
+        fxWave[k].status = NDSP_WBUF_DONE;
+    }
+}
+
 // Plays an effect on the next free effect channel (or cuts off the oldest one)
 static void playSfx(int id) {
     if (!audioReady || !fxData[id]) return;
+    if (id == SFX_INTRO_LOGO) stopSfx(SFX_GAME_START);   // intro skipped: the logo lands now, the opening tune stops
     int c = -1;
     for (int k = 0; k < SFX_CH_COUNT; k++) {
         int i = (fxNext + k) % SFX_CH_COUNT;

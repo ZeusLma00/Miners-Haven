@@ -29,7 +29,8 @@ int main(int argc, char** argv) {
                                                  "break_stone2", "break_stone3", "break_metal1", "break_metal2", "break_metal3",
                                                  "break_gem1", "break_gem2", "break_gem3", "break_ice1", "break_ice2", "break_ice3",
                                                  "break_fungal1", "break_fungal2", "break_fungal3",
-                                                 "break_cosmic1", "break_cosmic2", "break_cosmic3" };
+                                                 "break_cosmic1", "break_cosmic2", "break_cosmic3",
+                                                 "intro_3d", "boss_start", "boss_tick", "boss_timeup", "gong", "game_start" };
     char path[512];
     for (int i = 0; i < NUM_SFX; i++) {
         int n = sfx_length(i);
@@ -38,6 +39,27 @@ int main(int argc, char** argv) {
         snprintf(path, sizeof path, "%s/sfx_%s.wav", dir, sfxNames[i]);
         writeWav(path, b, n);
         free(b);
+    }
+    // The first seconds of the game as you hear them: the title intro's sounds at the frames title.c plays them
+    static const struct { int frame, id; } INTRO[] = { { 1, SFX_GAME_START }, { 30, SFX_INTRO_STRIKE }, { 62, SFX_INTRO_STRIKE }, { 94, SFX_INTRO_STRIKE },
+        { 122, SFX_INTRO_SHATTER }, { 158, SFX_INTRO_LETTER }, { 166, SFX_INTRO_LETTER }, { 174, SFX_INTRO_LETTER }, { 182, SFX_INTRO_LETTER }, { 190, SFX_INTRO_LETTER },
+        { 198, SFX_INTRO_LETTER }, { 206, SFX_INTRO_LOGO }, { 212, SFX_INTRO_3D }, { 238, SFX_INTRO_SHINE } };
+    {
+        int n = SND_RATE * 8;
+        int32_t* mix = calloc(n, 4);
+        int16_t* b = calloc(n, 2);
+        for (unsigned k = 0; k < sizeof INTRO / sizeof INTRO[0]; k++) {
+            sfx_render(INTRO[k].id, b);
+            int at = INTRO[k].frame * SND_RATE / 60;
+            for (int i = 0; i < sfx_length(INTRO[k].id) && at + i < n; i++) mix[at + i] += b[i];
+        }
+        int m0 = 236 * SND_RATE / 60;                       // T_MUSIC
+        music_init(); music_play_song(SONG_TITLE); music_render(b, n - m0);
+        for (int i = m0; i < n; i++) mix[i] += b[i - m0] * 55 / 100;
+        for (int i = 0; i < n; i++) b[i] = mix[i] > 32767 ? 32767 : mix[i] < -32768 ? -32768 : mix[i];
+        snprintf(path, sizeof path, "%s/title_intro.wav", dir);
+        writeWav(path, b, n);
+        free(mix); free(b);
     }
     static const char* musNames[NUM_SONGS] = { "haven", "rebirth_room", "rebirth_cave1",
                                                 "lantern_walk", "deep_shaft", "crystal_hollow",

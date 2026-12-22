@@ -40,6 +40,7 @@ enum {
     SFX_BOSS_TICK,                      // the last 10 seconds: a wood-block tick each second
     SFX_BOSS_TIMEUP,                    // out of time: two heavy falling blows + rumble
     SFX_GONG,                           // the Boss Gong rung: deep bronze crash that hums out
+    SFX_GAME_START,                     // the game opens: a lantern flares up, a cart bell, the Haven hook climbs between the intro's strikes
     NUM_SFX
 };
 

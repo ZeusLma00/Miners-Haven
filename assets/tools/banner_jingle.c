@@ -1,11 +1,12 @@
 // Miner's Haven - HOME Menu banner tune (plays when the CIA is highlighted).
-// Synthesized the same way as source/sound.c: soft (low-passed) square lead,
-// triangle bass and arp, sine bells. No noise bursts, no harsh raw squares.
-// The melody is the opening hook of the town theme (SONG_HAVEN).
+// Three pickaxe strikes climb C-E-G, the rock breaks, and the title song's hook
+// rings out over the Mine Cart's bell and a tumble of gems. Synthesized the same
+// way as source/sound.c: soft square lead, triangle bass, marimba, sine bells.
+// No noise bursts, no harsh raw squares.
 //
 // Build + run on a PC:   gcc -O2 -o banner_jingle banner_jingle.c -lm
 //                        ./banner_jingle banner_jingle.wav
-// Output: 2.8 s, 44100 Hz, 16-bit STEREO PCM. Stereo 16-bit is what other
+// Output: 2.85 s, 44100 Hz, 16-bit STEREO PCM. Stereo 16-bit is what other
 // working 3DS banners use; bannertool copies the WAV's format straight into
 // the banner's CWAV, and the HOME Menu banner limit is 3 seconds.
 #include <math.h>
@@ -14,7 +15,7 @@
 #include <stdlib.h>
 
 #define RATE    44100
-#define SECONDS 2.8f
+#define SECONDS 2.85f
 #define TWO_PI  6.2831853f
 
 static float midiFreq(int n) { return 440.0f * powf(2.0f, (n - 69) / 12.0f); }
@@ -71,6 +72,42 @@ static void ting(float t0, int midi, float vol, float pan) {
     note(t0, 0.3f, midi + 28, W_SINE, 0, vol * 0.10f, 14.0f, 0, 0, pan);
 }
 
+// A marimba bar: round tone, a quick high partial, no click.
+static void marimba(float t0, int midi, float vol, float pan) {
+    note(t0, 0.7f, midi, W_SINE, 0, vol, 6.0f, 0, 0, pan);
+    note(t0, 0.12f, midi + 24, W_SINE, 0, vol * 0.22f, 26.0f, 0, 0, pan);
+}
+
+// The pickaxe on rock, made only of tones (chase: the old noise clinks sounded broken on the
+// HOME Menu): a thud that drops in pitch and the game's own steel ring, kept short and soft.
+static void strike(float t0, float vol, float pan) {
+    static const float RING[3] = { 1240.0f, 3422.0f, 5084.0f }, RV[3] = { 0.20f, 0.09f, 0.04f };   // sound.c renderIntroStrike
+    float gl = sqrtf(0.5f * (1.0f - pan)), gr = sqrtf(0.5f * (1.0f + pan)), ph = 0;
+    int s0 = (int)(t0 * RATE);
+    for (int i = 0; i < (int)(0.45f * RATE) && s0 + i < total; i++) {
+        float t = (float)i / RATE, a = t < 0.002f ? t / 0.002f : 1.0f;
+        ph += (98.0f + 170.0f * expf(-t * 32.0f)) / RATE;           // (the 3DS speakers lose anything much lower)
+        float v = (sinf(TWO_PI * ph) + 0.45f * sinf(2 * TWO_PI * ph)) * expf(-t * 13.0f) * 0.55f;
+        for (int k = 0; k < 3; k++) v += sinf(TWO_PI * RING[k] * t) * expf(-t * (15.0f + 7.0f * k)) * RV[k];
+        L[s0 + i] += v * a * vol * gl * 1.2f;
+        R[s0 + i] += v * a * vol * gr * 1.2f;
+    }
+}
+
+// The block breaking: a deep round boom with a few pebbles (low wooden knocks) after it.
+static void boom(float t0, float vol) {
+    int s0 = (int)(t0 * RATE);
+    float ph = 0;
+    for (int i = 0; i < (int)(0.8f * RATE) && s0 + i < total; i++) {
+        float t = (float)i / RATE, a = t < 0.003f ? t / 0.003f : 1.0f;
+        ph += (62.0f + 130.0f * expf(-t * 14.0f)) / RATE;
+        float v = (sinf(TWO_PI * ph) + 0.5f * sinf(2 * TWO_PI * ph) + 0.2f * sinf(3 * TWO_PI * ph)) * expf(-t * 5.5f) * vol * a * 0.8f;
+        L[s0 + i] += v * 0.75f; R[s0 + i] += v * 0.75f;
+    }
+    static const int PEB[6] = { 62, 57, 65, 55, 60, 53 };
+    for (int k = 0; k < 6; k++) note(t0 + 0.05f + k * 0.055f, 0.07f, PEB[k], W_SINE, 0, 0.16f - 0.018f * k, 45.0f, 0, 0, (k & 1) ? 0.6f : -0.6f);
+}
+
 static void put16(FILE* f, uint16_t v) { fputc(v & 255, f); fputc(v >> 8, f); }
 static void put32(FILE* f, uint32_t v) { put16(f, v & 0xFFFF); put16(f, v >> 16); }
 static int16_t s16(float s) {
@@ -85,35 +122,45 @@ int main(int argc, char** argv) {
     L = calloc(total, sizeof(float));
     R = calloc(total, sizeof(float));
 
-    const float e = 0.20f;                 // one eighth note (150 bpm)
-    // Town theme hook: E5 G5 C6 G5 E5 G5 | C6 ...
-    const int hook[] = { 76, 79, 84, 79, 76, 79 };
-    for (int i = 0; i < 6; i++)
-        note(0.05f + i * e, e * 1.6f, hook[i], W_SQUARE, 0.25f, 0.30f, 3.0f, 0.55f, 0, 0);
-    float land = 0.05f + 6 * e;            // 1.25 s: land on C6 and hold
-    note(land, 1.45f, 84, W_SQUARE, 0.25f, 0.30f, 1.2f, 0.55f, 0.005f, 0);
-    note(land, 1.45f, 76, W_TRI, 0, 0.16f, 1.2f, 0, 0, -0.3f);     // E5 under it
-    note(land, 1.45f, 79, W_TRI, 0, 0.14f, 1.2f, 0, 0, 0.3f);      // G5 under it
-
-    // Bass (triangle, like the songs): C on the beats, then a G pickup, then low C
-    const int bass[] = { 48, 48, 55, 43 };
-    for (int i = 0; i < 4; i++)
-        note(0.05f + i * 2 * e, e * 1.8f, bass[i], W_TRI, 0, 0.42f, 4.0f, 0, 0, 0);
-    note(land, 1.5f, 36, W_TRI, 0, 0.48f, 1.4f, 0, 0, 0);
-
-    // Two pickaxe tings on the downbeats, and a gem-sparkle arp on the landing
-    ting(0.05f, 96, 0.10f, -0.4f);
-    ting(0.05f + 4 * e, 96, 0.08f, 0.4f);
-    const int arp[] = { 84, 88, 91, 96, 100, 103 };
-    for (int i = 0; i < 6; i++)
-        note(land + 0.04f + i * 0.07f, 0.5f, arp[i], W_TRI, 0, 0.07f, 6.0f, 0, 0, (i & 1) ? 0.6f : -0.6f);
-    ting(land + 0.48f, 108, 0.05f, 0.0f);
+    // Three pickaxe strikes in time, climbing: C, E, G ...
+    const float beat = 0.36f, t1 = 0.06f, hit = t1 + 3 * beat;       // ... and the rock breaks at 1.14 s
+    const int up[3] = { 72, 76, 79 };
+    for (int i = 0; i < 3; i++) {
+        float t = t1 + i * beat, v = 0.85f + 0.08f * i;
+        strike(t, v, -0.35f + 0.2f * i);
+        marimba(t, up[i], 0.42f, 0.1f);
+        marimba(t, up[i] - 12, 0.26f, -0.1f);
+        marimba(t + beat * 0.5f, up[i] + (i == 2 ? 4 : 0), 0.24f, 0.35f);   // the little answer between strikes
+        note(t, beat * 0.9f, i == 2 ? 43 : 48, W_TRI, 0, 0.36f, 5.0f, 0, 0, 0);
+    }
+    // It breaks open: a round boom, then the Haven hook (G C E G C) as a bright fanfare
+    boom(hit, 0.75f);
+    const int   hook[5] = { 79, 84, 88, 91, 96 };
+    const float at[5]   = { 0.0f, 0.12f, 0.24f, 0.36f, 0.54f };
+    for (int i = 0; i < 5; i++) {
+        float len = i == 4 ? 1.15f : 0.22f;
+        note(hit + at[i], len, hook[i], W_SQUARE, 0.25f, 0.21f, i == 4 ? 1.6f : 4.0f, 0.5f, i == 4 ? 0.004f : 0, 0);
+        marimba(hit + at[i], hook[i], 0.40f, (i & 1) ? 0.25f : -0.25f);
+    }
+    float land = hit + at[4];
+    const int chord[4] = { 60, 67, 72, 76 };                          // C major, wide
+    for (int i = 0; i < 4; i++) {
+        note(hit, 0.54f, chord[i] + (i == 1 ? -2 : i == 2 ? -3 : i == 3 ? -7 : -7), W_TRI, 0, 0.10f, 2.0f, 0.3f, 0, -0.5f + 0.33f * i);
+        note(land, 1.15f, chord[i], W_TRI, 0, 0.14f, 1.5f, 0.3f, 0, -0.5f + 0.33f * i);
+    }
+    note(hit, 0.5f, 41, W_TRI, 0, 0.36f, 2.5f, 0, 0, 0);
+    note(land, 1.15f, 36, W_TRI, 0, 0.46f, 1.6f, 0, 0, 0);
+    // The Mine Cart's bell, ding-ding, and gems tumbling into it
+    ting(land + 0.02f, 91, 0.13f, 0.45f);
+    ting(land + 0.18f, 91, 0.13f, 0.45f);
+    const int gems[7] = { 103, 100, 96, 108, 103, 100, 112 };
+    for (int i = 0; i < 7; i++) ting(land + 0.30f + i * 0.065f, gems[i], 0.045f, (i & 1) ? 0.6f : -0.6f);
 
     // fade-out over the last 0.4 s, then normalize with headroom
     float peak = 0;
     for (int i = 0; i < total; i++) {
         float t = (float)i / RATE, g = 1;
-        if (t > SECONDS - 0.4f) g = (SECONDS - t) / 0.4f;
+        if (t > SECONDS - 0.5f) g = (SECONDS - t) / 0.5f;
         L[i] *= g; R[i] *= g;
         if (fabsf(L[i]) > peak) peak = fabsf(L[i]);
         if (fabsf(R[i]) > peak) peak = fabsf(R[i]);
@@ -135,6 +182,6 @@ int main(int argc, char** argv) {
     }
     fclose(f);
     free(L); free(R);
-    printf("wrote %s (%.1f s, %d Hz, 16-bit stereo)\n", out, SECONDS, RATE);
+    printf("wrote %s (%.2f s, %d Hz, 16-bit stereo)\n", out, SECONDS, RATE);
     return 0;
 }

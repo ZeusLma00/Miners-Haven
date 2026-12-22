@@ -3,19 +3,24 @@
 This is the 3D beta's own art: the logo, icon and banner say **Miner's Haven 3D** (gold extruded letters plus a crystal-blue 3D). The Makefile already uses these files (ICON, BANNER_IMAGE, BANNER_AUDIO) and `make cia` builds MinersHaven3D.cia.
 
 Everything here is drawn and synthesized in code, the same way as the game's
-scenery and sounds. Nothing in `source/` or the `Makefile` has been changed yet.
+scenery and sounds. The icon and the banner picture are rendered from the game's
+own voxel models, so they match what you see in the game.
 
 | File | What it is |
 |---|---|
-| `icon.png` | 48x48 HOME Menu icon (miner close-up, one ore per world, crystal 3D badge) |
-| `banner.png` | 256x128 CIA banner image (MINER'S HAVEN with a crystal 3D, miner, five world ores) |
-| `banner_jingle.wav` | 2.8 s banner tune: the town theme's opening hook with soft pickaxe bells and a sparkle chord. 44.1 kHz, 16-bit **stereo** PCM (banner audio must be under 3 s; keep it stereo 16-bit, the first mono 32 kHz version played as noise on the HOME Menu) |
+| `icon.png` | 48x48 HOME Menu icon (Max with his Diamond Pickaxe, gold and diamond ore, crystal 3D badge) |
+| `banner.png` | 256x128 CIA banner image (logo, Max, a gold ore block, the Mine Cart, ore of all five worlds) |
+| `banner_jingle.wav` | 2.85 s banner tune: three pickaxe strikes, the rock breaks, the title song's hook, the Mine Cart's bell. 44.1 kHz, 16-bit **stereo** PCM (banner audio must be under 3 s; keep it stereo 16-bit, the first mono 32 kHz version played as noise on the HOME Menu) |
 | `logo.png` | Full logo for sharing (6x the native pixel art) |
 | `logo_transparent.png` | Same logo with no cave background, for putting on other art |
 | `logo_native.png` | The logo at 1:1 pixels (248x156), for scaling yourself |
 | `previews/` | Enlarged previews and a HOME Menu mock-up |
-| `tools/logo_art.py` | Regenerates all the images: `python3 tools/logo_art.py assets` (needs Pillow) |
-| `tools/banner_jingle.c` | Regenerates the jingle: `gcc -O2 -o jingle tools/banner_jingle.c -lm && ./jingle assets/banner_jingle.wav` |
+| `tools/make_home_art.sh` | Regenerates the icon, banner picture, previews and jingle in one go (needs gcc, python3, numpy, Pillow) |
+| `tools/icon_art.py` | Draws the icon and banner from the models that `tools/home_art_dump.c` (repo folder `tools/`) writes out |
+| `tools/banner_jingle.c` | The jingle |
+| `tools/logo_art.py` | Regenerates the three logo files: `python3 tools/logo_art.py assets` (needs Pillow) |
+
+The sound when the game opens isn't a file: it's `SFX_GAME_START` in `source/sound.c`.
 
 ## 1. Put the icon on the .3dsx (do this whenever you like)
 
