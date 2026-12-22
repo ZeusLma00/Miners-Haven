@@ -5,7 +5,7 @@
 //   x   0..255, y  0.. 63: 16x16 slots, 16 per row: ores (15x15, the bottom screen), 7 crack stages
 //   x   0..255, y 64..255: the CURRENT world's back walls, 64x64 each, 4 per row (up to 12)
 //   x 256..511, y  0..191: HD ores for the 3D view, 32x32 slots, 8 per row (41 ores + 7 cracks)
-//   y 256..511: more 64x64 walls, 8 per row (blockArtSlotXY): the next world's first wall, the bottom
+//   y 256..511: more 64x64 walls, 8 per row (blockArtSlotXY): the world's finale wall, the bottom
 //             screen's lead-in wall, then the seam walls: one cave type growing into the next (blockArtView)
 #pragma once
 #include <stdbool.h>
@@ -29,6 +29,7 @@ static inline int blockCrackStage(int hp, int maxHp) {
 
 // Mine sections: every world has its own cave type for each 25-floor band,
 // so the cave changes after every boss. Haven 4, Crimson 6, Frost 8, Fungal 10, Celestial 12.
+// A world's very last floor (its final boss) is a finale cave.
 enum {
     SEC_TOPSOIL, SEC_STONE, SEC_CRYSTAL, SEC_MAGMA,                                  // Haven World
     SEC_ASHEN, SEC_CRIMSON, SEC_BLOODSTONE, SEC_OBSIDIAN, SEC_VOID, SEC_HELLFORGE,   // Crimson World
@@ -38,6 +39,8 @@ enum {
     SEC_LICHEN, SEC_MARROW, SEC_MOTHER,                                              // Fungal World
     SEC_RIFT, SEC_MOONSTONE, SEC_COMET, SEC_STARFORGE, SEC_PRISM, SEC_GRAVITY,
     SEC_CONSTELLATION, SEC_SOLAR, SEC_REEF, SEC_ECLIPSE, SEC_QUASAR, SEC_HORIZON,    // Celestial World
+    SEC_FINALE,                      // the last boss floor of each world has a cave of its own: SEC_FINALE + world
+    SEC_FINALE_LAST = SEC_FINALE + 4,
     NUM_SECTIONS
 };
 #define SEC_FLOORS     25            // floors per section (a boss ends each one)
@@ -47,7 +50,7 @@ int  mineSection(int cave, int floor);         // which section a floor of a wor
 int  blockArtWallSlot(int section);            // its wall's slot in the atlas (0..11) while its world is baked
 
 // Wall slots past the world's own
-#define WALL_SLOT_GUEST WALL_SLOTS_MAX        // the next world's first cave type (a world's last floors lead into it)
+#define WALL_SLOT_FINALE WALL_SLOTS_MAX       // the world's finale cave (its last boss floor)
 #define WALL_SLOT_LEAD  (WALL_SLOTS_MAX + 1)  // bottom screen: the wall of a lead-in floor
 #define WALL_SLOT_SEAM  (WALL_SLOTS_MAX + 2)  // the seam walls: 4 ways a wall can face x SEAM_TILES down the mine
 static inline void blockArtSlotXY(int slot, int* px, int* py) {      // a wall slot's place in the atlas
@@ -66,8 +69,9 @@ enum { SEAM_LEFT, SEAM_RIGHT, SEAM_FLOOR, SEAM_CEIL, NUM_SEAM_DIRS };
 static inline float seamMix(float t) {        // t = 0..1 along the way: how much of the next type shows
     return t <= 0 ? 0 : t >= 1 ? 1 : t * (0.4f + 0.6f * t);
 }
-// The cave type a floor's walls turn into if it's a lead-in floor, else -1 (Celestial's last floors lead nowhere)
-int  mineLeadsTo(int cave, int floor, int maxFloor);
+// The finale cave is one floor, so the LEAD_FLOORS before it do the whole change.
+// The cave type a floor's walls turn into if it's a lead-in floor, else -1. *last: the last lead-in floor before it.
+int  mineLeadsTo(int cave, int floor, int* last);
 // What the 3D view shows this frame (cave3d.c): the cave type round the eye, and the change of cave
 // type in or near view, if any: secA turns into secB (secA = -1: none) from z0 down, over len blocks.
 // These walls are the ones that move. now: it's in view, have the seam walls ready when this returns

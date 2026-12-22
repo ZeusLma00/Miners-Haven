@@ -6849,7 +6849,7 @@ static void blockArtForWorld(void) {
 static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
     frameCount++;
     blockArtForWorld();
-    blockArtAnimate(curCave, floorNum, maxFloor(), frameCount);   // living back walls: lava flows, crystals twinkle, worms crawl (blockart.c)
+    blockArtAnimate(curCave, floorNum, frameCount);   // living back walls: lava flows, crystals twinkle, worms crawl (blockart.c)
     playFrames++;
     runFrames++;
     cameraTick(kDown, kHeld, cp);

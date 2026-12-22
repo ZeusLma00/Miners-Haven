@@ -823,7 +823,7 @@ PAINTERS = {f.__name__[3:]: f for f in [bw_topsoil, bw_bricks, bw_crystal, bw_ba
                                          bw_glacier, bw_mycel, bw_glowshroom, bw_starsky, bw_nebula]}
 
 
-import cavewalls  # noqa: E402  (40 sections: every world's cave types)
+import cavewalls  # noqa: E402  (45 sections: every world's cave types + finales)
 
 SECTIONS = cavewalls.SECTIONS
 PAINTERS.update(cavewalls.PAINTERS)

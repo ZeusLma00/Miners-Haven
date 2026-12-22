@@ -12,7 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
-| V1.8.1 items 10 + 15: seamless cave walls, 7 crack stages | claude | claude/project-thread-25bsqu | cave3d.c, wall3d.c, blockart*.c, tools/crack_gen.py | Dec 22 |
+| V1.8.1 items 10 + 15: seamless cave walls, lead-in floors, finale caves, 7 crack stages | claude | claude/project-thread-25bsqu | cave3d.c, wall3d.c, blockart*.c, tools/crack_gen.py, tools/cavewalls.py | Dec 22 |
 | V1.8.1 bug fixes 1-3: choppy characters in caves, full-detail decorations, fewer plaza particles in stereo 3D | claude | `claude/project-thread-naltks` | mesh3d, vox3d, gfx3d, cave3d, deco3d, trophy3d, wx3d, amb3d, main.c (update3dWorld) | Dec 22 |
 
 ## Up next (unclaimed)

@@ -415,6 +415,7 @@ void c3PlaceBeforeFloor(const C3State* s) {
 }
 // A block you can reach from open space (one of its faces touches air)
 bool c3CellExposed(const C3State* s, int cx, int cy) {
+    if (!s->grid) return false;                            // the very first frame: nothing drawn yet
     int x = cx, y = c3CellY(cy), z = c3CellZ(cy);
     if (!vox(s, x, y, z)) return false;
     if (z == 0) return true;                               // the front face of the floor
@@ -798,15 +799,15 @@ static void seamSync(int here, int k0, int k1) {
     for (int k = k0 < 0 ? 0 : k0; k <= k1 + 1 && s->minFloor + k <= s->maxFloor && !seamOn; k++) {
         // (the first floor after a change still shows the end of it: look back at the floor before too)
         for (int j = k; j >= k - 1 && j >= 0 && !seamOn; j--) {
-            int f = s->minFloor + j, to = mineLeadsTo(s->cave, f, s->maxFloor);
+            int f = s->minFloor + j, last, to = mineLeadsTo(s->cave, f, &last);
             if (to < 0) continue;
-            int end = ((f - 1) / SEC_FLOORS + 1) * SEC_FLOORS, k2 = end - s->minFloor;   // the last floor of this type
+            int k2 = last - s->minFloor;                   // the last floor of this type
             kv = k2 - LEAD_FLOORS + 1;
             if (kv < 0) continue;
             seamOn = true;
             seamA = mineSection(s->cave, f); seamB = to;
             seamZ0 = (int)lroundf(zTopS(s, kv));
-            seamLen = seamZ0 - (int)lroundf(zTopS(s, k2 + 1)) + SEAM_LAST;
+            seamLen = seamZ0 - (int)lroundf(zTopS(s, k2 + 1)) + (to >= SEC_FINALE ? 0 : SEAM_LAST);   // (all of a finale floor is its own)
             if (seamLen > SEAM_TILES * SEAM_TILE) seamLen = SEAM_TILES * SEAM_TILE;
         }
     }

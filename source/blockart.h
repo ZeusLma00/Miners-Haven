@@ -45,8 +45,7 @@ void blockArtBake(int cave, const unsigned char rgb[][3], int tintPct, int tr, i
 // Living back walls: the glow in the walls moves (lava flows, crystals twinkle,
 // water drips, worms crawl...). Call every frame with the current world + floor:
 // the floor's cave type and the ones the 3D view shows (blockArtView) are animated, one wall a frame.
-// maxFloor = the world's last floor.
-void blockArtAnimate(int cave, int floor, int maxFloor, int frame);
+void blockArtAnimate(int cave, int floor, int frame);
 
 // One ore block, 15x15 at (x, y). shadePct darkens it (100 = untouched),
 // crackStage 0 = no cracks, 1-7 = more and more cracked (blockCrackStage).
