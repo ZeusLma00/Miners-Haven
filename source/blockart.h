@@ -45,7 +45,8 @@ void blockArtBake(int cave, const unsigned char rgb[][3], int tintPct, int tr, i
 // Living back walls: the glow in the walls moves (lava flows, crystals twinkle,
 // water drips, worms crawl...). Call every frame with the current world + floor:
 // the floor's cave type and the ones the 3D view shows (blockArtView) are animated, one wall a frame.
-void blockArtAnimate(int cave, int floor, int frame);
+// maxFloor = the world's last floor.
+void blockArtAnimate(int cave, int floor, int maxFloor, int frame);
 
 // One ore block, 15x15 at (x, y). shadePct darkens it (100 = untouched),
 // crackStage 0 = no cracks, 1-7 = more and more cracked (blockCrackStage).
@@ -54,8 +55,9 @@ void drawOreBlock(int ore, float x, float y, int shadePct, int crackStage);
 
 // Back wall behind one dug-out cell (16x16 at x, y). cx, cy = cell position:
 // each cell shows its own 16x16 piece of the section's 64x64 wall, so the
-// design flows across neighbors. seed shifts the wall per floor.
-void drawBackWall(int section, float x, float y, int cx, int cy, unsigned seed);
+// design flows across neighbors. seed shifts the wall per floor. (Lead-in floors: the wall
+// blockArtAnimate made for that floor, already showing some of the next cave type.)
+void drawBackWall(int cave, int floor, float x, float y, int cx, int cy, unsigned seed);
 
 // For the 3D view: the atlas pixels (0xRRGGBBAA, row 0 = top) and, on the
 // 3DS, the GPU texture itself (NULL before blockArtInit).

@@ -785,42 +785,55 @@ static void lightAt(float x, float y, float z, float shade, float out[3]) {
     }
 }
 
-// ---- Where the cave changes type (after a boss): chase V1.8.1, no edge to see ----
-// The walls of the first SEAM_LEN blocks past the change use the seam walls (blockart.c), which
-// grow from one type into the other, and the living-wall glow fades across a little wider.
-static int   seamK = -1, seamA, seamB;                     // first floor chunk of the new type (-1: no change in view)
-static float seamZ;                                        // its front plane
+// ---- Where the cave changes type (every 25 floors): chase V1.8.1, no edge to see ----
+// The last LEAD_FLOORS floors before the change already show some of the next type, more and more,
+// and it takes over in the first SEAM_LAST blocks after (blockart.c's seam walls, blockArtView).
+// The living-wall glow and what floats in the air mix the same way.
+static bool  seamOn;                                       // there's a change in or near view
+static int   seamA, seamB, seamZ0, seamLen;                // from / to, where it starts (going down), blocks long
 static void seamSync(int here, int k0, int k1) {
     const C3State* s = S;
-    seamK = -1;
-    for (int k = k0 < 1 ? 1 : k0; k <= k1 + 1 && s->minFloor + k <= s->maxFloor; k++) {
-        int a = mineSection(s->cave, s->minFloor + k - 1), b = mineSection(s->cave, s->minFloor + k);
-        if (a == b) continue;
-        seamK = k; seamA = a; seamB = b; seamZ = zTopS(s, k);
-        break;
+    seamOn = false;
+    int kv = 0;
+    for (int k = k0 < 0 ? 0 : k0; k <= k1 + 1 && s->minFloor + k <= s->maxFloor && !seamOn; k++) {
+        // (the first floor after a change still shows the end of it: look back at the floor before too)
+        for (int j = k; j >= k - 1 && j >= 0 && !seamOn; j--) {
+            int f = s->minFloor + j, to = mineLeadsTo(s->cave, f, s->maxFloor);
+            if (to < 0) continue;
+            int end = ((f - 1) / SEC_FLOORS + 1) * SEC_FLOORS, k2 = end - s->minFloor;   // the last floor of this type
+            kv = k2 - LEAD_FLOORS + 1;
+            if (kv < 0) continue;
+            seamOn = true;
+            seamA = mineSection(s->cave, f); seamB = to;
+            seamZ0 = (int)lroundf(zTopS(s, kv));
+            seamLen = seamZ0 - (int)lroundf(zTopS(s, k2 + 1)) + SEAM_LAST;
+            if (seamLen > SEAM_TILES * SEAM_TILE) seamLen = SEAM_TILES * SEAM_TILE;
+        }
     }
-    blockArtView(mineSection(s->cave, s->minFloor + here), seamK < 0 ? -1 : seamA, seamB, (int)lroundf(seamZ));
+    blockArtView(mineSection(s->cave, s->minFloor + here), seamOn ? seamA : -1, seamB, seamZ0, seamLen, camZ, seamOn && kv <= k1);
 }
+static float seamAt(float z) { return seamOn ? seamMix((seamZ0 - z) / seamLen) : 0.0f; }   // how much of the next type at z
 // A wall corner: its light plus the living-wall glow of its cave type (wall3d.c). Each corner's
 // glow is worked out once a frame, however many faces meet there.
 static void wallLight(int sec, float x, float y, float z, float shade, float out[3]) {
-    lightAt(x, y, z, shade, out);
-    LightSlot* e = lightSlot(x, y, z, caveAmountAt(z));
+    float c = z < -ENTRY_LEN - 1.0f ? 1.0f : caveAmountAt(z);   // (1: no daylight left in here)
+    LightSlot* e = lightSlot(x, y, z, c);
     if (!e->glowing) {
-        float t = seamK < 0 ? 0.0f : (seamZ + 2.5f - z) * (1.0f / (SEAM_LEN + 5.0f));
-        if (seamK >= 0) sec = t < 0.5f ? seamA : seamB;
+        float t = seamAt(z);
         if (t > 0.0f && t < 1.0f) {
             float m1, a1[3];
             wall3dGlow(seamA, x, y, z, S->frame, &e->mul, e->add);
             wall3dGlow(seamB, x, y, z, S->frame, &m1, a1);
-            t = t * t * (3 - 2 * t);
             e->mul += (m1 - e->mul) * t;
             for (int i = 0; i < 3; i++) e->add[i] += (a1[i] - e->add[i]) * t;
         } else wall3dGlow(sec, x, y, z, S->frame, &e->mul, e->add);
         e->glowing = true;
     }
     for (int i = 0; i < 3; i++) {
-        float v = out[i] * e->mul + e->add[i];
+        float v = e->l[i] * shade;
+        if (v > 1.25f) v = 1.25f;
+        if (c < 1.0f) { float day = S->outside[i] * shade; v = day + (v - day) * c; }
+        v = v * e->mul + e->add[i];
         out[i] = v < 0 ? 0 : v > 1.5f ? 1.5f : v;
     }
 }
@@ -917,7 +930,8 @@ static void wallUV(int slot, int a, int b, float* u0, float* v0, float* u1, floa
 // Which wall of the atlas (wallUV) a face shows: its cave type's own, or a seam wall while
 // one cave type grows into the next. seam = SEAM_*: the way the face is turned, z = its middle.
 static int wallSlot(int sec, int seam, float z) {
-    if (seamK >= 0 && z < seamZ && z > seamZ - SEAM_LEN) return WALL_SLOTS_MAX + seam;
+    if (seamOn && z < seamZ0 && z > seamZ0 - seamLen)
+        return WALL_SLOT_SEAM + (int)((seamZ0 - z) / SEAM_TILE) * NUM_SEAM_DIRS + seam;
     return blockArtWallSlot(sec);
 }
 // The texture piece comes from where the face sits in the world, along its own U and V (V1.3.1):
@@ -955,14 +969,10 @@ void c3OreUV(int slot, float uv[4][2]) {
     uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0; uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
 }
 // One 16x16 piece of a section's 64x64 back wall (a, b pick the piece so walls flow).
-// The atlas holds the current world's walls (blockArtWallSlot), then the 4 seam walls (SEAM_*).
-static void wallSlotXY(int slot, int* px, int* py) {
-    if (slot >= WALL_SLOTS_MAX) { *px = BLOCKART_SEAM_X0 + (slot - WALL_SLOTS_MAX) * 64; *py = BLOCKART_SEAM_Y0; }
-    else { *px = (slot % 4) * 64; *py = BLOCKART_WALL_Y0 + (slot / 4) * 64; }
-}
+// The atlas holds the current world's walls (blockArtWallSlot) and the seam walls (wallSlot).
 static void wallUV(int slot, int a, int b, float* u0, float* v0, float* u1, float* v1) {
     int px, py;
-    wallSlotXY(slot, &px, &py);
+    blockArtSlotXY(slot, &px, &py);
     px += (a & 3) * 16; py += (b & 3) * 16;
     *u0 = (px + 0.05f) / ATLAS_W; *u1 = (px + 15.95f) / ATLAS_W;
     *v0 = 1.0f - (py + 0.05f) / ATLAS_H; *v1 = 1.0f - (py + 15.95f) / ATLAS_H;
@@ -1191,7 +1201,7 @@ static void wallGrid(int sec, int slot, const float base[3], const float U[3], c
     const float md = WALL_MERGE_BY_DETAIL[det] * WALL_MERGE_BY_DETAIL[det];
     memset(have, 0, sizeof have);
     int sx, sy;
-    wallSlotXY(slot, &sx, &sy);
+    blockArtSlotXY(slot, &sx, &sy);
     const float px0 = (float)sx, py0 = (float)sy;
     Vtx3* run;
     int room = meshRun(TEX_ORES, &run), used = 0;
@@ -1270,10 +1280,14 @@ static void buildChunkShell(int k, bool current) {
         static const float UX[3] = { 1, 0, 0 }, UZ[3] = { 0, 0, 1 }, UNZ[3] = { 0, 0, -1 }, VNY[3] = { 0, -1, 0 };
         const float bFloor[3] = { 0, 0, 0 }, bCeil[3] = { 0, (float)CHUNK_H, 0 };
         const float bLeft[3] = { (float)-hw, 0, 0 }, bRight[3] = { (float)hw, 0, 0 };
-        int cut = seamK == k ? zt - SEAM_LEN : zt;                 // the seam walls end here (see wallSlot)
-        for (int part = 0; part < 2; part++) {
-            int z1 = part ? cut : zt, zb = part ? zt - D : cut;    // this part: z = zb..z1
-            if (z1 <= zb) continue;
+        for (int z1 = zt, zb; z1 > zt - D; z1 = zb) {               // cut where the wall's art changes (see wallSlot)
+            zb = zt - D;
+            if (seamOn && z1 > seamZ0) zb = zb > seamZ0 ? zb : seamZ0;
+            else if (seamOn && z1 > seamZ0 - seamLen) {
+                int next = seamZ0 - ((seamZ0 - z1) / SEAM_TILE + 1) * SEAM_TILE;
+                if (next < seamZ0 - seamLen) next = seamZ0 - seamLen;
+                if (zb < next) zb = next;
+            }
             float zm = zb + 0.5f;
             wallGrid(sec, wallSlot(sec, SEAM_FLOOR, zm), bFloor, UX, UZ, -hw, hw - 1, zb, z1 - 1, 0.62f);       // floor (o = (a, 0, b))
             wallGrid(sec, wallSlot(sec, SEAM_CEIL, zm), bCeil, UX, UNZ, -hw, hw - 1, -z1, -zb - 1, 0.45f);      // ceiling (o = (a, H, -b))
@@ -1426,6 +1440,9 @@ static int wallSecAt(float z, float* halfW) {             // the section of the 
     int k = chunkAt(s, z, NULL);
     if (k > floorIdx(s)) return -1;
     *halfW = CHUNK_W * 0.5f;
+    int sl = (int)floorf(z * 0.5f);                       // where one cave type turns into the next: each 2-block slice is one of them
+    float t = seamAt(sl * 2 + 1.0f);
+    if (t > 0.0f && t < 1.0f) return hashf((unsigned)(sl * 733 + 90001)) < t ? seamB : seamA;
     return mineSection(s->cave, s->minFloor + k);
 }
 static bool wallAir(float x, float y, float z) {          // nothing solid at this point (ore blocks, the boss)

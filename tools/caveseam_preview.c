@@ -2,8 +2,8 @@
 // blocks breaking down. Uses world3d_preview.c's software rasterizer, with the
 // batches' z origin at 0. Links every source/*.c the other cave previews need.
 //   ./caveseam_preview outdir [views]      (writes .ppm files)
-//   views: s = the seam between two floors, b = the change of cave after a boss,
-//          w = the same, straight at the wall, c = blocks at every stage of breaking (default: sbwc)
+//   views: s = the seam between two floors, b = every change of cave (the wall of the 3 floors
+//          before it and the one after, and a look down the mine), c = blocks at every stage of breaking (default: sbc)
 #define main world3d_preview_main
 #include "world3d_preview.c"
 #undef main
@@ -20,13 +20,13 @@ static void openFloor(C3State* s, int world, int floor, int behind) {
 }
 static void shot(C3State* s, const char* dir, const char* name, float x, float z, float yaw, float pitch) {
     c3p.x = x; c3p.z = z; c3p.y = 0; c3p.yaw = yaw; c3p.pitch = pitch;
-    for (int f = s->frame - 12; f <= s->frame; f++) blockArtAnimate(s->cave, s->floor, f);
+    for (int f = s->frame - 12; f <= s->frame; f++) blockArtAnimate(s->cave, s->floor, s->maxFloor, f);
     render(s, dir, name);
 }
 
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
-    const char* views = argc > 2 ? argv[2] : "sbwc";
+    const char* views = argc > 2 ? argv[2] : "sbc";
     static const int LAST[5] = { 100, 150, 200, 250, 300 };
     char name[64];
     static C3State s;
@@ -42,22 +42,24 @@ int main(int argc, char** argv) {
                 snprintf(name, sizeof name, "seam_%d_%02d", w, b);
                 shot(&s, dir, name, 1.5f, z + 5.0f, 0.75f, 0.05f);
             }
-    if (strchr(views, 'b'))
-        for (int w = 0; w < 5; w++) {
-            openFloor(&s, w, 2 * SEC_FLOORS + 3, 6);
-            s.frame = 660;
-            float z = c3FloorZ(w, s.minFloor, 2 * SEC_FLOORS + 1);     // the first floor after the boss
-            snprintf(name, sizeof name, "band_%d", w);
-            shot(&s, dir, name, 1.5f, z + 5.0f, 0.75f, 0.05f);
-        }
-    if (strchr(views, 'w'))                                            // the change of cave, looking straight at the wall
-        for (int w = 0; w < 5; w++) {
-            openFloor(&s, w, 2 * SEC_FLOORS + 3, 6);
-            s.frame = 660;
-            float z = c3FloorZ(w, s.minFloor, 2 * SEC_FLOORS + 1);
-            snprintf(name, sizeof name, "wall_%d", w);
-            shot(&s, dir, name, -2.6f, z - 2.0f, 1.5708f, 0.0f);
-        }
+    if (strchr(views, 'b'))                                            // every change of cave: floors 23, 24, 25 (boss), 26
+        for (int w = 0; w < 5; w++)
+            for (int b = 1; b <= LAST[w] / SEC_FLOORS; b++) {
+                int end = b * SEC_FLOORS;
+                openFloor(&s, w, end + (end < LAST[w] ? 3 : 0), end < LAST[w] ? 8 : 5);
+                s.maxFloor = LAST[w];
+                s.frame = 660;
+                for (int i = 0; i < 4; i++) {
+                    if (end - 2 + i > LAST[w] || (end == LAST[w] && i == 3)) continue;
+                    snprintf(name, sizeof name, "lead_%d_%02d_%d", w, b, i);
+                    // straight at the left wall, at the middle of that floor
+                    float z = c3FloorZ(w, s.minFloor, end - 2 + i) - c3FloorD(w, end - 2 + i) * 0.5f;
+                    if (end == LAST[w] && i == 2) memset(grid, 0, sizeof grid);
+                    shot(&s, dir, name, -1.6f, z, 1.5708f, 0.0f);
+                }
+                snprintf(name, sizeof name, "down_%d_%02d", w, b);      // looking down the mine from floor 23
+                shot(&s, dir, name, 2.5f, c3FloorZ(w, s.minFloor, end - 1) + 3.0f, 0.55f, 0.0f);
+            }
     if (strchr(views, 'c'))
         for (int w = 0; w < 5; w++) {                                  // untouched on the left, one hit from breaking on the right
             openFloor(&s, w, 12, 2);

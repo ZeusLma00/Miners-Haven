@@ -6849,7 +6849,7 @@ static void blockArtForWorld(void) {
 static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
     frameCount++;
     blockArtForWorld();
-    blockArtAnimate(curCave, floorNum, frameCount);   // living back walls: lava flows, crystals twinkle, worms crawl (blockart.c)
+    blockArtAnimate(curCave, floorNum, maxFloor(), frameCount);   // living back walls: lava flows, crystals twinkle, worms crawl (blockart.c)
     playFrames++;
     runFrames++;
     cameraTick(kDown, kHeld, cp);
@@ -10651,7 +10651,6 @@ static void drawBottom(C3D_RenderTarget* bot) {
 
     // Cave walls on both sides; the look changes with the cave and the depth
     int theme = mineTheme(curCave, floorNum);
-    int section = mineSection(curCave, floorNum);          // back wall behind dug-out blocks
     if (infoTab != TAB_FLOOR) {                            // info pages (Home, Bag, Quests, Pets)
         drawInfoPage();
         if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
@@ -10671,7 +10670,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
         for (int x = 0; x < COLS; x++) {
             int t = grid[y][x];
             if (t == EMPTY || inBoss(x, y)) {                // dug out (or under the boss): the section's back wall
-                drawBackWall(section, FIELD_X + x * BLOCK, y * BLOCK, x, y, (unsigned)(curCave * 1000 + floorNum));
+                drawBackWall(curCave, floorNum, FIELD_X + x * BLOCK, y * BLOCK, x, y, (unsigned)(curCave * 1000 + floorNum));
                 continue;
             }
             if (x == chestX && y == chestY) {                // treasure chest

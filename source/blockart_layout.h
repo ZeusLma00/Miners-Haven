@@ -1,23 +1,23 @@
 // Where things sit in the block art atlas, and the mine sections (cave types).
 // Plain C, no 3DS headers: cave3d.c, wall3d.c and the PC previews use it too.
 //
-// The atlas is 512 x 256 RGBA8 (row 0 = top):
+// The atlas is 512 x 512 RGBA8 (row 0 = top):
 //   x   0..255, y  0.. 63: 16x16 slots, 16 per row: ores (15x15, the bottom screen), 7 crack stages
 //   x   0..255, y 64..255: the CURRENT world's back walls, 64x64 each, 4 per row (up to 12)
 //   x 256..511, y  0..191: HD ores for the 3D view, 32x32 slots, 8 per row (41 ores + 7 cracks)
-//   x 256..511, y 192..255: the 4 seam walls, 64x64 each: one cave type growing into the next (blockArtView)
+//   y 256..511: more 64x64 walls, 8 per row (blockArtSlotXY): the next world's first wall, the bottom
+//             screen's lead-in wall, then the seam walls: one cave type growing into the next (blockArtView)
 #pragma once
+#include <stdbool.h>
 
 #define BLOCKART_W       512
-#define BLOCKART_H       256
+#define BLOCKART_H       512
 #define BLOCKART_HD      32          // HD ore size
 #define BLOCKART_HD_X0   256         // HD slots start here
 #define BLOCKART_WALL_Y0 64
 #define BLOCKART_ORES    41          // = ORE_ART_COUNT
 #define BLOCKART_CRACK   BLOCKART_ORES   // first crack slot
 #define BLOCKART_CRACKS  7           // crack stages (tools/crack_gen.py)
-#define BLOCKART_SEAM_X0 256
-#define BLOCKART_SEAM_Y0 192
 
 // How cracked a block looks: 0 = untouched, 1 (first hit) .. BLOCKART_CRACKS (about to break).
 // Only from its health, so both screens and every player in co-op show the same stage.
@@ -46,12 +46,31 @@ enum {
 int  mineSection(int cave, int floor);         // which section a floor of a world is
 int  blockArtWallSlot(int section);            // its wall's slot in the atlas (0..11) while its world is baked
 
-// The four seam walls: secA's wall growing into secB's over SEAM_LEN blocks down the mine,
-// one for each way a wall can face
-enum { SEAM_LEFT, SEAM_RIGHT, SEAM_FLOOR, SEAM_CEIL, NUM_SEAMS };
-#define SEAM_LEN 4                   // blocks (= one 64 pixel wall)
-// What the 3D view shows this frame (cave3d.c): the cave type round the eye, and the change of
-// cave type in view, if any: secA above it, secB below it (secA = -1: none), z = where it is.
-// These walls are the ones that move; the seam walls are ready when this returns.
-void blockArtView(int secEye, int secA, int secB, int z);
+// Wall slots past the world's own
+#define WALL_SLOT_GUEST WALL_SLOTS_MAX        // the next world's first cave type (a world's last floors lead into it)
+#define WALL_SLOT_LEAD  (WALL_SLOTS_MAX + 1)  // bottom screen: the wall of a lead-in floor
+#define WALL_SLOT_SEAM  (WALL_SLOTS_MAX + 2)  // the seam walls: 4 ways a wall can face x SEAM_TILES down the mine
+static inline void blockArtSlotXY(int slot, int* px, int* py) {      // a wall slot's place in the atlas
+    if (slot < WALL_SLOTS_MAX) { *px = (slot % 4) * 64; *py = BLOCKART_WALL_Y0 + (slot / 4) * 64; }
+    else { slot -= WALL_SLOTS_MAX; *px = (slot % 8) * 64; *py = 256 + (slot / 8) * 64; }
+}
+
+// How one cave type turns into the next (chase V1.8.1): the last LEAD_FLOORS floors of every
+// SEC_FLOORS show more and more of the next type, which takes over in the first SEAM_LAST blocks after.
+enum { SEAM_LEFT, SEAM_RIGHT, SEAM_FLOOR, SEAM_CEIL, NUM_SEAM_DIRS };
+#define LEAD_FLOORS 2
+#define SEAM_LAST   4                // blocks
+#define SEAM_TILE   4                // blocks in one 64 pixel wall
+#define SEAM_TILES  4                // enough for the longest: a floor of 8 + a boss floor of 4 + SEAM_LAST
+#define NUM_SEAMS   (NUM_SEAM_DIRS * SEAM_TILES)
+static inline float seamMix(float t) {        // t = 0..1 along the way: how much of the next type shows
+    return t <= 0 ? 0 : t >= 1 ? 1 : t * (0.4f + 0.6f * t);
+}
+// The cave type a floor's walls turn into if it's a lead-in floor, else -1 (Celestial's last floors lead nowhere)
+int  mineLeadsTo(int cave, int floor, int maxFloor);
+// What the 3D view shows this frame (cave3d.c): the cave type round the eye, and the change of cave
+// type in or near view, if any: secA turns into secB (secA = -1: none) from z0 down, over len blocks.
+// These walls are the ones that move. now: it's in view, have the seam walls ready when this returns
+// (else they're worked out a piece a frame, ahead of time).
+void blockArtView(int secEye, int secA, int secB, int z0, int len, float eyeZ, bool now);
 const char* mineSectionName(int section);
