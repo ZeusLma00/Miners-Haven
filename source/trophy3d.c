@@ -434,12 +434,8 @@ void trophy3dBuildStatic(void) {
         voxXfTrans(&xf, SPOT[i][0], 0, SPOT[i][1]); voxXfRotY(&xf, SPOT[i][2]); voxXfScale(&xf, TV);
         float light[3];
         c3pLight(SPOT[i][0], 0.4f, SPOT[i][1], 1.0f, light);
-        int lo = c3Detail == C3_DETAIL_LOW ? 1 : 0;                            // full detail close by, half beyond (cave3d.c TOWN_NEAR_DIST)
-        meshStaticLod(MESH_ST_NEAR);
+        int lo = c3Detail == C3_DETAIL_LOW ? 1 : 0;                            // only Low swaps in the simpler copy
         voxDraw(&ped.mesh, ped.q[lo], ped.q[lo] + ped.n[lo], &xf, ped.pal, light);
-        meshStaticLod(MESH_ST_FAR);
-        voxDraw(&ped.mesh, ped.q[1], ped.q[1] + ped.n[1], &xf, ped.pal, light);
-        meshStaticLod(MESH_ST_ALL);
     }
     voxSetBatch(TEX_MISC);
 }
@@ -500,7 +496,7 @@ void trophy3dBuild(const C3State* s, const float eye[3]) {
         for (int q = 0; q < 3; q++) light[q] = light[q] * 0.92f + 0.10f;       // a touch of shine on what's on show
         float k = c3Detail == C3_DETAIL_HIGH ? 1.0f : c3Detail == C3_DETAIL_MED ? 0.65f : 0.4f;
         float full = foc ? 9.0f : t->kind == TROPHY_PET || t->kind == TROPHY_TOOL ? 2.7f : 4.2f;   // (those two are the big models)
-        int lv = d > 13.0f * k ? 2 : d > full * k ? 1 : 0;
+        int lv = c3Detail != C3_DETAIL_LOW ? 0 : d > 13.0f * k ? 2 : d > full * k ? 1 : 0;   // only Low swaps in simpler copies
         if (lv != slot[i].wqLv || slot[i].yaw != yaw) { place(i, lv, yaw); slot[i].yaw = yaw; }
         voxTownBatch(slot[i].wqN + 60);                                        // (a weather event can fill the town's batch)
         voxDrawWorld(slot[i].wq, slot[i].wqN, slot[i].m.pal, light);

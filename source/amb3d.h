@@ -13,6 +13,7 @@
 #include <stdbool.h>
 
 #define AMB3D_MAX 160
+extern float amb3dKeep;      // how much of every layer to show (1 = all): main.c thins them out while stereo 3D is on
 
 // tile = tex3d.h MT_*; w/h = quad size (w shrinks for a butterfly's flap), rot = spin in the
 // view plane (radians), col = color multiplier (already lit; may go over 1 for glowing ones)

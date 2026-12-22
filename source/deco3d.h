@@ -10,7 +10,7 @@
 #include "cave3d.h"
 
 #define DECO_ATLAS 128            // 128 x 128 RGBA, row 0 = top (just the medallion now)
-#define DECO_LOD_DIST 15.0f       // past this (world units) models use their half-resolution copy
+#define DECO_LOD_DIST 4.5f        // Graphics detail Low: past twice this (world units) models use their quarter-resolution copy
 
 // The models anyone can place (deco3dPlace)
 enum { DECO_PROP0, DECO_PROP1, DECO_PROP2, DECO_TREE_BIG, DECO_TREE, DECO_TREE_SMALL, DECO_BUSH, DECO_LAMP };

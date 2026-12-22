@@ -21,7 +21,7 @@ enum {
     NUM_TEX3
 };
 
-#define MESH_MAX_QUADS 6144          // biggest batch (indices are u16: 4 vertices per quad, so at most 16383)
+#define MESH_MAX_QUADS 10240         // biggest batch (indices are u16: 4 vertices per quad, so at most 16383)
 extern const int MESH_CAP[NUM_TEX3];  // quads each batch can hold
 
 typedef struct { Vtx3* v; int n; } Batch3;
@@ -31,6 +31,12 @@ void    meshInit(void);              // allocates the CPU-side arrays
 // batches are built right where the GPU reads them (meshBatch = the last built set).
 void    meshSetBuffers(Vtx3* const a[NUM_TEX3], Vtx3* const b[NUM_TEX3]);
 void    meshReset(void);             // empty every batch (start of a frame)
+// Where the batches' z = 0 is in the world, from the next meshReset on. The GPU's vertex math only has 16 bits
+// of mantissa: 100 floors down (z = -700) it can only place a corner to a third of a voxel, so models shook
+// and came apart while you walked. Builders keep working in world coordinates; whoever writes vertices
+// takes meshOriginZ() off their z (0 while recording or baking, which stay in world coordinates).
+void    meshSetOriginZ(float z);
+float   meshOriginZ(void);
 unsigned meshBuildId(void);          // goes up by one at every meshReset
 // View culling: after meshSetView, quads wholly outside the camera's view are dropped
 // (meshQuad/meshQuadC skip them; builders can ask meshHidden before lighting a quad).

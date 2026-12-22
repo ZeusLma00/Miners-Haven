@@ -1138,6 +1138,7 @@ static void wallGrid(int sec, const float base[3], const float U[3], const float
     Vtx3* run;
     int room = meshRun(TEX_ORES, &run), used = 0;
     if (!run) return;
+    const float oz = meshOriginZ();
     for (int b = b0; b <= b1; b++) {
         if (b == b0 || (b & 1) == 0) {                             // a strip of 2 rows all off screen (or hidden
             int s0 = b, s1 = b == b0 && (b & 1) ? b : b + 1;       // by the tunnel's hole from town): skip it whole
@@ -1195,7 +1196,7 @@ static void wallGrid(int sec, const float base[3], const float U[3], const float
                     }
                     c = vc[y][x];
                 }
-                o->x = p[0]; o->y = p[1]; o->z = p[2];
+                o->x = p[0]; o->y = p[1]; o->z = p[2] - oz;
                 o->r = c[0]; o->g = c[1]; o->b = c[2];
             }
         }
