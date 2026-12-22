@@ -293,6 +293,10 @@ void uiDivider(float cx, float y, float w) {
     }
     blit(s, r->x + r->w / 2 - 8, r->y, 16, r->h, cx - 8, y, 1.0f, WHITE);
 }
+void uiShelf(float x, float y, float w) {
+    const UiRect* r = &UI_PIECE[UIP_SHELF];
+    tile(sheet(), r->x, r->y, r->w, r->h, floorf(x), floorf(y), (int)w, r->h, WHITE);
+}
 void uiEmblem(int world, float x, float y, float scale) {
     if (world < 0 || world >= UI_THEMES) return;
     const UiRect* r = &UI_PIECE[UIP_EMBLEM];

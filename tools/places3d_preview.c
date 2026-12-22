@@ -19,17 +19,14 @@
 static void boardsTex(void) {
     BoardsInput in;
     memset(&in, 0, sizeof in);
-    static const char* L[14] = { "Play time", "This run", "Fastest rebirth", "Rebirths", "Max depth", "Floors cleared",
-        "Blocks broken", "Ore collected", "Money earned", "Critical hits", "Potions crafted", "Pickaxes crafted",
-        "Mined by pets", "Achievement bonus" };
-    static const char* V[14] = { "3h 12m", "41m 05s", "1h 58m", "2", "142", "318", "24.1K", "19.7K", "$4.21M", "1,204", "17", "5", "2,311", "+18%" };
-    for (int i = 0; i < 14; i++) {
+    static const char* L[8] = { "Play time", "Rebirths", "Max depth", "Floors cleared", "Blocks broken", "Ore collected", "Money earned", "Achievement bonus" };
+    static const char* V[8] = { "3:12:41", "2", "142", "318", "24,133", "19,702", "$4,210,558", "+18%" };
+    for (int i = 0; i < 8; i++) {
         snprintf(in.stats[i].label, sizeof in.stats[i].label, "%s", L[i]);
         snprintf(in.stats[i].value, sizeof in.stats[i].value, "%s", V[i]);
-        in.stats[i].gold = i == 8 || i == 13;
+        in.stats[i].gold = i >= 6;
     }
-    in.nStats = 14;
-    snprintf(in.statsFoot, sizeof in.statsFoot, "A: ore collection + more");
+    in.nStats = 8;
     in.nQuests = 3;
     snprintf(in.quests[0].text, 48, "Mine 40 Copper"); snprintf(in.quests[0].count, 56, "40 / 40");
     snprintf(in.quests[0].reward, 48, "Speed Potion ingredients"); in.quests[0].frac = 1; in.quests[0].state = 1;

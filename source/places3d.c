@@ -103,6 +103,7 @@ static void spotXZ(int spot, float* x, float* z) {
     default:            *x = 9999; *z = 9999; return;
     }
 }
+void places3dWardrobeStand(float* x, float* z) { *x = WARD_X - 0.6f; *z = WARD_Z; }     // the rug in front of the cabinet
 int places3dTownSpot(const C3State* s, int best, float bestD2) {
     (void)s;
     for (int sp = SPOT_WARDROBE; sp <= SPOT_PETS; sp++) {

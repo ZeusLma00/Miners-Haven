@@ -40,6 +40,7 @@ enum {
     UIP_SW_ON,
     UIP_KNOB,
     UIP_EMBLEM,
+    UIP_SHELF,
     NUM_UIP
 };
 // Pieces of the shared sheet: icons, console buttons, soft light
@@ -97,6 +98,13 @@ enum {
     UI_IC_CHEST,
     UI_IC_SHIELD,
     UI_IC_BOLT,
+    UI_IC_KEY,
+    UI_IC_SKULL,
+    UI_IC_REBORN,
+    UI_IC_HAT,
+    UI_IC_MINER,
+    UI_IC_SHARD,
+    UI_IC_GIFT,
     UI_KEY_A,
     UI_KEY_B,
     UI_KEY_X,
@@ -111,6 +119,8 @@ enum {
     UI_KEY_TOUCH,
     UI_GLOW,
     UI_PAPER,
+    UI_MEDAL,
+    UI_MEDAL_OFF,
     NUM_UIS
 };
 

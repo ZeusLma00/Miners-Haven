@@ -746,6 +746,21 @@ def emblem(th):
     return p.img()
 
 
+def shelf(th):
+    """48x12: a trophy shelf's front edge, 48 px that repeat: a lit top board and its shadow."""
+    W, Hh = 48, 12
+    p = Pic(W, Hh)
+    Y = np.arange(Hh)[:, None] * np.ones((1, W))
+    top = paint(shade(beam_height(th, W, Hh, 90 + th, "x") * (0.6 if th != CELESTIAL else 0.3), 0.10, 0.70), R[th]["beam"])
+    face = paint(shade(beam_height(th, W, Hh, 95 + th, "x") * (0.6 if th != CELESTIAL else 0.3), 0.10, 0.38), R[th]["beam"])
+    p.put(top, Y < 3)
+    p.put(face, (Y >= 3) & (Y < 7))
+    p.put(R[th]["metal"][4], Y == 3)
+    p.put(OUT[th], Y == 7)
+    p.put((0, 0, 0), np.where(Y > 7, 0.5 - (Y - 8) * 0.13, 0))
+    return p.img()
+
+
 def theme_sheet(th):
     b = Pic(96, 96)
     b.put(body_tile(th), 1.0)
@@ -760,7 +775,8 @@ def theme_sheet(th):
     P += [("BTN", button(th, 0)), ("BTN_ON", button(th, 1)), ("BTN_DOWN", button(th, 2)), ("BTN_OFF", button(th, 3)),
           ("ROW", row(th, 0)), ("ROW_ON", row(th, 1)), ("WELL", well(th)), ("SOCKET", socket(th)), ("SIGN", sign(th)),
           ("TAB", tab(th, 0)), ("TAB_ON", tab(th, 1)), ("GEM", pointer(th)), ("BAR", bar(th)), ("FILL", fill(th)),
-          ("DIVIDER", divider(th)), ("SW_OFF", switch(th, 0)), ("SW_ON", switch(th, 1)), ("KNOB", knob(th)), ("EMBLEM", emblem(th))]
+          ("DIVIDER", divider(th)), ("SW_OFF", switch(th, 0)), ("SW_ON", switch(th, 1)), ("KNOB", knob(th)), ("EMBLEM", emblem(th)),
+          ("SHELF", shelf(th))]
     return P
 
 
@@ -889,6 +905,33 @@ def paper():
     return p.img()
 
 
+def medal(won):
+    """30x34: a medal on its ribbon, room for a 16x16 icon at (7, 11). Gold when it's won, bare iron before."""
+    W, Hh = 30, 34
+    p = Pic(W, Hh)
+    X, Y = np.meshgrid(np.arange(W) + 0.5 - 15, np.arange(Hh) + 0.5)
+    ramp = R[HAVEN]["metal"] if won else [(20, 18, 24), (38, 36, 44), (56, 54, 64), (74, 72, 84), (94, 92, 104), (116, 114, 126), (146, 144, 156)]
+    red = [(110, 22, 34), (176, 40, 50), (224, 70, 70)] if won else [(34, 30, 38), (48, 44, 54), (62, 58, 68)]
+    rib = (np.abs(X) < 7.5) & (Y < 12)                              # the ribbon: two folds with a pale stripe
+    p.put((18, 12, 18), (np.abs(X) < 8.6) & (Y < 12))
+    p.put(red[1], rib)
+    p.put(red[2], rib & (X < -2.5))
+    p.put(red[0], rib & (np.abs(np.abs(X) - 7) < 0.6))
+    p.put((250, 236, 200) if won else (84, 80, 92), rib & (np.abs(X) < 1.6))
+    r = np.hypot(X, Y - 19)
+    rim = r + 0.45 * np.cos(np.arctan2(Y - 19, X) * 16)             # a milled edge
+    p.put((0, 0, 0), np.clip(14.6 - np.hypot(X - 0.6, Y - 20.2), 0, 1) * 0.5)
+    p.put((26, 16, 14), np.clip(14.3 - r, 0, 1))
+    p.put(paint(0.60 - 0.026 * (X * 0.7 + (Y - 19) * 1.1), ramp, 0.25), np.clip(13.4 - rim, 0, 1))
+    p.put(ramp[1], np.clip(11.2 - r, 0, 1))
+    lv = 0.30 + 0.030 * (X * 0.6 + (Y - 19))                        # the dished middle, dark so icons read on it
+    face = [(30, 22, 52), (40, 30, 70), (52, 42, 92), (68, 58, 116), (92, 84, 146)] if won else [(18, 17, 22), (24, 23, 29), (30, 29, 36), (38, 36, 44), (48, 46, 54)]
+    p.put(paint(lv, face, 0.3), np.clip(10.3 - r, 0, 1))
+    if won:
+        p.put((255, 252, 230), ((np.abs(r - 12.2) < 0.7) & (np.abs(np.arctan2(Y - 19, X) + 2.3) < 0.34)) * 0.9)
+    return p.img()
+
+
 def shared_sheet():
     from ui_icons import ICONS, COL
     P, glyphs = [], []
@@ -929,6 +972,8 @@ def shared_sheet():
         P.append(("KEY_" + k, pad_cap(k).img()))
     P.append(("GLOW", glow_img()))
     P.append(("PAPER", paper()))
+    P.append(("MEDAL", medal(True)))
+    P.append(("MEDAL_OFF", medal(False)))
     return P, glyphs
 
 

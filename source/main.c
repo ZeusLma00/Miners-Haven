@@ -935,7 +935,7 @@ static int   merchantTab;              // 0 tonight's goods, 1 Star Exchange
 static int   dripCharm;                // Drip Charm casts left: every fish that bites is a Drip fish
 static int   bossBait;                 // V1.7: Boss Bait charges from the merchant (+50% payout on a boss win)
 static int   merchantForced = -1;      // debug cheat: the merchant comes this night
-static int   statsTab;                 // 0 stats, 1 achievements (Trophy Hall), 2 ores
+static int   statsTab;                 // 0 Stats Board + ore collection, 1 Trophy Hall (achievements)
 static bool  resetConfirm;             // "wipe your save?" box is open on the Stats Board
 static float petBX = 160.0f, petBY = 120.0f;   // pet on the bottom screen
 static float petTopX = 180.0f;                  // pet in town
@@ -1085,10 +1085,11 @@ static const LookInfo LOOK_OUTFITS[NUM_OUTFITS] = {
 };
 static const LookInfo* const LOOKS[NUM_LOOK_SLOTS] = { LOOK_CHARS, LOOK_HATS, LOOK_OUTFITS };
 static const int LOOK_N[NUM_LOOK_SLOTS] = { NUM_CHARACTERS, NUM_HATS, NUM_OUTFITS };
-static const char* const LOOK_SLOT_NAMES[NUM_LOOK_SLOTS] = { "CHARACTER", "HAT", "OUTFIT" };
 
 static int  lookSel[NUM_LOOK_SLOTS];       // what you wear (saved as look.*)
 static int  wardBrowse[NUM_LOOK_SLOTS];    // what the Wardrobe shows (can be a locked try-on)
+static int  wardShown[NUM_LOOK_SLOTS];     // the look on your 3D miner there: follows wardBrowse once you stop scrolling (its model is built then)
+static float wardSpin;                     // the Circle Pad turns you round in front of the Wardrobe
 static u32  lookSeen[NUM_LOOK_SLOTS];      // bit per item: already announced (saved)
 static bool looksCheat;                    // debug: every look unlocked (not saved)
 static int  accSel[NUM_PETS];              // what each pet wears (ACC_*, pets3d.h)
@@ -4546,10 +4547,6 @@ static int lookAch(int slot, int i) {
     }
     return i < 32 ? idx[slot][i] : -1;
 }
-static const char* achLook(int a) {        // the look achievement a unlocks (NULL = none)
-    for (int s = 0; s < NUM_LOOK_SLOTS; s++) for (int k = 0; k < LOOK_N[s]; k++) if (lookAch(s, k) == a) return LOOKS[s][k].name;
-    return NULL;
-}
 static int achWorld(int a) {               // the world an achievement belongs to (-1 = any)
     switch (ACHS[a].kind) {
         case ACH_CAVEFLOOR: case ACH_WORLDKEY: case ACH_MECH: return ACHS[a].param;
@@ -4577,12 +4574,6 @@ static int looksUnlockedCount(void) {
     int n = 0;
     for (int s = 0; s < NUM_LOOK_SLOTS; s++) for (int i = 0; i < LOOK_N[s]; i++) if (lookUnlocked(s, i)) n++;
     return n;
-}
-static void wardrobeStep(int slot, int dir) {          // Wardrobe: show the next/previous item, wear it if unlocked
-    int n = LOOK_N[slot];
-    wardBrowse[slot] = (wardBrowse[slot] + dir + n) % n;
-    if (lookUnlocked(slot, wardBrowse[slot])) { lookSel[slot] = wardBrowse[slot]; saveDirty = true; playSfx(SFX_TAB); }
-    else playSfx(SFX_CURSOR);
 }
 // ===================================================================
 //  Pet style (V1.7, idea 9): what your pets wear and the tricks they know (Pets tab > Style;
@@ -5653,22 +5644,18 @@ static void enterRoom(void) {
 
 // The Alchemist's three tabs: the classics, the World Brews, the merchant's x4 / x5
 static const int ALCH_FIRST[3] = { 0, NUM_CLASSICS, NUM_CRAFTABLE }, ALCH_ROWS[3] = { NUM_CLASSICS, NUM_BREWS, NUM_POTIONS - NUM_CRAFTABLE };
+static int worldsShown(void);                                                // progress_menus.h
 static int menuRowCount(void) {
-    if (menu == MENU_WARDROBE) return NUM_LOOK_SLOTS;
+    if (menu == MENU_CAVES) return worldsShown();
+    if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : NUM_TYPES - STONE;     // medals / ores
     if (menu == MENU_PETS) return PETS_PER_WORLD + 1;                // this world's pets + the Second Pet Slot row
     if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
     if (menu == MENU_FORGE) return pickWorldCount(curCave);                  // the tool wall: the same set
-    if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : 1;
     if (menu == MENU_QUEST) return NUM_QUESTS;
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
     if (menu == MENU_ALCH) return ALCH_ROWS[alchTab];
     if (menu == MENU_MERCHANT) return merchantTab ? NUM_SX : MERCHANT_SLOTS;
     if (menu == MENU_SELL) { int n = sellRowCount(); return n > 0 ? n : 1; }
-    if (menu == MENU_CAVES) {
-        int unlocked = (rebirths < 1 && cavesPortalCheat) ? 1 : rebirths;   // cheat opens Crimson World
-        if (cavesAllCheat) unlocked = NUM_CAVES - 1;
-        return unlocked + 1 < NUM_CAVES ? unlocked + 1 : NUM_CAVES;
-    }
     return 1;
 }
 
@@ -5869,8 +5856,9 @@ static void look3d(void) {
     Gfx3dLook lk;
     memset(&lk, 0, sizeof lk);
     lk.world = curCave;
-    lk.look[0] = lookSel[LOOK_CHAR]; lk.look[1] = lookSel[LOOK_HAT];
-    lk.look[2] = lookSel[LOOK_OUTFIT]; lk.look[3] = lookPickCode();
+    const int* worn = g3.dressing ? wardShown : lookSel;   // the Wardrobe: what you're trying on
+    lk.look[0] = worn[LOOK_CHAR]; lk.look[1] = worn[LOOK_HAT];
+    lk.look[2] = worn[LOOK_OUTFIT]; lk.look[3] = lookPickCode();
     static int partnerLook[4];               // the first teammate's look (the 3D voxel teammates use their own, in C3Mate)
     if (coopActive()) {
         float x, z, yaw; int anim, look[4];
@@ -6023,15 +6011,14 @@ static void fishCam3d(void) {
 #define TM_MAP_H 176
 #define TM_X     116                    // tabs + grid
 #define TM_W     198
-#define TM_TAB_Y 28
-#define TM_TAB_H 17
+#define TM_TAB_Y 22                    // uiTabs: 26 high, joined to the grid's well
 #define TM_GRID_Y 49
 #define TM_COLS  5
 #define TM_CW    39
 #define TM_ROWS  (trophyCount(tmTab) > 20 ? 5 : 4)       // the 24 fish take a fifth row
 #define TM_CH    (TM_ROWS == 5 ? 25 : 26)
-#define TM_BTN_Y 212
-#define TM_BTN_H 24
+#define TM_BTN_Y 211
+#define TM_BTN_H 27
 static int  tmSlot, tmTab, tmSel;       // the pedestal, the tab (TROPHY_*), the trophy picked in the grid
 static bool tmGrid;                     // the buttons are in the grid (else on the pedestals)
 static int  tmSettle;                   // frames since the pick changed (its model is built once you stop scrolling)
@@ -6109,14 +6096,15 @@ static void trophyTick(u32 kDown, touchPosition t) {
             tmSlotXY(i, &x, &y);
             if (inRect(t, x, y, 40, 32)) { if (i == tmSlot) tmGrid = false; tmPickSlot(i); }
         }
-        for (int i = 0; i < NUM_TROPHY_KINDS; i++) if (inRect(t, TM_X + i * 40, TM_TAB_Y, 38, TM_TAB_H)) tmPickTab(i);
+        int tab = uiTabHit(TM_X, TM_TAB_Y, TM_W, NUM_TROPHY_KINDS, t.px, t.py);
+        if (tab >= 0) tmPickTab(tab);
         int cx = (t.px - TM_X) / TM_CW, cy = (t.py - TM_GRID_Y) / TM_CH, i = cy * TM_COLS + cx;
-        if (t.px >= TM_X && cx < TM_COLS && t.py >= TM_GRID_Y && cy < TM_ROWS && i < trophyCount(tmTab)) {
+        if (tab < 0 && t.px >= TM_X && cx < TM_COLS && t.py >= TM_GRID_Y && cy < TM_ROWS && i < trophyCount(tmTab)) {
             if (tmGrid && i == tmSel) tmPlace();       // a second tap puts it up
             else { tmSel = i; tmGrid = true; playSfx(SFX_CURSOR); }
         }
         if (inRect(t, TM_MAP_X, TM_BTN_Y, TM_MAP_W, TM_BTN_H)) { menu = MENU_NONE; playSfx(SFX_TAB); }
-        else if (inRect(t, TM_X, TM_BTN_Y, 64, TM_BTN_H)) tmRemove();
+        else if (inRect(t, TM_X, TM_BTN_Y, 68, TM_BTN_H)) tmRemove();
         else if (inRect(t, TM_X + 70, TM_BTN_Y, TM_W - 70, TM_BTN_H)) { if (tmGrid) tmPlace(); else { tmGrid = true; playSfx(SFX_TAB); } }
     }
     if (tmTab * 64 + tmSel != before) tmSettle = 0;
@@ -6157,6 +6145,53 @@ static void trophyCam3d(void) {
     cam3.pitch += (pitch - cam3.pitch) * k;
 }
 static void drawTrophyMenu(void);
+
+// ---- The Wardrobe's camera: you step onto the rug and face it, wearing what you're trying on ----
+static void wardCam3d(void) {
+    static bool was;
+    static float fromX, fromZ, fromYaw, fromPitch, k, eye[3], yaw, pitch;
+    static C3Camera last;               // last frame's picture: where the camera starts from
+    static int settle, before[NUM_LOOK_SLOTS];
+    bool on = menu == MENU_WARDROBE && !c3Room() && scene == SCENE_TOWN;
+    float x, z, look[3];
+    places3dWardrobeStand(&x, &z);
+    if (on && !was) {
+        fromX = c3p.x; fromZ = c3p.z; fromYaw = c3p.yaw; fromPitch = c3p.pitch;
+        memcpy(eye, last.eye, sizeof eye); yaw = last.yaw; pitch = last.pitch;
+        memcpy(wardShown, lookSel, sizeof wardShown);
+        wardSpin = 0; settle = 0; k = 1;
+    }
+    if (!on && was && menu == MENU_NONE && !c3Room() && scene == SCENE_TOWN) {   // back where you stood
+        c3p.x = fromX; c3p.z = fromZ; c3p.yaw = fromYaw; c3p.pitch = fromPitch;
+        c3Camera(&g3, &cam3);
+    }
+    was = on;
+    g3.dressing = on;
+    if (on) {
+        settle = memcmp(before, wardBrowse, sizeof before) ? 0 : settle + 1;
+        memcpy(before, wardBrowse, sizeof before);
+        if (settle == 5) memcpy(wardShown, wardBrowse, sizeof wardShown);
+        c3p.x = x; c3p.z = z; c3p.pitch = 0; c3p.yaw = (float)M_PI * 0.5f + wardSpin;
+        look[0] = x; look[1] = 0.70f; look[2] = z;
+        float e[3] = { x - 2.6f, 1.35f, z + 0.5f }, dx = look[0] - e[0], dy = look[1] - e[1], dz = look[2] - e[2];
+        float d = atan2f(-dx, -dz) - yaw;
+        while (d > (float)M_PI) d -= 2 * (float)M_PI;
+        while (d < -(float)M_PI) d += 2 * (float)M_PI;
+        for (int i = 0; i < 3; i++) eye[i] += (e[i] - eye[i]) * 0.16f;
+        yaw += d * 0.16f;
+        pitch += (atan2f(dy, sqrtf(dx * dx + dz * dz)) - pitch) * 0.16f;
+        k = 1;
+    } else k = k > 0.03f && menu == MENU_NONE && !c3Room() && !fishView3 ? k * 0.8f : 0;
+    if (k > 0) {                        // closing: glide back behind you
+        float d = yaw - cam3.yaw;
+        while (d > (float)M_PI) d -= 2 * (float)M_PI;
+        while (d < -(float)M_PI) d += 2 * (float)M_PI;
+        for (int i = 0; i < 3; i++) cam3.eye[i] += (eye[i] - cam3.eye[i]) * k;
+        cam3.yaw += d * k;
+        cam3.pitch += (pitch - cam3.pitch) * k;
+    }
+    last = cam3;
+}
 
 // Bottom screen pages (drawn with drawBottom): which one, and the tab rail on the right
 enum { TAB_HOME, TAB_BAG, TAB_FLOOR, TAB_QUESTS, TAB_PETS, TAB_COOP, NUM_TABS };   // Co-op only shows in co-op
@@ -6469,15 +6504,6 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
 // The Stats Board and Quest Board show their writing in 3D (boards3d.c paints
 // it into one texture). Repainted only when you're near the Hall and only
 // when a line changed, at most twice a second.
-// A rebirth multiplier, short enough for the Stats Board: 1.5, 8, 128, 1K, 3.3K, 1M
-static void boostX(char* out, size_t n, double v) {
-    static const char* suf[] = { "", "K", "M", "B" };
-    int i = 0;
-    while (v >= 1000.0 && i < 3) { v /= 1000.0; i++; }
-    double r = (double)(long long)(v * 10.0 + 0.5) / 10.0;     // one decimal under 10, dropped when it's .0
-    if (r >= 10.0 || r == (double)(long long)r) snprintf(out, n, "%.0f%s", v, suf[i]);
-    else                                         snprintf(out, n, "%.1f%s", r, suf[i]);
-}
 static void fmtTime(char* out, size_t n, long long frames);
 static void boards3dFeed(void) {
     static int pickInfoKey = -1;
@@ -6525,32 +6551,18 @@ static void boards3dFeed(void) {
     for (int t = STONE; t < NUM_TYPES; t++) ore += oreMined[t];
     char m[32];
 #define BST(L, ...) do { BoardStat* b_ = &in.stats[in.nStats++]; snprintf(b_->label, sizeof b_->label, "%s", L); snprintf(b_->value, sizeof b_->value, __VA_ARGS__); } while (0)
+    // eight big ones: the board is small, so they have to read from a few steps away (all of them: the menu)
     fmtTime(m, sizeof m, playFrames);             BST("Play time", "%s", m);
-    fmtTime(m, sizeof m, runFrames);              BST("This run", "%s", m);
-    if (bestRebirthFrames > 0) fmtTime(m, sizeof m, bestRebirthFrames); else snprintf(m, sizeof m, "--");
-                                                  BST("Fastest rebirth", "%s", m);
-    if (rebirths > 0) {                           // what your rebirths boost: damage and sell value
-        char dm[10], mm[10];                      // 10 each so the whole line always fits the 40-byte value
-        boostX(dm, sizeof dm, (double)damageMult());
-        boostX(mm, sizeof mm, moneyPct() / 100.0);
-        BST("Rebirths", "%d (x%s dmg, x%s $)", rebirths, dm, mm);
-    } else {
-        BST("Rebirths", "%d", rebirths);
-    }
+                                                  BST("Rebirths", "%d", rebirths);
                                                   BST("Max depth", "%d", deepestAny());
     fmtNum(m, sizeof m, statFloors);              BST("Floors cleared", "%s", m);
     fmtNum(m, sizeof m, statBlocks);              BST("Blocks broken", "%s", m);
     fmtNum(m, sizeof m, ore);                     BST("Ore collected", "%s", m);
     fmtNum(m, sizeof m, statEarned);              BST("Money earned", "$%s", m);
     in.stats[in.nStats - 1].gold = true;
-    fmtNum(m, sizeof m, statCrits);               BST("Critical hits", "%s", m);
-    fmtNum(m, sizeof m, statPotions);             BST("Potions crafted", "%s", m);
-    fmtNum(m, sizeof m, statPicks);               BST("Pickaxes crafted", "%s", m);
-    fmtNum(m, sizeof m, statPetBlocks);           BST("Mined by pets", "%s", m);
                                                   BST("Achievement bonus", "+%d%%", achBonusPct());
     in.stats[in.nStats - 1].gold = true;
 #undef BST
-    snprintf(in.statsFoot, sizeof in.statsFoot, "A: ore collection + more");
 
     in.nQuests = NUM_DAILY;
     for (int i = 0; i < NUM_QUESTS; i++) {               // the three notes, then the Big Job's poster
@@ -6631,6 +6643,7 @@ static void update3dWorld(void) {
     c3Camera(&g3, &cam3);
     fishCam3d();
     trophyCam3d();
+    wardCam3d();
     trophySync();
     look3d();
     places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
@@ -6828,6 +6841,10 @@ static void blockArtForWorld(void) {
     bakedCave = curCave;
 }
 
+static void worldsTick(u32 kDown, touchPosition t);            // progress_menus.h
+static void statsTick(u32 kDown, touchPosition t);
+static void trophyHallTick(u32 kDown, touchPosition t);
+static void wardrobeTick(u32 kDown, touchPosition t, circlePosition cp);
 static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
     frameCount++;
     blockArtForWorld();
@@ -6893,13 +6910,6 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
 
     if (scene == SCENE_ROOM) { updateRoom(kDown, kHeld, touch, cp); goto done; }
 
-    // "Wipe your save?" box: only Y wipes, A/B/X back out
-    if (menu == MENU_STATS && resetConfirm) {
-        if (kDown & KEY_Y) wipeSave();
-        else if (kDown & (KEY_A | KEY_B | KEY_X)) { resetConfirm = false; playSfx(SFX_CURSOR); }
-        goto done;
-    }
-
     if (menu == MENU_FISH) { fishTick(kDown, kHeld); goto done; }   // fishing uses A (hold) itself
     if (menu == MENU_FISHLOG) { fishLogTick(kDown); goto done; }
 
@@ -6921,6 +6931,9 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         goto done;
     }
     if (menu == MENU_TROPHY) { trophyTick(kDown, touch); goto done; }   // the Trophy Walk
+    if (menu == MENU_CAVES)    { worldsTick(kDown, touch); goto done; }       // these four: progress_menus.h
+    if (menu == MENU_WARDROBE) { wardrobeTick(kDown, touch, cp); goto done; }
+    if (menu == MENU_STATS)    { if (statsTab == 1) trophyHallTick(kDown, touch); else statsTick(kDown, touch); goto done; }
     if (menu != MENU_NONE) {
         int rows = menuRowCount();
         if (menuSel >= rows) menuSel = rows - 1;
@@ -6946,28 +6959,12 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         } else if (menu == MENU_FORGE) {                     // the tool wall: A forges, touch works too
             if (kDown & KEY_A) forgeAt(menuSel);
             if (kDown & KEY_TOUCH) forgeTouch(touch);
-        } else if (menu == MENU_WARDROBE) {                  // Wardrobe: A/R next look, Y/L previous
-            int step = (kDown & (KEY_A | KEY_R)) ? 1 : (kDown & (KEY_Y | KEY_L)) ? -1 : 0;
-            if (step) wardrobeStep(menuSel, step);
         } else if (menu == MENU_PETS) {                      // Willow's Pet Corner
             int pet = menuSel < PETS_PER_WORLD ? petWorldFirst(curCave) + menuSel : -1;
             if (kDown & KEY_X) {                              // its tricks + outfits (Pets tab)
                 if (pet >= 0 && petOwned[pet]) { menu = MENU_NONE; infoTab = TAB_PETS; petStyle = pet; petStyleSel = accSel[pet]; playSfx(SFX_TAB); }
                 else playSfx(SFX_DENY);
             } else if (kDown & KEY_A) petAction(pet >= 0 ? pet : NUM_PETS);
-        } else if (menu == MENU_STATS) {
-            if ((kDown & (KEY_DLEFT | KEY_DRIGHT)) && statsTab != 1) {   // board: stats <-> ores
-                statsTab = statsTab == 0 ? 2 : 0;
-                playSfx(SFX_TAB);
-                menuSel = 0;
-            } else if ((kDown & KEY_X) && statsTab == 0) {
-                resetConfirm = true;                                 // asks first, see above
-                playSfx(SFX_CURSOR);
-            } else if ((kDown & (KEY_L | KEY_R | KEY_DLEFT | KEY_DRIGHT)) && statsTab == 1) {   // Trophy Hall: a page at a time
-                int to = menuSel + ((kDown & (KEY_R | KEY_DRIGHT)) ? ACH_ROWS : -ACH_ROWS);
-                menuSel = to < 0 ? 0 : to >= NUM_ACH ? NUM_ACH - 1 : to;
-                playSfx(SFX_CURSOR);
-            }
         } else if (menu == MENU_SELL) {
             int type = sellRowType(menuSel);
             int have = type >= 0 ? invFree(type) : 0;                  // minus ore on a trade table
@@ -7011,12 +7008,6 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             else if (kDown & KEY_A) { if (merchantTab) buyStar(menuSel); else buyDeal(menuSel); }
         } else if (menu == MENU_QUEST) {
             if (kDown & KEY_A) claimQuest(menuSel);
-        } else if (menu == MENU_CAVES) {
-            if (kDown & KEY_A) {
-                if (menuSel == curCave)            setToast("You're already here");
-                else if (backpackCount() > 0)      setToast("Sell your ore before switching worlds");
-                else { switchCave(menuSel); menu = MENU_NONE; }
-            }
         }
         goto done;
     }
@@ -7893,125 +7884,6 @@ static void drawPetTab(void) {
     drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "A: adopt / call / rest   X: tricks + outfits   B: close");
 }
 
-static void statLine(float x, float y, const char* label, const char* value) {
-    drawTextf(AL_LEFT, x, y, 0.42f, grey(), "%s", label);
-    drawTextf(AL_RIGHT, x + 164, y, 0.42f, white(), "%s", value);
-}
-
-static void drawResetConfirm(void) {
-    rect(0, 0, 400, 240, 0, 0, 0, 150);
-    rect(60, 62, 280, 116, 40, 12, 16, 252);
-    rect(60, 62, 280, 3, 230, 90, 90, 255);
-    drawTextf(AL_CENTER, 200, 72, 0.6f, red(), "RESET SAVE?");
-    drawTextf(AL_CENTER, 200, 100, 0.42f, white(), "This deletes your whole save file:");
-    drawTextf(AL_CENTER, 200, 114, 0.42f, white(), "money, ores, upgrades, rebirths, pets,");
-    drawTextf(AL_CENTER, 200, 128, 0.42f, white(), "achievements and stats. It can't be undone.");
-    drawTextf(AL_CENTER, 200, 154, 0.46f, gold(), "Y: Yes, wipe everything      B: No");
-}
-
-static void drawStats(void) {
-    rect(16, 14, 368, 224, 12, 14, 26, 247);
-    if (statsTab == 1) {
-        drawTextf(AL_LEFT, 28, 18, 0.55f, gold(), "TROPHY HALL");
-    } else {
-        static const char* const names[2] = { "STATS BOARD", "ORE COLLECTION" };
-        drawTabs(names, 2, statsTab == 2 ? 1 : 0);
-    }
-    drawTextf(AL_RIGHT, 372, 20, 0.4f, green(), "%d/%d unlocked", achCount(), NUM_ACH);
-
-    char v[40];
-    if (statsTab == 0) {
-        float y = 44, d = 17;
-        long long ore = 0;
-        for (int t = STONE; t < NUM_TYPES; t++) ore += oreMined[t];
-
-        fmtTime(v, sizeof(v), playFrames);            statLine(28, y + 0 * d, "Play time", v);
-        fmtTime(v, sizeof(v), runFrames);             statLine(28, y + 1 * d, "This run", v);
-        if (bestRebirthFrames > 0) fmtTime(v, sizeof(v), bestRebirthFrames); else snprintf(v, sizeof(v), "--");
-                                                      statLine(28, y + 2 * d, "Fastest rebirth", v);
-        snprintf(v, sizeof(v), "%d", rebirths);       statLine(28, y + 3 * d, "Rebirths", v);
-        snprintf(v, sizeof(v), "%d", deepestAny());   statLine(28, y + 4 * d, "Max depth", v);
-        fmtNum(v, sizeof(v), statFloors);             statLine(28, y + 5 * d, "Floors cleared", v);
-        fmtNum(v, sizeof(v), statBlocks);             statLine(28, y + 6 * d, "Blocks broken", v);
-
-        fmtNum(v, sizeof(v), ore);                    statLine(208, y + 0 * d, "Ore collected", v);
-        char m[32]; fmtNum(m, sizeof(m), statEarned); snprintf(v, sizeof(v), "$%s", m);
-                                                      statLine(208, y + 1 * d, "Money earned", v);
-        fmtNum(v, sizeof(v), statCrits);              statLine(208, y + 2 * d, "Critical hits", v);
-        fmtNum(v, sizeof(v), statPotions);            statLine(208, y + 3 * d, "Potions crafted", v);
-        fmtNum(v, sizeof(v), statPicks);              statLine(208, y + 4 * d, "Pickaxes crafted", v);
-        fmtNum(v, sizeof(v), statPetBlocks);          statLine(208, y + 5 * d, "Mined by pets", v);
-        snprintf(v, sizeof(v), "+%d%%", achBonusPct());
-                                                      statLine(208, y + 6 * d, "Achievement bonus", v);
-
-        const PickInfo* pk = &PICKS[pickTier];
-        drawToolIcon(22, 168, pk);
-        drawTextf(AL_LEFT, 42, 170, 0.42f, gold(), "%s  (x%d.%02d damage)", pk->name, pk->dmgPct / 100, pk->dmgPct % 100);
-        if (petActive >= 0) {
-            drawPetAt(32, 194, petActive, 0.9f);
-            if (petActive2 >= 0) drawTextf(AL_LEFT, 42, 187, 0.42f, gold(), "Pets: %s Lv %d + %s Lv %d", PETS[petActive].name,
-                                           petLevel(petActive), PETS[petActive2].name, petLevel(petActive2));
-            else                 drawTextf(AL_LEFT, 42, 187, 0.42f, gold(), "Pet: %s Lv %d", PETS[petActive].name, petLevel(petActive));
-        } else {
-            drawTextf(AL_LEFT, 42, 187, 0.42f, grey(), "No pet (adopt one from Willow behind the Shop)");
-        }
-        drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Left/Right: switch page   X: reset save   B: close");
-    } else if (statsTab == 1) {
-        const int VIS = ACH_ROWS;
-        int first = menuSel - VIS / 2;
-        if (first > NUM_ACH - VIS) first = NUM_ACH - VIS;
-        if (first < 0) first = 0;
-        for (int r = 0; r < VIS && first + r < NUM_ACH; r++) {
-            int i = first + r;
-            float y = 42 + r * 24;
-            if (i == menuSel) rect(24, y - 2, 344, 23, 55, 65, 110, 255);
-            else              rect(24, y - 2, 344, 23, 30, 32, 52, 255);
-            int w = achWorld(i);
-            if (w >= 0) { static const u8 WC[NUM_CAVES][3] = { { 90, 170, 90 }, { 214, 60, 50 }, { 120, 200, 250 }, { 130, 220, 80 }, { 200, 160, 255 } };
-                          rect(24, y - 2, 3, 23, WC[w][0], WC[w][1], WC[w][2], 255); }     // which world it belongs to
-            if (achDone[i]) rect(31, y + 4, 10, 10, 120, 230, 120, 255);
-            else { rect(31, y + 4, 10, 10, 90, 90, 110, 255); rect(33, y + 6, 6, 6, 30, 32, 52, 255); }
-            drawTextf(AL_LEFT, 47, y - 3, 0.44f, achDone[i] ? white() : grey(), "%s", ACHS[i].name);
-            drawTextf(AL_LEFT, 47, y + 9, 0.34f, grey(), "%s", ACHS[i].desc);
-            const char* look = achLook(i);
-            float py = look ? y - 3 : y + 2;
-            if (look) drawTextf(AL_RIGHT, 364, y + 9, 0.34f, achDone[i] ? green() : gold(), achDone[i] ? "Got: %s" : "Unlocks: %s", look);
-            if (achDone[i]) {
-                drawTextf(AL_RIGHT, 364, py, 0.42f, green(), "DONE");
-            } else if (ACHS[i].kind == ACH_FASTREB) {
-                if (bestRebirthFrames > 0) { fmtTime(v, sizeof(v), bestRebirthFrames); }
-                else snprintf(v, sizeof(v), "--");
-                drawTextf(AL_RIGHT, 364, py, 0.4f, grey(), "best %s", v);
-            } else {
-                char a[24], b[24];
-                long long have = achValue(i), goal = achGoal(i);
-                fmtNum(a, sizeof(a), have > goal ? goal : have);
-                fmtNum(b, sizeof(b), goal);
-                drawTextf(AL_RIGHT, 364, py, 0.4f, grey(), "%s / %s", a, b);
-            }
-        }
-        rect(371, 40, 4, VIS * 24 - 1, 30, 32, 52, 255);                                      // scroll bar
-        rect(371, 40 + (float)first * (VIS * 24 - 1) / NUM_ACH, 4, (float)VIS * (VIS * 24 - 1) / NUM_ACH, 120, 130, 180, 255);
-        drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: scroll   L/R: page   B: close");
-    } else {
-        int n = NUM_TYPES - STONE;
-        int perCol = (n + 2) / 3;                              // three columns: two ran the rows into each other
-        float rowH = perCol > 0 && 168.0f / perCol < 15.0f ? 168.0f / perCol : 15.0f;
-        for (int k = 0; k < n; k++) {
-            int t = STONE + k;
-            float x = 26 + (k / perCol) * 118, y = 42 + (k % perCol) * rowH;
-            bool seen = oreMined[t] > 0;
-            rect(x, y + 3, 8, 8, BLOCKS[t].r, BLOCKS[t].g, BLOCKS[t].b, seen ? 255 : 90);
-            drawTextf(AL_LEFT, x + 12, y, 0.38f, seen ? white() : C2D_Color32(145, 145, 165, 255), "%s", BLOCKS[t].name);
-            if (oreMined[t] < 10000) fmtNum(v, sizeof(v), oreMined[t]);
-            else if (oreMined[t] < 1000000) snprintf(v, sizeof(v), "%dK", (int)(oreMined[t] / 1000));
-            else snprintf(v, sizeof(v), "%s", moneyStr(oreMined[t]));
-            drawTextf(AL_RIGHT, x + 110, y, 0.38f, seen ? green() : C2D_Color32(145, 145, 165, 255), "%s", v);
-        }
-        drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Ore mined in total     Left/Right: switch page   B: close");
-    }
-}
-
 // ===================================================================
 //  Hall of Fame: the part of town left of the Marketplace (art in scenery.c).
 //  Holds the Stats Board and the Trophy Hall, plus an empty plot that's
@@ -8040,55 +7912,13 @@ static void drawHallLabels(void) {
     drawTextf(AL_RIGHT, 396, 226, 0.36f, white(), "TOWN >");
 }
 
-// Wardrobe tab: a tall mirror with your miner on the left, the three
-// look slots on the right. Browsing a locked item tries it on in the mirror.
-static void drawWardrobeTab(void) {
-    rect(24, 42, 116, 168, 30, 22, 16, 255);                 // mirror: dark wood frame
-    rect(27, 45, 110, 162, 205, 160, 80, 255);               // brass
-    rect(29, 47, 106, 158, 52, 62, 88, 255);                 // glass
-    rect(29, 47, 106, 3, 74, 86, 116, 255);
-    for (int i = 0; i < 6; i++) rect(36 + i * 3, 56 + i * 3, 3, 24, 70, 82, 112, 255);   // shine
-    rect(29, 186, 106, 19, 92, 66, 44, 255);                 // floorboards
-    rect(29, 186, 106, 1, 128, 96, 62, 255);
-    rect(29, 195, 106, 1, 70, 50, 34, 255);
-    drawMinerPreview(74, 198, 4, frameCount, wardBrowse[0], wardBrowse[1], wardBrowse[2]);
-    bool tryOn = false;
-    for (int s = 0; s < NUM_LOOK_SLOTS; s++) if (!lookUnlocked(s, wardBrowse[s])) tryOn = true;
-    if (tryOn) {
-        rect(29, 51, 106, 15, 120, 30, 34, 230);
-        drawTextf(AL_CENTER, 82, 51, 0.38f, white(), "TRY-ON ONLY");
-    }
-
-    for (int s = 0; s < NUM_LOOK_SLOTS; s++) {
-        float y = 50 + s * 46;
-        bool sel = (s == menuSel);
-        int id = wardBrowse[s];
-        bool open = lookUnlocked(s, id);
-        if (sel) {
-            rect(144, y - 2, 234, 38, 230, 188, 90, 255);
-            rect(145, y - 1, 232, 36, 120, 90, 50, 255);
-        }
-        rect(146, y, 230, 34, sel ? 98 : 60, sel ? 74 : 45, sel ? 48 : 32, 255);
-        rect(146, y, 230, 1, sel ? 134 : 78, sel ? 104 : 59, sel ? 66 : 42, 255);
-        drawTextf(AL_LEFT, 152, y, 0.34f, C2D_Color32(200, 180, 150, 255), "%s", LOOK_SLOT_NAMES[s]);
-        drawTextf(AL_RIGHT, 370, y, 0.34f, C2D_Color32(200, 180, 150, 255), "%d / %d", id + 1, LOOK_N[s]);
-        drawTextf(AL_LEFT, 152, y + 9, 0.46f, open ? white() : grey(), sel ? "< %s >" : "%s", LOOKS[s][id].name);
-        if (open) drawTextf(AL_LEFT, 152, y + 21, 0.34f, green(), "Wearing");
-        else      drawTextf(AL_LEFT, 152, y + 21, 0.34f, red(), "Locked: %s", LOOKS[s][id].how);
-    }
-    drawTextf(AL_CENTER, 260, 196, 0.38f, gold(), "Looks unlocked: %d / %d", looksUnlockedCount(),
-              NUM_CHARACTERS + NUM_HATS + NUM_OUTFITS);
-    drawTextf(AL_CENTER, 200, 216, 0.4f, grey(), "Up/Down: slot   A/R: next   Y/L: back   B: close");
-}
-
-// The Wardrobe (coat stand by the plaza) and Willow's Pet Corner: same wood panel as the Shop
+// Willow's Pet Corner: same wood panel as the Shop
 static void drawPlacePanel(const char* title, u32 col) {
     shopPanel();
     drawTextf(AL_LEFT, 26, 17, 0.55f, col, "%s", title);
     drawTextf(AL_RIGHT, 372, 18, 0.55f, green(), "$%s", moneyStr(money));
 }
-static void drawWardrobeMenu(void) { drawPlacePanel("WARDROBE", gold()); drawWardrobeTab(); }
-static void drawPetMenu(void)      { drawPlacePanel("WILLOW'S PET CORNER", C2D_Color32(255, 190, 150, 255)); drawPetTab(); }
+static void drawPetMenu(void) { drawPlacePanel("WILLOW'S PET CORNER", C2D_Color32(255, 190, 150, 255)); drawPetTab(); }
 
 static void drawShopBody(void) {
     const ShopTheme* t = TH;
@@ -8200,7 +8030,7 @@ static void drawAlchemy(void) {
 static void drawSellMenu(void) {
     rect(30, 14, 340, 224, 12, 16, 14, 247);
     rect(30, 14, 340, 2, 120, 220, 120, 255);
-    drawTextf(AL_LEFT,  42,  18, 0.6f, green(), "MARKETPLACE");
+    drawTextf(AL_LEFT,  42,  18, 0.6f, green(), "MARKETstatic void drawBottom(C3D_RenderTarget* bot) {");
     long long boost = sellBoostPct() * teamSharePct() / 100;   // Money potion / weather / co-op: say so, since every price here is boosted
     if (boost > 100) {
         if (boost % 100) drawTextf(AL_RIGHT, 358, 22, 0.4f, gold(), "Ore sells x%lld.%lld right now", boost / 100, boost % 100 / 10);
@@ -8233,34 +8063,6 @@ static void drawSellMenu(void) {
 
     drawTextf(AL_CENTER, 200, 200, 0.42f, green(), "Whole backpack is worth $%s", moneyStr(sellTotal()));
     drawTextf(AL_CENTER, 200, 218, 0.36f, grey(), "Left/Right: -/+1   L/R: -/+10   X: all   A: sell   B: close");
-}
-
-static void drawCaves(void) {
-    // Up to 5 caves fit; the next locked cave is shown greyed out as a teaser
-    rect(30, 22, 340, 200, 12, 12, 22, 247);
-    drawTextf(AL_CENTER, 200, 26, 0.55f, gold(), "CHOOSE A WORLD");
-    int n = menuRowCount();
-    int shown = n < NUM_CAVES ? n + 1 : n;
-    for (int i = 0; i < shown; i++) {
-        float y = 50 + i * 31;
-        bool locked = i >= n;
-        bool sel = (i == menuSel);
-        if (locked)   rect(40, y - 3, 320, 28, 22, 22, 30, 255);
-        else if (sel) rect(40, y - 3, 320, 28, 55, 65, 110, 255);
-        else          rect(40, y - 3, 320, 28, 30, 32, 52, 255);
-        if (locked) {
-            drawTextf(AL_LEFT, 48, y - 2, 0.45f, grey(), "%s  (locked)", CAVES[i].name);
-            if (i == 1) drawTextf(AL_LEFT, 48, y + 11, 0.36f, grey(), "Rebirth once to open this world");
-            else drawTextf(AL_LEFT, 48, y + 11, 0.36f, grey(), "Rebirth %d times to open this world", i);
-            continue;
-        }
-        int fl = (i == curCave) ? floorNum : caveFloor[i];
-        drawTextf(AL_LEFT, 48, y - 2, 0.45f, white(), "%s%s", CAVES[i].name, i == curCave ? "  (here)" : "");
-        drawTextf(AL_LEFT, 48, y + 11, 0.36f, grey(), "Floor %d/%d    Ore health x%d.%02d    Ore value x%d.%02d",
-                  fl, CAVES[i].maxFloor, CAVES[i].hpPct / 100, CAVES[i].hpPct % 100,
-                  CAVES[i].valuePct / 100, CAVES[i].valuePct % 100);
-    }
-    drawTextf(AL_CENTER, 200, 206, 0.38f, grey(), "Up/Down: select   A: go   B: close   (backpack must be empty)");
 }
 
 #if DEBUG_CHEATS
@@ -8714,7 +8516,7 @@ static void drawTownScene(void) {
     drawTextf(AL_LEFT, 4, 226, 0.36f, white(), "< HALL OF FAME");
     if (merchantHere()) drawTextf(AL_RIGHT, 396, 226, 0.36f, purple(), "MERCHANT TONIGHT! RIVERSIDE >");
     else                drawTextf(AL_RIGHT, 396, 226, 0.36f, white(), "RIVERSIDE >");
-    drawTextf(AL_CENTER, 49, 100, 0.45f, white(), "MARKETPLACE");
+    drawTextf(AL_CENTER, 49, 100, 0.45f, white(), "MARKETstatic void drawBottom(C3D_RenderTarget* bot) {");
     drawTextf(AL_CENTER, 135, 100, 0.5f, white(), "SHOP");
     drawTextf(AL_CENTER, 221, 100, 0.5f, white(), "ALCHEMIST");
     if (cavesPortalOpen()) drawTextf(AL_CENTER, 302, 100, 0.5f, C2D_Color32(255, 130, 110, 255), "WORLDS");
@@ -8842,7 +8644,13 @@ static void drawBossHud3(void) {
 }
 
 static void drawTrophyTop(void);
+static void drawAltar(void);
+static void drawModIcon(int m, float x, float y, float s, u8 a);
+static void drawModPips(float x, float y, int lvl, const unsigned char c[3]);
+static float drawWrapped(float x, float y, float w, float sc, u32 col, const char* text);
+#include "progress_menus.h"            // Worlds, Stats Board, Trophy Hall, Wardrobe, the Rebirth Room's panels
 static void drawTownHud(void) {
+    if (drawProgressTop()) return;                     // a whole screen of its own
     bool full = backpackCount() >= backpackCap();
 
     // (no dark band: the outlined text reads fine over the 3D world)
@@ -8909,38 +8717,35 @@ static void drawTownHud(void) {
     if (menu == MENU_NONE && invOpen) drawInventoryPopup();
 
     if (menu == MENU_SHOP)   drawShop();
-    if (menu == MENU_WARDROBE) drawWardrobeMenu();
     if (menu == MENU_PETS)   drawPetMenu();
     if (menu == MENU_FORGE)  drawToolWallTop();
     if (menu == MENU_TALK)   npcuiDraw();
     if (menu == MENU_ALCH)   drawAlchemy();
     if (menu == MENU_SELL)   drawSellMenu();
-    if (menu == MENU_CAVES)  drawCaves();
-    if (menu == MENU_STATS)  drawStats();
-    if (menu == MENU_STATS && resetConfirm) drawResetConfirm();
     if (menu == MENU_TROPHY) drawTrophyTop();
     if (menu == MENU_QUEST)  drawQuests();
     if (menu == MENU_MERCHANT) drawMerchantMenu();   // (fishing + Fish Log are on the bottom screen: 3D fishing is on top)
     if (menu == MENU_FISHLOG)  drawFishLogTop();
 
     if (toastTimer > 0)
-        drawTextf(AL_CENTER, 200, (menu != MENU_NONE && menu != MENU_CAVES) ? 2 : 76, 0.55f, gold(), "%s", toastText);
+        drawTextf(AL_CENTER, 200, menu != MENU_NONE ? 2 : 76, 0.55f, gold(), "%s", toastText);
 }
 
 static void drawFx(float cx, float cy);
 static void drawRoomTop(void) {
     drawRebirthRoomTop(frameCount);         // wall, floor, pillars, star braziers, torches, rune circle (scenery.c)
 
-    // info
-    drawTextf(AL_CENTER, 200, 4, 0.65f, purple(), "REBIRTH ROOM");
-    int next = moneyPct() * REBIRTH_MONEY_PCT / 100;
-    rect(110, 26, 180, 66, 8, 4, 16, 200);
-    drawTextf(AL_CENTER, 200, 28, 0.42f, gold(), "Cost: $%s", moneyStr(rebirthCost()));
-    drawTextf(AL_CENTER, 200, 42, 0.38f, money >= rebirthCost() ? green() : red(), "You have: $%s", moneyStr(money));
-    drawWorldKey(140, 56, 1.5f, rebirthKeyWorld(), !hasRebirthKey());
-    drawTextf(AL_LEFT, 168, 56, 0.36f, hasRebirthKey() ? green() : red(), "%s %s", KEY_NAMES[rebirthKeyWorld()], hasRebirthKey() ? "(got it)" : "(needed)");
-    drawTextf(AL_CENTER, 200, 72, 0.36f, grey(), "Next: Click damage x%d,  Ore value x%d.%02d", damageMult() * REBIRTH_DMG_MULT, next / 100, next % 100);
-    drawTextf(AL_LEFT, 8, 226, 0.4f, grey(), "B: leave");
+    int was = uiTheme(), next = moneyPct() * REBIRTH_MONEY_PCT / 100;
+    uiSetTheme(UI_CELESTIAL);
+    char costText[24];
+    snprintf(costText, sizeof costText, "%s", moneyStr(rebirthCost()));
+    uiPanel(80, 22, 240, 92);
+    uiTextFit(UI_CENTER, 200, 40, 0.46f, 210, uiCol(money >= rebirthCost() ? UIC_GOOD : UIC_BAD), "$%s of $%s", moneyStr(money), costText);
+    drawWorldKey(100, 62, 1.5f, rebirthKeyWorld(), !hasRebirthKey());
+    uiText(UI_LEFT, 132, 60, 0.42f, uiCol(hasRebirthKey() ? UIC_GOOD : UIC_BAD), "%s %s", KEY_NAMES[rebirthKeyWorld()], hasRebirthKey() ? "(got it)" : "(needed)");
+    uiTextFit(UI_CENTER, 200, 80, 0.4f, 210, uiCol(UIC_DIM), "Next: Click damage x%d, Ore value x%d.%02d", damageMult() * REBIRTH_DMG_MULT, next / 100, next % 100);
+    uiSign(200, 2, "Rebirth Room", UI_IC_REBORN);
+    uiSetTheme(was);
 }
 
 // ===================================================================
@@ -9209,48 +9014,34 @@ static void drawRoomHud3(float iod) {
             drawTextf(AL_CENTER, sx, sy - 8, here ? 0.5f : 0.42f, here ? gold() : purple(), "%s", name);
             if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : k == R3_SPOT_ALTAR ? "A: Upgrade modifiers" : "A: Leave");
         }
-    drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
-    // the guide speaks (the choice itself is on the touch screen too)
-    if (roomPrompt != PROMPT_NONE || roomTalkState() == R3_TALK_WAIT) {
+    if (roomPrompt == PROMPT_ALTAR) {                       // the Star Altar
+        drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
         rect(24, 150, 352, 64, 10, 4, 20, 225);
         rect(24, 150, 352, 2, 200, 160, 80, 255);
         rect(24, 212, 352, 2, 200, 160, 80, 255);
-        if (roomPrompt != PROMPT_ALTAR) drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE GUIDE");
-        if (roomPrompt == PROMPT_MOD) {
-            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Choose a gift to carry into your next life.");
-            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "%s: pick it on the touch screen   A: Take   B: Not yet", modName(modOffers[modSel]));
-        } else if (roomPrompt == PROMPT_ALTAR) {
-            char e[48];
-            modEffect(altarSel, modLevel[altarSel], e, sizeof e);
-            drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE STAR ALTAR");
-            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "%s, level %d: %s", modName(altarSel), modLevel[altarSel], e);
-            int c = modCost(modLevel[altarSel]);
-            if (c < 0) drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "At its best. Star Shards: %d       B: Close", starShards);
-            else drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Next level: %d shards (you have %d)    A: Buy   B: Close", c, starShards);
-        } else if (roomPrompt == PROMPT_ASK) {
-            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "You have dug deep, miner. Will you be reborn?");
-            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Cost $%s + the %s     A: Yes   B: No", moneyStr(rebirthCost()), KEY_NAMES[rebirthKeyWorld()]);
-        } else if (roomPrompt == PROMPT_BROKE && !hasRebirthKey()) {
-            int kw = rebirthKeyWorld();
-            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Not yet... bring me the %s.", KEY_NAMES[kw]);
-            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Beat the boss on floor %d of %s       A: OK", CAVES[kw].maxFloor, CAVES[kw].name);
-        } else if (roomPrompt == PROMPT_BROKE) {
-            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Not yet... the earth asks more of you.");
-            drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Come back with $%s       A: OK", moneyStr(rebirthCost()));
-        } else if (coopLocalReady()) {
-            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "I will wait for %s to answer too.", coopNames(COOP_NAMES_NOT_READY));
-            drawTextf(AL_LEFT, 34, 192, 0.4f, grey(), "Everyone must agree. Leaving the room takes back your answer.");
-        } else {
-            drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "Chose rebirth: %s. Speak to me to join.", coopNames(COOP_NAMES_READY));
-            drawTextf(AL_LEFT, 34, 192, 0.4f, grey(), "You will all be reborn together.");
-        }
-    } else if (gSettings.showControls) {
-        const char* h = sp == R3_SPOT_GUIDE ? "A: Speak to the guide" : sp == R3_SPOT_DOOR ? "A: Leave the Rebirth Room"
-                      : sp == R3_SPOT_ALTAR ? "A: The Star Altar (modifier upgrades)"
-                                            : "Walk up the carpet to the guide";
-        drawTextf(AL_CENTER, 200, 220, 0.42f, grey(), "%s", h);
+        char e[48];
+        modEffect(altarSel, modLevel[altarSel], e, sizeof e);
+        drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE STAR ALTAR");
+        drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "%s, level %d: %s", modName(altarSel), modLevel[altarSel], e);
+        int c = modCost(modLevel[altarSel]);
+        if (c < 0) drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "At its best. Star Shards: %d       B: Close", starShards);
+        else drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Next level: %d shards (you have %d)    A: Buy   B: Close", c, starShards);
+        if (toastTimer > 0) drawTextf(AL_CENTER, 200, 26, 0.5f, gold(), "%s", toastText);
+        return;
     }
-    if (toastTimer > 0) drawTextf(AL_CENTER, 200, 26, 0.5f, gold(), "%s", toastText);
+    int wasTheme = uiTheme();
+    uiSetTheme(UI_CELESTIAL);                               // the hall's own look, whatever world you're in
+    uiSign(200, 2, "Rebirth Room", UI_IC_REBORN);
+    if (roomPrompt != PROMPT_NONE || roomTalkState() == R3_TALK_WAIT) {
+        drawGuideTalk();                                    // (the choice itself is on the touch screen)
+    } else if (gSettings.showControls) {
+        const char* h = sp == R3_SPOT_GUIDE ? "{A} Speak to the guide" : sp == R3_SPOT_DOOR ? "{A} Leave the Rebirth Room"
+                      : sp == R3_SPOT_ALTAR ? "{A} The Star Altar (gift upgrades)"
+                                            : "Walk up the carpet to the guide";
+        uiHint(200, 218, UI_CENTER, h);
+    }
+    pmToast(36);
+    uiSetTheme(wasTheme);
 }
 
 static void drawRoom3DEye(C3D_RenderTarget* t, float iod) {
@@ -9269,10 +9060,12 @@ static void drawRoom3DEye(C3D_RenderTarget* t, float iod) {
 static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
     C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(t);
-    gfx3dDrawSkyEye(&cam3, frameCount, iod);
-    gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
-    drawWorldOverlay3(iod);
-    drawShopGuide3(iod);                                // fresh save: arrow to the Shop
+    if (!progressCoversTop()) {                         // (a menu that fills the screen: nothing to see behind it)
+        gfx3dDrawSkyEye(&cam3, frameCount, iod);
+        gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
+        if (menu != MENU_WARDROBE) drawWorldOverlay3(iod);
+        if (menu != MENU_WARDROBE) drawShopGuide3(iod); // fresh save: arrow to the Shop
+    }
     if (roomFade > 0) rect(0, 0, 400, 240, 0, 0, 0, roomFade * 15);   // walking in / out of the Shop
     drawTownHud();
     if (coopLobbyOpen()) coopDrawLobbyTop();
@@ -9383,29 +9176,7 @@ static void drawRoomBottom(void) {
         drawTextf(AL_CENTER, qx, qy - 26, 0.32f, coopMateColor(m), "%s", coopMateName(m));
     }
     drawRoomPlayer(RMAP_CX + (c3p.x - R3_ORIGIN_X) * RMAP_S, RMAP_DOOR_Y + (c3p.z - R3_ORIGIN_Z) * RMAP_S - 4, frameCount);
-    if (roomPrompt == PROMPT_NONE) {        // what a rebirth costs and gives, either side of the hall
-        int next = moneyPct() * REBIRTH_MONEY_PCT / 100;
-        rect(4, 96, 92, 96, 8, 4, 16, 220);
-        drawTextf(AL_CENTER, 50, 100, 0.36f, purple(), "REBIRTH");
-        drawTextf(AL_CENTER, 50, 118, 0.34f, gold(), "$%s", moneyStr(rebirthCost()));
-        drawTextf(AL_CENTER, 50, 136, 0.32f, money >= rebirthCost() ? green() : red(), "You: $%s", moneyStr(money));
-        drawWorldKey(34, 152, 2, rebirthKeyWorld(), !hasRebirthKey());   // + your newest world's key
-        drawTextf(AL_CENTER, 50, 174, 0.3f, hasRebirthKey() ? green() : red(), hasRebirthKey() ? "Key: got it" : "Key: needed");
-        rect(224, 96, 92, 70, 8, 4, 16, 220);
-        drawTextf(AL_CENTER, 270, 100, 0.36f, purple(), "NEXT");
-        drawTextf(AL_CENTER, 270, 118, 0.32f, white(), "Damage x%d", damageMult() * REBIRTH_DMG_MULT);
-        drawTextf(AL_CENTER, 270, 136, 0.32f, white(), "Ore x%d.%02d", next / 100, next % 100);
-        drawTextf(AL_CENTER, 270, 152, 0.3f, purple(), "+ a gift");
-        rect(224, 170, 92, 40, 8, 4, 16, 220);                   // this run's modifier + your Star Shards
-        drawTextf(AL_CENTER, 270, 173, 0.28f, grey(), "This run: %s", runMod >= 0 ? modName(runMod) : "none");
-        drawShard(256, 196, 1.0f, 255);
-        drawTextf(AL_LEFT, 264, 190, 0.32f, white(), "%d", starShards);
-    }
-    if (coopActive() && (coopLocalReady() || coopPartnerReady())) {   // co-op rebirth votes (the old co-op strip had them)
-        rect(0, 222, 320, 18, 8, 4, 16, 220);
-        if (coopLocalReady()) drawTextf(AL_CENTER, 160, 225, 0.34f, purple(), "Rebirth: waiting for %s", coopNames(COOP_NAMES_NOT_READY));
-        else drawTextf(AL_CENTER, 160, 225, 0.34f, purple(), "Ready to rebirth: %s", coopNames(COOP_NAMES_READY));
-    }
+    if (roomPrompt == PROMPT_NONE) drawRoomSides();    // what a rebirth costs and gives, either side of the hall (progress_menus.h)
 }
 
 // A small four-point star (Star Shards)
@@ -9734,7 +9505,7 @@ static void drawToolWall(void) {
     uiShopTheme = 0;
 }
 // ===================================================================
-//  The Trophy Walk's menu (bottom screen): tap a pedestal, tap a trophy, PLACE
+//  The Trophy Walk's menu (bottom screen): tap a pedestal, tap a trophy, static void drawBottom(C3D_RenderTarget* bot) {
 // ===================================================================
 static void trophyLabel(char* out, size_t n, int kind, int idx) {
     switch (kind) {
@@ -9783,22 +9554,22 @@ static void drawTrophyIcon(float cx, float cy, int kind, int idx) {  // about 32
     }
 }
 static void drawTrophyMenu(void) {
-    uiShopTheme = curCave;
-    const ShopTheme* t = TH;
-    u32 title = C2D_Color32(TC(t->title), 255), desc = C2D_Color32(TC(t->desc), 255);
-    int filled = 0;
     char nm[48], how[64];
-    twPanel();
+    int filled = 0;
+    u32 white_ = C2D_Color32(255, 255, 255, 255);
     for (int i = 0; i < TROPHY_SLOTS; i++) filled += trophyKind[i] >= 0;
-    drawTextf(AL_LEFT, 9, 4, 0.42f, title, "THE TROPHY WALK");
-    drawTextf(AL_RIGHT, 311, 4, 0.4f, filled == TROPHY_SLOTS ? green() : white(), "%d / %d on show", filled, TROPHY_SLOTS);
+    uiSetTheme(curCave);
+    uiRock(0, 0, 320, 240);
+    uiTitle(UI_LEFT, 8, -2, 0, "Trophy Walk");
+    uiText(UI_RIGHT, 312, 4, 0.42f, uiCol(filled == TROPHY_SLOTS ? UIC_GOOD : UIC_DIM), "%d of %d on show", filled, TROPHY_SLOTS);
 
     // ---- the walk, seen from above: the hall at the end, four pedestals on each side ----
-    twCard(TM_MAP_X, TM_MAP_Y, TM_MAP_W, TM_MAP_H, false);
+    uiWell(TM_MAP_X - 2, TM_MAP_Y - 2, TM_MAP_W + 4, TM_MAP_H + 5);
     {
         float hx = TM_MAP_X + 16, hy = TM_MAP_Y + 4, hw = TM_MAP_W - 32;
         rect(TM_MAP_X + 48, TM_MAP_Y + 28, 8, TM_MAP_H - 30, 150, 140, 132, 90);                       // the path
         for (int k = 0; k < 9; k++) rect(TM_MAP_X + 48 + (k & 1) * 4, TM_MAP_Y + 34 + k * 16, 4, 6, 200, 190, 180, 60);
+        uiGlow(hx + hw / 2, hy + 16, 34, uiCol(UIC_GLOW), 0.4f);
         for (int k = 0; k < 6; k++) rect(hx + 12 + k * 4, hy + 5 - k, hw - 24 - k * 8, 1, 236, 232, 224, 255);   // roof
         rect(hx + 4, hy + 6, hw - 8, 4, 214, 208, 200, 255); rect(hx + 4, hy + 10, hw - 8, 12, 70, 78, 104, 255);
         for (int k = 0; k < 6; k++) rect(hx + 5 + k * 11.4f, hy + 10, 4, 12, 236, 232, 224, 255);      // columns
@@ -9809,52 +9580,43 @@ static void drawTrophyMenu(void) {
         int x, y;
         tmSlotXY(i, &x, &y);
         bool sel = i == tmSlot;
-        if (sel) {
-            int a = tmGrid ? 150 : 200 + (int)(55 * sinf(frameCount * 0.12f));
-            rect(x - 2, y - 2, 44, 36, TC(t->outline), (u8)a);
-        }
-        rect(x, y, 40, 32, TC(sel ? t->rowHiSel : t->rowShadow), 255);
-        rect(x + 1, y + 1, 38, 30, TC(t->header), 255);
-        rect(x + 6, y + 24, 28, 3, 176, 40, 58, 255); rect(x + 6, y + 24, 28, 1, 214, 76, 88, 255);    // cushion on marble
-        rect(x + 4, y + 27, 32, 4, 226, 222, 214, 255); rect(x + 4, y + 30, 32, 1, 160, 154, 150, 255);
+        if (sel) uiGlow(x + 20, y + 16, 30, uiCol(UIC_GLOW), tmGrid ? 0.5f : 0.8f);
+        uiRow(x, y, 40, 32, sel);
+        rect(x + 6, y + 23, 28, 3, 176, 40, 58, 255); rect(x + 6, y + 23, 28, 1, 214, 76, 88, 255);    // cushion on marble
+        rect(x + 4, y + 26, 32, 4, 226, 222, 214, 255); rect(x + 4, y + 29, 32, 1, 160, 154, 150, 255);
         if (trophyKind[i] >= 0) drawTrophyIcon(x + 20, y + 13, trophyKind[i], trophyIdx[i]);
-        else drawTextf(AL_CENTER, x + 20, y + 6, 0.36f, grey(), "+");
+        else uiIcon(UI_IC_PLUS, x + 12, y + 5, 1, sel ? 0.9f : 0.4f);
+        if (sel && !tmGrid) uiPointer(x + 2, y + 16);
     }
 
     // ---- the five kinds ----
     static const char* const TAB[NUM_TROPHY_KINDS] = { "Bosses", "Keys", "Fish", "Tools", "Pets" };
-    for (int i = 0; i < NUM_TROPHY_KINDS; i++) {
-        float x = TM_X + i * 40;
-        bool on = i == tmTab;
-        rect(x, TM_TAB_Y, 38, TM_TAB_H, TC(on ? t->rowSel : t->tabOff), 255);
-        rect(x, TM_TAB_Y, 38, 2, TC(on ? t->trim : t->rowShadow), 255);
-        drawTextf(AL_CENTER, x + 19, TM_TAB_Y + 4, 0.32f, on ? title : C2D_Color32(TC(t->tabOffText), 255), "%s", TAB[i]);
-    }
-    rect(TM_X, TM_TAB_Y + TM_TAB_H, TM_W, 1, TC(t->trim), 255);
+    static const char* const BLANK[NUM_TROPHY_KINDS] = { "", "", "", "", "" };
+    static const int ICON[NUM_TROPHY_KINDS] = { UI_IC_SKULL, UI_IC_KEY, UI_IC_FISH, UI_IC_PICK, UI_IC_PAW };
     int n = trophyCount(tmTab), have = 0;
+    uiWell(TM_X - 2, TM_TAB_Y + 24, TM_W + 2, TM_ROWS * TM_CH + 5);
+    uiTabs(TM_X, TM_TAB_Y, TM_W, BLANK, ICON, NUM_TROPHY_KINDS, tmTab);
     for (int i = 0; i < n; i++) {
         float x = TM_X + (i % TM_COLS) * TM_CW + 1, y = TM_GRID_Y + (i / TM_COLS) * TM_CH;
         bool sel = tmGrid && i == tmSel, got = trophyEarned(tmTab, i);
-        int at = got ? trophyAt(tmTab, i) : -1;
         have += got;
-        twCard(x, y, TM_CW - 3, TM_CH - 3, sel);
+        if (sel) uiGlow(x + 18, y + 12, 26, uiCol(UIC_GLOW), 0.7f);
+        uiRow(x, y, TM_CW - 3, TM_CH - 2, sel);
         drawTrophyIcon(x + 18, y + 12, tmTab, i);
-        if (!got) { rect(x, y, TM_CW - 3, TM_CH - 3, TC(t->rowShadow), 205); twLock(x + 15, y + 7, 200); }
-        else if (at >= 0) {                                          // on show already: a little gold star
+        if (!got) { rect(x + 2, y + 2, TM_CW - 7, TM_CH - 6, 10, 8, 14, 185); uiIcon(UI_IC_LOCK, x + 10, y + 4, 1, sel ? 1.0f : 0.55f); }
+        else if (trophyAt(tmTab, i) >= 0) {                          // on show already: a little gold star
             rect(x + TM_CW - 10, y + 3, 3, 5, 255, 220, 96, 255); rect(x + TM_CW - 11, y + 4, 5, 3, 255, 220, 96, 255);
         }
     }
 
     // ---- what the pick is ----
-    float iy = TM_GRID_Y + TM_ROWS * TM_CH + 2;
+    float iy = TM_GRID_Y + TM_ROWS * TM_CH + 4;
     bool tight = TM_ROWS == 5;
     int k = tmGrid ? tmTab : trophyKind[tmSlot], x = tmGrid ? tmSel : trophyIdx[tmSlot];
     bool got = !tmGrid || trophyEarned(k, x);
     trophyLabel(nm, sizeof nm, k, x);
-    float sc = 0.46f;
-    while (sc > 0.34f && fontWidth(nm, sc) > TM_W - 8) sc -= 0.02f;
-    rect(TM_X, iy, TM_W, tight ? 34 : 48, TC(t->rowShadow), 150);
-    drawTextf(AL_CENTER, TM_X + TM_W / 2, iy + (tight ? 0 : 4), sc, k < 0 ? grey() : got ? title : grey(), "%s", nm);
+    uiWell(TM_X - 2, iy, TM_W + 2, tight ? 32 : 52);
+    uiTextFit(UI_CENTER, TM_X + TM_W / 2, iy + (tight ? 2 : 5), 0.46f, TM_W - 14, k < 0 || !got ? uiCol(UIC_DIM) : uiCol(UIC_TITLE), "%s", nm);
     if (!got) trophyHow(how, sizeof how, k, x);
     else if (k < 0) snprintf(how, sizeof how, "Pick something to put on it");
     else if (tmGrid) {
@@ -9863,18 +9625,22 @@ static void drawTrophyMenu(void) {
         else if (at >= 0)  snprintf(how, sizeof how, "Moves here from its old pedestal");
         else               snprintf(how, sizeof how, "Yours to show off");
     } else snprintf(how, sizeof how, "On this pedestal");
-    drawTextf(AL_CENTER, TM_X + TM_W / 2, iy + (tight ? 12 : 20), fontWidth(how, 0.34f) > TM_W - 6 ? 0.3f : 0.34f, got ? desc : C2D_Color32(255, 190, 120, 255), "%s", how);
-    drawTextf(AL_CENTER, TM_X + TM_W / 2, iy + (tight ? 21 : 34), 0.3f, grey(), "%s earned: %d of %d", TAB[tmTab], have, n);
+    uiTextFit(UI_CENTER, TM_X + TM_W / 2, iy + (tight ? 17 : 21), 0.38f, TM_W - 14, got ? white_ : uiCol(UIC_BAD), "%s", how);
+    if (!tight) uiText(UI_CENTER, TM_X + TM_W / 2, iy + 36, 0.36f, uiCol(UIC_DIM), "%s: %d of %d earned", TAB[tmTab], have, n);
 
-    twButton(TM_MAP_X, TM_BTN_Y, TM_MAP_W, TM_BTN_H, false, "CLOSE");
-    twButton(TM_X, TM_BTN_Y, 64, TM_BTN_H, false, "REMOVE");
     bool here = tmGrid && got && trophyAt(k, x) == tmSlot;
-    twButton(TM_X + 70, TM_BTN_Y, TM_W - 70, TM_BTN_H, !tmGrid || (got && !here), !tmGrid ? "CHOOSE" : !got ? "NOT EARNED YET" : here ? "ON SHOW" : "PLACE IT HERE");
-    uiShopTheme = 0;
+    uiButton(TM_MAP_X - 2, TM_BTN_Y, TM_MAP_W + 4, TM_BTN_H, "Close", UI_KEY_B, UIB_IDLE);
+    uiButton(TM_X, TM_BTN_Y, 68, TM_BTN_H, "Clear", UI_KEY_X, trophyKind[tmSlot] >= 0 ? UIB_IDLE : UIB_OFF);
+    uiButton(TM_X + 70, TM_BTN_Y, TM_W - 70, TM_BTN_H, !tmGrid ? "Choose" : !got ? "Not earned" : here ? "On show" : "Place it", UI_KEY_A,
+             !tmGrid || (got && !here) ? UIB_ON : UIB_OFF);
 }
 static void twTopNote(const char* msg);
 static void drawTrophyTop(void) {
-    twTopNote(tmGrid ? "A: put it up    B: back    L / R: kind" : "A: choose a trophy    X: remove    B: close");
+    uiSetTheme(curCave);
+    const char* h = tmGrid ? "{A} Put it up   {L}{R} Kind   {B} Back" : "{A} Choose a trophy   {X} Clear   {B} Close";
+    float w = floorf(uiHintWidth(h)) + 32;
+    uiRow(200 - w / 2, 204, w, 26, false);
+    uiHint(200, 210, UI_CENTER, h);
 }
 // The top screen while the tool wall is open: a small note in the Shop's look
 static void drawToolWallTop(void) { twTopNote("Tap a tool on the touch screen    A: forge    B: back"); }
@@ -9888,35 +9654,6 @@ static void twTopNote(const char* msg) {
     rect(200 - w / 2, 215, w, 1, TC(t->trim), 255);
     drawTextf(AL_CENTER, 200, 199, 0.4f, C2D_Color32(TC(t->title), 255), "%s", msg);
     uiShopTheme = 0;
-}
-static void drawModPick(void) {
-    rect(0, 0, 320, 240, 8, 4, 16, 235);
-    drawTextf(AL_CENTER, 160, 1, 0.5f, purple(), "Choose your gift for the next life");
-    drawTextf(AL_CENTER, 160, 16, 0.32f, grey(), "It lasts the whole run. Upgrade them at the Star Altar.");
-    for (int i = 0; i < MOD_OFFER; i++) {
-        int m = modOffers[i];
-        unsigned char c[3]; modColor(m, c);
-        float x = MODCARD_X(i), y = MODCARD_Y;
-        bool sel = i == modSel;
-        float lift = sel ? -3 + sinf(frameCount * 0.1f) : 0;
-        if (sel) rect(x - 2, y - 2 + lift, MODCARD_W + 4, MODCARD_H + 4, c[0], c[1], c[2], 255);
-        rect(x, y + lift, MODCARD_W, MODCARD_H, 26, 16, 44, 255);
-        rect(x, y + lift, MODCARD_W, 4, c[0], c[1], c[2], 255);
-        rect(x + MODCARD_W / 2 - 20, y + 8 + lift, 40, 40, 14, 8, 26, 255);
-        rect(x + MODCARD_W / 2 - 20, y + 8 + lift, 40, 1, c[0], c[1], c[2], 120);
-        drawModIcon(m, x + MODCARD_W / 2, y + 28 + lift, 2, 255);
-        drawTextf(AL_CENTER, x + MODCARD_W / 2, y + 49 + lift, 0.42f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
-        char e[48]; modEffect(m, modLevel[m], e, sizeof e);
-        float ty = drawWrapped(x + 4, y + 65 + lift, MODCARD_W - 8, 0.34f, white(), e);
-        drawWrapped(x + 4, ty + 3, MODCARD_W - 8, 0.3f, grey(), modBlurb(m));
-        drawModPips(x + MODCARD_W / 2 - 22, y + MODCARD_H - 10 + lift, modLevel[m], c);
-        if (m == runMod) drawTextf(AL_CENTER, x + MODCARD_W / 2, y + MODCARD_H - 23 + lift, 0.28f, green(), "last run's gift");
-    }
-    rect(100, 196, 120, 34, 40, 140, 70, 255);
-    drawTextf(AL_CENTER, 160, 203, 0.5f, white(), "Take it (A)");
-    drawTextf(AL_LEFT, 8, 214, 0.3f, grey(), "B: not yet");
-    drawShard(268, 219, 1.2f, 255);
-    drawTextf(AL_LEFT, 276, 213, 0.34f, white(), "%d", starShards);
 }
 static void drawAltar(void) {
     rect(0, 0, 320, 240, 8, 4, 16, 240);
@@ -9961,32 +9698,6 @@ static void drawAltar(void) {
     drawTextf(AL_CENTER, 281, 211, 0.45f, white(), "Close");
 }
 
-static void drawRoomPrompt(void) {
-    if (roomPrompt == PROMPT_MOD)   { drawModPick(); return; }
-    if (roomPrompt == PROMPT_ALTAR) { drawAltar(); return; }
-    rect(20, 92, 280, 136, 8, 4, 16, 240);
-    if (roomPrompt == PROMPT_ASK) {
-        drawTextf(AL_CENTER, 160, 98, 0.6f, purple(), "Ready to be reborn?");
-        drawTextf(AL_CENTER, 160, 120, 0.45f, gold(), "Cost: $%s + the %s", moneyStr(rebirthCost()), KEY_NAMES[rebirthKeyWorld()]);
-        drawTextf(AL_CENTER, 160, 142, 0.38f, grey(), "Everything resets, but you keep your rebirth bonuses.");
-        rect(YES_X, PBTN_Y, PBTN_W, PBTN_H, 40, 140, 70, 255);
-        drawTextf(AL_CENTER, YES_X + PBTN_W / 2, PBTN_Y + 10, 0.6f, white(), "Yes (A)");
-        rect(NO_X, PBTN_Y, PBTN_W, PBTN_H, 150, 50, 50, 255);
-        drawTextf(AL_CENTER, NO_X + PBTN_W / 2, PBTN_Y + 10, 0.6f, white(), "No (B)");
-    } else {
-        int kw = rebirthKeyWorld();
-        drawTextf(AL_CENTER, 160, 100, 0.55f, purple(), "Not yet...");
-        if (!hasRebirthKey()) {
-            drawWorldKey(30, 124, 2, kw, true);
-            drawTextf(AL_LEFT, 72, 120, 0.42f, gold(), "Bring me the %s", KEY_NAMES[kw]);
-            drawTextf(AL_LEFT, 72, 136, 0.34f, white(), "The boss of floor %d, %s", CAVES[kw].maxFloor, CAVES[kw].name);
-            if (money < rebirthCost()) drawTextf(AL_LEFT, 72, 150, 0.34f, white(), "...and $%s", moneyStr(rebirthCost()));
-        } else
-        drawTextf(AL_CENTER, 160, 132, 0.45f, gold(), "Come back with $%s", moneyStr(rebirthCost()));
-        rect(OK_X, PBTN_Y, PBTN_W, PBTN_H, 70, 80, 130, 255);
-        drawTextf(AL_CENTER, OK_X + PBTN_W / 2, PBTN_Y + 10, 0.6f, white(), "OK");
-    }
-}
 
 // Treasure chest block: wooden box with gold bands and a lock, and a twinkle.
 // f = damage shading in % (100 = untouched, 45 = almost broken)
@@ -10628,6 +10339,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     if (menu == MENU_FISHLOG) { drawFishLog(); return; }
     if (menu == MENU_FORGE)   { drawToolWall(); return; }   // the Shop's tool wall: its own touch GUI
     if (menu == MENU_TROPHY)  { drawTrophyMenu(); return; } // the Trophy Walk: pedestals, trophies
+    if (drawProgressBottom()) return;                      // Worlds, Stats Board, Trophy Hall, Wardrobe
 
     // Cave walls on both sides; the look changes with the cave and the depth
     int theme = mineTheme(curCave, floorNum);

@@ -66,6 +66,7 @@ void uiWell(float x, float y, float w, float h);            // dark recess for v
 void uiSocket(float x, float y, float s);                   // metal-rimmed niche for an icon, 24 px up
 void uiPaper(float x, float y, float w, float h);           // parchment (dark ink text: fontDrawInk), 40 x 40 up
 void uiDivider(float cx, float y, float w);                 // a line with a gem, 9 high
+void uiShelf(float x, float y, float w);                    // the front edge of a trophy shelf, 12 high (its shadow included)
 void uiEmblem(int world, float x, float y, float scale);    // that world's sign, 32 x 32 at scale 1
 
 // ---- things to press ----
@@ -85,7 +86,7 @@ void uiBar(float x, float y, float w, float k, u32 color);  // progress tube, 14
 void uiScroll(float x, float y, float h, int first, int shown, int total);    // 6 wide
 
 // ---- pictures ----
-void uiIcon(int icon, float x, float y, float scale, float a);       // UI_IC_* 16 x 16, UI_KEY_* about 15 x 15
+void uiIcon(int icon, float x, float y, float scale, float a);       // UI_IC_* 16 x 16, UI_KEY_* about 15 x 15, UI_MEDAL / UI_MEDAL_OFF 30 x 34
 void uiGlow(float cx, float cy, float r, u32 color, float a);        // soft round light
 void uiShade(float w, float h, float a);                    // darken a whole screen, more toward the corners (behind panels over the world)
 

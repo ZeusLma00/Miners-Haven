@@ -115,6 +115,7 @@ typedef struct {
     C3Mate mate[C3_MATES];
     bool fishing;              // you're fishing: the miner holds the rod (actors3d.c), the pickaxe is put away
     bool hideYou;              // don't draw you: the Trophy Walk's camera would have you in the picture
+    bool dressing;             // at the Wardrobe: the camera faces you, so you're drawn even in first person, well lit
     unsigned char brews;       // World Brews at work on you, a bit per world (1 Ember, 2 Frost, 4 Spore, 8 Stardust): motes around the miner
     bool bigDock;              // co-op: the dock has a wide end with 4 fishing spots (c3DockSpot)
     bool partner; float partnerX, partnerZ, partnerYaw; int partnerAnim;

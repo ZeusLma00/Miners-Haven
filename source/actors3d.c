@@ -1076,16 +1076,18 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     pose.fishing = s->fishing;                                     // the rod in both hands, the pickaxe put away
     if (pose.fishing) { pose.stride = 0; pose.air = false; pose.yaw = c3p.yaw; pose.swing = 0; }
     pose.swing = you.swing; pose.swingFrom = you.from; pose.busy = you.busy; pose.spin = you.spin;
+    if (s->dressing) { pose.yaw = c3p.yaw; pose.stride = 0; pose.air = false; }
     memcpy(pose.look, lookYou, sizeof pose.look);
     pose.headPitch = c3p.pitch * 0.5f;
     pose.frame = s->frame;
     c3pLight(c3p.x, c3p.y + 0.9f, c3p.z, 1.0f, pose.light);
+    if (s->dressing) for (int i = 0; i < 3; i++) if (pose.light[i] < 0.9f) pose.light[i] = 0.9f;   // the wardrobe's lamp: colors read at night
     float ex = cam->eye[0] - c3p.x, ey = cam->eye[1] - (c3p.y + 1.35f), ez = cam->eye[2] - c3p.z;
     bool camAtYou = ex * ex + ey * ey + ez * ez < 0.8f * 0.8f;     // not the fishing camera
     // the whole miner when the camera is behind you, or somewhere else entirely
     // (fishing in first person moves the camera over your shoulder: you must still show)
     if (s->hideYou) { }                                            // the Trophy Walk's camera
-    else if ((c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) {
+    else if (s->dressing || (c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) {
         actors3dDrawMiner(&pose, cam->eye);
         if (s->brews && !s->fishing) brewAura(s->brews, pose.x, pose.y, pose.z, s->frame);
     }
