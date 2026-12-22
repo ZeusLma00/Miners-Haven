@@ -22,6 +22,7 @@ bool titleActive(void);       // true until the player pressed A / START and the
 // game fades in). skip = any button or touch (skips the intro),
 // confirm = A, START or touch (leaves the title). play() plays an SFX_* id.
 void titleUpdate(bool skip, bool confirm, void (*play)(int sfx));
+int  titleWorld(void);        // 0..4: the world the title is showing (its menus wear that world's look)
 int  titleMusic(void);        // MUS_* the title wants right now
 
 void titleDrawTop(void);      // whole top screen (400x240)
@@ -56,7 +57,7 @@ void titleSetSlots(const TitleSlot* slots, int n, int selId);
 bool titlePickerCoop(void);   // the picker is showing (or about to show) the co-op list
 
 // Buttons for the slot picker (main.c maps 3DS keys to these)
-enum { TK_UP = 1, TK_DOWN = 2, TK_A = 4, TK_B = 8, TK_X = 16, TK_Y = 32, TK_TOUCH = 64 };
+enum { TK_UP = 1, TK_DOWN = 2, TK_A = 4, TK_B = 8, TK_X = 16, TK_Y = 32, TK_TOUCH = 64, TK_LEFT = 128, TK_RIGHT = 256 };
 // Call every frame before titleUpdate(); tx/ty = touch point when TK_TOUCH
 void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx));
 

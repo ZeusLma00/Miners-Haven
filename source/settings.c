@@ -3,9 +3,11 @@
 #include <citro2d.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include <sys/stat.h>
 #include "font.h"
 #include "sound.h"
+#include "ui.h"
 
 #ifndef DEBUG_CHEATS
 #define DEBUG_CHEATS 0
@@ -14,8 +16,10 @@
 
 Settings gSettings;
 static bool open_;
-static int  sel;
-static int  flash;                 // frames of the "Saved" note after Defaults
+static int  page, sel;             // open tab; picked row in it (the last one is the Reset button)
+static int  flash;                 // frames of the "Back to the defaults" note
+static int  arm;                   // Reset pressed once: frames left to press it again
+static int  openT;                 // frames since the tab opened (rows slide in)
 
 enum { ST_CAMERA, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, ST_INVERT, ST_DEPTH, ST_MUSIC, ST_SFX, ST_DETAIL,
 #if DEBUG_CHEATS
@@ -24,7 +28,7 @@ enum { ST_CAMERA, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE, ST_LOOK, S
        ST_DEFAULTS, NUM_ST };
 static const char* const NAMES[NUM_ST] = {
     "Camera view", "Show controls", "Building names", "Ore pop-ups", "Crosshair", "Screen shake",
-    "Look speed", "Invert look", "3D depth", "Music volume", "Sound volume", "Graphics detail",
+    "Look speed", "Invert look", "3D depth", "Music", "Sounds", "Graphics detail",
 #if DEBUG_CHEATS
     "Show FPS",
 #endif
@@ -48,6 +52,29 @@ static const char* const HELP[NUM_ST] = {
 #endif
     "Put every setting back the way it started.",
 };
+
+static const int ICONS[NUM_ST] = {
+    UI_IC_CAMERA, UI_IC_PAD, UI_IC_SIGN, UI_IC_POPS, UI_IC_AIM, UI_IC_SHAKE, UI_IC_TURN, UI_IC_FLIP, UI_IC_CUBE, UI_IC_NOTE, UI_IC_SOUND, UI_IC_SCREEN,
+#if DEBUG_CHEATS
+    UI_IC_METER,
+#endif
+    UI_IC_RESET,
+};
+// The tabs and what's on them
+#define NUM_PAGES 3
+static const char* const PAGE_NAME[NUM_PAGES] = { "Camera", "Screen", "Sound" };
+static const int PAGE_ICON[NUM_PAGES] = { UI_IC_CAMERA, UI_IC_EYE, UI_IC_SOUND };
+static const s8 PAGE[NUM_PAGES][7] = {
+    { ST_CAMERA, ST_LOOK, ST_INVERT, ST_DEPTH, ST_DETAIL, -1 },
+    { ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_SHAKE,
+#if DEBUG_CHEATS
+      ST_FPS,
+#endif
+      -1 },
+    { ST_MUSIC, ST_SFX, -1 },
+};
+static int rowsOn(int p) { int n = 0; while (PAGE[p][n] >= 0) n++; return n; }
+static int current(void) { int n = rowsOn(page); return sel < n ? PAGE[page][sel] : ST_DEFAULTS; }
 
 static void defaults(Settings* s) {
     s->showControls = true; s->showNames = true; s->showPops = true; s->crosshair = true; s->shake = true;
@@ -96,7 +123,7 @@ void settingsSave(void) {
     fclose(f);
 }
 
-void settingsOpen(void) { open_ = true; sel = 0; flash = 0; }
+void settingsOpen(void) { open_ = true; page = sel = flash = arm = openT = 0; }
 bool settingsActive(void) { return open_; }
 
 static bool* boolOf(int row) {
@@ -131,52 +158,83 @@ static bool change(int row, int dir) {
     return false;
 }
 
-#define ROW_Y0  28
-#define ROW_H   15              // 14 rows in debug builds: 28 + 14 * 15 = 238
-#define ARROW_L 196             // "<" and ">" touch areas on the bottom screen
-#define ARROW_R 290
+// Bottom screen: tabs, the open tab's rows, Reset + Back. x 14..306 is inside the frame.
+#define TAB_Y    12
+#define ROW_X    14
+#define ROW_W   292
+#define ROW_Y0   42
+#define ROW_H    25
+#define CTL_X   176              // switch / slider / picker column
+#define CTL_W   124
+#define FOOT_Y  195
+#define FOOT_H   33
+#define RESET_W 172
+#define BACK_X  192
+#define BACK_W  114
+
+static bool isSlider(int st) { return st == ST_LOOK || st == ST_DEPTH || st == ST_MUSIC || st == ST_SFX; }
+static float sliderPos(int st) {
+    const Settings* s = &gSettings;
+    return st == ST_LOOK ? (s->lookSpeed - 1) / 4.0f : st == ST_DEPTH ? (s->depthPct - 50) / 100.0f : st == ST_MUSIC ? s->musicVol / 10.0f : s->sfxVol / 10.0f;
+}
+static bool sliderSet(int st, float k) {              // dragged with the stylus
+    Settings* s = &gSettings;
+    k = k < 0 ? 0 : k > 1 ? 1 : k;
+    int* v = st == ST_LOOK ? &s->lookSpeed : st == ST_DEPTH ? &s->depthPct : st == ST_MUSIC ? &s->musicVol : &s->sfxVol;
+    int to = st == ST_LOOK ? 1 + (int)(k * 4 + 0.5f) : st == ST_DEPTH ? 50 + 25 * (int)(k * 4 + 0.5f) : (int)(k * 10 + 0.5f);
+    if (*v == to) return false;
+    *v = to;
+    return true;
+}
+#define SLIDE_W 84
+static void openPage(int p) { page = (p + NUM_PAGES) % NUM_PAGES; openT = 0; arm = 0; if (sel > rowsOn(page)) sel = rowsOn(page); }
 
 void settingsInput(u32 kDown, u32 kHeld, touchPosition t, void (*sfx)(int)) {
-    (void)kHeld;
+    static int drag = -1;                             // the slider the stylus is holding
     if (!open_) return;
     if (flash > 0) flash--;
+    if (arm > 0) arm--;
+    openT++;
+    if (!(kHeld & KEY_TOUCH)) drag = -1;
     if (kDown & KEY_B) { open_ = false; settingsSave(); if (sfx) sfx(SFX_CURSOR); return; }
-    if (kDown & (KEY_DUP | KEY_CPAD_UP))     { sel = (sel + NUM_ST - 1) % NUM_ST; if (sfx) sfx(SFX_CURSOR); }
-    if (kDown & (KEY_DDOWN | KEY_CPAD_DOWN)) { sel = (sel + 1) % NUM_ST; if (sfx) sfx(SFX_CURSOR); }
-    int dir = 0;
-    if (kDown & (KEY_DLEFT | KEY_CPAD_LEFT))   dir = -1;
-    if (kDown & (KEY_DRIGHT | KEY_CPAD_RIGHT)) dir = 1;
-    if (kDown & KEY_A) dir = 1;
-    if ((kDown & KEY_A) && sel != ST_DEFAULTS && !boolOf(sel)) {    // A on a number: count up, wrap to the bottom
-        Settings* s = &gSettings;
-        if (sel == ST_LOOK && s->lookSpeed == 5) { s->lookSpeed = 1; dir = 0; if (sfx) sfx(SFX_TAB); }
-        else if (sel == ST_DEPTH && s->depthPct == 150) { s->depthPct = 50; dir = 0; if (sfx) sfx(SFX_TAB); }
-        else if (sel == ST_MUSIC && s->musicVol == 10) { s->musicVol = 0; dir = 0; if (sfx) sfx(SFX_TAB); }
-        else if (sel == ST_SFX && s->sfxVol == 10) { s->sfxVol = 0; dir = 0; if (sfx) sfx(SFX_TAB); }
-        else if (sel == ST_DETAIL && s->detail == 2) { s->detail = 0; dir = 0; if (sfx) sfx(SFX_TAB); }
+    if (kDown & (KEY_L | KEY_R)) { openPage(page + (kDown & KEY_R ? 1 : -1)); if (sfx) sfx(SFX_TAB); return; }
+    int n = rowsOn(page), was = sel;
+    if (kDown & (KEY_DUP | KEY_CPAD_UP))     sel = (sel + n) % (n + 1);
+    if (kDown & (KEY_DDOWN | KEY_CPAD_DOWN)) sel = (sel + 1) % (n + 1);
+    if (sel != was) { arm = 0; if (sfx) sfx(SFX_CURSOR); }
+    int dir = 0, st = current();
+    bool reset = (kDown & KEY_X) || ((kDown & KEY_A) && st == ST_DEFAULTS);
+    if (st != ST_DEFAULTS) {
+        if (kDown & (KEY_DLEFT | KEY_CPAD_LEFT))   dir = -1;
+        if (kDown & (KEY_DRIGHT | KEY_CPAD_RIGHT)) dir = 1;
+        if (kDown & KEY_A) {                          // A counts up and wraps to the bottom
+            dir = 1;
+            if (isSlider(st) && sliderPos(st) >= 1.0f) { sliderSet(st, 0); dir = 0; if (sfx) sfx(SFX_TAB); }
+            else if (st == ST_DETAIL && gSettings.detail == 2) { gSettings.detail = 0; dir = 0; if (sfx) sfx(SFX_TAB); }
+        }
     }
-    if (sel == ST_DEFAULTS && dir != 0 && !(kDown & KEY_A)) dir = 0;       // only A resets
     if (kDown & KEY_TOUCH) {
+        int tb = uiTabHit(ROW_X, TAB_Y, ROW_W, NUM_PAGES, t.px, t.py);
+        if (tb >= 0) { if (tb != page) { openPage(tb); if (sfx) sfx(SFX_TAB); } return; }
+        if (uiHit(BACK_X, FOOT_Y, BACK_W, FOOT_H, t.px, t.py)) { open_ = false; settingsSave(); if (sfx) sfx(SFX_CURSOR); return; }
+        if (uiHit(ROW_X, FOOT_Y, RESET_W, FOOT_H, t.px, t.py)) { sel = n; reset = true; }
         int row = (t.py - ROW_Y0) / ROW_H;
-        if (t.py >= ROW_Y0 && row >= 0 && row < NUM_ST) {
-            sel = row;
-            if (row == ST_DEFAULTS) dir = 1;
-            else if (t.px >= ARROW_L - 8 && t.px < ARROW_L + 22) dir = -1;
+        if (t.py >= ROW_Y0 && row < n && uiHit(ROW_X, ROW_Y0, ROW_W, n * ROW_H, t.px, t.py)) {
+            sel = row; arm = 0; st = current();
+            if (isSlider(st)) { if (t.px >= CTL_X - 10) drag = st; }
+            else if (!boolOf(st) || st == ST_CAMERA) dir = t.px >= CTL_X && t.px < CTL_X + CTL_W / 2 ? -1 : 1;
             else dir = 1;
         }
     }
-    if (dir && change(sel, dir) && sfx) sfx(SFX_TAB);
+    if (drag >= 0 && sliderSet(drag, (t.px - CTL_X - 7) / (SLIDE_W - 15.0f)) && sfx) sfx(SFX_CURSOR);
+    if (dir && change(st, dir) && sfx) sfx(SFX_TAB);
+    if (reset) {                                      // asks for a second press
+        if (arm > 0) { change(ST_DEFAULTS, 1); arm = 0; if (sfx) sfx(SFX_BUY); }
+        else { arm = 180; sel = n; if (sfx) sfx(SFX_TAB); }
+    }
 }
 
 // ---- drawing ----
-static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(x, y, 0, w, h, c); }
-static void text(float x, float y, float scale, u32 c, const char* s, int align) {
-    float w = fontWidthC(s, scale, c);
-    if (align == 1) x -= w / 2; else if (align == 2) x -= w;
-    fontDraw(s, x, y, scale, c);
-}
-static u32 rgb(int r, int g, int b) { return C2D_Color32(r, g, b, 255); }
-
 static void valueText(int row, char* out, size_t n) {
     bool* b = boolOf(row);
     const Settings* s = &gSettings;
@@ -192,38 +250,66 @@ static void valueText(int row, char* out, size_t n) {
     }
 }
 
+// Top screen: the picked setting up close
 void settingsDrawTop(void) {
-    // night-mine backdrop: deep blue to near black, with lantern-gold trim
-    for (int i = 0; i < 12; i++) rect(0, i * 20, 400, 20, rgb(22 - i, 24 - i, 44 - i * 2));
-    rect(0, 46, 400, 2, rgb(200, 150, 60));
-    text(200, 10, 0.8f, rgb(255, 215, 110), "SETTINGS", 1);
-    text(200, 70, 0.6f, rgb(255, 255, 255), NAMES[sel], 1);
+    int st = current();
+    bool* b = boolOf(st);
     char v[16];
-    valueText(sel, v, sizeof v);
-    if (v[0]) text(200, 96, 0.7f, rgb(140, 238, 140), v, 1);
-    text(200, 134, 0.42f, rgb(205, 205, 222), HELP[sel], 1);
-    if (flash > 0) text(200, 160, 0.45f, rgb(255, 200, 70), "Back to the defaults", 1);
-    rect(0, 214, 400, 2, rgb(200, 150, 60));
-    text(200, 220, 0.42f, rgb(180, 180, 205), "Up/Down: choose    Left/Right or A: change    B: back", 1);
+    valueText(st, v, sizeof v);
+    uiScreen(400);
+    uiSign(200, 0, "Settings", UI_IC_GEAR);
+    uiGlow(84, 118, 92, uiCol(UIC_GLOW), 0.32f);
+    uiSocket(34, 68, 100);
+    uiIcon(ICONS[st], 52, 86 + floorf(sinf(uiFrame() * 0.05f) * 2), 4.0f, b && st != ST_CAMERA && !*b ? 0.35f : 1.0f);
+    uiTitle(UI_LEFT, 152, 52, 0, st == ST_DEFAULTS ? "Reset to defaults" : NAMES[st]);
+    if (isSlider(st)) {
+        uiBar(153, 86, 150, sliderPos(st), uiCol(UIC_GLOW));
+        uiText(UI_LEFT, 312, 83, 0.58f, uiCol(UIC_TEXT), "%s", v);
+    } else if (b && st != ST_CAMERA) {
+        uiSwitch(153, 84, *b);
+        uiText(UI_LEFT, 196, 83, 0.58f, uiCol(*b ? UIC_GOOD : UIC_DIM), "%s", v);
+    } else if (v[0]) uiText(UI_LEFT, 153, 83, 0.58f, uiCol(UIC_GOOD), "%s", v);
+    else if (flash > 0) uiText(UI_LEFT, 153, 83, 0.52f, uiCol(UIC_GOOD), "Back to the defaults!");
+    uiWell(150, 114, 228, 78);
+    uiTextWrap(160, 122, 208, 0.48f, 17, uiCol(UIC_TEXT), 4, HELP[st]);
+    uiHint(200, 204, UI_CENTER, "{UD} Choose   {LR} Change   {L}{R} Tab   {B} Back");
 }
 
 void settingsDrawBottom(void) {
-    rect(0, 0, 320, 240, rgb(16, 14, 24));
-    rect(0, 0, 320, 24, rgb(60, 40, 24));
-    rect(0, 24, 320, 2, rgb(200, 150, 60));
-    text(160, 4, 0.5f, rgb(255, 215, 110), "Settings", 1);
-    for (int i = 0; i < NUM_ST; i++) {
-        float y = ROW_Y0 + i * ROW_H;
-        bool on = i == sel;
-        if (on) { rect(4, y - 1, 312, ROW_H, rgb(70, 52, 30)); rect(4, y - 1, 3, ROW_H, rgb(255, 200, 70)); }
-        text(14, y + 1, 0.42f, on ? rgb(255, 230, 150) : rgb(220, 220, 235), NAMES[i], 0);
+    static float barY = -1;                           // the lit row glides to the picked one
+    int n = rowsOn(page);
+    uiScreen(320);
+    uiTabs(ROW_X, TAB_Y, ROW_W, PAGE_NAME, PAGE_ICON, NUM_PAGES, page);
+    C2D_DrawRectSolid(ROW_X, TAB_Y + 25, 0, ROW_W, 2, uiCol(UIC_GLOW));
+    float to = ROW_Y0 + (sel < n ? sel : n) * ROW_H;
+    if (openT <= 1) barY = to;
+    uiGlide(&barY, to);
+    for (int i = 0; i < n; i++) uiRow(ROW_X + uiSlideIn(openT - i * 2, 10, 300), ROW_Y0 + i * ROW_H, ROW_W, ROW_H - 2, false);
+    if (sel < n) uiRow(ROW_X + uiSlideIn(openT - sel * 2, 10, 300), barY, ROW_W, ROW_H - 2, true);
+    for (int i = 0; i < n; i++) {
+        int st = PAGE[page][i];
+        bool on = i == sel, *b = boolOf(st);
+        float x = ROW_X + uiSlideIn(openT - i * 2, 10, 300), y = ROW_Y0 + i * ROW_H, cx = x + CTL_X - ROW_X;
         char v[16];
-        valueText(i, v, sizeof v);
-        if (!v[0]) continue;
-        bool* b = boolOf(i);
-        u32 vc = i == ST_CAMERA ? rgb(255, 255, 255) : b ? (*b ? rgb(140, 238, 140) : rgb(255, 125, 120)) : rgb(255, 255, 255);
-        text(ARROW_L, y + 1, 0.42f, on ? rgb(255, 200, 70) : rgb(120, 110, 130), "<", 0);
-        text((ARROW_L + ARROW_R + 10) / 2.0f, y + 1, 0.42f, vc, v, 1);
-        text(ARROW_R, y + 1, 0.42f, on ? rgb(255, 200, 70) : rgb(120, 110, 130), ">", 0);
+        valueText(st, v, sizeof v);
+        uiIcon(ICONS[st], x + 7, y + 3, 1.0f, 1.0f);
+        uiText(UI_LEFT, x + 30, y + 4, 0.46f, on ? C2D_Color32(255, 255, 255, 255) : uiCol(UIC_TEXT), "%s", NAMES[st]);
+        if (isSlider(st)) {
+            uiSlider(cx, y + 1, SLIDE_W, sliderPos(st), on);
+            uiText(UI_RIGHT, x + ROW_W - 8, y + 4, 0.44f, uiCol(UIC_TEXT), "%s", v);
+        } else if (b && st != ST_CAMERA) uiSwitch(x + ROW_W - 42, y + 2, *b);
+        else uiPicker(cx, y + 1, CTL_W - 8, v, on);
     }
+    if (page == 2) {                                  // the Sound tab has room: bars that dance to your volumes
+        float k = gSettings.musicVol / 10.0f;
+        uiWell(ROW_X, 98, ROW_W, 90);
+        uiIcon(UI_IC_NOTE, 24, 106 + floorf(sinf(uiFrame() * 0.1f) * 2), 2.0f, 0.3f + 0.7f * k);
+        for (int i = 0; i < 22; i++) {
+            float h = (0.35f + 0.33f * sinf(uiFrame() * (0.07f + (i % 5) * 0.013f) + i * 1.7f) + 0.32f * sinf(uiFrame() * 0.16f + i * 0.6f)) * 62 * k;
+            int nb = (int)(h / 5);
+            for (int j = 0; j <= nb; j++) C2D_DrawRectSolid(68 + i * 10.5f, 178 - j * 5, 0, 8, 4, uiFade(uiCol(j == nb ? UIC_TEXT : UIC_GLOW), 0.45f + 0.05f * j));
+        }
+    }
+    uiButton(ROW_X, FOOT_Y, RESET_W, FOOT_H, arm > 0 ? "Press again to reset" : flash > 0 ? "All reset!" : "Reset to defaults", UI_IC_RESET, sel == n || arm > 0 ? UIB_ON : UIB_IDLE);
+    uiButton(BACK_X, FOOT_Y, BACK_W, FOOT_H, "Back", UI_KEY_B, UIB_IDLE);
 }

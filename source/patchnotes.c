@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "font.h"
+#include "ui.h"
 #include "sound.h"
 
 #define MAX_SECTIONS 8
@@ -205,9 +206,9 @@ int  notesPages(void) { return nPages; }
 void notesOpen(void) { if (nPages > 0) { open_ = true; page = 0; } }
 bool notesActive(void) { return open_; }
 
-#define BY 204
-#define BH 30
-static const struct { int x, w; } BTN[3] = { { 6, 40 }, { 178, 40 }, { 226, 88 } };     // < , > , Close
+#define BY 197
+#define BH 32
+static const struct { int x, w; } BTN[3] = { { 14, 42 }, { 164, 42 }, { 212, 94 } };     // < , > , Close
 
 void notesInput(u32 kDown, touchPosition t, void (*sfx)(int)) {
     if (!open_) return;
@@ -225,17 +226,6 @@ void notesInput(u32 kDown, touchPosition t, void (*sfx)(int)) {
 
 static u32 rgb(int r, int g, int b) { return C2D_Color32(r, g, b, 255); }
 static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(x, y, 0, w, h, c); }
-static void parchment(float x, float y, float w, float h) {
-    rect(x - 3, y - 3, w + 6, h + 6, rgb(92, 60, 32));
-    rect(x, y, w, h, rgb(240, 224, 188));
-    rect(x, y, w, 2, rgb(252, 242, 216));
-    rect(x, y + h - 2, w, 2, rgb(214, 192, 148));
-}
-static void wood(float x, float y, float w, float h) {
-    rect(x, y, w, h, rgb(84, 54, 30));
-    for (float yy = y + 9; yy < y + h; yy += 10) rect(x, yy, w, 1, rgb(66, 41, 24));
-}
-
 // One note: a gold nugget, then the text ("Fish: ..." gets its first words in red-brown)
 static float drawItem(const char* s, float x, float y, float w, int size) {
     float scale = SIZES[size].scale;
@@ -269,11 +259,10 @@ static float drawItem(const char* s, float x, float y, float w, int size) {
 void notesDrawTop(const char* version) {
     const Page* p = &pages[page];
     char s[96];
-    wood(0, 0, 400, 240);
-    rect(0, 30, 400, 2, rgb(200, 150, 60));
+    uiPanel(-3, -3, 406, 280);                          // the frame and the parchment run on below
+    uiPaper(12, 26, 376, 260);
     snprintf(s, sizeof s, "What's new in %s", version);
-    fontDraw(s, 200 - fontWidth(s, 0.62f) / 2, 6, 0.62f, rgb(255, 215, 110));
-    parchment(12, 40, 376, 206);                        // runs off the edge: it goes on below
+    uiSign(200, 0, s, UI_IC_NONE);
     if (p->parts > 1) snprintf(s, sizeof s, "%.60s (%d of %d)", sections[p->section].name, p->part, p->parts);
     else snprintf(s, sizeof s, "%.70s", sections[p->section].name);
     fontDrawInk(s, 200 - fontWidthInk(s, 0.6f) / 2, 44, 0.6f, rgb(150, 48, 20));
@@ -284,8 +273,8 @@ void notesDrawTop(const char* version) {
 
 void notesDrawBottom(void) {
     const Page* p = &pages[page];
-    wood(0, 0, 320, 240);
-    parchment(8, -6, 304, 200);
+    uiPanel(-3, -40, 326, 283);
+    uiPaper(8, -40, 304, 234);
     float y = BOT_Y0;
     for (int i = 0; i < p->onBottom; i++) y = drawItem(items[p->first + p->onTop + i], BOT_X, y, BOT_W, p->size) + GAP;
     if (!p->onBottom && intro[0]) {                     // a short page: the release's own first line fills the space
@@ -298,18 +287,11 @@ void notesDrawBottom(void) {
             for (q = e; *q == ' '; ) q++;
         }
     }
-    static const char* const L[3] = { "<", ">", "B: Close" };
+    static const char* const L[3] = { "<", ">", "Close" };
     for (int i = 0; i < 3; i++) {
         bool on = i == 0 ? page > 0 : i == 1 ? page < nPages - 1 : true;
         if (nPages == 1 && i < 2) continue;
-        rect(BTN[i].x - 2, BY - 2, BTN[i].w + 4, BH + 4, on ? rgb(217, 164, 65) : rgb(46, 29, 18));
-        rect(BTN[i].x, BY, BTN[i].w, BH, on ? rgb(150, 100, 52) : rgb(84, 56, 34));
-        if (on) rect(BTN[i].x, BY, BTN[i].w, 3, rgb(240, 200, 110));
-        fontDraw(L[i], BTN[i].x + BTN[i].w / 2 - fontWidth(L[i], 0.5f) / 2, BY + 7, 0.5f, on ? rgb(255, 245, 220) : rgb(150, 124, 96));
+        uiButton(BTN[i].x, BY, BTN[i].w, BH, L[i], i == 2 ? UI_KEY_B : UI_IC_NONE, on ? UIB_IDLE : UIB_OFF);
     }
-    if (nPages > 1) {
-        char s[32];
-        snprintf(s, sizeof s, "Page %d of %d", page + 1, nPages);
-        fontDraw(s, 112 - fontWidth(s, 0.46f) / 2, BY + 8, 0.46f, rgb(255, 235, 190));
-    }
+    if (nPages > 1) uiText(UI_CENTER, 110, BY + 6, 0.44f, uiCol(UIC_TEXT), "Page %d of %d", page + 1, nPages);
 }

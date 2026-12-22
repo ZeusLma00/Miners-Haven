@@ -23,6 +23,7 @@
 #include "blockart.h"
 #include "riverside.h"
 #include "title.h"
+#include "ui.h"
 #include "update.h"
 #include "saveslots.h"
 #include "coop.h"
@@ -10774,80 +10775,95 @@ static const char* pauseLabel(int item) {
     default:          return "Save & quit game";
     }
 }
-#define PAUSE_BTN_X 40
-#define PAUSE_BTN_Y 30
-#define PAUSE_BTN_W 240
-#define PAUSE_BTN_H 32
-#define PAUSE_BTN_GAP 38
-// "Are you sure?": No sits over the old buttons and Yes below them, so a double tap can't quit
-#define ASK_NO_Y  134
-#define ASK_YES_Y 180
+// Bottom screen: Resume across the top, the other three as tiles under it.
+// "Are you sure?": No sits over the tiles and Yes below them, so a double tap can't quit
+static const struct { s16 x, y, w, h; } PAUSE_BTN[NUM_PAUSE - 1] = { { 22, 40, 276, 54 }, { 22, 102, 88, 86 }, { 116, 102, 88, 86 }, { 210, 102, 88, 86 } };
+#define ASK_X     40
+#define ASK_W    240
+#define ASK_H     36
+#define ASK_NO_Y 128
+#define ASK_YES_Y 189
+static int pauseT;                       // frames since the menu opened (it slides in)
 // Returns PA_TITLE / PA_QUIT when main() has to act (after "Are you sure?"), else PA_NONE
 static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
+    pauseT++;
     if (settingsActive()) { settingsInput(kDown, kHeld, touch, playSfx); return PA_NONE; }
+    const u32 up = KEY_DUP | KEY_CPAD_UP, down = KEY_DDOWN | KEY_CPAD_DOWN, left = KEY_DLEFT | KEY_CPAD_LEFT, right = KEY_DRIGHT | KEY_CPAD_RIGHT;
     if (pauseAsk) {
         int ans = -1;                                            // 1 yes, 0 no
         if (kDown & (KEY_START | KEY_B)) ans = 0;
         else if (kDown & KEY_A) ans = pauseYes;
         else if (kDown & KEY_TOUCH) {
-            if (inRect(touch, PAUSE_BTN_X, ASK_NO_Y, PAUSE_BTN_W, PAUSE_BTN_H)) ans = 0;
-            else if (inRect(touch, PAUSE_BTN_X, ASK_YES_Y, PAUSE_BTN_W, PAUSE_BTN_H)) ans = 1;
-        } else if (kDown & (KEY_DUP | KEY_CPAD_UP | KEY_DDOWN | KEY_CPAD_DOWN)) { pauseYes = !pauseYes; playSfx(SFX_CURSOR); }
+            if (inRect(touch, ASK_X, ASK_NO_Y, ASK_W, ASK_H)) ans = 0;
+            else if (inRect(touch, ASK_X, ASK_YES_Y, ASK_W, ASK_H)) ans = 1;
+        } else if (kDown & (up | down)) { pauseYes = !pauseYes; playSfx(SFX_CURSOR); }
         if (ans < 0) return PA_NONE;
         int act = ans ? pauseAsk : PA_NONE;
         pauseAsk = PA_NONE;
         playSfx(ans ? SFX_TAB : SFX_CURSOR);
         return act;
     }
-    int pick = PA_NONE;
+    int pick = PA_NONE, was = pauseSel;
     if (kDown & (KEY_START | KEY_B)) { paused = false; playSfx(SFX_CURSOR); return PA_NONE; }
-    if (kDown & (KEY_DUP | KEY_CPAD_UP))     { pauseSel = (pauseSel + NUM_PAUSE - 2) % (NUM_PAUSE - 1); playSfx(SFX_CURSOR); }
-    if (kDown & (KEY_DDOWN | KEY_CPAD_DOWN)) { pauseSel = (pauseSel + 1) % (NUM_PAUSE - 1); playSfx(SFX_CURSOR); }
+    if (kDown & (up | down)) pauseSel = pauseSel ? 0 : 2;        // Resume <-> the tiles
+    else if (kDown & left)   pauseSel = pauseSel <= 1 ? NUM_PAUSE - 2 : pauseSel - 1;
+    else if (kDown & right)  pauseSel = pauseSel >= NUM_PAUSE - 2 ? 1 : pauseSel + 1;
+    if (pauseSel != was) playSfx(SFX_CURSOR);
     if (kDown & KEY_A) pick = PA_RESUME + pauseSel;
     if (kDown & KEY_TOUCH)
         for (int i = 0; i < NUM_PAUSE - 1; i++)
-            if (inRect(touch, PAUSE_BTN_X, PAUSE_BTN_Y + i * PAUSE_BTN_GAP, PAUSE_BTN_W, PAUSE_BTN_H)) { pauseSel = i; pick = PA_RESUME + i; }
+            if (inRect(touch, PAUSE_BTN[i].x, PAUSE_BTN[i].y, PAUSE_BTN[i].w, PAUSE_BTN[i].h)) { pauseSel = i; pick = PA_RESUME + i; }
     if (pick == PA_RESUME)   { paused = false; playSfx(SFX_CURSOR); }
     if (pick == PA_SETTINGS) { settingsOpen(); playSfx(SFX_TAB); }
     if (pick == PA_TITLE || pick == PA_QUIT) { pauseAsk = pick; pauseYes = false; playSfx(SFX_TAB); }   // asks first
     return PA_NONE;
 }
-static void drawPauseButton(float y, bool on, const char* label) {
-    rect(PAUSE_BTN_X, y, PAUSE_BTN_W, PAUSE_BTN_H, on ? 92 : 46, on ? 66 : 36, on ? 34 : 30, 255);
-    rect(PAUSE_BTN_X, y, PAUSE_BTN_W, 2, on ? 255 : 120, on ? 200 : 96, on ? 70 : 50, 255);
-    rect(PAUSE_BTN_X, y + PAUSE_BTN_H - 2, PAUSE_BTN_W, 2, 20, 14, 10, 255);
-    drawTextf(AL_CENTER, 160, y + 6, 0.55f, on ? C2D_Color32(255, 230, 150, 255) : white(), "%s", label);
-}
 static void drawPauseTop(void) {
+    uiSetTheme(curCave);
     if (settingsActive()) { settingsDrawTop(); return; }
-    rect(0, 0, 400, 240, 0, 0, 0, 120);
+    uiShade(400, 240, 1.0f);
     batteryDraw(394, 6);
-    rect(120, 84, 160, 56, 20, 16, 30, 230);
-    rect(120, 84, 160, 2, 200, 150, 60, 255);
-    rect(120, 138, 160, 2, 200, 150, 60, 255);
-    drawTextf(AL_CENTER, 200, 92, 0.8f, gold(), "PAUSED");
-    if (coopActive()) drawTextf(AL_CENTER, 200, 150, 0.4f, grey(), "Your team keeps playing while you're paused");
+    float y = 58 - uiSlideIn(pauseT, 14, 190);
+    char t[24];
+    uiPanel(76, y, 248, 128);
+    uiTitle(UI_CENTER, 200, y + 9, 1, "PAUSED");
+    uiDivider(200, y + 53, 196);
+    uiEmblem(curCave, 98, y + 72, 1.0f);
+    uiText(UI_LEFT, 142, y + 67, 0.52f, uiCol(UIC_TEXT), "%s", CAVES[curCave].name);
+    uiText(UI_LEFT, 142, y + 84, 0.42f, uiCol(UIC_DIM), "Floor %d of %d", floorNum, maxFloor());
+    fmtTime(t, sizeof t, playFrames);
+    uiText(UI_LEFT, 142, y + 98, 0.42f, uiCol(UIC_DIM), "Played %s", t);
+    if (coopActive()) uiText(UI_CENTER, 200, 196, 0.42f, white(), "Your team keeps playing while you're paused");
 }
 static void drawPauseBottom(void) {
+    uiSetTheme(curCave);
     if (settingsActive()) { settingsDrawBottom(); return; }
-    rect(0, 0, 320, 240, 16, 14, 24, 255);
-    rect(0, 0, 320, 24, 60, 40, 24, 255);
-    rect(0, 24, 320, 2, 200, 150, 60, 255);
-    drawTextf(AL_CENTER, 160, 4, 0.5f, gold(), "Paused");
+    uiScreen(320);
     if (pauseAsk) {
-        drawTextf(AL_CENTER, 160, 48, 0.75f, gold(), "Are you sure?");
-        drawTextf(AL_CENTER, 160, 80, 0.45f, white(), pauseAsk == PA_QUIT ? "This closes the game." : coopActive() ? "You'll leave your team." : "You'll go back to the title screen.");
-        drawTextf(AL_CENTER, 160, 98, 0.45f, grey(), "Your progress gets saved first.");
-        drawPauseButton(ASK_NO_Y, !pauseYes, "No, keep playing");
-        drawPauseButton(ASK_YES_Y, pauseYes, pauseLabel(pauseAsk));
-        drawTextf(AL_CENTER, 160, 222, 0.38f, grey(), "Up/Down: choose   A: select   B: go back");
+        uiSign(160, 0, "Are you sure?", UI_IC_NONE);
+        uiIcon(pauseAsk == PA_QUIT ? UI_IC_DOOR : coopActive() ? UI_IC_COOP : UI_IC_HOUSE, 144, 40, 2.0f, 1.0f);
+        uiText(UI_CENTER, 160, 78, 0.48f, uiCol(UIC_TEXT), "%s", pauseAsk == PA_QUIT ? "This closes the game." : coopActive() ? "You'll leave your team." : "You'll go back to the title screen.");
+        uiText(UI_CENTER, 160, 97, 0.44f, uiCol(UIC_GOOD), "Your progress gets saved first.");
+        uiButton(ASK_X, ASK_NO_Y, ASK_W, ASK_H, "No, keep playing", UI_IC_PICK, pauseYes ? UIB_IDLE : UIB_ON);
+        uiButton(ASK_X, ASK_YES_Y, ASK_W, ASK_H, pauseLabel(pauseAsk), UI_IC_NONE, pauseYes ? UIB_ON : UIB_IDLE);
+        uiHint(160, 169, UI_CENTER, "{UD} Choose   {A} Select   {B} Go back");
         return;
     }
-    for (int i = 0; i < NUM_PAUSE - 1; i++) {
-        float y = PAUSE_BTN_Y + i * PAUSE_BTN_GAP;
-        drawPauseButton(y, i == pauseSel, pauseLabel(PA_RESUME + i));
+    char note[48];
+    if (c3InCave()) snprintf(note, sizeof note, "Back to digging on floor %d", floorNum);
+    else            snprintf(note, sizeof note, "Back to %s", CAVES[curCave].name);
+    uiSign(160, 0, "Paused", UI_IC_NONE);
+    float d = uiSlideIn(pauseT, 12, 330), d2 = uiSlideIn(pauseT - 3, 14, 150);
+#define PST(i) (pauseSel == (i) ? UIB_ON : UIB_IDLE)
+    uiButton2(PAUSE_BTN[0].x + d, PAUSE_BTN[0].y, PAUSE_BTN[0].w, PAUSE_BTN[0].h, "Resume", note, UI_IC_PICK, PST(0));
+    for (int i = 1; i < NUM_PAUSE - 1; i++) {
+        bool co = coopActive() && i == PA_TITLE - PA_RESUME;
+        const char* a = i == 1 ? "Settings" : co ? "Leave" : "Save & quit";
+        const char* b = i == 1 ? NULL : co ? "co-op" : i == 2 ? "to title" : "game";
+        uiTile(PAUSE_BTN[i].x, PAUSE_BTN[i].y + d2, PAUSE_BTN[i].w, PAUSE_BTN[i].h, a, b, i == 1 ? UI_IC_GEAR : co ? UI_IC_COOP : i == 2 ? UI_IC_HOUSE : UI_IC_DOOR, PST(i));
     }
-    drawTextf(AL_CENTER, 160, 222, 0.38f, grey(), "START / B: resume");
+#undef PST
+    uiHint(160, 202, UI_CENTER, "{DPAD} Choose   {A} Select   {B} Resume");
 }
 
 // ===================================================================
@@ -10912,6 +10928,7 @@ int main(void) {
     C2D_Init(16384);                    // pixel-art scenery is many small rects, and outlined text draws each glyph 5x
     C2D_Prepare();
     fontInit();                         // smooth game font (font.c)
+    uiInit();                           // the menu kit's art (ui.c)
     blockArtInit();                     // ore textures + mine back walls (blockart.c)
     itemArtInit();                      // fish, potion and goods pictures (itemart.c)
     gfx3dInit();                        // 3D world: shader, textures, vertex buffers (gfx3d.c)
@@ -10942,6 +10959,7 @@ int main(void) {
         perfFrameStart();
 #endif
         hidScanInput();
+        uiTick();
         u32 kDown = hidKeysDown();
         u32 kHeld = hidKeysHeld();
 
@@ -10952,6 +10970,7 @@ int main(void) {
 
         if (titleActive()) {            // title screen: START starts the game here instead of quitting
             gfxSet3D(false);
+            uiSetTheme(titleWorld());      // the menus wear the world the title shows
             sceneryUpdate();               // (title.c sets the miner's look itself)
             coopTick();                    // the co-op lobby runs on the title screen
 #ifdef HAVE_SETTINGS
@@ -10992,6 +11011,8 @@ int main(void) {
                 if (kDown & (KEY_UP | KEY_CPAD_UP))     tk |= TK_UP;
                 if (kDown & (KEY_DOWN | KEY_CPAD_DOWN)) tk |= TK_DOWN;
                 if (kDown & (KEY_A | KEY_START))        tk |= TK_A;
+                if (kDown & (KEY_LEFT | KEY_CPAD_LEFT))   tk |= TK_LEFT;
+                if (kDown & (KEY_RIGHT | KEY_CPAD_RIGHT)) tk |= TK_RIGHT;
                 if (kDown & KEY_B) tk |= TK_B;
                 if (kDown & KEY_X) tk |= TK_X;
                 if (kDown & KEY_Y) tk |= TK_Y;
@@ -11049,7 +11070,7 @@ int main(void) {
         updateGameStarted();
 
         // START: pause menu. Paused, your buttons only drive the menu.
-        if (!paused && (kDown & KEY_START) && fxTimer == 0) { paused = true; pauseSel = 0; pauseAsk = PA_NONE; playSfx(SFX_CURSOR); kDown = 0; }
+        if (!paused && (kDown & KEY_START) && fxTimer == 0) { paused = true; pauseSel = 0; pauseT = 0; pauseAsk = PA_NONE; playSfx(SFX_CURSOR); kDown = 0; }
         else if (paused) {
             int act = pauseInput(kDown, kHeld, touch);
             kDown = kHeld = 0;
@@ -11157,6 +11178,7 @@ int main(void) {
     gfx3dExit();
     itemArtExit();
     blockArtExit();
+    uiExit();
     fontExit();
     C2D_Fini();
     C3D_Fini();

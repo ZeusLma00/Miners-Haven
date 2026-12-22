@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "font.h"
+#include "ui.h"
 #include "sound.h"
 
 #define CFG_PATH   "sdmc:/3ds/MinersHaven3D/update.cfg"     // skip = the version the player said "Later" to, seen = the last patch notes
@@ -272,21 +273,21 @@ void updateExit(void) { updateNetStop(); }
 static bool canInstall(void) { return !envIsHomebrew(); }   // a .3dsx isn't an installed title: nothing to replace
 
 // ---- the update screen ----
-#define BTN_W 130
-#define BTN_H 32
-#define BTN_Y 190
+#define BTN_W 134
+#define BTN_H 38
+#define BTN_Y 186
 typedef struct { const char *a, *b; } Btns;     // left (A) and right (B) button, NULL = none
 
 static Btns buttons(void) {
     switch (state) {
-    case US_READY:       return canInstall() ? (Btns){ "A: Update", "B: Later" } : (Btns){ NULL, "B: Back" };
-    case US_DOWNLOADING: return (Btns){ NULL, cancel ? NULL : "B: Cancel" };
-    case US_DONE:        return (Btns){ "A: Restart", NULL };
-    case US_FAILED:      return (Btns){ "A: Try again", "B: Back" };
+    case US_READY:       return canInstall() ? (Btns){ "Update", "Later" } : (Btns){ NULL, "Back" };
+    case US_DOWNLOADING: return (Btns){ NULL, cancel ? NULL : "Cancel" };
+    case US_DONE:        return (Btns){ "Restart", NULL };
+    case US_FAILED:      return (Btns){ "Try again", "Back" };
     default:             return (Btns){ NULL, NULL };
     }
 }
-static float btnX(Btns b, int right) { return b.a && b.b ? (right ? 168 : 22) : 95; }
+static float btnX(Btns b, int right) { return b.a && b.b ? (right ? 164 : 22) : 93; }
 static bool hit(touchPosition t, float x) { return t.px >= x && t.px < x + BTN_W && t.py >= BTN_Y && t.py < BTN_Y + BTN_H; }
 
 static void later(void) {
@@ -321,32 +322,26 @@ void updateInput(u32 kDown, touchPosition t, void (*sfx)(int)) {
     }
 }
 
-// ---- drawing ----
-static u32 rgb(int r, int g, int b) { return C2D_Color32(r, g, b, 255); }
-static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(x, y, 0, w, h, c); }
-static void text(float y, float scale, u32 c, const char* s) { fontDraw(s, 160 - fontWidthC(s, scale, c) / 2, y, scale, c); }
-static void plank(float x, float y, float w, float h, bool lit) {       // wood + brass, like the title menu
-    rect(x - 2, y - 2, w + 4, h + 4, lit ? rgb(217, 164, 65) : rgb(46, 29, 18));
-    rect(x, y, w, h, lit ? rgb(150, 100, 52) : rgb(110, 72, 40));
-    rect(x, y, w, 3, lit ? rgb(240, 200, 110) : rgb(140, 98, 60));
-}
+// ---- drawing (menu kit: ui.h; the title's world picks the look) ----
+static void text(float y, float scale, u32 c, const char* s) { uiTextFit(UI_CENTER, 160, y, scale, 288, c, "%s", s); }
 
 // The buttons under the title menu: Update, Patch notes, or both side by side
-#define BAN_Y 207
-#define BAN_H 20
-typedef struct { float x, w; } Ban;             // w 0 = not there
+#define BAN_X 78
+#define BAN_W 164
+#define BAN_H 28
+typedef struct { float y, w; } Ban;             // w 0 = not there
 static bool banOn(int spot) { return !updateActive() && spot != UPT_ELSEWHERE; }
 static Ban banUpdate(int spot) {
     if (!banOn(spot) || state != US_READY) return (Ban){ 0, 0 };
-    return notesReady ? (Ban){ 14, 126 } : (Ban){ 60, 200 };
+    return notesReady ? (Ban){ 176, BAN_W } : (Ban){ 190, BAN_W };
 }
 static Ban banNotes(int spot) {
     if (!banOn(spot) || !notesReady) return (Ban){ 0, 0 };
-    return state == US_READY ? (Ban){ 146, 126 } : (Ban){ 60, 200 };
+    return state == US_READY ? (Ban){ 202, BAN_W } : (Ban){ 190, BAN_W };
 }
 static bool banHit(Ban b, u32 kDown, u32 key, touchPosition t) {
     if (!b.w) return false;
-    return (kDown & key) || ((kDown & KEY_TOUCH) && t.px >= b.x && t.px < b.x + b.w && t.py >= BAN_Y && t.py < BAN_Y + BAN_H);
+    return (kDown & key) || ((kDown & KEY_TOUCH) && uiHit(BAN_X, b.y, b.w, BAN_H - 2, t.px, t.py));
 }
 
 bool updateBannerInput(int spot, u32 kDown, touchPosition t, void (*sfx)(int)) {
@@ -356,19 +351,20 @@ bool updateBannerInput(int spot, u32 kDown, touchPosition t, void (*sfx)(int)) {
     if (sfx) sfx(SFX_TAB);
     return true;
 }
-static void drawBan(Ban b, const char* s) {
+static void drawBan(Ban b, const char* s, int key) {
     if (!b.w) return;
-    plank(b.x, BAN_Y, b.w, BAN_H, true);
-    fontDraw(s, b.x + b.w / 2 - fontWidth(s, 0.46f) / 2, BAN_Y + 3, 0.46f, rgb(255, 245, 220));
+    uiButton(BAN_X, b.y, b.w, BAN_H, s, key, UIB_ON);
 }
 void updateDrawBanner(int spot) {
     char s[48];
     Ban u = banUpdate(spot), n = banNotes(spot);
-    if (state == US_NONE && badClock && !n.w && spot == UPT_MENU)
-        text(BAN_Y + 3, 0.36f, C2D_Color32(220, 210, 190, 255), "Can't check for updates: is the console's date right?");
-    snprintf(s, sizeof s, n.w ? "X: Get V%d.%d.%d" : "X: Update to V%d.%d.%d", rel.ver[0], rel.ver[1], rel.ver[2]);
-    drawBan(u, s);
-    drawBan(n, "Y: Patch notes");
+    if (state == US_NONE && badClock && !n.w && spot == UPT_MENU) {
+        uiText(UI_CENTER, 160, 184, 0.38f, uiCol(UIC_DIM), "Can't check for updates:");
+        uiText(UI_CENTER, 160, 197, 0.38f, uiCol(UIC_DIM), "is the console's date right?");
+    }
+    snprintf(s, sizeof s, "Update to V%d.%d.%d", rel.ver[0], rel.ver[1], rel.ver[2]);
+    drawBan(u, s, UI_KEY_X);
+    drawBan(n, "Patch notes", UI_KEY_Y);
     if (n.w) notesShown = true;
 }
 
@@ -379,20 +375,20 @@ bool updateDrawTop(void) {
 }
 void updateDrawBottom(void) {
     if (notesActive()) { notesDrawBottom(); return; }
-    const u32 gold = rgb(255, 215, 110), white = rgb(255, 255, 255), dim = rgb(205, 205, 222), green = rgb(140, 238, 140);
+    const u32 white = uiCol(UIC_TEXT), dim = uiCol(UIC_DIM), green = uiCol(UIC_GOOD);
     char ver[24], s[64];
     int st = state;
     snprintf(ver, sizeof ver, "V%d.%d.%d", rel.ver[0], rel.ver[1], rel.ver[2]);
-    rect(0, 0, 320, 240, rgb(16, 14, 24));
-    rect(0, 0, 320, 30, rgb(60, 40, 24));
-    rect(0, 30, 320, 2, rgb(200, 150, 60));
-    text(6, 0.55f, gold, st == US_DONE ? "Update installed" : st == US_FAILED ? "Update stopped" : "Game update");
+    uiScreen(320);
+    uiSign(160, 0, st == US_DONE ? "All done!" : st == US_FAILED ? "Update stopped" : "Game Update", UI_IC_NONE);
 
     if (st == US_READY) {
-        text(48, 0.7f, white, ver);
-        text(76, 0.46f, green, "A new version is out!");
+        uiGlow(160, 60, 70, uiCol(UIC_GLOW), 0.35f);
+        uiTitle(UI_CENTER, 160, 32, 1, ver);
+        text(78, 0.5f, green, "A new version is out!");
         snprintf(s, sizeof s, "You have %s  -  Download: %.1f MB", APP_VERSION_STR, rel.size / 1048576.0f);
-        text(104, 0.42f, dim, s);
+        text(99, 0.44f, white, s);
+        uiWell(20, 122, 280, 52);
         if (canInstall()) {
             text(130, 0.42f, dim, "The game downloads it, installs it and restarts.");
             text(148, 0.42f, dim, "Your saves stay where they are.");
@@ -404,35 +400,34 @@ void updateDrawBottom(void) {
         bool inst = st == US_INSTALLING;
         float k = rel.size ? (float)got / rel.size : 0;
         if (k > 1) k = 1;
-        snprintf(s, sizeof s, inst ? "Installing %s..." : cancel ? "Cancelling..." : "Downloading %s...", ver);
-        text(58, 0.55f, white, s);
-        rect(38, 98, 244, 24, rgb(46, 29, 18));
-        rect(40, 100, 240, 20, rgb(40, 34, 48));
-        rect(40, 100, floorf(240 * k), 20, inst ? rgb(96, 190, 96) : rgb(217, 164, 65));
-        rect(40, 100, floorf(240 * k), 3, inst ? rgb(160, 236, 150) : rgb(255, 226, 140));
+        snprintf(s, sizeof s, inst ? "Installing %s" : cancel ? "Cancelling..." : "Downloading %s", ver);
+        text(50, 0.58f, white, s);
+        uiBar(36, 84, 248, k, inst ? green : uiCol(UIC_GLOW));
+        if (k < 1) uiGlow(39 + 242 * k, 91, 20, uiCol(UIC_GLOW), 0.7f);
         if (inst) snprintf(s, sizeof s, "%d%%", (int)(k * 100));
         else snprintf(s, sizeof s, "%d%%  -  %.1f of %.1f MB", (int)(k * 100), got / 1048576.0f, rel.size / 1048576.0f);
-        text(128, 0.46f, gold, s);
-        text(158, 0.42f, dim, inst ? "Almost done. Please don't turn off your console." : "You can cancel. Nothing changes until it's all here.");
+        text(104, 0.48f, uiCol(UIC_TITLE), s);
+        uiWait(160, 128);
+        text(156, 0.42f, dim, inst ? "Almost done. Please don't turn off your console." : "You can cancel. Nothing changes until it's all here.");
     } else if (st == US_DONE) {
+        uiGlow(160, 62, 60, green, 0.35f);
+        uiIcon(UI_IC_CHECK, 144, 44, 2.0f, 1.0f);
         snprintf(s, sizeof s, "You now have %s!", ver);
-        text(76, 0.6f, green, s);
-        text(114, 0.42f, dim, "Restart the game to play the new version.");
-        text(132, 0.42f, dim, "Your saves are all still there.");
+        text(84, 0.6f, green, s);
+        text(120, 0.44f, dim, "Restart the game to play the new version.");
+        text(138, 0.44f, dim, "Your saves are all still there.");
     } else if (st == US_FAILED) {
-        text(62, 0.46f, rgb(255, 150, 130), why[0]);
-        text(82, 0.46f, rgb(255, 150, 130), why[1]);
+        uiIcon(UI_IC_CROSS, 144, 40, 2.0f, 1.0f);
+        text(80, 0.48f, uiCol(UIC_BAD), why[0]);
+        text(99, 0.48f, uiCol(UIC_BAD), why[1]);
         snprintf(s, sizeof s, "You still have %s, and your saves are safe.", APP_VERSION_STR);
-        text(120, 0.42f, dim, touchedGame ? "Your saves are safe. If the game won't open later," : s);
-        if (touchedGame) text(138, 0.42f, dim, "install the .cia from the GitHub releases page.");
+        text(132, 0.42f, dim, touchedGame ? "Your saves are safe. If the game won't open later," : s);
+        if (touchedGame) text(149, 0.42f, dim, "install the .cia from the GitHub releases page.");
     }
 
     Btns b = buttons();
     for (int i = 0; i < 2; i++) {
         const char* l = i ? b.b : b.a;
-        if (!l) continue;
-        float x = btnX(b, i);
-        plank(x, BTN_Y, BTN_W, BTN_H, i == 0);
-        fontDraw(l, x + BTN_W / 2 - fontWidth(l, 0.5f) / 2, BTN_Y + 8, 0.5f, rgb(255, 245, 220));
+        if (l) uiButton(btnX(b, i), BTN_Y, BTN_W, BTN_H, l, i ? UI_KEY_B : UI_KEY_A, i == 0 ? UIB_ON : UIB_IDLE);
     }
 }

@@ -2,3 +2,4 @@ build/
 build-release/
 MinersHaven3D-release.*
 *.cia
+__pycache__/

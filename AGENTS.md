@@ -59,6 +59,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `cart3d.c`, `fish3d*.c`, `riverside.c`, `portals3d.c`, `boards3d.c` | Mine Cart, fishing, Riverside, portals, signs/boards |
 | `patchnotes.c` | The one-time patch notes after an update: sorts the GitHub release text into pages (short unindented lines are headings, the lines under them are notes) |
 | `update.c`, `updcore.c`, `cacerts.c` | In-game updates: finds the newest GitHub release with a `MinersHaven3D...cia`, downloads, checks and installs it. `tools/update_test.py` tests the checks on a PC |
+| `ui.c`, `ui.h`, `ui_data.c` | The menu kit: framed panels, signs, buttons, rows, tabs, switches, icons and title letters in each world's look. Build every menu from it (how-to at the top of `ui.h`). `ui_data.c` is generated: `python3 tools/make_ui.py source/ui_data.c source/ui_data.h`, icons in `tools/ui_icons.py` |
 | `title.c`, `saveslots.c`, `settings.c`, `npcui.c`, `font*.c` | Title screen, unlimited save slots (`saves/` and separate `coop/` list), settings, NPC dialogue box, the game font |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |
 

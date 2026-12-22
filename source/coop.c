@@ -2,6 +2,8 @@
 #include "coop.h"
 #include "net.h"
 #include "font.h"
+#include "ui.h"
+#include "scenery.h"
 #include <citro2d.h>
 #include <math.h>
 #include <stdio.h>
@@ -1285,28 +1287,28 @@ static int lobbyButtons(Btn* b) {
     int n = 0;
     switch (phase) {
     case CP_MENU:
-        b[n++] = (Btn){ 40, 92, 240, 30, "Host a game" };
-        b[n++] = (Btn){ 40, 128, 240, 30, "Join a game" };
-        b[n++] = (Btn){ 110, 200, 100, 26, "Back" };
+        b[n++] = (Btn){ 22, 36, 136, 82, "Host a game" };
+        b[n++] = (Btn){ 162, 36, 136, 82, "Join a game" };
+        b[n++] = (Btn){ 100, 193, 120, 34, "Back" };
         break;
     case CP_HOSTING: case CP_HANDSHAKE: case CP_JOIN_PENDING: case CP_SCAN_PENDING:
-        b[n++] = (Btn){ 110, 200, 100, 26, "Cancel" };
+        b[n++] = (Btn){ 100, 193, 120, 34, "Cancel" };
         break;
     case CP_JOINLIST:
-        for (int i = 0; i < hostN && i < 4; i++) b[n++] = (Btn){ 20, 52 + i * 34, 280, 30, "" };
-        b[n++] = (Btn){ 40, 200, 110, 26, "Refresh" };
-        b[n++] = (Btn){ 170, 200, 110, 26, "Back" };
+        for (int i = 0; i < hostN && i < 4; i++) b[n++] = (Btn){ 18, 35 + i * 39, 284, 37, "" };
+        b[n++] = (Btn){ 28, 193, 130, 34, "Refresh" };
+        b[n++] = (Btn){ 162, 193, 130, 34, "Back" };
         break;
     case CP_READY:
-        if (host) b[n++] = (Btn){ 40, 160, 240, 32, "Start mining!" };
-        b[n++] = (Btn){ 110, 200, 100, 26, "Leave" };
+        if (host) b[n++] = (Btn){ 40, 151, 240, 40, "Start mining!" };
+        b[n++] = (Btn){ 100, 193, 120, 34, "Leave" };
         break;
     case CP_PLAYING:
-        b[n++] = (Btn){ 40, 150, 240, 30, "Keep mining" };
-        b[n++] = (Btn){ 40, 190, 240, 30, "Leave co-op" };
+        b[n++] = (Btn){ 40, 151, 240, 40, "Keep mining" };
+        b[n++] = (Btn){ 85, 193, 150, 34, "Leave co-op" };
         break;
     case CP_MESSAGE:
-        b[n++] = (Btn){ 110, 190, 100, 30, "OK" };
+        b[n++] = (Btn){ 100, 184, 120, 38, "OK" };
         break;
     default: break;
     }
@@ -1798,7 +1800,6 @@ void coopOnCaveSwitched(int cave, u8 by) {
 //  Drawing
 // ---------------------------------------------------------------------------
 static u32 rgb(int r, int g, int b) { return C2D_Color32(r, g, b, 255); }
-static u32 rgba(int r, int g, int b, int a) { return C2D_Color32(r, g, b, a); }
 // Depth 0, like every other 2D helper and the font. On the title screen citro2d's own depth test
 // (GEQUAL) is still on, so rects at 0.5 hid all the text drawn on top of them (font = depth 0).
 static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(x, y, 0.0f, w, h, c); }
@@ -1818,24 +1819,6 @@ static void textC(const char* s, float cx, float y, float sc, u32 c) { fontDraw(
 #define RED        rgb(235, 110, 90)
 #define CYAN       rgb(120, 220, 255)
 
-static void panel(float x, float y, float w, float h) {
-    rect(x, y, w, h, WOOD_DARK);
-    rect(x + 2, y + 2, w - 4, h - 4, WOOD);
-    for (float yy = y + 9; yy < y + h - 4; yy += 11) rect(x + 3, yy, w - 6, 1, rgba(46, 29, 18, 90));   // planks
-    rect(x + 2, y + 2, w - 4, 1, WOOD_LIGHT);
-    // brass corner studs
-    rect(x + 4, y + 4, 3, 3, BRASS); rect(x + w - 7, y + 4, 3, 3, BRASS);
-    rect(x + 4, y + h - 7, 3, 3, BRASS); rect(x + w - 7, y + h - 7, 3, 3, BRASS);
-}
-
-static void button(const Btn* b, bool hot, const char* label) {
-    rect(b->x, b->y, b->w, b->h, hot ? BRASS : WOOD_DARK);
-    rect(b->x + 2, b->y + 2, b->w - 4, b->h - 4, hot ? rgb(150, 100, 52) : WOOD_LIGHT);
-    rect(b->x + 2, b->y + 2, b->w - 4, 2, hot ? rgb(240, 200, 110) : rgb(140, 98, 60));
-    float sc = b->h >= 30 ? 0.5f : 0.45f;
-    textC(label, b->x + b->w / 2.0f, b->y + (b->h - 14 * sc / 0.5f) / 2.0f, sc, hot ? rgb(255, 245, 220) : CREAM);
-}
-
 static void miniMiner(float x, float y, u32 shirt) {      // tiny miner icon for the lobby header
     rect(x + 2, y, 6, 3, BRASS);                // helmet
     rect(x + 4, y - 1, 2, 1, rgb(255, 240, 150));
@@ -1849,143 +1832,207 @@ static void dots(char* out, const char* base) {
     snprintf(out, 48, "%s%.*s", base, n, "...");
 }
 
-// One line of the lobby's player list (name NULL = an open slot)
-static void rosterRow(int row, const char* name, const char* tag, u32 color, int rebirths) {
-    float y = 64 + row * 20;
-    rect(36, y, 248, 18, name ? WOOD_DARK : rgba(46, 29, 18, 120));
-    if (!name) { textC("- open -", 160, y + 3, 0.34f, rgba(190, 165, 130, 140)); return; }
-    rect(42, y + 5, 8, 8, color);
-    char buf[48];
-    snprintf(buf, sizeof(buf), "%.20s%s", name, tag ? tag : "");
-    text(buf, 56, y + 2, 0.4f, CREAM);
-    snprintf(buf, sizeof(buf), "Rebirths %d", rebirths);
-    text(buf, 278 - fontWidth(buf, 0.34f), y + 3, 0.34f, DIM);
+// ---- the lobby (menu kit: ui.h, wearing the world of the picked co-op save) ----
+static u32 textCol(void) { return uiCol(UIC_TEXT); }
+static u32 dimCol(void)  { return uiCol(UIC_DIM); }
+static void line(float y, float sc, u32 c, const char* s) { uiTextFit(UI_CENTER, 160, y, sc, 288, c, "%s", s); }
+static void lobbyButton(const Btn* b, bool on, int icon) { uiButton(b->x, b->y, b->w, b->h, b->label, icon, on ? UIB_ON : UIB_IDLE); }
+
+// A player's card: their miner lit in their own color, name, host / you, rebirths (name NULL = an open spot)
+static void playerCardLobby(int slot, const char* name, const char* tag, u32 color, int rebirths, const int look[4]) {
+    float x = 18 + (slot & 1) * 144, y = 35 + (slot >> 1) * 49, w = 140, h = 47;
+    if (!name) {
+        uiWell(x, y, w, h);
+        uiIcon(UI_IC_PEOPLE, x + 14, y + 15, 1.0f, 0.25f + 0.1f * sinf(uiFrame() * 0.06f + slot));
+        text("Open spot", x + 44, y + 15, 0.42f, uiCol(UIC_OFF));
+        return;
+    }
+    uiRow(x, y, w, h, false);
+    rect(x + 1, y + 3, 3, h - 6, color);                                  // their color runs down the side
+    uiWell(x + 6, y + 3, 36, 41);
+    uiGlow(x + 24, y + 30, 22, color, 0.75f);
+    drawMinerPreview(x + 24, y + 43, 2, 0, look[0], look[1], look[2]);
+    uiTextFit(UI_LEFT, x + 48, y + 3, 0.46f, w - 54, textCol(), "%.20s", name);
+    uiText(UI_LEFT, x + 48, y + 18, 0.38f, color, "%s", tag);
+    uiText(UI_LEFT, x + 48, y + 30, 0.36f, dimCol(), "Rebirths %d", rebirths);
+}
+static void playerCards(void) {                                            // in color order, the host first
+    int slot = 0, look[4] = { 0 };
+    for (int c = 0; c < NUM_PCOL; c++) {
+        if ((host ? PCOL_BLUE : myColor) == c) {
+            mhcGetLook(look);
+            playerCardLobby(slot++, netLocalName(), host ? "You, the host" : "You", coopMyColor(), mhcRebirths(), look);
+        }
+        for (int i = 0; i < COOP_MATES; i++)
+            if (mates[i].used && mates[i].color == c)
+                playerCardLobby(slot++, mates[i].name, mates[i].id == NET_HOST_ID ? "The host" : "Teammate", coopMateColor(i), mates[i].rebirths, mates[i].look);
+    }
+    for (; slot < COOP_MAX_PLAYERS; slot++) playerCardLobby(slot, NULL, NULL, 0, 0, NULL);
+}
+static void waiting(const char* what) {                                    // "Connecting" and friends
+    uiGlow(160, 84, 60, uiCol(UIC_GLOW), 0.35f);
+    uiIcon(UI_IC_COOP, 144, 62 + floorf(sinf(frame * 0.08f) * 2), 2.0f, 1.0f);
+    line(104, 0.56f, textCol(), what);
+    uiWait(160, 134);
+}
+// Rings of signal spreading from the antenna
+static void rings(float cx, float cy) {
+    for (int k = 0; k < 3; k++) {
+        float t = fmodf(frame / 90.0f + k / 3.0f, 1.0f), r = 14 + t * 46;
+        u32 c = uiFade(uiCol(UIC_GLOW), 0.7f * (1 - t));
+        for (int i = 0; i < 28; i++) {
+            float a = i * 6.2832f / 28;
+            rect(floorf(cx + cosf(a) * r), floorf(cy + sinf(a) * r * 0.62f), 2, 2, c);
+        }
+    }
 }
 
 void coopDrawLobby(void) {
-    rect(0, 0, 320, 240, rgb(24, 16, 10));
-    panel(6, 6, 308, 228);
-    // header
-    miniMiner(98, 14, pcolU32(PCOL_BLUE));                // the four player colors: blue (host), red, green, purple
-    miniMiner(118, 14, pcolU32(PCOL_RED));
-    miniMiner(192, 14, pcolU32(PCOL_GREEN));
-    miniMiner(212, 14, pcolU32(PCOL_PURPLE));
-    float bob = sinf(frame * 0.15f) * 2.0f;
-    rect(150, 18 + bob, 20, 2, rgb(200, 200, 210));       // a little swinging pickaxe between them
-    rect(158, 14 + bob, 4, 10, rgb(130, 90, 50));
-    textC("CO-OP MINING", 160, 34, 0.6f, BRASS);
+    static int shown = -1, shownT;                                         // slides a new page of the lobby in
+    if (phase != shown) { shown = phase; shownT = 0; }
+    shownT++;
+    uiSetTheme(mhcCave());
+    uiScreen(320);
+    uiSign(160, 0, phase == CP_MESSAGE ? "Co-op" : phase == CP_JOINLIST ? "Pick a game" : phase == CP_READY ? "The crew" : "Co-op Mining", UI_IC_COOP);
 
     char buf[96];
     Btn b[8];
     int n = lobbyButtons(b);
-    if (sel >= n) sel = n - 1;
+    if (n && sel >= n) sel = n - 1;
+    float in = uiSlideIn(shownT, 14, 200);
 
     switch (phase) {
     case CP_MENU:
-        textC("2 to 4 3DS systems, local wireless", 160, 56, 0.42f, CREAM);
-        textC("Mine the same floor together. Hit a block", 160, 70, 0.38f, DIM);
-        textC("at the same time for a TANDEM STRIKE!", 160, 80, 0.38f, DIM);
-        textC("Difficulty scales with the number of players:", 160, 168, 0.38f, CREAM);
-        snprintf(buf, sizeof(buf), "2 players = x%d health ... %d players = x%d", COOP_SCALE_FOR(2), COOP_MAX_PLAYERS, COOP_SCALE_FOR(COOP_MAX_PLAYERS));
-        textC(buf, 160, 180, 0.36f, DIM);
-        for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
+        uiTile(b[0].x - in, b[0].y, b[0].w, b[0].h, "Host a game", "Others join you", UI_IC_HOST, sel == 0 ? UIB_ON : UIB_IDLE);
+        uiTile(b[1].x + in, b[1].y, b[1].w, b[1].h, "Join a game", "Look nearby", UI_IC_JOIN, sel == 1 ? UIB_ON : UIB_IDLE);
+        uiWell(22, 122, 276, 66);
+        line(125, 0.42f, textCol(), "2 to 4 consoles, local wireless");
+        for (int p = 2; p <= COOP_MAX_PLAYERS; p++) {                      // the rock gets tougher with every miner
+            float cx = 160 + (p - 3) * 90;
+            for (int i = 0; i < p; i++) uiIcon(UI_IC_PEOPLE, cx - p * 7 + i * 14 - 1, 141, 1.0f, 1.0f);
+            uiText(UI_CENTER, cx, 158, 0.38f, uiCol(UIC_GOLD), "x%d rock health", COOP_SCALE_FOR(p));
+        }
+        line(171, 0.38f, dimCol(), "Hit a block together for a TANDEM STRIKE!");
+        lobbyButton(&b[2], sel == 2, UI_KEY_B);
         break;
     case CP_HOSTING:
+        rings(160, 78);
+        uiGlow(160, 78, 40, uiCol(UIC_GLOW), 0.4f);
+        uiIcon(UI_IC_HOST, 144, 60, 2.0f, 1.0f);
         dots(buf, "Waiting for players");
-        textC(buf, 160, 70, 0.5f, CREAM);
-        snprintf(buf, sizeof(buf), "Your game: \"%s\"", netLocalName());
-        textC(buf, 160, 96, 0.42f, BRASS);
-        textC("On the other 3DS systems (up to 3), open", 160, 122, 0.38f, DIM);
-        textC("Co-op and pick \"Join a game\".", 160, 134, 0.38f, DIM);
-        snprintf(buf, sizeof(buf), "2-%d players: x2 to x%d health for ores and bosses", COOP_MAX_PLAYERS, COOP_SCALE_FOR(COOP_MAX_PLAYERS));
-        textC(buf, 160, 160, 0.4f, CREAM);
-        for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
+        line(112, 0.54f, textCol(), buf);
+        uiWell(28, 134, 264, 54);
+        snprintf(buf, sizeof(buf), "Your game: %s", netLocalName());
+        line(138, 0.44f, uiCol(UIC_TITLE), buf);
+        line(154, 0.38f, dimCol(), "On up to 3 other consoles, open Co-op");
+        line(167, 0.38f, dimCol(), "and pick \"Join a game\".");
+        lobbyButton(&b[0], true, UI_KEY_B);
         break;
-    case CP_SCAN_PENDING:
-        dots(buf, "Looking for games");
-        textC(buf, 160, 100, 0.5f, CREAM);
-        for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
-        break;
+    case CP_SCAN_PENDING: waiting("Looking for games"); lobbyButton(&b[0], true, UI_KEY_B); break;
+    case CP_HANDSHAKE:    waiting("Connecting");        lobbyButton(&b[0], true, UI_KEY_B); break;
+    case CP_STARTING:     waiting("Loading your co-op game"); break;
     case CP_JOIN_PENDING:
-        snprintf(buf, sizeof(buf), "Joining %s...", hosts[joinIdx].name);
-        textC(buf, 160, 100, 0.5f, CREAM);
-        for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
+        snprintf(buf, sizeof(buf), "Joining %.24s", hosts[joinIdx].name);
+        waiting(buf);
+        lobbyButton(&b[0], true, UI_KEY_B);
         break;
     case CP_JOINLIST:
         if (hostN == 0) {
-            textC("No games found nearby.", 160, 80, 0.5f, CREAM);
-            textC("Ask your friend to pick \"Host a game\",", 160, 108, 0.38f, DIM);
-            textC("then tap Refresh.", 160, 120, 0.38f, DIM);
+            uiGlow(160, 74, 50, uiCol(UIC_GLOW), 0.25f);
+            uiIcon(UI_IC_SIGNAL, 144, 54, 2.0f, 0.5f);
+            line(96, 0.56f, textCol(), "No games found nearby");
+            line(124, 0.42f, dimCol(), "Ask a friend to pick \"Host a game\",");
+            line(140, 0.42f, dimCol(), "then press Refresh.");
         }
         for (int i = 0; i < n; i++) {
-            if (i < hostN && i < 4) {
-                button(&b[i], i == sel, "");
-                text(hosts[i].name, b[i].x + 10, b[i].y + 3, 0.45f, i == sel ? rgb(255, 245, 220) : CREAM);
-                snprintf(buf, sizeof(buf), "%s  Floor %d  -  Rebirths %d  -  %d/%d players",
-                         mhcCaveName(hosts[i].cave), hosts[i].floor, hosts[i].rebirths,
-                         hosts[i].players ? hosts[i].players : 1, hosts[i].maxPlayers ? hosts[i].maxPlayers : COOP_MAX_PLAYERS);
-                text(buf, b[i].x + 10, b[i].y + 17, 0.32f, i == sel ? CREAM : DIM);
-            } else button(&b[i], i == sel, b[i].label);
+            if (i < hostN && i < 4) {                                      // a game: its world's colors and sign
+                const NetHostInfo* H = &hosts[i];
+                float x = b[i].x + uiSlideIn(shownT - i * 3, 12, 320), y = b[i].y;
+                int was = uiTheme(), now = H->players ? H->players : 1, max = H->maxPlayers ? H->maxPlayers : COOP_MAX_PLAYERS;
+                uiSetTheme(H->cave);
+                uiRow(x, y, b[i].w, b[i].h, i == sel);
+                uiEmblem(H->cave, x + 5, y + 2, 1.0f);
+                uiTextFit(UI_LEFT, x + 42, y + 3, 0.5f, 164, i == sel ? C2D_Color32(255, 255, 255, 255) : textCol(), "%.24s", H->name);
+                uiTextFit(UI_LEFT, x + 42, y + 20, 0.38f, 172, dimCol(), "%s, floor %d, rebirths %d", mhcCaveName(H->cave), H->floor, H->rebirths);
+                for (int p = 0; p < max && p < 4; p++) uiIcon(UI_IC_PEOPLE, x + b[i].w - 66 + p * 14, y + 3, 1.0f, p < now ? 1.0f : 0.2f);
+                uiText(UI_CENTER, x + b[i].w - 37, y + 20, 0.38f, dimCol(), "%d of %d", now, max);
+                if (i == sel) uiPointer(x - 1, y + b[i].h / 2);
+                uiSetTheme(was);
+            } else lobbyButton(&b[i], i == sel, i == n - 2 ? UI_IC_REFRESH : UI_KEY_B);
         }
-        break;
-    case CP_HANDSHAKE:
-        dots(buf, "Connecting");
-        textC(buf, 160, 100, 0.5f, CREAM);
-        for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
         break;
     case CP_READY: {
         int players = playersInGame();
-        snprintf(buf, sizeof(buf), "Players %d/%d   -   x%d health", players, COOP_MAX_PLAYERS, COOP_SCALE_FOR(players));
-        textC(buf, 160, 50, 0.45f, GREEN);
-        int row = 0;
-        // real names in color order (host first): the host's gets " (host)", your own " (You)"
-        for (int c = 0; c < NUM_PCOL; c++) {
-            if ((host ? PCOL_BLUE : myColor) == c)
-                rosterRow(row++, netLocalName(), host ? " (host)" : " (You)", coopMyColor(), mhcRebirths());
-            for (int i = 0; i < COOP_MATES; i++)
-                if (mates[i].used && mates[i].color == c)
-                    rosterRow(row++, mates[i].name, mates[i].id == NET_HOST_ID ? " (host)" : "", coopMateColor(i), mates[i].rebirths);
-        }
-        for (; row < COOP_MAX_PLAYERS; row++) rosterRow(row, NULL, NULL, 0, 0);
+        playerCards();
         if (host) {
-            if (linkedNotIntroduced() > 0) { dots(buf, "Someone is connecting"); textC(buf, 160, 146, 0.38f, BRASS); }
-            else if (players < COOP_MAX_PLAYERS) textC("More can join until you press Start", 160, 146, 0.36f, DIM);
-            else textC("The game is full!", 160, 146, 0.38f, GREEN);
-        } else { dots(buf, "Waiting for the host to start"); textC(buf, 160, 146, 0.4f, BRASS); }
-        for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
+            if (linkedNotIntroduced() > 0) { dots(buf, "Someone is connecting"); line(134, 0.42f, uiCol(UIC_TITLE), buf); }
+            else {
+                snprintf(buf, sizeof buf, players < COOP_MAX_PLAYERS ? "x%d rock health. More can still join." : "x%d rock health. The crew is full!", COOP_SCALE_FOR(players));
+                line(134, 0.42f, uiCol(UIC_GOOD), buf);
+            }
+            lobbyButton(&b[0], sel == 0, UI_IC_PICK);
+            lobbyButton(&b[1], sel == 1, UI_KEY_B);
+        } else {
+            uiWait(160, 136);
+            line(160, 0.46f, uiCol(UIC_TITLE), "Waiting for the host to start");
+            snprintf(buf, sizeof buf, "x%d rock health", COOP_SCALE_FOR(players));
+            line(176, 0.38f, dimCol(), buf);
+            lobbyButton(&b[0], true, UI_KEY_B);
+        }
         break;
     }
     case CP_PLAYING: {
+        static const char* const TIP[3][2] = { { "{L} + {UD}", "Up: ping a block. Down: Sell run!" }, { "{L} + {LR}", "Left: Nice! Right: Thanks!" }, { NULL, NULL } };
         snprintf(buf, sizeof(buf), "Mining with %s", coopPartnerName());
-        textC(buf, 160, 56, fontWidth(buf, 0.5f) > 290 ? 0.36f : 0.5f, GREEN);
-        snprintf(buf, sizeof(buf), "x%d health, %d players  -  Signal %d/3", hpMult, playersInGame(), netLinkQuality());
-        textC(buf, 160, 76, 0.36f, CREAM);
-        textC("L + Up: ping   L + Left: Nice!   L + Right: Thanks!", 160, 96, 0.34f, DIM);
-        textC("L + Down: Sell run!   Trade ores on the Co-op tab", 160, 107, 0.34f, DIM);
-        textC(host ? "You pick the world and floor." : "The host picks the world and floor.", 160, 124, 0.36f, DIM);
-        textC("Rebirths and Boss Gong rematches need everyone.", 160, 135, 0.34f, DIM);
-        for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
+        line(36, 0.5f, uiCol(UIC_GOOD), buf);
+        for (int q = 0; q < 3; q++) rect(86 + q * 5, 60 - q * 3, 4, 5 + q * 3, q < netLinkQuality() ? uiCol(UIC_GOOD) : uiCol(UIC_OFF));
+        uiText(UI_LEFT, 108, 54, 0.40f, textCol(), "%d players, x%d rock health", playersInGame(), hpMult);
+        uiWell(22, 72, 276, 74);
+        for (int i = 0; TIP[i][0]; i++) {
+            uiHint(32, 77 + i * 17, UI_LEFT, TIP[i][0]);
+            uiText(UI_LEFT, 92, 77 + i * 17, 0.40f, textCol(), "%s", TIP[i][1]);
+        }
+        uiTextFit(UI_LEFT, 32, 112, 0.38f, 258, dimCol(), "%s", host ? "You pick the world. Trade on the Co-op tab." : "The host picks the world. Trade on the Co-op tab.");
+        uiTextFit(UI_LEFT, 32, 126, 0.38f, 258, dimCol(), "Rebirths and Boss Gong rematches need everyone.");
+        lobbyButton(&b[0], sel == 0, UI_IC_PICK);
+        lobbyButton(&b[1], sel == 1, UI_IC_DOOR);
         break;
     }
-    case CP_STARTING:
-        dots(buf, "Loading your co-op game");
-        textC(buf, 160, 100, 0.5f, CREAM);
-        break;
     case CP_MESSAGE:
-        textC(msgTitle, 160, 70, 0.55f, BRASS);
-        textC(msgText, 160, 104, 0.38f, CREAM);
-        for (int i = 0; i < n; i++) button(&b[i], i == sel, b[i].label);
+        uiGlow(160, 62, 46, uiCol(UIC_GLOW), 0.3f);
+        uiIcon(UI_IC_BELL, 144, 44, 2.0f, 1.0f);
+        uiTitle(UI_CENTER, 160, 80, 0, msgTitle);
+        {   // up to three lines, each centered
+            char l[3][64];
+            int k = 0;
+            const char* p = msgText;
+            for (; *p && k < 3; k++) {
+                int len = 0, cut = 0;
+                while (*p == ' ') p++;
+                while (p[len] && len < 63) {
+                    snprintf(l[k], sizeof l[k], "%.*s", len + 1, p);
+                    if (fontWidthC(l[k], 0.46f, textCol()) > 260) break;
+                    len++;
+                    if (!p[len] || p[len] == ' ') cut = len;
+                }
+                if (!cut) cut = len;
+                snprintf(l[k], sizeof l[k], "%.*s", cut, p);
+                line(116 + k * 18, 0.46f, textCol(), l[k]);
+                p += cut;
+            }
+        }
+        lobbyButton(&b[0], true, UI_KEY_A);
         break;
     default: break;
     }
 }
 
 void coopDrawLobbyTop(void) {
-    rect(100, 70, 200, 100, rgba(0, 0, 0, 150));
-    panel(104, 74, 192, 92);
-    textC("CO-OP MINING", 200, 90, 0.6f, BRASS);
-    textC("Local wireless - 2 to 4 players", 200, 116, 0.4f, CREAM);
-    textC("Use the Touch Screen", 200, 136, 0.38f, DIM);
+    uiSetTheme(mhcCave());
+    uiPanel(84, 66, 232, 108);
+    uiSign(200, 58, "Co-op Mining", UI_IC_COOP);
+    uiText(UI_CENTER, 200, 106, 0.46f, textCol(), "Local wireless, 2 to 4 players");
+    uiHint(200, 134, UI_CENTER, "{TOUCH} Use the touch screen");
 }
 
 // ---------------------------------------------------------------------------

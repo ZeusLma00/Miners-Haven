@@ -19,16 +19,11 @@
 // little in front of it and the crystal 3D further out.
 #include "title.h"
 #include "sound.h"
+#include "ui.h"
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
-#ifdef SCENERY_PREVIEW
-float fontDraw(const char* s, float x, float y, float scale, u32 color);
-float fontWidth(const char* s, float scale);
-float fontWidthC(const char* s, float scale, u32 color);
-#else
 #include "font.h"
-#endif
 
 #define T_FADEIN     24
 #define T_HIT1       30
@@ -69,12 +64,7 @@ static void R(float x, float y, float w, float h, int r, int g, int b, int a) {
 
 // ---- stereo 3D (titleDrawTopEye): each layer is shifted sideways per eye ----
 static float curEye;                  // -slider (left eye) .. +slider (right eye), 0 = flat
-#ifdef SCENERY_PREVIEW
-void previewViewShift(float dx);      // tools/title_preview.c
-static void viewShift(float dx) { previewViewShift(dx); }
-#else
 static void viewShift(float dx) { C2D_ViewReset(); if (dx != 0.0f) C2D_ViewTranslate(dx, 0.0f); }
-#endif
 // depth = pixels of shift at full slider: < 0 floats out of the screen, 0 = on it
 static void layer(float depth) { viewShift(floorf(curEye * depth + 0.5f)); }
 
@@ -237,6 +227,7 @@ static void drawLetter(const Letter* L, float ox, float oy, float s, int depth, 
 enum { PH_INTRO, PH_IDLE, PH_LEAVE, PH_DONE, PH_SLOTS, PH_MENU, PH_COOP };
 static bool menuOn;                 // title menu block (end of file): set by titleEnableMenu()
 static int  menuSel, menuT, menuPick = TM_NONE;
+static int  menuCol = TM_COOP;      // Co-op or Settings: where Down from Play goes back to
 static bool inputEaten;             // the menu used this frame's buttons: the slot picker skips them
 static TitleInfo info;
 
@@ -343,6 +334,7 @@ void titleStart(const TitleInfo* in) {
     skyFade = msgT = 0;
 }
 
+int  titleWorld(void) { return skyWorld >= 0 && skyWorld <= 4 ? skyWorld : info.world; }
 bool titleActive(void) { return phase != PH_DONE; }
 bool titleIntroDone(void) { return phase != PH_INTRO; }
 
@@ -807,83 +799,85 @@ void titleDrawTopEye(float eye) {
 // ===================================================================
 //  Bottom screen: the miner's cave chamber
 // ===================================================================
-static void drawChamber(int light, int frame) {
-    // rock wall, banded darker toward the floor
-    for (int row = 0; row < 12; row++)
-        for (int col = 0; col < 11; col++) {
-            float x = col * 32 - (row % 2 ? 16 : 0), y = row * 20;
-            int l = light * (256 - row * 9) / 256;
-            rockTile(x, y, 32, 20, hash2(col, row, 21) % 3, l);
-        }
-    // five world ores set into the walls
-    static const int ox[5] = { 44, 262, 86, 214, 248 }, oy[5] = { 118, 122, 166, 150, 176 };
-    for (int w = 0; w < 5; w++) {
-        oreBlock(ox[w], oy[w], w, 18, w);
-        int ph = (frame + w * 37) % 120;
-        if (ph < 24 && light > 120) sparkle(ox[w] + 4 + (w * 5) % 9, oy[w] + 3 + (w * 3) % 7, (24 - ph) * 10, 2);
+#define GROUND 204                // where the rails run
+static void minecart(float x, float y, int world) {       // on the rails, heaped with that world's ore
+    const unsigned char (*o)[3] = WORLD_ORE[world];
+    for (int k = 0; k < 9; k++) {
+        unsigned h = hash2(k, world, 77);
+        float bx = x + 4 + k * 4, by = y - 5 - (k > 1 && k < 7 ? 4 : 0) - h % 3;
+        R(bx - 1, by - 1, 9, 9, OUTLINE, 255);
+        R(bx, by, 7, 7, o[0][0], o[0][1], o[0][2], 255);
+        R(bx, by, 7, 2, o[1][0], o[1][1], o[1][2], 255);
+        R(bx + 4, by + 3, 3, 4, o[2][0], o[2][1], o[2][2], 255);
     }
-    // wooden supports: two posts and a beam
-    int lw = light;
-    R(14, 30, 14, 172, 110 * lw / 256, 70 * lw / 256, 40 * lw / 256, 255);
-    R(16, 30, 4, 172, 150 * lw / 256, 95 * lw / 256, 55 * lw / 256, 255);
-    R(292, 30, 14, 172, 110 * lw / 256, 70 * lw / 256, 40 * lw / 256, 255);
-    R(294, 30, 4, 172, 150 * lw / 256, 95 * lw / 256, 55 * lw / 256, 255);
-    R(0, 22, 320, 12, 110 * lw / 256, 70 * lw / 256, 40 * lw / 256, 255);
-    R(0, 22, 320, 3, 186 * lw / 256, 128 * lw / 256, 76 * lw / 256, 255);
-    R(0, 33, 320, 2, 50, 32, 20, 255);
-    // lantern hanging from the beam
-    float sw = 1.5f * sinf(frame * 0.04f);
-    R(60 + sw * 0.5f, 35, 1, 12, 60, 60, 66, 255);
-    R(55 + sw, 47, 11, 13, 70, 70, 80, 255);
-    R(57 + sw, 49, 7, 9, 255, 220, 130, 255);
-    R(59 + sw, 51, 3, 4, 255, 250, 210, 255);
-    int flick = 14 + (int)(3 * sinf(frame * 0.3f) + 3 * sinf(frame * 0.71f));
-    glow(60 + sw, 54, 64, 255, 180, 90, flick);
-    // ground
-    R(0, 198, 320, 42, 66 * light / 256, 50 * light / 256, 44 * light / 256, 255);
-    R(0, 198, 320, 2, 98 * light / 256, 76 * light / 256, 60 * light / 256, 255);
-    for (int k = 0; k < 14; k++) {
-        unsigned h = hash2(k, 4, 9);
-        R(h % 320, 204 + (h >> 4) % 30, 3 + h % 4, 2, 50 * light / 256, 38 * light / 256, 34 * light / 256, 255);
+    R(x - 1, y - 1, 48, 5, OUTLINE, 255);
+    R(x, y, 46, 3, 150, 156, 172, 255); R(x, y, 46, 1, 214, 220, 232, 255);
+    for (int k = 0; k < 16; k++) {                         // the tub narrows toward the wheels
+        float in = 1 + k / 4;
+        R(x + in, y + 3 + k, 46 - in * 2, 1, OUTLINE, 255);
+        R(x + in + 1, y + 3 + k, 44 - in * 2, 1, k == 15 ? 62 : 104 - k * 2, k == 15 ? 40 : 68 - k, k == 15 ? 26 : 42 - k, 255);
     }
-    // mine cart rails along the floor
-    R(0, 214, 320, 2, 120 * light / 256, 124 * light / 256, 136 * light / 256, 255);
-    for (int x = 4; x < 320; x += 18) R(x, 216, 10, 3, 90 * light / 256, 60 * light / 256, 36 * light / 256, 255);
+    for (int k = 0; k < 3; k++) { R(x + 9 + k * 13, y + 3, 3, 15, 84, 88, 104, 255); R(x + 9 + k * 13, y + 3, 1, 15, 140, 146, 162, 255); }
+    for (int k = 0; k < 2; k++) {
+        float wx = x + 8 + k * 22;
+        R(wx, y + 17, 9, 9, OUTLINE, 255); R(wx + 1, y + 18, 7, 7, 92, 96, 112, 255); R(wx + 1, y + 18, 7, 2, 150, 156, 172, 255); R(wx + 3, y + 20, 3, 3, 40, 40, 50, 255);
+    }
 }
 
-static void drawButton(float cx, float cy, int pulse, bool flash) {
-    const char* s = "Press A / START";
-    float w = 200, h = 30, x = cx - w / 2, y = cy - h / 2;
-    R(x - 1, y + 3, w + 2, h, SHADOW, 180);
-    R(x - 2, y - 2, w + 4, h + 4, OUTLINE, 255);
-    R(x, y, w, h, 150, 95, 55, 255);
-    R(x, y, w, 3, 186, 128, 76, 255);
-    R(x, y + h - 3, w, 3, 110, 70, 40, 255);
-    R(x + 2, y + 2, 4, 4, GOLD_DK, 255);                          // brass corners
-    R(x + w - 6, y + 2, 4, 4, GOLD_DK, 255);
-    R(x + 2, y + h - 6, 4, 4, GOLD_DK, 255);
-    R(x + w - 6, y + h - 6, 4, 4, GOLD_DK, 255);
-    int g = 200 + pulse / 5;
-    u32 col = flash ? C2D_Color32(255, 255, 255, 255) : C2D_Color32(255, g, 120 + pulse / 3, 255);
-    float tw = fontWidth(s, 0.62f);
-    fontDraw(s, cx - tw / 2, y + 5, 0.62f, col);
-    // little arrows that nudge toward the text
-    float nudge = 2.0f * sinf(idleT * 0.12f);
-    for (int k = 0; k < 4; k++) {
-        R(x - 14 + nudge + k, cy - 4 + k, 1, 8 - 2 * k, GOLD_HI, 255);
-        R(x + w + 13 - nudge - k, cy - 4 + k, 1, 8 - 2 * k, GOLD_HI, 255);
+// The whole bottom screen: the shown world's rock in its frame, rails along the floor, a lantern
+static void drawChamber(int light, int frame, bool busy, bool rails) {
+    int world = titleWorld();
+    uiSetTheme(world);
+    uiScreen(320);
+    if (rails) {                                           // the floor, and the mine cart rails
+        R(10, GROUND - 2, 300, 32, 0, 0, 0, 90);
+        R(10, GROUND - 2, 300, 1, 255, 236, 200, 40);
+        for (int x = 14; x < 304; x += 18) { R(x, GROUND + 12, 11, 4, 40, 26, 18, 255); R(x, GROUND + 12, 11, 1, 124, 84, 50, 255); }
+        R(10, GROUND + 10, 300, 2, 132, 138, 152, 255); R(10, GROUND + 10, 300, 1, 196, 202, 216, 255);
+        minecart(252, GROUND - 14, world);
     }
-    if (flash) R(x, y, w, h, 255, 255, 240, 110);
+    if (!busy) {                                           // the five worlds' ores, set into the wall
+        static const int ox[5] = { 30, 268, 44, 250, 274 }, oy[5] = { 104, 92, 148, 134, 164 };
+        for (int w = 0; w < 5; w++) {
+            oreBlock(ox[w], oy[w], w, 18, w);
+            int ph = (frame + w * 37) % 120;
+            if (ph < 24 && light > 120) sparkle(ox[w] + 4 + (w * 5) % 9, oy[w] + 3 + (w * 3) % 7, (24 - ph) * 10, 2);
+        }
+    }
+    if (light < 230) R(0, 0, 320, 240, 0, 0, 0, (230 - light) * 170 / 110);
+    if (!busy) {                                           // the lantern on its chain
+        float sw = 1.5f * sinf(frame * 0.04f);
+        for (int k = 0; k < 4; k++) R(50 + sw * k / 4, 11 + k * 4, 2, 3, 120, 100, 70, 255);
+        float lx = floorf(43 + sw), fl = 0.85f + 0.09f * sinf(frame * 0.3f) + 0.06f * sinf(frame * 0.71f);
+        uiGlow(lx + 8, 38, 78, C2D_Color32(255, 180, 90, 255), 0.55f * fl);
+        R(lx + 3, 26, 10, 3, OUTLINE, 255); R(lx + 4, 26, 8, 2, GOLD, 255);
+        R(lx, 29, 16, 19, OUTLINE, 255);
+        R(lx + 1, 30, 14, 2, GOLD_MID, 255); R(lx + 1, 45, 14, 2, GOLD_DK, 255);
+        R(lx + 2, 32, 12, 13, 255, 206, 110, 255); R(lx + 4, 35, 8, 9, 255, 238, 170, 255); R(lx + 6, 38, 4, 5, 255, 255, 236, 255);
+        R(lx + 5, 32, 1, 13, 130, 84, 30, 255); R(lx + 10, 32, 1, 13, 130, 84, 30, 255);
+        uiGlow(lx + 8, 40, 22, C2D_Color32(255, 220, 150, 255), 0.5f * fl);
+    }
+}
+
+static void drawButton(float cx, float cy, bool flash) {
+    uiButton(cx - 104, cy - 22, 208, 44, "", UI_IC_NONE, flash ? UIB_DOWN : UIB_ON);
+    float y = floorf(cy - 11 + (flash ? 3 : 0));
+    u32 c = C2D_Color32(255, 255, 255, 255);
+    float w1 = fontWidth("Press", 0.62f), w2 = fontWidth("or", 0.5f), w = w1 + 8 + 15 + 8 + w2 + 8 + 40, x = floorf(cx - w / 2);
+    fontDraw("Press", x, y, 0.62f, c);
+    uiIcon(UI_KEY_A, x + w1 + 8, y + 1, 1.0f, 1.0f);
+    fontDraw("or", x + w1 + 31, y + 1, 0.5f, c);
+    uiIcon(UI_KEY_START, x + w1 + 39 + w2, y + 1, 1.0f, 1.0f);
 }
 
 // ===================================================================
 //  Save slot picker (bottom screen)
 // ===================================================================
 #define CARD_X   14
-#define CARD_W  292
-#define CARD_H   50
-#define CARD_Y0  30
-#define CARD_GAP 58
+#define CARD_W  292           // 10 less with a scroll bar
+#define CARD_H   53
+#define CARD_Y0  35
+#define CARD_GAP 55
 #define CARD_ROWS 3           // cards on screen at once; the list scrolls
 
 static int nRows(void) { return nSlots + 1; }                        // + the "New Game" row
@@ -956,13 +950,14 @@ static void chooseSlot(void (*play)(int)) {
 }
 
 // Dialog buttons drawn by drawAsk(): left = confirm, right = cancel
-#define ASK_Y   86
-#define BTN_Y  (ASK_Y + 46)
+#define ASK_Y   64
+#define BTN_Y  (ASK_Y + 72)
+#define BTN_AH  34
 static bool inBox(int tx, int ty, float x, float y, float w, float h) {
     return tx >= x && tx < x + w && ty >= y && ty < y + h;
 }
-// scroll arrows at the right edge of the header / footer
-#define ARROW_X 268
+// scroll arrows beside the sign and the hints
+#define ARROW_X 266
 static bool canUp(void)   { return scrollTop > 0; }
 static bool canDown(void) { return scrollTop + CARD_ROWS < nRows(); }
 
@@ -982,7 +977,7 @@ void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
                 if (play) play(SFX_CURSOR);
                 return;
             }
-            if (tapped < 0 && canDown() && inBox(tx, ty, ARROW_X - 6, 202, 52, 18)) {    // page down
+            if (tapped < 0 && canDown() && inBox(tx, ty, ARROW_X - 6, 200, 52, 28)) {    // page down
                 scrollTop += CARD_ROWS; slotSel = scrollTop; keepVisible();
                 if (play) play(SFX_CURSOR);
                 return;
@@ -1001,8 +996,8 @@ void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
             else if (play) play(SFX_DENY);
         }
     } else if (slotMode == SS_DELETE_ASK || slotMode == SS_COPY_ASK) {
-        bool yes = (keys & TK_Y) || (tap && inBox(tx, ty, 40, BTN_Y, 112, 26));
-        bool no  = (keys & (TK_B | TK_A)) || (tap && inBox(tx, ty, 168, BTN_Y, 112, 26));
+        bool yes = (keys & TK_Y) || (tap && inBox(tx, ty, 38, BTN_Y, 118, BTN_AH));
+        bool no  = (keys & (TK_B | TK_A)) || (tap && inBox(tx, ty, 164, BTN_Y, 118, BTN_AH));
         if (yes && S) {
             if (slotMode == SS_DELETE_ASK) {
                 pendAct = TSA_DELETE; pendA = S->id; pendB = -1;
@@ -1021,158 +1016,95 @@ void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
     }
 }
 
-// A wooden plank with brass corners (same look as the Press A button)
-static void plank(float x, float y, float w, float h, int lit) {
-    R(x - 1, y + 3, w + 2, h, SHADOW, 160);
-    R(x - 2, y - 2, w + 4, h + 4, OUTLINE, 255);
-    R(x, y, w, h, 150 * lit / 256, 95 * lit / 256, 55 * lit / 256, 255);
-    R(x, y, w, 3, 186 * lit / 256, 128 * lit / 256, 76 * lit / 256, 255);
-    R(x, y + h - 3, w, 3, 110 * lit / 256, 70 * lit / 256, 40 * lit / 256, 255);
-    for (int k = 0; k < 6; k++) {                                  // wood grain
-        unsigned hh = hash2((int)x + k, (int)y, 31);
-        R(x + 8 + hh % (int)(w - 30), y + 7 + (hh >> 5) % (int)(h - 14), 10 + hh % 18, 1,
-          120 * lit / 256, 76 * lit / 256, 44 * lit / 256, 255);
-    }
-    R(x + 2, y + 2, 4, 4, GOLD_DK, 255);
-    R(x + w - 6, y + 2, 4, 4, GOLD_DK, 255);
-    R(x + 2, y + h - 6, 4, 4, GOLD_DK, 255);
-    R(x + w - 6, y + h - 6, 4, 4, GOLD_DK, 255);
-}
-
-static void goldFrame(float x, float y, float w, float h, int a) {
-    R(x - 4, y - 4, w + 8, 2, GOLD_HI, a);
-    R(x - 4, y + h + 2, w + 8, 2, GOLD_HI, a);
-    R(x - 4, y - 4, 2, h + 8, GOLD_HI, a);
-    R(x + w + 2, y - 4, 2, h + 8, GOLD_HI, a);
-}
-
-static void textC(const char* s, float cx, float y, float sc, u32 col) {
-    fontDraw(s, cx - fontWidthC(s, sc, col) / 2, y, sc, col);
-}
-
-static void drawCard(int row, float x, float y) {
+static void drawCard(int row, float x, float y, float w) {
     const TitleSlot* S = rowSlot(row);
-    bool sel = row == slotSel;
+    bool sel = row == slotSel, ok = S && S->used && !S->damaged;
     bool chosen = phase == PH_LEAVE && sel;
-    int pulse = (int)(127 + 127 * sinf(idleT * 0.12f));
+    int was = uiTheme(), world = ok && S->world >= 0 && S->world <= 4 ? S->world : was;
+    uiSetTheme(world);                                             // each card wears its own world
+    if (sel) uiGlow(x + w / 2, y + CARD_H / 2, w * 0.55f, uiCol(UIC_GLOW), 0.22f);
+    uiRow(x, y, w, CARD_H, sel);
+    if (chosen && (leaveT / 3) % 2 == 0 && leaveT < 14) R(x + 2, y + 2, w - 4, CARD_H - 4, 255, 255, 240, 120);
 
-    plank(x, y, CARD_W, CARD_H, sel ? 256 : 200);
-    if (sel) goldFrame(x, y, CARD_W, CARD_H, 150 + pulse / 3);
-    if (chosen && (leaveT / 3) % 2 == 0 && leaveT < 14) R(x, y, CARD_W, CARD_H, 255, 255, 240, 120);
+    // that save's miner in a niche lit by the world's light (or a plus)
+    uiWell(x + 6, y + 4, 42, 45);
+    if (ok) {
+        uiGlow(x + 27, y + 34, 24, uiCol(UIC_GLOW), 0.5f);
+        drawMinerPreview(x + 27, y + 47, 2, sel && phase == PH_SLOTS ? idleT : 0, S->look[0], S->look[1], S->look[2]);
+    } else uiIcon(S ? UI_IC_CROSS : UI_IC_PLUS, x + 11, y + 10 + (sel ? floorf(sinf(idleT * 0.12f) * 1.5f) : 0), 2.0f, 1.0f);
 
-    // save number tab ("+" on the New Game card)
-    char num[8];
-    if (S) snprintf(num, sizeof num, "%d", S->id);
-    else snprintf(num, sizeof num, "+");
-    R(x + 6, y + 6, 22, CARD_H - 12, 46, 26, 18, 200);
-    R(x + 7, y + 7, 20, 2, GOLD_DK, 255);
-    float ns = strlen(num) >= 3 ? 0.40f : strlen(num) == 2 ? 0.52f : 0.62f;
-    textC(num, x + 17, y + 13 + (0.62f - ns) * 14, ns, C2D_Color32(255, 220, 110, 255));
-
-    // portrait niche: that save's miner, or an empty dark hollow
-    float px = x + 34, py = y + 3, pw = 34, ph = CARD_H - 6;
-    R(px, py, pw, ph, 30, 22, 20, 255);
-    R(px, py, pw, 2, 18, 12, 10, 255);
-    if (S && S->used && !S->damaged) {
-        const unsigned char* oc = WORLD_ORE[S->world < 0 || S->world > 4 ? 0 : S->world][0];
-        R(px, py + ph - 6, pw, 6, oc[0] / 3, oc[1] / 3, oc[2] / 3, 255);   // world-tinted floor
-        int pose = sel && phase == PH_SLOTS ? idleT : 0;
-        drawMinerPreview(px + pw / 2, py + ph - 2, 2, pose, S->look[0], S->look[1], S->look[2]);
-    } else {
-        R(px + 11, py + 19, 12, 3, 160, 130, 90, 220);                   // a chalk "+"
-        R(px + 15, py + 15, 4, 11, 160, 130, 90, 220);
-    }
-
-    float tx = x + 76;
-    u32 white = C2D_Color32(255, 244, 220, 255), dim = C2D_Color32(230, 205, 170, 255);
+    float tx = x + 56, tw = w - 56 - 46;
+    u32 text = sel ? C2D_Color32(255, 255, 255, 255) : uiCol(UIC_TEXT), dim = uiCol(UIC_DIM);
     if (!S) {
-        fontDraw(pickerCoop ? "New Co-op Game" : "New Game", tx, y + 8, 0.58f, white);
-        fontDraw(pickerCoop ? "A fresh co-op miner, its own save" : "Start a fresh miner in a new save", tx, y + 28, 0.38f, dim);
+        uiTitle(UI_LEFT, tx, y + 3, 0, pickerCoop ? "New Co-op Game" : "New Game");
+        uiTextFit(UI_LEFT, tx, y + 30, 0.42f, w - 64, dim, pickerCoop ? "A fresh co-op miner, its own save" : "Start a fresh miner in a new save");
     } else if (S->damaged) {
-        fontDraw("Damaged save", tx, y + 8, 0.58f, C2D_Color32(255, 150, 130, 255));
-        fontDraw("Can't be read. Playing starts fresh.", tx, y + 28, 0.38f, dim);
+        uiTitleCol(UI_LEFT, tx, y + 3, 0, uiCol(UIC_BAD), "Damaged save");
+        uiTextFit(UI_LEFT, tx, y + 30, 0.42f, w - 64, dim, "Can't be read. Playing starts fresh.");
     } else {
-        fontDraw(S->name, tx, y + 4, 0.56f, white);
-        fontDraw(S->line1, tx, y + 21, 0.38f, dim);
-        fontDraw(S->line2, tx, y + 34, 0.38f, dim);
-        oreBlock(x + CARD_W - 32, y + 15, S->world, 18, row * 7 + 3);    // the world's ore
-        int ph2 = (idleT + row * 41) % 140;
-        if (ph2 < 20 && sel) sparkle(x + CARD_W - 26 + (row * 5) % 7, y + 19, (20 - ph2) * 12, 2);
+        uiTitle(UI_LEFT, tx, y - 2, 0, S->name);
+        uiTextFit(UI_LEFT, tx, y + 24, 0.42f, tw, text, "%s", S->line1);
+        uiTextFit(UI_LEFT, tx, y + 36, 0.38f, tw, dim, "%s", S->line2);
+        uiEmblem(S->world, x + w - 41, y + 6, 1.0f);
+        uiText(UI_CENTER, x + w - 25, y + 37, 0.36f, dim, "Save %d", S->id);
     }
-
-    if (sel && phase == PH_SLOTS) {               // nudging arrow on the left
-        float nudge = 2.0f * sinf(idleT * 0.15f);
-        for (int k = 0; k < 4; k++) R(x - 10 + nudge + k, y + CARD_H / 2 - 4 + k, 1, 8 - 2 * k, GOLD_HI, 255);
-    }
+    if (sel && phase == PH_SLOTS) uiPointer(x - 1, y + CARD_H / 2);
+    uiSetTheme(was);
 }
 
-static void drawAsk(const char* title, const char* line, const char* yes) {
-    R(0, 0, 320, 240, 0, 0, 0, 140);
-    plank(28, ASK_Y, 264, 76, 256);
-    textC(title, 160, ASK_Y + 7, 0.56f, C2D_Color32(255, 230, 150, 255));
-    textC(line, 160, ASK_Y + 26, 0.38f, C2D_Color32(240, 220, 190, 255));
-    R(40, BTN_Y, 112, 26, 120, 40, 34, 255);
-    R(40, BTN_Y, 112, 2, 190, 80, 64, 255);
-    textC(yes, 96, BTN_Y + 5, 0.44f, C2D_Color32(255, 240, 220, 255));
-    R(168, BTN_Y, 112, 26, 70, 52, 40, 255);
-    R(168, BTN_Y, 112, 2, 120, 92, 70, 255);
-    textC("B  Keep", 224, BTN_Y + 5, 0.44f, C2D_Color32(255, 240, 220, 255));
+static void drawAsk(const char* title, const char* line, const char* yes, int icon) {
+    uiShade(320, 240, 1.0f);
+    uiPanel(20, ASK_Y - 8, 280, 128);
+    uiTitle(UI_CENTER, 160, ASK_Y + 6, 0, title);
+    uiText(UI_CENTER, 160, ASK_Y + 40, 0.46f, uiCol(UIC_TEXT), "%s", line);
+    uiButton(38, BTN_Y, 118, BTN_AH, yes, icon, UIB_IDLE);
+    uiButton(164, BTN_Y, 118, BTN_AH, "Keep it", UI_KEY_B, UIB_ON);
 }
 
 // little gold triangle pointing up (dir -1) or down (dir 1)
 static void arrowTri(float cx, float cy, int dir, int a) {
     for (int k = 0; k < 6; k++) {
         float w = 2 + k * 2;
-        R(cx - w / 2, cy + (dir < 0 ? k : 5 - k), w, 1, GOLD_HI, a);
+        C2D_DrawRectSolid(cx - w / 2, cy + (dir < 0 ? k : 5 - k), 0, w, 1, uiFade(uiCol(UIC_GLOW), a / 255.0f));
     }
 }
 
 static void drawSlotPicker(void) {
-    R(0, 0, 320, 240, 0, 0, 0, 110);              // dim the chamber behind the cards
-    // header
-    plank(80, 4, 160, 20, 256);
-    textC(pickerCoop ? "Co-op Saves" : "Choose a Save", 160, 6, 0.46f,
-          pickerCoop ? C2D_Color32(150, 220, 255, 255) : C2D_Color32(255, 230, 140, 255));
-    {   // how many saves this list has, small on the left
-        char cnt[24];
-        snprintf(cnt, sizeof cnt, nSlots == 1 ? "1 save" : "%d saves", nSlots);
-        fontDraw(cnt, 8, 9, 0.36f, C2D_Color32(230, 210, 180, 255));
-    }
+    bool bar = nRows() > CARD_ROWS;
     int bob = (idleT / 12) % 2;
-    if (canUp())   arrowTri(ARROW_X + 20, 9 - bob, -1, 255);
+    uiSign(160, 0, pickerCoop ? "Co-op Saves" : "Choose a Save", pickerCoop ? UI_IC_COOP : UI_IC_NONE);
+    if (canUp()) arrowTri(ARROW_X + 20, 21 - bob, -1, 255);
     for (int i = 0; i < CARD_ROWS && scrollTop + i < nRows(); i++) {
         // cards slide in from the right, one after another, when the picker opens
-        int d = phase == PH_SLOTS ? slotT - i * 4 : 99;
-        float slide = d >= 12 ? 0 : d <= 0 ? 330 : 330 * (1.0f - d / 12.0f) * (1.0f - d / 12.0f);
-        drawCard(scrollTop + i, CARD_X + slide, CARD_Y0 + i * CARD_GAP);
+        float slide = phase == PH_SLOTS ? uiSlideIn(slotT - i * 4, 14, 330) : 0;
+        drawCard(scrollTop + i, CARD_X + slide, CARD_Y0 + i * CARD_GAP, CARD_W - (bar ? 10 : 0));
     }
-    if (canDown()) arrowTri(ARROW_X + 20, 206 + bob, 1, 255);
-    if (nRows() > CARD_ROWS) {                    // scroll bar on the far right
-        float h = 168.0f * CARD_ROWS / nRows(), y = CARD_Y0 + 168.0f * scrollTop / nRows();
-        R(312, CARD_Y0, 3, 168, 0, 0, 0, 120);
-        R(312, y, 3, h, GOLD_HI, 220);
-    }
-    // footer hints / note
-    const char* hint = pickerCoop ? "A  Pick    X  Delete    Y  Copy    B  Back"
-                                  : "A  Play    X  Delete    Y  Copy    B  Back";
+    if (canDown()) arrowTri(ARROW_X + 20, 210 + bob, 1, 255);
+    if (bar) uiScroll(300, CARD_Y0, 3 * CARD_GAP - 2, scrollTop, CARD_ROWS, nRows());
+    // footer: the buttons, or what just happened
     if (msgT > 0) {
-        float w = fontWidth(msg, 0.42f);
-        R(160 - w / 2 - 8, 201, w + 16, 16, 30, 60, 30, 220);
-        textC(msg, 160, 202, 0.42f, C2D_Color32(190, 255, 170, 255));
+        float w = floorf(fontWidth(msg, 0.46f)) + 44;
+        uiRow(160 - w / 2, 201, w, 26, true);
+        uiIcon(UI_IC_CHECK, 160 - w / 2 + 8, 206, 1.0f, 1.0f);
+        uiText(UI_LEFT, 160 - w / 2 + 28, 206, 0.46f, uiCol(UIC_GOOD), "%s", msg);
+    } else {
+        uiHint(bar ? 146 : 160, 208, UI_CENTER, pickerCoop ? "{A} Pick   {X} Delete   {Y} Copy   {B} Back" : "{A} Play   {X} Delete   {Y} Copy   {B} Back");
     }
-    R(0, 220, 320, 20, 0, 0, 0, 150);
-    textC(hint, 160, 222, 0.40f, C2D_Color32(255, 236, 190, 255));
 
     const TitleSlot* S = rowSlot(slotSel);
     if (slotMode == SS_DELETE_ASK && S) {
         char t1[40];
         snprintf(t1, sizeof t1, "Delete Save %d?", S->id);
-        drawAsk(t1, "This miner is gone for good.", "Y  Delete");
+        drawAsk(t1, "This miner is gone for good.", "Delete", UI_KEY_Y);
     } else if (slotMode == SS_COPY_ASK && S) {
         char t1[40];
         snprintf(t1, sizeof t1, "Copy Save %d?", S->id);
-        drawAsk(t1, "The copy becomes a new save.", "Y  Copy");
+        drawAsk(t1, "The copy becomes a new save.", "Copy", UI_KEY_Y);
     }
+}
+
+static void drawVersion(void) {
+    if (info.version) uiText(UI_RIGHT, 304, 10, 0.36f, uiCol(UIC_DIM), "%s", info.version);
 }
 
 void titleDrawBottom(void) {
@@ -1185,17 +1117,18 @@ void titleDrawBottom(void) {
     if (shakeT > 0) { ox = shakeX() * 0.6f; oy = shakeY() * 0.6f; }
 
     R(0, 0, 320, 240, 0, 0, 0, 255);
-    drawChamber(light, frame);
+    bool busy = phase == PH_MENU || phase == PH_SLOTS || phase == PH_COOP || (phase == PH_LEAVE && chosenSlot >= 0);   // a menu covers the wall
+    drawChamber(light, frame, busy, phase != PH_SLOTS && !(phase == PH_LEAVE && chosenSlot >= 0));   // the save cards need the floor's room
 
     // daylight shaft from the broken ceiling
-    if (phase != PH_INTRO || t >= T_SHATTER) {
+    if (!busy && (phase != PH_INTRO || t >= T_SHATTER)) {
         float a = phase == PH_INTRO ? (t - T_SHATTER) / 30.0f : 1.0f;
         if (a > 1) a = 1;
         float day = sceneryDaylight();
         int sr = 255, sg = (int)(220 + 25 * day), sb = (int)(150 + 90 * day);
         for (int k = 0; k < 10; k++) {
             float y = k * 20, w = 90 + k * 9;
-            R(160 - w / 2, y, w, 20, sr, sg, sb, (int)((22 - k) * a));
+            R(160 - w / 2, y, w, 20, sr, sg, sb, (int)((16 - k) * a));
         }
     }
 
@@ -1204,7 +1137,8 @@ void titleDrawBottom(void) {
                                        (t >= T_HIT3 - 4 && t < T_HIT3 + 6));
     if (phase == PH_LEAVE) swing = (leaveT / 6) % 2 == 0;
     int pose = swing ? 190 : (phase == PH_INTRO ? 0 : frame);    // drawMinerPreview: 0 = raised, 190 = swung
-    drawMinerPreview(160 + ox, 198 + oy, 3, pose, info.look[0], info.look[1], info.look[2]);
+    if (phase == PH_MENU || phase == PH_COOP) drawMinerPreview(46, GROUND + 14, 2, pose, info.look[0], info.look[1], info.look[2]);   // makes room for the buttons
+    else if (!busy) drawMinerPreview(160 + ox, GROUND + 14 + oy, 3, pose, info.look[0], info.look[1], info.look[2]);
 
     drawChunks(true);
     drawParts(true, ox, oy);
@@ -1225,19 +1159,16 @@ void titleDrawBottom(void) {
     }
 
     // title UI
-    int pulse = (int)(127 + 127 * sinf(idleT * 0.09f));
     bool flash = phase == PH_LEAVE && (leaveT / 3) % 2 == 0 && leaveT < 14;
-    float bob = phase == PH_IDLE ? 1.5f * sinf(idleT * 0.09f) : 0;
-    if (phase != PH_IDLE || idleT > 6 || (idleT / 3) % 2) drawButton(160, 66 + bob, pulse, flash);
+    float drop = phase == PH_IDLE ? uiSlideIn(idleT, 16, -90) : 0;
+    drawButton(160, 74 + drop, flash);
     if (info.line[0]) {
-        float w = fontWidth(info.line, 0.42f);
-        R(160 - w / 2 - 6, 92, w + 12, 16, 0, 0, 0, 120);
-        fontDraw(info.line, 160 - w / 2, 93, 0.42f, C2D_Color32(255, 240, 200, 255));
+        float w = floorf(fontWidth(info.line, 0.42f)) + 28;
+        if (w > 288) w = 288;
+        uiRow(160 - w / 2, 106 + drop, w, 24, false);
+        uiTextFit(UI_CENTER, 160, 110 + drop, 0.42f, w - 20, uiCol(UIC_TEXT), "%s", info.line);
     }
-    if (info.version) {
-        float w = fontWidth(info.version, 0.36f);
-        fontDraw(info.version, 314 - w, 226, 0.36f, C2D_Color32(220, 210, 190, 255));
-    }
+    drawVersion();
 
     if (phase == PH_LEAVE && leaveT > 12)
         R(0, 0, 320, 240, 0, 0, 0, 255 * (leaveT - 12) / (LEAVE_LEN - 12));
@@ -1256,11 +1187,7 @@ void titleDrawFadeIn(int w) {
 //  thread may restyle titleDrawMenu(); keep the logic and the names.
 // ===================================================================
 static const char* const MENU_LABELS[TM_COUNT] = { "Play", "Co-op", "Settings", "Quit" };
-#define MENU_X   70
-#define MENU_W   180
-#define MENU_H   30
-#define MENU_Y0  56
-#define MENU_GAP 38
+static const struct { short x, y, w, h; } MENU_AT[TM_COUNT] = { { 22, 24, 276, 58 }, { 22, 86, 136, 50 }, { 162, 86, 136, 50 }, { 100, 140, 120, 36 } };
 
 void titleEnableMenu(bool on) { menuOn = on; }
 
@@ -1275,10 +1202,14 @@ void titleMenuInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
     int tapped = -1;
     if (keys & TK_TOUCH)
         for (int i = 0; i < TM_COUNT; i++)
-            if (inBox(tx, ty, MENU_X, MENU_Y0 + i * MENU_GAP, MENU_W, MENU_H)) tapped = i;
+            if (inBox(tx, ty, MENU_AT[i].x, MENU_AT[i].y, MENU_AT[i].w, MENU_AT[i].h)) tapped = i;
     int pick = -1;
-    if (keys & TK_UP)        { menuSel = (menuSel + TM_COUNT - 1) % TM_COUNT; if (play) play(SFX_CURSOR); }
-    else if (keys & TK_DOWN) { menuSel = (menuSel + 1) % TM_COUNT; if (play) play(SFX_CURSOR); }
+    // Play on top, Co-op and Settings side by side, Quit under them
+    if (keys & TK_UP)        { menuSel = menuSel == TM_PLAY ? TM_QUIT : menuSel == TM_QUIT ? menuCol : TM_PLAY; if (play) play(SFX_CURSOR); }
+    else if (keys & TK_DOWN) { menuSel = menuSel == TM_PLAY ? menuCol : menuSel == TM_QUIT ? TM_PLAY : TM_QUIT; if (play) play(SFX_CURSOR); }
+    else if (keys & (TK_LEFT | TK_RIGHT)) {
+        if (menuSel == TM_COOP || menuSel == TM_SETTINGS) { menuSel = menuCol = menuSel == TM_COOP ? TM_SETTINGS : TM_COOP; if (play) play(SFX_CURSOR); }
+    }
     else if (keys & TK_B)    { phase = PH_IDLE; if (play) play(SFX_CURSOR); }
     else if (tapped >= 0)    { menuSel = tapped; pick = tapped; }
     else if (keys & TK_A)    pick = menuSel;
@@ -1320,38 +1251,14 @@ void titleLeave(void (*play)(int sfx)) {   // into the game (main.c already load
 }
 
 void titleDrawMenu(void) {
+    static const int ICON[TM_COUNT] = { UI_IC_PICK, UI_IC_COOP, UI_IC_GEAR, UI_IC_DOOR };
+    static const char* const NOTE[TM_COUNT] = { NULL, "2-4 miners", "Your way" };
     for (int i = 0; i < TM_COUNT; i++) {
-        float y = MENU_Y0 + i * MENU_GAP;
-        int d = menuT - i * 4;                     // buttons slide in one after another
-        float slide = d >= 12 ? 0 : (d <= 0 ? 320 : (12 - d) * (12 - d) * 2.2f);
-        float x = MENU_X + slide;
-        bool sel = i == menuSel;
-        float bob = sel ? 1.2f * sinf(idleT * 0.12f) : 0;
-        // wood plank with brass trim, like the Shop panels, extruded into a block like the 3D logo
-        int dep = sel ? 5 : 3;
-        R(x - 1 + dep + 1, y + 1 + dep + 1 + bob, MENU_W + 2, MENU_H + 2, SHADOW, 160);
-        for (int k = dep; k >= 1; k--) {
-            R(x - 2 + k, y - 2 + k + bob, MENU_W + 4, MENU_H + 4, 46, 29, 18, 255);
-            int sh = k * 3 / (dep + 1);
-            R(x + k, y + k + bob, MENU_W, MENU_H, sel ? 120 - sh * 18 : 84 - sh * 12, sel ? 76 - sh * 12 : 54 - sh * 8, sel ? 40 - sh * 6 : 30 - sh * 4, 255);
-        }
-        R(x - 2, y - 2 + bob, MENU_W + 4, MENU_H + 4, 46, 29, 18, 255);
-        if (sel) R(x - 2, y - 2 + bob, MENU_W + 4, MENU_H + 4, 217, 164, 65, 255);
-        R(x, y + bob, MENU_W, MENU_H, sel ? 150 : 110, sel ? 100 : 72, sel ? 52 : 40, 255);
-        R(x, y + bob, MENU_W, 3, sel ? 240 : 140, sel ? 200 : 98, sel ? 110 : 60, 255);
-        R(x + 4, y + 4 + bob, 3, 3, 217, 164, 65, 255);
-        R(x + MENU_W - 7, y + 4 + bob, 3, 3, 217, 164, 65, 255);
-        float w = fontWidth(MENU_LABELS[i], 0.55f);
-        fontDraw(MENU_LABELS[i], x + MENU_W / 2 - w / 2, y + 7 + bob, 0.55f,
-                 sel ? C2D_Color32(255, 245, 220, 255) : C2D_Color32(244, 227, 193, 255));
-        if (sel) {                                 // little pickaxe pointer
-            float px = x - 18 + 2 * sinf(idleT * 0.2f), py = y + 9 + bob;
-            R(px, py + 4, 12, 3, 130, 90, 50, 255);
-            R(px + 10, py, 3, 11, 200, 200, 210, 255);
-        }
+        float x = MENU_AT[i].x + uiSlideIn(menuT - i * 3, 14, i == TM_SETTINGS ? 300 : i == TM_QUIT ? 0 : -300);
+        float y = MENU_AT[i].y + (i == TM_QUIT ? uiSlideIn(menuT - 9, 14, 120) : 0);
+        int st = i == menuSel ? UIB_ON : UIB_IDLE;
+        if (i == TM_QUIT) uiButton(x, y, MENU_AT[i].w, MENU_AT[i].h, MENU_LABELS[i], ICON[i], st);
+        else uiButton2(x, y, MENU_AT[i].w, MENU_AT[i].h, MENU_LABELS[i], i == TM_PLAY ? info.line : NOTE[i], ICON[i], st);
     }
-    if (info.version) {
-        float w = fontWidth(info.version, 0.36f);
-        fontDraw(info.version, 314 - w, 226, 0.36f, C2D_Color32(220, 210, 190, 255));
-    }
+    drawVersion();
 }
