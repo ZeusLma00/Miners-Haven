@@ -1297,6 +1297,7 @@ void titleMenuInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
     menuPick = pick;
 }
 
+int  titleSpot(void) { return phase == PH_MENU ? 2 : phase == PH_IDLE ? 1 : 0; }   // UPT_MENU, UPT_FRONT, UPT_ELSEWHERE
 bool titleInCoop(void) { return phase == PH_COOP; }
 void titleEnterCoop(void) {           // back from a co-op game: straight to the co-op lobby
     endIntro();

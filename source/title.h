@@ -74,6 +74,7 @@ enum { TM_NONE = -1, TM_PLAY = 0, TM_COOP, TM_SETTINGS, TM_QUIT, TM_COUNT };
 void titleEnableMenu(bool on);    // call after titleStart(); off = old behavior
 void titleMenuInput(unsigned keys, int tx, int ty, void (*play)(int sfx));
 int  titleMenuChoice(void);       // TM_* once after a pick, else TM_NONE
+int  titleSpot(void);             // where the player is, for the update button: UPT_* (update.h)
 bool titleInCoop(void);           // Co-op picked: main.c draws the co-op lobby on the bottom screen
 void titleBackToMenu(void);       // co-op lobby closed without starting (to the menu)
 void titleBackToCoopPicker(void); // co-op lobby closed without starting (to the co-op saves)
