@@ -725,9 +725,9 @@ static void boardOnFacade(int fac, int placedFac, int area, float ax0, float ay0
     if (!c3pPlaced(placedFac, &px, &pz, &dir)) return;
     const FacRect* r = c3pFacRect(fac);
     if (!r || r->w <= 0) return;
-    float nx = DX[dir & 3], nz = DZ[dir & 3], rx = nz, rz = -nx;
-    float l = (ax0 + r->cx - r->w * 0.5f) * VS, rr = (ax1 + r->cx - r->w * 0.5f) * VS;
-    float top = (190 - ay0) * VS, bot = (190 - ay1) * VS;
+    float nx = DX[dir & 3], nz = DZ[dir & 3], rx = nz, rz = -nx, sc = VS * c3pPlacedScale(placedFac);
+    float l = (ax0 + r->cx - r->w * 0.5f) * sc, rr = (ax1 + r->cx - r->w * 0.5f) * sc;
+    float top = (190 - ay0) * sc, bot = (190 - ay1) * sc;
     float o[3] = { px + rx * l + nx * 0.025f, top, pz + rz * l + nz * 0.025f };
     float U[3] = { rx * (rr - l), 0, rz * (rr - l) }, V[3] = { 0, bot - top, 0 };
     boardFace(area, o, U, V, 0.5f, false);
