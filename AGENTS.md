@@ -64,6 +64,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `hud.c/.h` | The top screen while you play: money and Bag plaques, notification cards (the words pick icon and size: `NOTES`), ore pickups flying to the Bag, boss bar, timers, button hints. main.c feeds it through `hudTick` / `hudNote` / `hudGot`; the draw functions change nothing (stereo 3D draws twice) |
 | `townart.c`, `townart.h`, `townart_data.c` | The town menus' scenes and portraits (Marketplace scale, Alchemist lab, forge, merchant's wagon, a pen per world, all 15 pets, Willow). The menus themselves are in `main.c` under "The town menus". `townart_data.c` is generated: `cd tools && python3 make_town_ui.py ../source/townart_data.c ../source/townart_data.h` (pictures the pets from their 3D models with `pet_portraits.c`; run it again when a pet model changes) |
 | `title.c`, `saveslots.c`, `settings.c`, `npcui.c`, `font*.c` | Title screen, unlimited save slots (`saves/` and separate `coop/` list), settings, NPC dialogue box, the game font |
+| `controls.c/.h` | Your own buttons (Settings > Controls). main.c turns the pressed buttons into the actions' usual buttons once a frame (`controlsMap`, only while `worldControls()`); menus keep A / B |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |
 
 `tools/` has PC preview programs (render screenshots/sounds on a PC with
@@ -128,6 +129,9 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 
 ## Gotchas (learned the hard way)
 
+- **Buttons can be moved by the player:** test the usual button in world code (`KEY_A` = mine / use) and write hints
+  with it too (`uiHint` "{A}Mine", never plain text "A: Mine"): both are translated for you. Read `hidKeysDown()`
+  yourself and you skip that.
 - **Co-op protocol:** if you change any co-op message struct or meaning, bump
   `NET_PROTO_VERSION` in `net.h` (and add a note to its comment) so old and new builds refuse to connect.
 - **Co-op ownership:** the host owns the floor. Guests ask for it

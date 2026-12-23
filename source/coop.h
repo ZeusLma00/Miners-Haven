@@ -206,6 +206,7 @@ static inline u8  coopFracPack(u32 f)  { if (!f) return 0; u32 b = (u32)(((unsig
 static inline u32 coopFracUnpack(u8 b) { return b >= 255 ? COOP_FRAC_ONE : (u32)((unsigned long long)b * COOP_FRAC_ONE / 255); }
 _Static_assert(sizeof(CoopFloor) <= 1200, "a floor must fit one net message (NET_MSG_MAX)");
 
+bool      mhcWorldControls(void);                // the buttons walk, mine and look right now (no menu open): run them through controlsMap
 int       mhcCellType(int cx, int cy);           // -1 out of range, 0 = empty
 long long mhcCellMaxHp(int cx, int cy);          // local full health incl. the co-op multiplier
 u32       mhcCellFrac(int cx, int cy);           // hp/maxHp right now as a fraction

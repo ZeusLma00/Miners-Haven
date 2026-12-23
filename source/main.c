@@ -32,6 +32,7 @@
 #if defined(__has_include)
 #if __has_include("settings.h")
 #include "settings.h"
+#include "controls.h"
 #include "battery.h"
 #define HAVE_SETTINGS 1
 #endif
@@ -6669,6 +6670,7 @@ static void update3dWorld(void) {
     } else autoNext3 = 0;
 
     c3ShakeScale = gSettings.shake ? 1.0f : 0.0f;     // Settings: screen shake
+    c3HeadBob = gSettings.headBob;                    // Settings: head bobbing
     fx3d();
     c3Tick(&g3);
     c3Camera(&g3, &cam3);
@@ -6786,6 +6788,12 @@ static int roomTalkState(void) {
     if (roomPrompt == PROMPT_BROKE) return R3_TALK_BROKE;
     if (coopActive() && (coopLocalReady() || coopPartnerReady())) return R3_TALK_WAIT;
     return R3_TALK_NONE;
+}
+
+// The buttons drive your miner (walk, look, mine), not a menu. Then they go through Settings > Controls
+// (controlsMap) and the button hints show your own buttons; in menus A stays select and B stays back.
+static bool worldControls(void) {
+    return menu == MENU_NONE && fxTimer == 0 && !coopLobbyOpen() && !(scene == SCENE_ROOM && roomPrompt != PROMPT_NONE);
 }
 
 static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
@@ -6932,6 +6940,8 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         goto done;
     }
 #endif
+
+    if (worldControls()) { kDown = controlsMap(kDown); kHeld = controlsMap(kHeld); }   // Settings > Controls: from here on, KEY_A = "mine / use"...
 
     if ((kDown & KEY_SELECT) && upgradeLevel[UP_CART] > 0) {   // Mine Cart on/off, from anywhere
         cartOn = !cartOn;
@@ -9175,7 +9185,7 @@ static void drawTownHud(void) {
         if (playing) {
             if (gSettings.showPops) hudDrawGot(396, 50);
             hudDrawNotes(200, mid, 3);
-            if (noticeTimer > 0) hudDrawAlert(190, UI_IC_STAR, purple(), "Rebirth is unlocked! Walk right and press A");
+            if (noticeTimer > 0) hudDrawAlert(190, UI_IC_STAR, purple(), "Rebirth is unlocked! Visit the Rebirth portal");
         }
         if (keyBanner > 0) drawKeyBanner();
     }
@@ -9269,7 +9279,7 @@ static void hint3d(char* out, size_t n) {
         else if (floorCleared && bossRetryReady()) snprintf(out, n, "{A}Dig floor %d again    Ready? Ring the Boss Gong", floorNum);
         else if (floorCleared)   snprintf(out, n, "Floor cleared! Digging down...");
         else if (bossActive && !bossClockOn && !atDigFace3()) snprintf(out, n, "BOSS FLOOR! The clock starts when you reach the boss");
-        else if (aim3Cx >= 0)    snprintf(out, n, holdInterval() > 0 ? "{A}/ ZR  Mine (hold to mine fast)    %d m deep" : "{A}/ ZR  Mine    %d m deep", deep);
+        else if (aim3Cx >= 0)    snprintf(out, n, holdInterval() > 0 ? "{A}{ZR}Mine (hold to mine fast)    %d m deep" : "{A}{ZR}Mine    %d m deep", deep);
         else if (!atDigFace3())  snprintf(out, n, "Floor %d is %d m further in%s", floorNum, (int)(face - c3DistToTown()), c3CanRide(&g3) ? "   {X}Ride the cart" : "");
         else                     snprintf(out, n, "Aim at a block to mine it    %d m deep%s", deep, c3CanRide(&g3) ? "   {X}Cart" : "");
     }
@@ -9424,7 +9434,7 @@ static void drawWorldOverlay3(float iod) {
                 bool here = nearGong3();
                 drawTextf(AL_CENTER, sx, sy - 10, here ? 0.5f : 0.42f, C2D_Color32(255, 170, 90, 255), "BOSS GONG");
                 if (here && coopBossVoteLocal()) drawTextf(AL_CENTER, sx, sy + 6, 0.38f, white(), "Waiting for %s", coopNames(COOP_NAMES_NOT_GONG));
-                else if (here) drawTextf(AL_CENTER, sx, sy + 6, 0.4f, white(), "A: Ring it");
+                else if (here) uiHint(sx, sy + 6, UI_CENTER, "{A}Ring it");
             }
         }
     }
@@ -9476,7 +9486,7 @@ static void drawRoomHud3(float iod) {
             bool here = sp == k && roomPrompt == PROMPT_NONE;
             const char* name = k == R3_SPOT_GUIDE ? "THE GUIDE" : k == R3_SPOT_ALTAR ? "STAR ALTAR" : "EXIT";
             drawTextf(AL_CENTER, sx, sy - 8, here ? 0.5f : 0.42f, here ? gold() : purple(), "%s", name);
-            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : k == R3_SPOT_ALTAR ? "A: Upgrade modifiers" : "A: Leave");
+            if (here) uiHint(sx, sy + 8, UI_CENTER, k == R3_SPOT_GUIDE ? "{A}Speak" : k == R3_SPOT_ALTAR ? "{A}Upgrade modifiers" : "{A}Leave");
         }
     if (roomPrompt == PROMPT_ALTAR) {                       // the Star Altar
         drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
@@ -10934,6 +10944,7 @@ static void drawFx(float cx, float cy) {
 //  playing and your side of the world keeps running, you just can't act.
 // ===================================================================
 static bool paused;
+bool mhcWorldControls(void) { return worldControls() && !paused; }   // for coop.c
 static int  pauseSel;
 static int  pauseAsk;                    // PA_TITLE / PA_QUIT while "Are you sure?" is up, else PA_NONE
 static bool pauseYes;                    // the highlighted answer (starts on No)
@@ -11100,6 +11111,14 @@ static void drawDebugBadge(void) {
 #endif
 }
 
+// The end of every frame: Settings > Brightness and Color over everything that was drawn (gfx3d.c; does nothing at 100%)
+static void frameEnd(C3D_RenderTarget* top, C3D_RenderTarget* topR, C3D_RenderTarget* bot) {
+    gfx3dGrade(top, gSettings.bright, gSettings.color);
+    if (topR && gfxIs3D()) gfx3dGrade(topR, gSettings.bright, gSettings.color);
+    gfx3dGrade(bot, gSettings.bright, gSettings.color);
+    C3D_FrameEnd(0);
+}
+
 // ===================================================================
 //  Main
 // ===================================================================
@@ -11171,7 +11190,7 @@ int main(void) {
                 C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
                 C2D_SceneBegin(bot);
                 settingsDrawBottom();
-                C3D_FrameEnd(0);
+                frameEnd(top, NULL, bot);
                 continue;
             }
 #endif
@@ -11246,7 +11265,7 @@ int main(void) {
             if (coopLobbyOpen()) coopDrawLobby();   // co-op lobby (title menu > Co-op)
             else if (updateActive()) updateDrawBottom();
             else { titleDrawBottom(); updateDrawBanner(titleSpot()); }
-            C3D_FrameEnd(0);
+            frameEnd(top, topR, bot);
             continue;
         }
 
@@ -11323,14 +11342,17 @@ int main(void) {
         C2D_TextBufClear(textBuf);
         if (scene == SCENE_TOWN || (scene == SCENE_ROOM && gfx3dReady())) gfx3dUpload();
         if (scene == SCENE_ROOM) room3dGpuUpload();
+        uiHintMap(worldControls() ? controlsHintIcons : NULL);   // hints in the world show the buttons you picked
         drawTop(top, topR, stereo);
-        if (paused) {                   // pause menu (or Settings) over the world
+        if (paused) {
+            uiHintMap(NULL);                   // pause menu (or Settings) over the world
             C2D_SceneBegin(top);
             drawPauseTop();
             C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
             C2D_SceneBegin(bot);
             drawPauseBottom();
         } else drawBottom(bot);
+        uiHintMap(NULL);
         C2D_SceneBegin(bot);
         drawFx(160, 120);
         titleDrawFadeIn(320);
@@ -11347,7 +11369,7 @@ int main(void) {
 #if DEBUG_CHEATS
         perfDrawEnd();
 #endif
-        C3D_FrameEnd(0);
+        frameEnd(top, topR, bot);
     }
 
     updateExit();

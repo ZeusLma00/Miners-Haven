@@ -222,6 +222,7 @@ void  c3Tick(const C3State* s);                 // particles, swing, ride
 void  c3BreakFx(const C3State* s, int cx, int cy, int ore, int count);   // debris burst from a broken block
 void  c3HitFx(const C3State* s, int cx, int cy, bool crit);              // chips + sparks on a hit
 void  c3Shake(float amount);
+extern bool  c3HeadBob;                        // Settings: head bobbing (1st person: the view and your tool sway as you walk)
 extern float c3ShakeScale;                     // 0 = Settings: screen shake off
 
 // Builds every batch for this frame (mesh3d.h). facRects = facades.h FacRect[NUM_FACADES].

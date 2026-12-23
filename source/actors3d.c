@@ -1093,7 +1093,7 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     }
     else if (!c3p.thirdPerson && camAtYou && !c3p.riding && lookYou[3] != -1) {
         // first person: your right arm and pickaxe in the corner of the screen
-        actors3dDrawArm(&pose, cam->eye, cam->yaw, cam->pitch, sinf(c3p.walk * 6.9f) * 0.012f * you.stride);
+        actors3dDrawArm(&pose, cam->eye, cam->yaw, cam->pitch, c3HeadBob ? sinf(c3p.walk * 6.9f) * 0.012f * you.stride : 0.0f);
     }
 
     // co-op teammates (up to 3), each in their own Wardrobe look

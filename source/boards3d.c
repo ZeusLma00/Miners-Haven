@@ -352,7 +352,7 @@ static void note(int x, int y, int w, int h, const BoardQuest* q, int idx) {
     if (q->state == 1) {                                              // gold "claim me" tab
         fill(x + 12, y + h - 22, w - 24, 16, 120, 80, 20);
         fill(x + 13, y + h - 21, w - 26, 14, 240, 196, 70);
-        textC(x + w / 2, y + h - 22, SZ12, 90, 50, 10, 0, "A: Claim!");
+        textC(x + w / 2, y + h - 22, SZ12, 90, 50, 10, 0, "Claim me!");
     } else if (q->state == 2) {                                       // stamped
         int sx = x + 14, sy = y + h - 24, sw = w - 28;
         for (int t = 0; t < 2; t++) {

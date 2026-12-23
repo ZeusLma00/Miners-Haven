@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.9.0: Settings for controls, head bobbing, brightness + saturation | claude | `claude/project-thread-o9o9i1` | settings.c, controls.c (new), gfx3d.c, ui.c, main.c, cave3d.c, coop.c | Dec 23 |
 
 ## Up next (unclaimed)
 

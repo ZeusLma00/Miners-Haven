@@ -661,6 +661,7 @@ const char* c3SpotName(int spot) {
 // ===================================================================
 static float shakeAmt;
 float c3ShakeScale = 1.0f;
+bool  c3HeadBob = true;
 void c3Shake(float amount) { amount *= c3ShakeScale; if (amount > shakeAmt) shakeAmt = amount; }
 
 static float caveAmountAt(float z) { return smooth01((0.5f - z) / (ENTRY_LEN + 1.5f)); }
@@ -693,6 +694,22 @@ void c3Camera(const C3State* s, C3Camera* cam) {
     cam->yaw = c3p.yaw;
     cam->pitch = c3p.pitch;
     lastEye[0] = cam->eye[0]; lastEye[1] = cam->eye[1]; lastEye[2] = cam->eye[2];
+    {   // 1st person: your head goes up and down a little with each step (after lastEye: your aim stays steady)
+        static float phase, amt, lastWalk;
+        float step = c3p.walk - lastWalk;
+        lastWalk = c3p.walk;
+        if (step < 0 || step > 1.0f) step = 0;
+        bool walking = step > 0.004f && c3p.ground && !c3p.riding && !s->fishing;
+        amt += ((walking ? 1.0f : 0.0f) - amt) * 0.12f;
+        phase += step * 2.7f < 0.32f ? step * 2.7f : 0.32f;       // about two steps a second; fast walkers top out at three
+        if (phase > 6.2831853f) phase -= 6.2831853f;
+        if (c3HeadBob && !c3p.thirdPerson && amt > 0.01f) {
+            float side = 0.018f * sinf(phase) * amt;              // left foot, right foot
+            cam->eye[0] += cosf(c3p.yaw) * side;
+            cam->eye[2] -= sinf(c3p.yaw) * side;
+            cam->eye[1] += 0.030f * cosf(phase * 2.0f) * amt;
+        }
+    }
     float cave = caveAmountAt(cam->eye[2]);
     cam->caveAmount = cave;
     cam->inCave = cave > 0.98f;

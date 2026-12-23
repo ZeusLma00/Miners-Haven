@@ -33,6 +33,9 @@ static int   vcount[NUM_TEX3];
 static Vtx3* vdraw[NUM_TEX3];            // the set drawn this frame
 static unsigned flushedId;               // last mesh build pushed out of the CPU cache
 
+static C3D_Tex   gradeTex;                // Settings: brightness + color (gfx3dGrade), made when first needed
+static Vtx3*     gradeVbo;
+
 static Gfx3dLook lastLook;
 static bool      haveLook;
 
@@ -116,6 +119,7 @@ void gfx3dExit(void) {
     boardTexReady = false;
     for (int t = 0; t < NUM_TX; t++) C3D_TexDelete(&txTex[t]);
     for (int s = 0; s < 2; s++) for (int t = 0; t < NUM_TEX3; t++) linearFree(vbo[s][t]);
+    if (gradeVbo) { C3D_TexDelete(&gradeTex); linearFree(gradeVbo); gradeVbo = NULL; }
     linearFree(ibo);
     free(facPix); free(txPix);
     ready = false;
@@ -379,6 +383,104 @@ void gfx3dRestore2D(void) {
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);      // 2D draws in plain painter's order
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+// ---- Settings: brightness + color ----
+// The finished screen is copied to a texture and drawn back over itself through the six color
+// stages: 0-3 mix each pixel with its own grey (or push it away from it), 4-5 bend it brighter or
+// darker so black stays black and white stays white.
+static u32 rgbaConst(int rgb, int a) { return (u32)a << 24 | (u32)rgb << 16 | (u32)rgb << 8 | (u32)rgb; }
+void gfx3dGrade(C3D_RenderTarget* t, int bright, int color) {
+    if (!ready || (bright == 100 && color == 100)) return;
+    const int W = 256, H = 512;
+    if (!gradeVbo) {                                   // first time it's needed
+        if (!C3D_TexInitVRAM(&gradeTex, W, H, GPU_RGBA8) && !C3D_TexInit(&gradeTex, W, H, GPU_RGBA8)) return;
+        C3D_TexSetFilter(&gradeTex, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(&gradeTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        gradeVbo = (Vtx3*)linearAlloc(sizeof(Vtx3) * 8);
+        if (!gradeVbo) { C3D_TexDelete(&gradeTex); return; }
+        memset(gradeVbo, 0, sizeof(Vtx3) * 8);
+        for (int k = 0; k < 8; k++) {                  // a strip over the whole screen: 0-3 top (400 long), 4-7 bottom (320)
+            Vtx3* v = &gradeVbo[k];
+            int right = k & 1, low = k >> 1 & 1;
+            v->x = right ? 1.0f : -1.0f; v->y = low ? -1.0f : 1.0f; v->z = -0.5f;
+            v->u = right ? 240.0f / W : 0.0f; v->v = low ? 1.0f - (k < 4 ? 400.0f : 320.0f) / H : 1.0f;
+        }
+        GSPGPU_FlushDataCache(gradeVbo, sizeof(Vtx3) * 8);
+    }
+    C2D_Flush();
+    const int w = t->frameBuf.width, h = t->frameBuf.height;       // 240 x 400 or 320: the screens lie on their side
+    if (w != 240 || (h != 400 && h != 320)) return;
+    // rows of 8x8 tiles, with a gap up to the texture's width (sizes in 16 byte steps)
+    C3D_SyncTextureCopy((u32*)t->frameBuf.colorBuf, GX_BUFFER_DIM(w * 8 * 4 / 16, 0), (u32*)gradeTex.data,
+                        GX_BUFFER_DIM(w * 8 * 4 / 16, (W - w) * 8 * 4 / 16), w * h * 4, GX_TRANSFER_RAW_COPY(1));
+
+    C3D_FrameDrawOn(t);
+    C3D_BindProgram(&prog);
+    C3D_SetAttrInfo(&attr);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_Mtx id;
+    Mtx_Identity(&id);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uProj, &id);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &id);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, 0.0f, 0.0f, 0.0f, 0.0f);
+
+    // color = s x pixel + (1 - s) x grey. The grey is added up in the alpha stages, one channel each.
+    // Over 100% that's s x pixel - (s - 1) x grey, at half size and doubled at the end (s goes up to 2).
+    color = color < 0 ? 0 : color > 200 ? 200 : color;
+    bool vivid = color > 100;
+    int s = vivid ? (color * 255 + 100) / 200 : color * 255 / 100, g = vivid ? s - 128 : 255 - s;
+    if (g < 0) g = 0;
+    int gr = (g * 77 + 128) >> 8, gb = (g * 29 + 128) >> 8, gg = g - gr - gb;
+    static const GPU_TEVOP_A CH[3] = { GPU_TEVOP_A_SRC_R, GPU_TEVOP_A_SRC_G, GPU_TEVOP_A_SRC_B };
+    const int add[3] = { gr, gg, gb };
+    for (int i = 0; i < 6; i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
+    for (int i = 0; i < 3; i++) {
+        C3D_TexEnv* e = C3D_GetTexEnv(i);
+        if (i == 0) {
+            C3D_TexEnvSrc(e, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
+            C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
+        }
+        C3D_TexEnvSrc(e, C3D_Alpha, GPU_TEXTURE0, GPU_CONSTANT, GPU_PREVIOUS);
+        C3D_TexEnvOpAlpha(e, CH[i], GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA);
+        C3D_TexEnvFunc(e, C3D_Alpha, i == 0 ? GPU_MODULATE : GPU_MULTIPLY_ADD);
+        C3D_TexEnvColor(e, rgbaConst(s, add[i]));
+    }
+    C3D_TexEnv* e = C3D_GetTexEnv(3);
+    C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS, 0);
+    C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, GPU_TEVOP_RGB_SRC_COLOR);
+    C3D_TexEnvFunc(e, C3D_RGB, vivid ? GPU_SUBTRACT : GPU_ADD);
+    if (vivid) C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_2);
+    if (bright != 100) {
+        bool up = bright > 100;
+        int k = (up ? bright - 100 : 100 - bright) * 255 / 50;
+        C3D_TexEnvBufUpdate(C3D_RGB, BIT(3));          // stage 5 needs stage 3's color again
+        e = C3D_GetTexEnv(4);
+        if (up) {                                      // c + c x (1 - c)
+            C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
+            C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_ONE_MINUS_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR);
+            C3D_TexEnvFunc(e, C3D_RGB, GPU_MULTIPLY_ADD);
+        } else {                                       // c x c
+            C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS, 0);
+            C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
+        }
+        e = C3D_GetTexEnv(5);                          // as much of it as you asked for
+        C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS_BUFFER, GPU_CONSTANT);
+        C3D_TexEnvFunc(e, C3D_RGB, GPU_INTERPOLATE);
+        C3D_TexEnvColor(e, rgbaConst(k > 255 ? 255 : k, 255));
+    }
+    C3D_TexBind(0, &gradeTex);
+    C3D_BufInfo* bi = C3D_GetBufInfo();
+    BufInfo_Init(bi);
+    BufInfo_Add(bi, gradeVbo, sizeof(Vtx3), 3, 0x210);
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP, h == 400 ? 0 : 4, 4);
+
+    C3D_TexEnvBufUpdate(C3D_RGB, 0);
+    for (int i = 0; i < 6; i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
+    gfx3dRestore2D();
 }
 
 void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
