@@ -52,9 +52,11 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `main.c` | Game state and logic: floors, mining, money, Shop/upgrades, tools (PICKS), pets, quests, rebirth, saving, menus, bottom-screen UI, debug cheats |
 | `coop.c/.h`, `net.c/.h` | Co-op: lobby, floor sync, trading, chat, boss votes (`coop.c`); UDS wireless transport with reliable queue (`net.c`). `coop.h` lists the `mhc*` bridge functions main.c exposes to coop.c |
 | `cave3d.c`, `wall3d.c`, `blockart*.c` | Cave floors, living walls, block textures |
-| `world3d` (`gfx3d.c`, `mesh3d.c`, `tex3d.c`, `vox3d.c`, `*.v.pica`) | 3D renderer, meshes, textures, voxel models, GPU shaders |
-| `places3d.c`, `shops3d.c`, `shopkeep3d.c`, `facades*.c`, `deco3d.c`, `celdeco3d.c` (Celestial), `amb3d.c` | Town buildings, per-world Shops and keepers, decorations, ambient particles |
-| `actors3d.c`, `wardrobe3d.c`, `pets3d.c` | Player model, Wardrobe outfits, tool models, pets |
+| `world3d` (`gfx3d.c`, `mesh3d.c`, `tex3d.c`, `vox3d.c`, `*.v.pica`) | 3D renderer, meshes, textures, voxel models, GPU shaders. Town things that never move are baked once: static layer (`buildTownStatic`) and placed models (`deco3dPlaceAll`, `meshModels*`); the lamp posts light both at night by themselves |
+| `places3d.c`, `shops3d.c`, `shopkeep3d.c`, `bldg3d.c` + `bldg3d_tex.c` (the outside buildings + their per-world texture sheet), `facades*.c` (the skyline), `deco3d.c`, `celdeco3d.c` (Celestial), `petcorner3d.c` (Willow's Pet Corner, one per world), `amb3d.c` | Town buildings, per-world Shops and keepers, decorations, ambient particles |
+| `entrance3d.c/.h` | The cave entrance of each world: painted tiles (own 128 x 128 atlas, `TEX_GATE`), models, what's solid, night light. Baked into the static town layer; only the wheel, lava, star ring and sparks are built per frame |
+| `shoprooms3d.c`, `shopkit3d.c`, `shoptex3d.c` | Inside every world's Shop: the rooms, the kit their props are built with (how-to in `shopkit3d.h`) and the 256x256 atlas of materials + pictures. A room is built once over a few black frames when you walk in and kept as a `MeshLayer` (`mesh3d.h`) the GPU draws by itself; only the `live*()` functions run every frame, so moving things go there |
+| `actors3d.c`, `wardrobe3d.c`, `pets3d.c` | Player model, Wardrobe outfits, tool models, pets (`hats3d.h` + `outfits3d.h` are part of `wardrobe3d.c`; their materials are `CM_*` in `toolmat3d.h`) |
 | `boss3d.c`, `bossmech.c`, `rebmods.c`, `room3d*.c` | Bosses, boss mechanics, rebirth modifiers, Rebirth Room |
 | `cart3d.c`, `fish3d*.c`, `riverside.c`, `portals3d.c`, `boards3d.c` | Mine Cart, fishing, Riverside, portals, signs/boards |
 | `patchnotes.c` | The one-time patch notes after an update: sorts the GitHub release text into pages (short unindented lines are headings, the lines under them are notes) |
@@ -63,7 +65,9 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `progress_menus.h` | Part of `main.c` (included once): the Worlds, Stats Board, Trophy Hall, Wardrobe and Rebirth Room menus |
 | `hud.c/.h` | The top screen while you play: money and Bag plaques, notification cards (the words pick icon and size: `NOTES`), ore pickups flying to the Bag, boss bar, timers, button hints. main.c feeds it through `hudTick` / `hudNote` / `hudGot`; the draw functions change nothing (stereo 3D draws twice) |
 | `townart.c`, `townart.h`, `townart_data.c` | The town menus' scenes and portraits (Marketplace scale, Alchemist lab, forge, merchant's wagon, a pen per world, all 15 pets, Willow). The menus themselves are in `main.c` under "The town menus". `townart_data.c` is generated: `cd tools && python3 make_town_ui.py ../source/townart_data.c ../source/townart_data.h` (pictures the pets from their 3D models with `pet_portraits.c`; run it again when a pet model changes) |
+| `keyart.c/.h` | The five world keys: one voxel model each, used for the Trophy Walk and for every key picture in the menus (painted at start-up, one size per use) |
 | `title.c`, `saveslots.c`, `settings.c`, `npcui.c`, `font*.c` | Title screen, unlimited save slots (`saves/` and separate `coop/` list), settings, NPC dialogue box, the game font |
+| `controls.c/.h` | Your own buttons (Settings > Controls). main.c turns the pressed buttons into the actions' usual buttons once a frame (`controlsMap`, only while `worldControls()`); menus keep A / B |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |
 
 `tools/` has PC preview programs (render screenshots/sounds on a PC with
@@ -128,6 +132,9 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 
 ## Gotchas (learned the hard way)
 
+- **Buttons can be moved by the player:** test the usual button in world code (`KEY_A` = mine / use) and write hints
+  with it too (`uiHint` "{A}Mine", never plain text "A: Mine"): both are translated for you. Read `hidKeysDown()`
+  yourself and you skip that.
 - **Co-op protocol:** if you change any co-op message struct or meaning, bump
   `NET_PROTO_VERSION` in `net.h` (and add a note to its comment) so old and new builds refuse to connect.
 - **Co-op ownership:** the host owns the floor. Guests ask for it

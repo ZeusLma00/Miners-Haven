@@ -27,3 +27,15 @@ void toolmat3dBake(uint32_t* atlas);
 #define TM_TOOLS 18
 int  toolmat3dGlow(int tool, int key, int glow);
 
+
+// Clothes and hats (wardrobe3d.c) wear the same tiles: cloth, wool, fur, leather, metals, gems...
+// toolmat3dCloth gives the VoxCol.glow for one of these.
+enum {
+    CM_PLAIN, CM_GLOW,          // no material: a flat color / one that lights itself
+    CM_CLOTH, CM_CANVAS, CM_KNIT, CM_ROPE, CM_VELVET, CM_SILK, CM_FUR, CM_FEATHER, CM_LEATHER, CM_WOOD, CM_LEAF, CM_BARK,
+    CM_PAINT, CM_IRON, CM_STEEL, CM_BRUSHED, CM_GOLD, CM_SHINE, CM_HAMMER, CM_MAIL, CM_SCALE, CM_HORN,
+    CM_GEM, CM_ICE, CM_RIME, CM_GLASS, CM_PEARL, CM_CAP, CM_FLESH, CM_HOLO,
+    CM_LIGHT, CM_SPARKLE, CM_MOLTEN, CM_FLAME, CM_NEBULA, CM_RUNES,
+    CM_NUM
+};
+int  toolmat3dCloth(int cm);

@@ -178,9 +178,12 @@ float uiTitle(int align, float x, float y, int big, const char* s) { return uiTi
 // Hints: caps and words, left to right
 #define HINT_SC 0.40f
 static const struct { const char* name; short id; } KEYS[] = {
-    { "A", UI_KEY_A }, { "B", UI_KEY_B }, { "X", UI_KEY_X }, { "Y", UI_KEY_Y }, { "L", UI_KEY_L }, { "R", UI_KEY_R }, { "START", UI_KEY_START }, { "SELECT", UI_KEY_SELECT },
-    { "DPAD", UI_KEY_DPAD }, { "UD", UI_KEY_UD }, { "LR", UI_KEY_LR }, { "STICK", UI_KEY_STICK }, { "TOUCH", UI_KEY_TOUCH },
+    { "A", UI_KEY_A }, { "B", UI_KEY_B }, { "X", UI_KEY_X }, { "Y", UI_KEY_Y }, { "L", UI_KEY_L }, { "R", UI_KEY_R }, { "ZL", UI_KEY_ZL }, { "ZR", UI_KEY_ZR }, { "START", UI_KEY_START }, { "SELECT", UI_KEY_SELECT },
+    { "DPAD", UI_KEY_DPAD }, { "UD", UI_KEY_UD }, { "LR", UI_KEY_LR }, { "UP", UI_KEY_UP }, { "DOWN", UI_KEY_DOWN }, { "LEFT", UI_KEY_LEFT }, { "RIGHT", UI_KEY_RIGHT },
+    { "STICK", UI_KEY_STICK }, { "TOUCH", UI_KEY_TOUCH },
 };
+static int (*hintMap)(int key, int out[4]);
+void uiHintMap(int (*map)(int key, int out[4])) { hintMap = map; }
 static float hintRun(float x, float y, const char* s, bool draw) {
     float x0 = x;
     u32 col = uiCol(UIC_DIM);
@@ -190,8 +193,11 @@ static float hintRun(float x, float y, const char* s, bool draw) {
             if (!e) break;
             for (unsigned i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
                 if (strlen(KEYS[i].name) == (size_t)(e - s - 1) && !strncmp(KEYS[i].name, s + 1, e - s - 1)) {
-                    if (draw) uiIcon(KEYS[i].id, x, y, 1.0f, 1.0f);
-                    x += UI_SHARED[KEYS[i].id].w + 1;
+                    int id[4] = { KEYS[i].id }, n = hintMap ? hintMap(KEYS[i].id, id) : 1;
+                    for (int k = 0; k < n; k++) {
+                        if (draw) uiIcon(id[k], x, y, 1.0f, 1.0f);
+                        x += UI_SHARED[id[k]].w + 1;
+                    }
                 }
             s = e + 1;
             continue;

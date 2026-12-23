@@ -23,7 +23,7 @@ void celDecoBake(void);
 void celDecoBegin(const float eye[3], const float light[3], bool night, int frame);
 // The model's size (world units): half its width, its height, for the view test. model = deco3d.h DECO_*.
 void celDecoSize(int model, float* half, float* height);
-// Draws one (feet at x, y, z) into voxel batch `tex`. lod 0 = everything, 1 / 2 = the simpler copies (Low detail).
+// Puts one's parts that stand still into mesh3d.h's placed models. True if others move: celDecoDraw those every frame.
+bool celDecoStatic(int model, float x, float y, float z, float scale, float yaw, int lod);
+// Draws the parts that move into voxel batch `tex`. lod 0 = everything, 1 / 2 = the simpler copies (Low detail).
 void celDecoDraw(int tex, int model, float x, float y, float z, float scale, float yaw, int lod);
-// Frees what's kept per placed model (another world was loaded).
-void celDecoForget(void);

@@ -131,10 +131,10 @@ static void drawWorldsTop(void) {
     // its key: the final boss drops it
     uiWell(278, 120, 98, 76);
     bool won = worldKey[w] != KEY_NONE;
-    if (won) uiGlow(327, 142, 30, uiCol(UIC_GLOW), 0.4f);
-    drawWorldKey(303, 126, 3, w, !won);
-    uiText(UI_CENTER, 327, 158, 0.4f, uiCol(won ? UIC_GOOD : UIC_TEXT), "%s", worldKey[w] == KEY_USED ? "Key used" : won ? "Key won" : "No key yet");
-    uiTextFit(UI_CENTER, 327, 174, 0.36f, 88, uiCol(UIC_DIM), won ? "Final boss beaten" : "Boss on floor %d", mx);
+    if (won) uiGlow(327, 143, 36, uiCol(UIC_GLOW), 0.4f);
+    drawWorldKey(303, 129, 3, w, !won);
+    uiText(UI_CENTER, 327, 164, 0.4f, uiCol(won ? UIC_GOOD : UIC_TEXT), "%s", worldKey[w] == KEY_USED ? "Key used" : won ? "Key won" : "No key yet");
+    uiTextFit(UI_CENTER, 327, 179, 0.36f, 88, uiCol(UIC_DIM), won ? "Final boss beaten" : "Boss on floor %d", mx);
     // what you can dig up there; ores you never mined stay in the dark
     const u8* ore;
     int n = worldOres(w, &ore);
@@ -685,10 +685,10 @@ static void drawRebirthBroke(void) {
     roomMoneyLine(68, 50, 196);
     uiIcon(cash ? UI_IC_CHECK : UI_IC_CROSS, 276, 59, 1, 1);
     uiWell(16, 100, 288, 54);
-    drawWorldKey(24, 118, 2, kw, !key);
-    uiText(UI_LEFT, 68, 109, 0.48f, uiCol(key ? UIC_GOOD : UIC_GOLD), "%s", KEY_NAMES[kw]);
-    if (key) uiText(UI_LEFT, 68, 128, 0.4f, uiCol(UIC_DIM), "Safe in your pocket");
-    else uiTextFit(UI_LEFT, 68, 128, 0.4f, 200, uiCol(UIC_DIM), "%s, floor %d boss", CAVES[kw].name, CAVES[kw].maxFloor);
+    drawWorldKey(34, 113, 3, kw, !key);
+    uiText(UI_LEFT, 100, 109, 0.48f, uiCol(key ? UIC_GOOD : UIC_GOLD), "%s", KEY_NAMES[kw]);
+    if (key) uiText(UI_LEFT, 100, 128, 0.4f, uiCol(UIC_DIM), "Safe in your pocket");
+    else uiTextFit(UI_LEFT, 100, 128, 0.4f, 170, uiCol(UIC_DIM), "%s, floor %d boss", CAVES[kw].name, CAVES[kw].maxFloor);
     uiIcon(key ? UI_IC_CHECK : UI_IC_CROSS, 276, 119, 1, 1);
     uiSign(160, 0, "Not Yet...", UI_IC_REBORN);
     uiButton(OK_X, PBTN_Y, PBTN_W, PBTN_H, "OK", UI_KEY_A, UIB_ON);

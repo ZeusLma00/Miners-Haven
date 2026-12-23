@@ -3,6 +3,7 @@
 #include "net.h"
 #include "font.h"
 #include "ui.h"
+#include "controls.h"
 #include "scenery.h"
 #include <citro2d.h>
 #include <math.h>
@@ -1589,6 +1590,7 @@ void coopTick(void) {
     // quick-chat: L + D-pad (L alone is sprint in the 3D view)
     if (!lobbyOpen) {
         u32 down = hidKeysDown(), held = hidKeysHeld();
+        if (mhcWorldControls()) { down = controlsMap(down); held = controlsMap(held); }   // Settings > Controls
         if (held & KEY_L) {
             if (down & KEY_DUP)    sendPing();
             if (down & KEY_DLEFT)  sendEmote(1);
@@ -1972,8 +1974,10 @@ void coopDrawLobby(void) {
         uiText(UI_LEFT, 108, 54, 0.40f, textCol(), "%d players, x%d rock health", playersInGame(), hpMult);
         uiWell(22, 72, 276, 74);
         for (int i = 0; TIP[i][0]; i++) {
-            uiHint(32, 77 + i * 17, UI_LEFT, TIP[i][0]);
-            uiText(UI_LEFT, 92, 77 + i * 17, 0.40f, textCol(), "%s", TIP[i][1]);
+            uiHintMap(controlsHintIcons);                   // (these work in the world: show the buttons you picked)
+            float tw = uiHint(32, 77 + i * 17, UI_LEFT, TIP[i][0]);
+            uiHintMap(NULL);
+            uiText(UI_LEFT, tw > 56 ? 36 + tw : 92, 77 + i * 17, 0.40f, textCol(), "%s", TIP[i][1]);
         }
         uiTextFit(UI_LEFT, 32, 112, 0.38f, 258, dimCol(), "%s", host ? "You pick the world. Trade on the Co-op tab." : "The host picks the world. Trade on the Co-op tab.");
         uiTextFit(UI_LEFT, 32, 126, 0.38f, 258, dimCol(), "Rebirths and Boss Gong rematches need everyone.");

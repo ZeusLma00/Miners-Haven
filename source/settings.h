@@ -28,7 +28,10 @@ typedef struct {
     bool thirdPerson;       // camera view: true = 3rd person (behind you), false = 1st person
     int  detail;            // graphics detail: 0 Low (Old 3DS), 1 Medium, 2 High (cave3d.h C3_DETAIL_*);
                             // a new settings file starts on High on a New 3DS, Low on an Old 3DS
-} Settings;
+    bool headBob;           // 1st person: the view and your tool sway as you walk
+    int  bright;            // brightness of both screens: 50 .. 150 % (100 = as drawn)
+    int  color;             // color saturation: 0 (black and white) .. 200 % (100 = as drawn)
+} Settings;                 // (your own buttons are in controls.h, saved in the same file)
 
 extern Settings gSettings;
 

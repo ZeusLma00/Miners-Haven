@@ -2,6 +2,7 @@
 // mine backgrounds. See scenery.h. Only uses C2D_DrawRectSolid, so it is
 // all chunky "pixel art" made of rectangles.
 #include "scenery.h"
+#include "shroomcaps.h"
 #include <math.h>
 
 #ifndef M_PI
@@ -80,11 +81,14 @@ static void E(float x, float y, float w, float h, int r, int g, int b, int a) {
 }
 // a pixel-art disc (circle made of 2px rows)
 static void discE(float cx, float cy, int rad, int r, int g, int b, int a) {
-    for (int dy = -rad; dy < rad; dy += 2) {
+    for (int dy = -rad, hw, end; dy < rad; dy = end) {
         float yy = dy + 1.0f;
-        int hw = (int)sqrtf((float)(rad * rad) - yy * yy);
-        hw &= ~1;
-        if (hw > 0) E(cx - hw, cy + dy, hw * 2, 2, r, g, b, a);
+        hw = (int)sqrtf((float)(rad * rad) - yy * yy) & ~1;
+        for (end = dy + 2; end < rad; end += 2) {        // rows of the same width are one rectangle (the sky draws a lot of these)
+            float y2 = end + 1.0f;
+            if (((int)sqrtf((float)(rad * rad) - y2 * y2) & ~1) != hw) break;
+        }
+        if (hw > 0) E(cx - hw, cy + dy, hw * 2, end - dy, r, g, b, a);
     }
 }
 // soft glow: a few stacked translucent squares
@@ -535,17 +539,18 @@ static void drawDeadTree(float x, float baseY, int h, int seed) {
 
 // Fungal: a giant mushroom with a spotted cap that glows a little at night
 static void drawShroom(float x, float baseY, int h, int seed) {
+    const ShroomCap* sc = &SHROOM_CAP[(seed / 2) % SHROOM_CAPS];     // (only even seeds are drawn)
     R(x - 1, baseY - h + 6, 4, h - 6, C3(WL->trunk));
     R(x + 2, baseY - h + 6, 1, h - 6, 190, 178, 150);
     static const int widths[5] = { 8, 14, 18, 20, 20 };
-    for (int r = 0; r < 5; r++) R(x + 1 - widths[r] / 2, baseY - h - 4 + r * 2, widths[r], 2, C3(WL->leaf));
-    R(x + 1 - 9, baseY - h + 6, 18, 1, 120, 40, 90);                 // shadow under the cap
-    R(x - 4, baseY - h - 2, 3, 2, C3(WL->leafLit));
+    for (int r = 0; r < 5; r++) R(x + 1 - widths[r] / 2, baseY - h - 4 + r * 2, widths[r], 2, C3(sc->cap));
+    R(x + 1 - 9, baseY - h + 6, 18, 1, C3(sc->gill));                 // shadow under the cap
+    R(x - 4, baseY - h - 2, 3, 2, C3(sc->lit));
     R(x + 3, baseY - h, 2, 2, 250, 240, 230);                        // spots
     R(x - 6, baseY - h + 2, 2, 2, 250, 240, 230);
     R(x + 6, baseY - h + 3, 2, 1, 250, 240, 230);
     float n = night();
-    if (n > 0.3f) glow(x + 1, baseY - h + 1, 12, C3(WL->leafLit), (int)(70 * n + (seed % 3) * 10));
+    if (n > 0.3f) glow(x + 1, baseY - h + 1, 12, C3(sc->lit), (int)(70 * n + (seed % 3) * 10));
 }
 
 // Celestial: a tall crystal spire
@@ -579,17 +584,18 @@ static void drawBigDeadTree(float x, float baseY, int h, int seed) {
 }
 
 static void drawBigShroom(float x, float baseY, int h, int seed) {
+    const ShroomCap* sc = &SHROOM_CAP[seed % SHROOM_CAPS];
     R(x - 3, baseY - h + 10, 7, h - 10, C3(WL->trunk));
     R(x + 2, baseY - h + 10, 2, h - 10, 190, 178, 150);
     R(x - 5, baseY - 3, 11, 3, C3(WL->trunk));
     static const int widths[7] = { 12, 22, 28, 32, 34, 34, 30 };
-    for (int r = 0; r < 7; r++) R(x - widths[r] / 2, baseY - h - 4 + r * 2, widths[r], 2, C3(WL->leaf));
-    R(x - 15, baseY - h + 10, 30, 2, 110, 36, 84);              // gills under the cap
-    R(x - 8, baseY - h - 2, 5, 2, C3(WL->leafLit));
+    for (int r = 0; r < 7; r++) R(x - widths[r] / 2, baseY - h - 4 + r * 2, widths[r], 2, C3(sc->cap));
+    R(x - 15, baseY - h + 10, 30, 2, C3(sc->gill));              // gills under the cap
+    R(x - 8, baseY - h - 2, 5, 2, C3(sc->lit));
     static const int spots[5][2] = { { -10, 2 }, { -2, -2 }, { 6, 1 }, { 11, 5 }, { -5, 6 } };
     for (int i = 0; i < 5; i++) R(x + spots[i][0], baseY - h + spots[i][1], 3, 2, 250, 240, 230);
     float n = night();
-    if (n > 0.2f) glow(x, baseY - h + 3, 24, C3(WL->leafLit), (int)(80 * n) + (seed % 3) * 8);
+    if (n > 0.2f) glow(x, baseY - h + 3, 24, C3(sc->lit), (int)(80 * n) + (seed % 3) * 8);
 }
 
 static void drawBigSpire(float x, float baseY, int h, int seed) {
@@ -1295,19 +1301,19 @@ static const char* const PLAYER_LEGS[2][7] = {
 
 // Outfits: shirt B/b, overalls O/o, boots K
 static const u8 OUTFITS[NUM_OUTFITS][5][3] = {
-    { { 70, 120, 200 }, { 50, 90, 160 },  { 150, 95, 55 },  { 110, 70, 40 },  { 60, 45, 40 } },    // Classic Overalls
-    { { 70, 140, 70 },  { 50, 105, 50 },  { 160, 140, 95 }, { 125, 108, 70 }, { 80, 60, 40 } },    // Forest Ranger
-    { { 235, 205, 60 }, { 200, 165, 40 }, { 70, 115, 85 },  { 50, 88, 64 },   { 45, 70, 55 } },    // Fisher's Raincoat
-    { { 150, 235, 245 }, { 100, 200, 220 }, { 230, 250, 255 }, { 180, 215, 230 }, { 90, 160, 190 } }, // Diamond Suit
-    { { 55, 55, 66 },   { 38, 38, 46 },   { 32, 32, 40 },   { 22, 22, 28 },   { 170, 35, 45 } },   // Shadow Ninja
-    { { 205, 45, 40 },  { 150, 28, 30 },  { 80, 32, 30 },   { 56, 22, 20 },   { 235, 185, 60 } },  // Dragon Scale
-    { { 255, 140, 40 }, { 215, 100, 25 }, { 240, 240, 245 }, { 190, 190, 200 }, { 40, 40, 50 } },  // Speedrunner
-    { { 250, 212, 70 }, { 210, 165, 40 }, { 240, 196, 60 }, { 190, 150, 40 }, { 140, 100, 30 } },  // Golden Suit
-    { { 125, 55, 175 }, { 92, 38, 135 },  { 232, 192, 64 }, { 182, 142, 42 }, { 92, 38, 135 } },   // Royal Robes
-    { { 42, 42, 115 },  { 30, 30, 84 },   { 64, 44, 136 },  { 46, 32, 104 },  { 245, 225, 125 } }, // Starweave
-    { { 34, 32, 40 },   { 22, 20, 28 },   { 30, 28, 36 },   { 245, 200, 60 },  { 245, 245, 245 } }, // Drip Tracksuit
-    { { 176, 182, 196 }, { 130, 136, 152 }, { 90, 94, 108 }, { 232, 190, 70 },  { 150, 156, 170 } }, // Keybearer Armor
-    { { 140, 84, 44 },  { 104, 60, 30 },  { 96, 72, 52 },   { 240, 200, 70 },  { 70, 46, 30 } },    // Trader's Vest
+    { { 62, 126, 224 }, { 40, 88, 176 }, { 158, 96, 50 }, { 114, 66, 34 }, { 82, 54, 38 } },    // Classic Overalls
+    { { 64, 152, 62 }, { 40, 108, 46 }, { 152, 128, 82 }, { 112, 92, 58 }, { 104, 66, 38 } },    // Forest Ranger
+    { { 255, 214, 30 }, { 212, 158, 14 }, { 255, 238, 120 }, { 212, 158, 14 }, { 30, 92, 74 } },    // Fisher's Raincoat
+    { { 150, 230, 250 }, { 70, 170, 226 }, { 226, 246, 254 }, { 170, 214, 236 }, { 92, 190, 232 } },    // Diamond Suit
+    { { 72, 70, 92 }, { 226, 28, 48 }, { 44, 42, 58 }, { 226, 28, 48 }, { 196, 26, 44 } },    // Shadow Ninja
+    { { 224, 40, 34 }, { 150, 18, 30 }, { 255, 176, 84 }, { 188, 126, 34 }, { 246, 186, 60 } },    // Dragon Scale
+    { { 255, 122, 20 }, { 206, 78, 10 }, { 238, 240, 248 }, { 186, 190, 206 }, { 90, 240, 255 } },    // Speedrunner
+    { { 255, 204, 60 }, { 206, 150, 30 }, { 246, 188, 50 }, { 112, 16, 44 }, { 44, 32, 28 } },    // Golden Suit
+    { { 138, 48, 206 }, { 253, 251, 247 }, { 250, 196, 60 }, { 94, 30, 146 }, { 122, 44, 178 } },    // Royal Robes
+    { { 58, 58, 170 }, { 84, 60, 200 }, { 44, 38, 130 }, { 255, 226, 116 }, { 150, 176, 255 } },    // Starweave
+    { { 46, 40, 58 }, { 255, 200, 44 }, { 46, 40, 58 }, { 26, 22, 34 }, { 252, 252, 255 } },    // Drip Tracksuit
+    { { 186, 196, 216 }, { 122, 132, 158 }, { 252, 198, 66 }, { 96, 104, 126 }, { 156, 166, 188 } },    // Keybearer Armor
+    { { 246, 238, 218 }, { 22, 166, 154 }, { 172, 78, 38 }, { 116, 82, 58 }, { 86, 54, 34 } },    // Trader's Vest
     { { 88, 82, 98 },   { 228, 78, 30 },  { 56, 46, 52 },   { 255, 150, 44 },  { 40, 34, 40 } },    // Emberforge Plate
     { { 74, 144, 206 }, { 246, 250, 255 }, { 62, 120, 184 }, { 246, 146, 52 }, { 118, 88, 66 } },   // Glacier Parka
     { { 92, 126, 74 },  { 62, 92, 54 },   { 98, 74, 60 },   { 190, 255, 130 }, { 96, 68, 46 } },    // Mycelium Mantle
@@ -1318,53 +1324,53 @@ static const u8 OUTFITS[NUM_OUTFITS][5][3] = {
 // so rows 2-5 sit on body rows 0-3.
 typedef struct {
     const char* rows[6];
-    PalEntry pal[5];
+    PalEntry pal[8];
     int nPal;
 } HatArt;
 
 static const HatArt HATS[NUM_HATS] = {
-    {   // Miner Helmet (the lamp lights up at night)
-        { "..............", "..............", "....yYYYYy....", "...yYYYYYYY...", "...YYYYYYYYL..", "..yyyyyyyyyy.." },
-        { { 'Y', 240, 200, 60, false }, { 'y', 190, 150, 40, false }, { 'L', 255, 250, 200, true } }, 3 },
+    {   // Miner Helmet: hazard stripes, a big lamp (lights up at night)
+        { "..............", "......YY......", "....yYYYYYy...", "...yYYYYYYsLL.", "...kYkYkYksLL.", "..yyyyyyyyyyyy" },
+        { { 'Y', 255, 206, 40, false }, { 'y', 206, 150, 22, false }, { 'k', 40, 36, 40, false }, { 's', 150, 158, 176, false }, { 'L', 255, 250, 200, true } }, 5 },
     {   // No Hat
         { "..............", "..............", "..............", "..............", "..............", ".............." },
         { { '.', 0, 0, 0, false } }, 0 },
-    {   // Cowboy Hat
-        { "..............", ".....cCCc.....", "....CCCCCC....", "....CCCCCC....", "....nnnnnn....", ".cCCCCCCCCCCc." },
-        { { 'C', 160, 105, 52, false }, { 'c', 120, 76, 36, false }, { 'n', 64, 42, 30, false } }, 3 },
-    {   // Wool Beanie
-        { "..............", "......ww......", ".....RRRR.....", "....RRRRRR....", "...RrRRrRRR...", "...wwwwwwww..." },
-        { { 'R', 205, 55, 65, false }, { 'r', 160, 38, 50, false }, { 'w', 245, 245, 245, false } }, 3 },
-    {   // Viking Helm
-        { ".w..........w.", ".ww........ww.", "..wwMMMMMMww..", "...MMGMMMMM...", "...MMMMMMMM...", "...nnnnnnnn..." },
-        { { 'w', 238, 228, 200, false }, { 'M', 170, 176, 192, false }, { 'G', 235, 240, 250, false }, { 'n', 220, 178, 60, false } }, 4 },
-    {   // Wizard Hat
-        { "........PP....", ".......PPP....", "......PPPP....", ".....PPsPPP...", "....PPPPPPP...", ".pppppppppppp." },
-        { { 'P', 72, 62, 172, false }, { 'p', 52, 42, 132, false }, { 's', 255, 230, 110, true } }, 3 },
-    {   // Fox Ears
-        { "..............", "...F......F...", "...FF....FF...", "...FiF..FiF...", "..............", ".............." },
-        { { 'F', 235, 130, 45, false }, { 'i', 255, 190, 190, false } }, 2 },
-    {   // Top Hat
-        { "....TTTTTT....", "....TTTTTT....", "....TTTTTT....", "....rrrrrr....", "....TTTTTT....", "..tTTTTTTTTt.." },
-        { { 'T', 38, 38, 48, false }, { 't', 26, 26, 34, false }, { 'r', 185, 32, 44, false } }, 3 },
-    {   // Crown
-        { "..............", "...k..kk..k...", "...kk.kk.kk...", "...kkkkkkkk...", "...kgkrkkbk...", "...kkkkkkkk..." },
-        { { 'k', 245, 200, 60, false }, { 'g', 80, 230, 120, true }, { 'r', 255, 70, 80, true }, { 'b', 90, 170, 255, true } }, 4 },
-    {   // Halo
-        { ".....aaaa.....", "...aa....aa...", ".....aaaa.....", "..............", "..............", ".............." },
-        { { 'a', 255, 240, 150, true } }, 1 },
-    {   // Drip Cap (Drip Log reward): black snapback, gold brim and a diamond badge
-        { "..............", "..............", "....KKKKKK....", "...KKKKKKKK...", "...KKKKKdKK...", "...KKKKggggggg" },
-        { { 'K', 34, 30, 44, false }, { 'g', 245, 200, 60, false }, { 'd', 170, 240, 255, true } }, 3 },
-    {   // Bucket Hat (Seasoned Angler): olive bucket hat, sloped brim, a red-and-white lure pinned on
-        { "..............", "..............", "....OOOOOO....", "...OOOOOOOOrw.", "...bbbbbbbbw..", "..oooooooooo.." },
-        { { 'O', 120, 130, 80, false }, { 'o', 90, 98, 58, false }, { 'b', 70, 60, 44, false }, { 'r', 220, 50, 50, false }, { 'w', 245, 245, 240, false } }, 5 },
-    {   // Pith Helmet (Quest Master): khaki explorer's helmet, green band, brass vent on top
-        { "......kk......", ".....HHHH.....", "....HHhHHH....", "...HHHhHHHH...", "...gggggggg...", ".hhhhhhhhhhhh." },
-        { { 'H', 214, 196, 150, false }, { 'h', 176, 158, 112, false }, { 'g', 96, 110, 70, false }, { 'k', 200, 160, 70, false } }, 4 },
-    {   // Team Bandana (Better Together): red with white dots, knotted at the back, tails hanging
-        { "..............", "..............", "....RRwRRR....", "...RwRRRwRR...", ".RRrrrrrrrr...", ".R............" },
-        { { 'R', 200, 40, 48, false }, { 'r', 150, 28, 36, false }, { 'w', 245, 240, 235, false } }, 3 },
+    {   // Cowboy Hat: rolled brim, a turquoise band, a sheriff's star and a feather
+        { "..w...........", "..wcCCcCCc....", "...rCCCCCC....", "...CCCCCCCC...", ".C.ntnnStnn.C.", ".ccCCCCCCCCcc." },
+        { { 'C', 178, 112, 56, false }, { 'c', 128, 78, 36, false }, { 'n', 74, 44, 30, false }, { 't', 60, 206, 196, false }, { 'S', 255, 212, 80, true }, { 'w', 245, 240, 230, false }, { 'r', 214, 60, 48, false } }, 7 },
+    {   // Wool Beanie: a snowflake band and a big pom-pom
+        { ".....wrw......", ".....www......", "....RRRRRR....", "...GwGGwGGw...", "...GGwGGwGG...", "..wwrrwwrrww.." },
+        { { 'R', 206, 40, 56, false }, { 'G', 20, 104, 92, false }, { 'r', 206, 40, 56, false }, { 'w', 248, 246, 240, false } }, 4 },
+    {   // Viking Helm: ringed horns, gold straps, a ruby
+        { "n............n", "ww...gg....www", "gwwMMggMMMwwg.", "..gMMggMMMMg..", "..ggggggrrgg..", "..MgMggggMgM.." },
+        { { 'w', 240, 226, 192, false }, { 'n', 96, 70, 52, false }, { 'M', 140, 148, 170, false }, { 'g', 232, 178, 54, false }, { 'r', 255, 50, 70, true } }, 5 },
+    {   // Wizard Hat: bent tip, moon and stars
+        { "..pPPP........", "..S.PPPP...s..", "....PPPPPP....", "...PPPSSPPP...", "...ggggYggg...", ".pppppppppppp." },
+        { { 'P', 84, 58, 206, false }, { 'p', 54, 34, 148, false }, { 'S', 255, 230, 110, true }, { 's', 120, 230, 255, true }, { 'g', 116, 66, 34, false }, { 'Y', 250, 200, 70, false } }, 6 },
+    {   // Fox Ears, and a little fox mask
+        { "..n.......n...", "..FF.....FF...", "..FiF...FiiF..", "..FiiF.wwFiF..", ".......wrwrw..", "........ww...." },
+        { { 'F', 240, 120, 36, false }, { 'i', 255, 186, 180, false }, { 'n', 70, 36, 28, false }, { 'w', 252, 248, 240, false }, { 'r', 224, 44, 50, false } }, 5 },
+    {   // Top Hat: silk, a diamond buckle, a banknote
+        { "..gggggggggg..", "..TTTTTTTTTG..", "...TTTTTTTGG..", "...rrrrrddrG..", "...ggggggggg..", ".tTTTTTTTTTTt." },
+        { { 'T', 46, 42, 60, false }, { 't', 28, 26, 38, false }, { 'r', 200, 30, 50, false }, { 'g', 240, 188, 60, false }, { 'G', 96, 190, 104, false }, { 'd', 176, 240, 255, true } }, 6 },
+    {   // Crown: velvet, jewels, ermine
+        { "......bb......", "..k..kkkk..k..", "..kkRkRRkRkk..", "..krkkgkkbkk..", "..kkkkkkkkkk..", ".wnwwnwwnwwnw." },
+        { { 'k', 250, 198, 60, false }, { 'R', 160, 20, 48, false }, { 'g', 60, 230, 120, true }, { 'r', 255, 60, 80, true }, { 'b', 80, 160, 255, true }, { 'w', 252, 250, 246, false }, { 'n', 40, 34, 44, false } }, 7 },
+    {   // Halo: a sun halo over a winged circlet
+        { "..aAaAaAaAaA..", ".a..........a.", "..aAaAaAaAaA..", "w............w", "wwggggbbggggww", ".............." },
+        { { 'a', 255, 240, 150, true }, { 'A', 255, 206, 70, true }, { 'w', 250, 250, 255, false }, { 'g', 240, 188, 60, false }, { 'b', 110, 220, 255, true } }, 5 },
+    {   // Drip Cap: gold poured over a black snapback, a diamond on it
+        { "..............", ".....gggg.....", "...gggggggg...", "...gKgKKddgK..", "...KKKKKddKKK.", "...KKKKggggggg" },
+        { { 'K', 38, 32, 50, false }, { 'g', 255, 200, 44, false }, { 'd', 170, 240, 255, true } }, 3 },
+    {   // Bucket Hat: a fish badge, lures in the band
+        { "..............", "....OOOOOO....", "...OOffOOfO...", "...OfffffOO...", "..brwbgbyrwb..", ".oooooooooooo." },
+        { { 'O', 120, 146, 74, false }, { 'o', 84, 108, 48, false }, { 'b', 88, 58, 36, false }, { 'f', 255, 140, 40, false }, { 'r', 230, 44, 50, false }, { 'w', 248, 246, 240, false }, { 'g', 90, 230, 110, false }, { 'y', 250, 206, 60, false } }, 8 },
+    {   // Pith Helmet: a compass, a green scarf, a quill
+        { ".b....kk......", ".bb.HHHHHH....", "..bHHhHHccc...", "..HHHhHHcrc...", "..ggggggcccg..", ".hhhhhhhhhhhhh" },
+        { { 'H', 226, 206, 156, false }, { 'h', 178, 146, 92, false }, { 'g', 40, 120, 64, false }, { 'k', 214, 158, 64, false }, { 'b', 90, 170, 240, false }, { 'c', 250, 236, 196, false }, { 'r', 236, 54, 48, false } }, 7 },
+    {   // Team Bandana: a gold star, white dots, a radio headset
+        { "....kkkkk.....", "..kRRRRRRRk...", ".kRwRRwRgRRk..", ".kRRRRRgggRk..", "rrwwwwwwgwwkk.", "r.........kG.." },
+        { { 'R', 224, 30, 44, false }, { 'r', 160, 18, 34, false }, { 'w', 250, 246, 238, false }, { 'g', 255, 206, 64, false }, { 'k', 44, 42, 54, false }, { 'G', 90, 255, 150, true } }, 6 },
     // V1.7.0: one hat per rebirth world (3D models: wardrobe3d.c)
     {   // Ember Visor: a forged iron helm, burning crest, the visor's slit full of fire
         { ".....fFfFf....", "...fFHHHHHF...", "...HHHHHHHH...", "..bHhHHHHHHH..", "...HhhhhFFFFf.", "...hHHHHhhhhh." },
@@ -1375,9 +1381,9 @@ static const HatArt HATS[NUM_HATS] = {
     {   // Spore Cap: a wide spotted mushroom, its spots glow
         { "....PPPPPP....", "..PPPGGPPPPP..", ".PGPPPPPPPGPP.", ".PGGPPPGGPPPP.", ".pppppppppppp.", "...gggggggg..." },
         { { 'P', 228, 78, 116, false }, { 'p', 160, 46, 84, false }, { 'g', 236, 214, 192, false }, { 'G', 206, 255, 150, true } }, 4 },
-    {   // Star Diadem: an open gold circlet with a glowing star at the front
-        { "........S.....", "...B...SSS....", ".....S..S.....", "...k...kkk....", "...kkBkkkkkk..", ".............." },
-        { { 'k', 246, 198, 66, false }, { 'B', 90, 170, 255, true }, { 'S', 255, 244, 170, true } }, 3 },
+    {   // Star Diadem: a gold circlet with a big star, little ones round it
+        { ".s......S.....", ".......SSS..s.", "......SSSSS...", "..k....SSS..k.", "..kkBkkkSkBkk.", ".............." },
+        { { 'k', 250, 200, 66, false }, { 'B', 90, 170, 255, true }, { 'S', 255, 244, 170, true }, { 's', 150, 220, 255, true } }, 4 },
 };
 
 // Pickaxes: 10 x 10, held with the grip at the bottom-left (row 9, col 0).
@@ -3695,8 +3701,7 @@ static void drawBalloonAt(float x, float y, int frame) {
 
 // Fungal: a giant mushroom far away on the horizon (glowing spots at night)
 static void drawGiantShroomAt(float x, float y, int sc, int frame, int seed) {
-    static const u8 caps[3][3] = { { 170, 70, 150 }, { 70, 150, 160 }, { 200, 110, 70 } };
-    const u8* c = caps[seed % 3];
+    const u8* c = SHROOM_CAP[seed % SHROOM_CAPS].cap;
     float n = night();
     R(x - 3 * sc, y, 6 * sc, 40 * sc, 200, 186, 170);                 // stem
     R(x - 3 * sc, y, 2 * sc, 40 * sc, 226, 214, 200);

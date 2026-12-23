@@ -54,7 +54,10 @@ int   uiTextWrap(float x, float y, float w, float scale, float lineH, u32 color,
 float uiTitle(int align, float x, float y, int big, const char* s);
 float uiTitleCol(int align, float x, float y, int big, u32 color, const char* s);
 float uiTitleWidth(int big, const char* s);
-// A line of button hints: "{A} Buy   {B} Close". Names: A B X Y L R START SELECT DPAD UD LR STICK TOUCH
+// A line of button hints: "{A} Buy   {B} Close". Names: A B X Y L R ZL ZR START SELECT DPAD UD LR UP DOWN LEFT RIGHT STICK TOUCH
+// Always write the usual button. While map is set (main.c does it when the world has the buttons, never
+// for menus) the caps show the buttons the player picked in Settings > Controls (controls.h).
+void  uiHintMap(int (*map)(int key, int out[4]));
 float uiHint(float x, float y, int align, const char* s);
 float uiHintWidth(const char* s);
 
