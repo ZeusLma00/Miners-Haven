@@ -71,6 +71,7 @@ typedef struct {
                                 // IRID = metal with a rainbow sheen
     unsigned char decal;        // 1: the tile is stretched over each face (eyes, gems, emblems); 0: it repeats, 2 texels a voxel
     unsigned char rot;          // 1: the pattern turned 90 degrees (runs up the tool instead of along it)
+    unsigned char shift;        // where the repeat starts, in voxels: 8 on clothes, so the seams (where faces are cut) miss the middle
     float u0, v0, du;           // the tile's top-left corner in the atlas (v = 1 at the top) and its width in uv
     float mu0, mv0, mdu;        // the same tile at 1 texel a voxel (drawn when the tool is small on screen)
     float inv[3], invGray;      // 1 / the tile's average color, brightness: tints it to the palette color

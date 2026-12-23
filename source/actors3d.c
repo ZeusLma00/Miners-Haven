@@ -40,6 +40,8 @@ typedef struct {
     VoxQuad quads[W3_MAX_QUADS];
     VoxMesh mesh;
     W3Model w;
+    signed char far;            // the half-resolution copy: 0 = not needed yet, 1 = built (into the same quads), -1 = no room
+    W3Part farPart[NUM_MP];
     float sweepLo, sweepHi;     // the tool along its glint's path (model voxels): where the glint starts and ends
 } MinerModel;
 #define MINER_CACHE 6
@@ -52,7 +54,7 @@ static void buildMiner(MinerModel* M, const int look[4]) {
     memcpy(M->look, look, sizeof M->look);
     M->mesh.q = M->quads; M->mesh.n = 0; M->mesh.cap = W3_MAX_QUADS;
     wardrobe3dBuild(&M->mesh, &M->w, look);
-    M->used = true;
+    M->used = true; M->far = 0;
     const float* d = M->w.drill ? SWEEP_DRILL : SWEEP_PICK;
     M->sweepLo = 1e9f; M->sweepHi = -1e9f;
     static const int PARTS[3] = { MP_PICK, MP_BIT, MP_ROTOR };
@@ -68,6 +70,19 @@ static void buildMiner(MinerModel* M, const int look[4]) {
             }
         }
     if (M->sweepLo > M->sweepHi) M->sweepLo = M->sweepHi = 0;
+}
+
+// Figures farther than this from the camera (co-op partners across the plaza, the title's crowd) are
+// drawn from the half-resolution copy, made the first time one is that far. So are closer ones when
+// the frame's batch is nearly full (four heavy outfits side by side), or parts of them would be missing
+#define MINER_FAR 5.5f
+static bool drawFar;
+static void farMiner(MinerModel* M) {
+    if (M->far == 0) {
+        M->far = wardrobe3dBuildFar(&M->mesh, M->farPart, M->look) ? 1 : -1;
+        for (int k = MP_PICK; k < NUM_MP; k++) if (k == MP_PICK || k == MP_BIT || k == MP_ROTOR) M->farPart[k] = M->w.part[k];
+    }
+    drawFar = M->far == 1;
 }
 
 static MinerModel* minerFor(const int look[4]) {
@@ -182,7 +197,7 @@ static void armAt(const MinerModel* M, int part, float tx, float ty, float tz, f
 }
 
 static void minerPart(MinerModel* M, int part, const VoxXf* xf, const float L[3]) {
-    const W3Part* p = &M->w.part[part];
+    const W3Part* p = drawFar ? &M->farPart[part] : &M->w.part[part];
     voxDraw(&M->mesh, p->q0, p->q1, xf, M->w.pal, L);
 }
 static void minerAt(VoxXf* out, const VoxXf* parent, const MinerModel* M, int part) {
@@ -427,6 +442,66 @@ static float drillPush(float sw, float from) {
     return k;
 }
 
+// The hat's moving pieces (wardrobe3d.h W3_HFX_*). head = the head's transform, ph / st = the
+// walk's phase and strength
+static void hatPieces(MinerModel* M, const VoxXf* head, const Miner3dPose* p, float ph, float st, const float L[3]) {
+    const float t = (float)p->frame;
+    for (int i = 0; i < 2; i++) {
+        int k = M->w.hatFx[i].kind;
+        if (k == W3_HFX_NONE) continue;
+        const float *pv = M->w.part[MP_HFX0 + i].pv, *hp = M->w.part[MP_HEAD].pv;
+        VoxXf x = *head;
+        voxXfTrans(&x, pv[0] - hp[0], pv[1] - hp[1], pv[2] - hp[2]);
+        float air = p->air ? 0.35f : 0.0f;
+        switch (k) {
+        case W3_HFX_SWAY:                                        // the wind, and streaming back as you go (+ rotX tips the top forward, the bottom back)
+            voxXfRotX(&x, pv[2] > 8.0f ? -(0.12f + 0.55f * st + air) + 0.10f * sinf(t * 0.21f + ph) * (0.6f + st) : 0.18f * st + 0.05f * sinf(t * 0.05f) + 0.05f * st * sinf(t * 0.4f));
+            voxXfRotZ(&x, 0.05f * sinf(t * 0.043f) + 0.05f * st * sinf(t * 0.33f));
+            break;
+        case W3_HFX_WOBBLE:
+            voxXfRotX(&x, 0.05f * sinf(t * 0.07f) + 0.20f * st * sinf(ph * 2.0f)); voxXfRotZ(&x, 0.06f * sinf(t * 0.052f) + 0.16f * st * sinf(ph));
+            break;
+        case W3_HFX_SWING:
+            voxXfRotX(&x, 0.10f * sinf(t * 0.055f + i * 1.7f) - 0.35f * st + 0.20f * st * sinf(ph + i)); voxXfRotZ(&x, 0.06f * sinf(t * 0.041f + i));
+            break;
+        case W3_HFX_EAR_L: case W3_HFX_EAR_R: {
+            int f = (p->frame + (k == W3_HFX_EAR_R ? 97 : 0)) % 211;   // a double flick, each in its own time
+            float a = f < 24 ? 0.30f * fabsf(sinf(f * (float)M_PI / 12.0f)) : 0.0f;
+            voxXfRotZ(&x, k == W3_HFX_EAR_L ? a : -a); voxXfRotX(&x, -0.12f * st);
+            break; }
+        case W3_HFX_ORBIT:
+            voxXfTrans(&x, 0, 0.9f * sinf(t * 0.045f), 0); voxXfRotY(&x, t * 0.022f);
+            break;
+        case W3_HFX_HALO:
+            voxXfTrans(&x, 0, 1.2f * sinf(t * 0.06f), 0); voxXfRotY(&x, -t * 0.018f);
+            break;
+        case W3_HFX_FLAME:                                       // licks and leans, taller and shorter
+            voxXfRotX(&x, -0.05f - 0.10f * st + 0.04f * sinf(t * 0.31f)); voxXfScale(&x, 1.0f + 0.05f * sinf(t * 0.37f) + 0.03f * sinf(t * 0.83f));
+            break;
+        case W3_HFX_DRIP: {
+            float f = (float)(p->frame % 130) - 90.0f;             // swells, then falls out of sight
+            if (f > 0.0f) { if (f > 22.0f) continue; voxXfTrans(&x, 0, -0.06f * f * f, 0); }
+            break; }
+        }
+        minerPart(M, MP_HFX0 + i, &x, L);
+    }
+}
+
+// What clothes and hats are made of (toolmat3d.h CM_*) breathes and twinkles with the frame; every
+// few seconds a glint runs across. Low detail: softer tiles, one shade per face
+static void clothFx(int frame) {
+    VoxMatFx fx;
+    memset(&fx, 0, sizeof fx);
+    fx.time = (float)frame;
+    int ph = (frame + 60) % 240;
+    if (ph < 40 && c3Detail != C3_DETAIL_LOW) {
+        fx.sweepDir[0] = 0.8f; fx.sweepDir[1] = 0.6f;
+        fx.sweepW = 3.5f; fx.sweepPos = -16.0f + 48.0f * (ph / 40.0f);
+    }
+    fx.detail = c3Detail == C3_DETAIL_LOW ? 1 : 2;
+    voxMatFx(&fx);
+}
+
 // One figure. armOnly: just the right arm + its tool (first-person view), with base = camera space
 static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bool armOnly) {
     float st = clampf(p->stride, 0, 1);
@@ -477,6 +552,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     }
     const float* L = p->light;
     VoxXf xf, upper, sh;
+    clothFx(p->frame);
     if (armOnly) {
         minerAt(&sh, base, M, MP_ARM_R);
         if (hasPick && !drill) {                                   // first person: its own swing, aimed at the crosshair
@@ -491,6 +567,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
         minerPart(M, MP_ARM_R, &xf, L);
         if (drill) drawDrill(M, &xf, toolP, thrust, jx, jy, p->spin, dBusy, push, p->frame, true, 0.45f, L);
         else if (hasPick) drawPick(M, &sh, &rig, p, armR, wrist, true, 0.45f, L);
+        voxMatFx(NULL);
         return;
     }
     // legs
@@ -512,11 +589,8 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     }
     minerAt(&xf, &upper, M, MP_HEAD); voxXfRotX(&xf, clampf(p->headPitch, -0.45f, 0.45f));
     minerPart(M, MP_HEAD, &xf, L);
-    if (M->w.hatFloats) {                                        // the Halo bobs and turns
-        VoxXf hx = xf;
-        voxXfTrans(&hx, 0, sinf(p->frame * 0.06f) * 1.2f, 0); voxXfRotY(&hx, p->frame * 0.02f);
-        minerPart(M, MP_HAT, &hx, L);
-    } else minerPart(M, MP_HAT, &xf, L);
+    minerPart(M, MP_HAT, &xf, L);
+    hatPieces(M, &xf, p, ph, st, L);
     minerAt(&xf, &upper, M, MP_ARM_L); voxXfRotX(&xf, armL); voxXfRotZ(&xf, spreadL);
     minerPart(M, MP_ARM_L, &xf, L);
     minerAt(&sh, &upper, M, MP_ARM_R);
@@ -525,6 +599,7 @@ static void minerDraw(MinerModel* M, const Miner3dPose* p, const VoxXf* base, bo
     minerPart(M, MP_ARM_R, &xf, L);
     if (hasPick && drill) drawDrill(M, &xf, toolP, thrust, jx, jy, p->spin, dBusy, push, p->frame, true, 1.0f, L);
     else if (hasPick) drawPick(M, &sh, &rig, p, armR, wrist, true, 1.0f, L);   // (put away while fishing)
+    voxMatFx(NULL);
 }
 
 // First person: the right arm and its tool in the corner of the screen (bob = up/down sway while walking)
@@ -553,10 +628,15 @@ void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]) {
     voxFrame(camEye);
     memcpy(sparkEye, camEye, sizeof sparkEye);
     MinerModel* M = minerFor(p->look);
+    float dx = p->x - camEye[0], dy = p->y + 1.0f - camEye[1], dz = p->z - camEye[2];
+    int room = MESH_CAP[TEX_MISC] - meshQuadCount(TEX_MISC) - 1000;             // (1000: pets, portals, sparks after it)
+    if (dx * dx + dy * dy + dz * dz > MINER_FAR * MINER_FAR || M->mesh.n * 6 / 10 > room) farMiner(M);   // (about half its faces look at you)
     VoxXf base; voxXfIdent(&base);
     voxXfTrans(&base, p->x, p->y, p->z); voxXfRotY(&base, p->yaw); voxXfScale(&base, W3_PX);
     minerDraw(M, p, &base, false);
+    drawFar = false;
 }
+
 // ===================================================================
 //  Pets: the models and their animation live in pets3d.c
 // ===================================================================

@@ -45,16 +45,19 @@ void voxHalve(int* w, int* h, int* d) {
     int W = GW, H = GH, D = GD, w2 = (W + 1) / 2, h2 = (H + 1) / 2, d2 = (D + 1) / 2, out = 0;
     for (int y = 0; y < h2; y++) for (int z = 0; z < d2; z++) for (int x = 0; x < w2; x++) {
         int cs[8], n = 0;
-        for (int k = 0; k < 8; k++) {
-            int c = voxGet(x * 2 + (k & 1), y * 2 + ((k >> 1) & 1), z * 2 + (k >> 2));
-            if (c) cs[n++] = c;
-        }
+        if (x * 2 + 1 >= fillLo[0] && x * 2 < fillHi[0] && y * 2 + 1 >= fillLo[1] && y * 2 < fillHi[1] && z * 2 + 1 >= fillLo[2] && z * 2 < fillHi[2])
+            for (int k = 0; k < 8; k++) {
+                int c = voxGet(x * 2 + (k & 1), y * 2 + ((k >> 1) & 1), z * 2 + (k >> 2));
+                if (c) cs[n++] = c;
+            }
         int best = 0, bestN = 0;
         if (n >= 3)
             for (int i = 0; i < n; i++) {
                 int cnt = 0;
-                for (int j = 0; j < n; j++) cnt += cs[j] == cs[i];
+                if (cs[i] == best) continue;
+                for (int j = i; j < n; j++) cnt += cs[j] == cs[i];
                 if (cnt > bestN) { bestN = cnt; best = cs[i]; }
+                if (bestN * 2 >= n) break;
             }
         G[out++] = (unsigned char)best;
     }
@@ -78,12 +81,13 @@ static bool cutsCol(int c, int a) {
     return !(MATS[g].decal && a == 0);           // a decal is stretched over a whole side (x) face
 }
 static bool cellEdge(int x) { return ((x % meshCell) + meshCell) % meshCell == 0; }
+static int cellShift(int c) { return cellPal && cellPal[c].glow >= 2 ? MATS[cellPal[c].glow].shift : 0; }
 
 // Greedy meshing: for each of the 6 directions and each slice, the faces
 // between a solid voxel and air form a 2D mask of colors; same-colored
 // rectangles in the mask become one quad.
 int voxMesh(VoxMesh* m, float ox, float oy, float oz, float scale) {
-    static unsigned char mask[VOX_MAX * VOX_MAX];
+    static unsigned char mask[VOX_MAX * VOX_MAX], open[VOX_MAX];      // (open: the rows of the slice with any faces)
     int dims[3] = { GW, GH, GD };
     int added = 0;
     // where voxel 0 is in whole model units (cells are counted from the model's origin)
@@ -103,24 +107,29 @@ int voxMesh(VoxMesh* m, float ox, float oy, float oz, float scale) {
                 for (int jv = j0; jv < j1; jv++) {
                     unsigned char* mk = &mask[jv * dims[u] + i0];
                     const unsigned char* g = &G[x[a] * step[a] + jv * step[v] + i0 * step[u]];
-                    for (int iu = i0; iu < i1; iu++, g += step[u]) {
-                        unsigned char c = *g;
-                        if (c && !edge && g[nb]) c = 0;
+                    unsigned char row = 0;
+                    const int du = step[u];
+                    if (edge) for (int iu = i0; iu < i1; iu++, g += du) row |= *mk++ = *g;      // (nothing beyond the grid)
+                    else for (int iu = i0; iu < i1; iu++, g += du) {
+                        unsigned char c = g[nb] ? 0 : *g;
                         *mk++ = c;
-                        any |= c != 0;
+                        row |= c;
                     }
+                    open[jv] = row != 0;
+                    any |= row != 0;
                 }
                 if (!any) continue;
-                for (int j = j0; j < j1; j++)
+                for (int j = j0; j < j1; j++) if (open[j])
                     for (int i = i0; i < i1;) {
                         int c = mask[j * dims[u] + i];
                         if (!c) { i++; continue; }
                         int w = 1;
                         bool cut = cutsCol(c, a);
-                        while (i + w < i1 && mask[j * dims[u] + i + w] == c && !(cut && cellEdge(io[u] + i + w))) w++;
+                        int cs = cut ? cellShift(c) : 0;
+                        while (i + w < i1 && mask[j * dims[u] + i + w] == c && !(cut && cellEdge(io[u] + i + w + cs))) w++;
                         int h = 1;
                         for (; j + h < j1; h++) {
-                            if (cut && cellEdge(io[v] + j + h)) break;
+                            if (cut && cellEdge(io[v] + j + h + cs)) break;
                             bool ok = true;
                             for (int k = 0; k < w; k++)
                                 if (mask[(j + h) * dims[u] + i + k] != c) { ok = false; break; }
@@ -282,7 +291,9 @@ static unsigned qhash(unsigned n) { n ^= n >> 15; n *= 0x2c1b3c6du; n ^= n >> 12
 // repeats a handful of colors over hundreds of quads): its flat color for each of the six face
 // directions, the color its reflections take, and how strong they, the glint and a flash are
 // (whole = the finished color of a face direction, when nothing changes along it: bit per direction in have)
-typedef struct { float flat[6][3], tint[3], shine, glintK, flashK, waveK, whole[6][3]; unsigned stamp, have; } MatCol;
+// quick = once a direction's color is known, its other quads need nothing but their place on the
+// tile (from ub, vb, k16 uv a voxel): voxDraw writes them straight out
+typedef struct { float flat[6][3], tint[3], shine, glintK, flashK, waveK, whole[6][3], ub, vb, k16; unsigned stamp, have; bool quick; } MatCol;
 static MatCol   mcol[256];
 static unsigned mcolDraw;
 static float    dirE[6], dirRy[6], dirRk[6];   // reflections per face direction, seen from the model's middle
@@ -318,6 +329,9 @@ static void matPrep(MatCol* o, const VoxMat* m, const VoxCol* col, const float l
     o->glintK = 0.7f * m->glint * invGray * (self ? 0.6f : envL);
     o->flashK = m->twinkle * invGray;
     o->waveK = m->pulseLen > 0.0f ? 6.2831853f / m->pulseLen : 0.0f;
+    const float du = texLod == 2 ? m->du : m->mdu, in = 0.03f / TX_MISC_SIZE;      // (as in matQuad)
+    o->ub = (texLod == 2 ? m->u0 : m->mu0) + in; o->vb = (texLod == 2 ? m->v0 : m->mv0) - du + in; o->k16 = (du - 2.0f * in) * (1.0f / 16.0f);
+    o->quick = texLod > 0 && !m->decal && m->twinkle <= 0.0f && !(self && m->pulse > 0.0f) && model != VM_AURORA && !(MFX.sweepW > 0.0f && m->glint > 0.0f);
 }
 static void dirPrep(const VoxXf* xf, const float wn[6][3]) {
     float v[3] = { xf->t[0] - eyeX, xf->t[1] - eyeY, xf->t[2] - eyeZ };
@@ -357,8 +371,9 @@ static void matQuad(const VoxMat* m, MatCol* mc, const VoxQuad* q, int qi, const
             uv[k][1] = vb + (m4[k][V] - mv) * sv;
         }
     } else {                                     // repeating every 16 voxels (voxMeshCell keeps each quad inside one)
-        float ou = (float)((int)(mu * (1.0f / 16.0f) + 1024.001f) - 1024) * 16.0f;   // floor(), cheaply
-        float ov = (float)((int)(mv * (1.0f / 16.0f) + 1024.001f) - 1024) * 16.0f;
+        float sh = m->shift;
+        float ou = (float)((int)((mu + sh) * (1.0f / 16.0f) + 1024.001f) - 1024) * 16.0f - sh;   // floor(), cheaply
+        float ov = (float)((int)((mv + sh) * (1.0f / 16.0f) + 1024.001f) - 1024) * 16.0f - sh;
         float k16 = span * (1.0f / 16.0f);
         for (int k = 0; k < 4; k++) {
             uv[k][0] = ub + (m4[k][U] - ou) * k16;
@@ -533,12 +548,32 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
         const VoxCol* col = &pal[q->col];
         int g = col->glow, model = g >= 2 ? MATS[g].model : 0;
         if (model && mats) {
-            float p[4][3] = { { x, y, z }, { x + ux, y + uy, z + uz }, { x + ux + vx, y + uy + vy, z + uz + vz }, { x + vx, y + vy, z + vz } };
             MatCol* mc = &mcol[q->col];
             if (mc->stamp != mcolDraw) { matPrep(mc, &MATS[g], col, light, texLod, wn); mc->stamp = mcolDraw; }
+            if (mc->quick && (mc->have >> d & 1)) {         // most of a figure's quads: this color facing this way is known
+                float sh = MATS[g].shift, tu = p0[u] + sh, tv = p0[v] + sh, k16 = mc->k16;
+                tu -= (float)((int)(tu * (1.0f / 16.0f) + 1024.001f) - 1024) * 16.0f;
+                tv -= (float)((int)(tv * (1.0f / 16.0f) + 1024.001f) - 1024) * 16.0f;
+                bool turn = (a == 0) != (MATS[g].rot != 0);        // which of the face's edges runs along the tile
+                float s0 = (turn ? tv : tu) * k16 + mc->ub, t0 = (turn ? tu : tv) * k16 + mc->vb;
+                float s1 = s0 + (turn ? h : w) * k16, t1 = t0 + (turn ? w : h) * k16;
+                const float r = mc->whole[d][0], gr = mc->whole[d][1], b = mc->whole[d][2];
+                z -= oz;
+                o[0].x = x;           o[0].y = y;           o[0].z = z;           o[0].u = s0;             o[0].v = t0;             o[0].r = r; o[0].g = gr; o[0].b = b;
+                x += ux; y += uy; z += uz;
+                o[1].x = x;           o[1].y = y;           o[1].z = z;           o[1].u = turn ? s0 : s1; o[1].v = turn ? t1 : t0; o[1].r = r; o[1].g = gr; o[1].b = b;
+                x += vx; y += vy; z += vz;
+                o[2].x = x;           o[2].y = y;           o[2].z = z;           o[2].u = s1;             o[2].v = t1;             o[2].r = r; o[2].g = gr; o[2].b = b;
+                x -= ux; y -= uy; z -= uz;
+                o[3].x = x;           o[3].y = y;           o[3].z = z;           o[3].u = turn ? s1 : s0; o[3].v = turn ? t0 : t1; o[3].r = r; o[3].g = gr; o[3].b = b;
+                if (!run) putQuad(o);
+                continue;
+            }
+            float p[4][3] = { { x, y, z }, { x + ux, y + uy, z + uz }, { x + ux + vx, y + uy + vy, z + uz + vz }, { x + vx, y + vy, z + vz } };
             if (perDir && shineLod == 1 && dirDraw != mcolDraw) { dirPrep(xf, wn); dirDraw = mcolDraw; }
             matQuad(&MATS[g], mc, q, k, p, wn[d], texLod, shineLod, perDir, o);
             for (int i = 0; i < 4; i++) o[i].z -= oz;
+            if (!run) putQuad(o);
         } else {
             float r = U8F[col->r], gr = U8F[col->g], b = U8F[col->b];
             if (g == 1 || model == VM_GLOW || model == VM_HOT || model == VM_AURORA) {   // (a self-lit material far off still glows)
@@ -552,8 +587,8 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
             o[2].x = x;           o[2].y = y;           o[2].z = z;           o[2].u = wu; o[2].v = wv; o[2].r = r; o[2].g = gr; o[2].b = b;
             x -= ux; y -= uy; z -= uz;
             o[3].x = x;           o[3].y = y;           o[3].z = z;           o[3].u = wu; o[3].v = wv; o[3].r = r; o[3].g = gr; o[3].b = b;
-        }
-        if (!run) putQuad(o);                           // (callers box-test whole models; the GPU clips the rest)
+            if (!run) putQuad(o);
+        }                                               // (callers box-test whole models; the GPU clips the rest)
     }
     if (run) meshRunEnd(voxTex, used);
 }
