@@ -1,6 +1,6 @@
-// Every world's Shop is its own place (chase, Dec 12): Haven keeps Barnaby's
-// timber shop (places3d.c); the rebirth worlds get their own room, shop front
-// dressing, name and keeper (shopkeep3d.c):
+// Every world's Shop is its own place (chase, Dec 12): Haven has Barnaby's
+// general store; the rebirth worlds get their own room (shoprooms3d.c), shop front
+// dressing (here), name and keeper (shopkeep3d.c):
 //   1 Crimson   THE EMBER FORGE        a smithy: basalt, iron, a roaring forge
 //   2 Frost     FROSTBITE OUTFITTERS   a log cabin trading post: furs, a stove, ice
 //   3 Fungal    SPORE & SPROUT         a mushroom grotto: glowing caps, roots, jars
@@ -25,11 +25,7 @@
 const char* shops3dName(int world);        // "THE SHOP", "THE EMBER FORGE", ...
 const char* shops3dMotto(int world);       // the line under the name on the sign
 
-// ---- the room (worlds 1..4; called from places3d.c's room build) ----
-void shops3dBuildRoom(int world, const C3State* s, const C3Camera* cam);
-void shops3dLight(int world, const C3State* s, float x, float y, float z, float shade, float out[3]);
-void shops3dFog(int world, float out[3]);
-void shops3dRackTint(int world, float frame[3], float board[3]);   // the tool rack's wood, per world
+void shops3dFog(int world, float out[3]);   // the room's fog color
 
 // ---- the shop front in town (the facade stays; props stand around it) ----
 // part 1: what never moves (baked into the static town), 2: what moves (fire, spores, orbs)

@@ -1,15 +1,18 @@
 // Physical places in the 3D town: board writing, the Shop room with Barnaby,
 // the Wardrobe dressing corner, the Pet Corner with Willow. See places3d.h.
 #include "places3d.h"
+#include "petcorner3d.h"
 #include "c3parts.h"
 #include "boards3d.h"
 #include "tex3d.h"
 #include "vox3d.h"
 #include "wares3d.h"
+#include "bldg3d.h"
 #include "bigjob3d.h"
 #include "actors3d.h"       // voxel pets in the pen
 #include "pets3d.h"         // pet speeds / hover heights (a newly adopted pet walks out of the pen)
 #include "shopkeep3d.h"      // the rebirth worlds' shopkeepers
+#include "shoprooms3d.h"     // the inside of the Shops
 #include "shops3d.h"         // the rebirth worlds' Shop rooms and shop fronts
 #include "wardrobe3d.h"       // the tools on the Shop's wall rack: their real models
 #include <stdlib.h>
@@ -34,16 +37,15 @@ static float angWrap(float a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI
 #define WARD_X      12.9f
 #define WARD_Z      25.5f
 // Pet Corner: behind the Shop, at the end of the alley between the Marketplace and the Shop
-#define ALLEY_Z     12.45f
-#define WILLOW_X   (-19.3f)
-#define PEN_X0     (-23.6f)
-#define PEN_X1     (-20.4f)
-#define PEN_Z0       9.2f
-#define PEN_Z1      15.8f
+#define ALLEY_Z     PC_ALLEY_Z          // the Pet Corner's layout: petcorner3d.h
+#define WILLOW_X    PC_WILLOW_X
+#define PEN_X0      PC_PEN_X0
+#define PEN_X1      PC_PEN_X1
+#define PEN_Z0      PC_PEN_Z0
+#define PEN_Z1      PC_PEN_Z1
 #define PEN_PETS_DIST 16.0f   // pen pets are drawn within this of the pen's middle
 // the pen's gate: the last stretch of the east fence (toward the lantern), hinged on the corner post
-#define GATE_W      ((PEN_Z1 - PEN_Z0) / 6)
-#define GATE_Z      (PEN_Z1 - GATE_W * 0.5f)
+#define GATE_Z      PC_GATE_Z
 // the traveling merchant's wagon (by the Riverside path, facing the plaza)
 #define WAG_X0  17.5f            // body (west side = the counter)
 #define WAG_X1  19.3f
@@ -66,27 +68,29 @@ static const Rect2 TOWN_SOLID[] = {
     { WARD_X + 0.6f, WARD_Z - 0.9f, WARD_X + 1.7f, WARD_Z + 0.9f },     // wardrobe cabinet
     { WARD_X - 0.65f, WARD_Z + 1.2f, WARD_X - 0.05f, WARD_Z + 1.8f },   // coat stand
     { WARD_X - 0.3f, WARD_Z - 2.0f, WARD_X + 0.15f, WARD_Z - 1.0f },    // mirror
-    { -20.0f, ALLEY_Z - 0.85f, -17.9f, ALLEY_Z + 0.85f },               // Willow, her crate and the table
-    { PEN_X0 - 0.2f, PEN_Z0 - 0.2f, PEN_X1 + 0.2f, PEN_Z1 + 0.2f },     // the pen
-    { -19.95f, ALLEY_Z - 1.5f, -19.65f, ALLEY_Z - 1.2f },               // sign posts
-    { -19.95f, ALLEY_Z + 1.2f, -19.65f, ALLEY_Z + 1.5f },
-    { -18.35f, ALLEY_Z + 1.65f, -18.05f, ALLEY_Z + 1.95f },             // lantern post
-    { -9.75f, 10.45f, -9.45f, 10.75f },                                 // "PETS" signpost on the plaza
+    { WARD_X - 2.1f, WARD_Z - 2.3f, WARD_X - 1.75f, WARD_Z - 1.95f },   // the pavilion's front posts
+    { WARD_X - 2.1f, WARD_Z + 1.95f, WARD_X - 1.75f, WARD_Z + 2.3f },
+    { WARD_X + 1.6f, WARD_Z - 2.3f, WARD_X + 2.1f, WARD_Z + 2.3f },     // its back curtain
 };
 static int townWorld;                      // the world the town is in: picks the Shop's keeper (shopkeep3d.c)
 static const Rect2 KEEP_CLEAR[] = {
-    { -24.0f, 8.4f, -16.3f, 16.6f }, { -16.6f, 10.8f, -9.0f, 14.1f }, { 10.8f, 23.0f, 15.2f, 28.2f },
+    { 10.8f, 23.0f, 15.2f, 28.2f },
 };
 
 bool places3dKeepClear(float x, float z) {
     for (unsigned i = 0; i < sizeof KEEP_CLEAR / sizeof KEEP_CLEAR[0]; i++) if (inR(&KEEP_CLEAR[i], x, z)) return true;
-    return bigJob3dKeepClear(x, z);
+    return petCorner3dKeepClear(x, z) || bigJob3dKeepClear(x, z);
 }
 bool places3dTownSolid(const C3State* s, float x, float z) {
     if (z > 40.0f || x > 16.0f || x < -24.0f) return false;
     if (s && shops3dOutsideSolid(s->cave, x, z)) return true;     // the props around a rebirth world's Shop
     for (unsigned i = 0; i < sizeof TOWN_SOLID / sizeof TOWN_SOLID[0]; i++) if (inR(&TOWN_SOLID[i], x, z)) return true;
-    return bigJob3dSolid(x, z);
+    return petCorner3dSolid(townWorld, x, z) || bigJob3dSolid(x, z);
+}
+
+bool places3dCamSolid(float x, float y, float z) {
+    if (y > 4.4f || fabsf(z - WARD_Z) > 2.4f || x < WARD_X - 2.2f || x > WARD_X + 2.2f) return false;
+    return y > 2.9f || (x > WARD_X + 0.4f && fabsf(z - WARD_Z) < 1.1f && y < 2.8f) || x > WARD_X + 1.65f;
 }
 
 // ---- spots ----
@@ -130,8 +134,8 @@ int places3dRoomSpot(const C3State* s) {
 }
 void places3dSpotLabel(int spot, float out[3]) {
     switch (spot) {
-    case SPOT_WARDROBE: out[0] = WARD_X + 1.1f; out[1] = 3.75f; out[2] = WARD_Z; return;
-    case SPOT_PETS:     out[0] = WILLOW_X;      out[1] = 3.0f;  out[2] = ALLEY_Z; return;
+    case SPOT_WARDROBE: out[0] = WARD_X - 1.0f; out[1] = 4.7f; out[2] = WARD_Z; return;
+    case SPOT_PETS:     out[0] = WILLOW_X;      out[1] = 4.0f;  out[2] = ALLEY_Z; return;
     case SPOT_SHOPKEEP: out[0] = 0.0f;          out[1] = 2.45f; out[2] = BARNABY_Z; return;
     case SPOT_SHOPDOOR: out[0] = 0.0f;          out[1] = 2.7f;  out[2] = SHOP_Z1 - 0.1f; return;
     case SPOT_TOOLWALL: out[0] = SHOP_HX - 0.5f; out[1] = 2.75f; out[2] = RACK_ZMID; return;
@@ -204,17 +208,6 @@ static void tbox(int tex, float x0, float y0, float z0, float x1, float y1, floa
     float W[5] = { sx, sx, sz, sz, sx }, Hh[5] = { sy, sy, sy, sy, sz };
     static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
     for (int i = 0; i < 5; i++) if (seen >> i & 1) c3pFace(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], 0);
-}
-static void tboxTint(int tex, float x0, float y0, float z0, float x1, float y1, float z1, float uvs, const float tint[3]) {
-    int seen = meshBoxSides(x0, y0, z0, x1, y1, z1, false);
-    if (!seen) return;
-    float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
-    float o[5][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 } };
-    float U[5][3] = { { sx, 0, 0 }, { -sx, 0, 0 }, { 0, 0, -sz }, { 0, 0, sz }, { sx, 0, 0 } };
-    float V[5][3] = { { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, -sy, 0 }, { 0, 0, sz } };
-    float W[5] = { sx, sx, sz, sz, sx }, Hh[5] = { sy, sy, sy, sy, sz };
-    static const float SH[5] = { 0.72f, 0.62f, 0.84f, 0.78f, 1.0f };
-    for (int i = 0; i < 5; i++) if (seen >> i & 1) c3pFaceTint(tex, o[i], U[i], V[i], 0, Hh[i] * uvs, W[i] * uvs, 0, SH[i], tint);
 }
 // A board-texture area on a quad (o top-left, U right, V down). minLight keeps it readable at night.
 static void boardFace(int area, const float o[3], const float U[3], const float V[3], float minLight, bool flipU) {
@@ -530,7 +523,7 @@ static void npcLook(Npc* n, float x, float z, float yaw, float maxTurn) {
 }
 
 // Pets in the pen: wander between random points
-typedef struct { float x, z, tx, tz, yaw, walk; int wait; } PenPet;
+typedef struct { float x, z, tx, tz, yaw, walk; int wait, going; } PenPet;
 #define PEN_MAX 5
 static PenPet pen[PEN_MAX];
 static bool penInit;
@@ -540,6 +533,14 @@ void places3dSetPenPets(int first, int n) {
     if (n < 0) n = 0;
     if (first != penFirst || n != penN) penInit = false;   // a new world's pets: spread them out again
     penFirst = first; penN = n;
+}
+static void penSpot(unsigned h, float* x, float* z) {       // somewhere in the pen that isn't the pond or a rock
+    for (int k = 0; k < 12; k++) {
+        *x = PEN_X0 + 0.6f + hf(h + k * 31) * (PEN_X1 - PEN_X0 - 1.2f);
+        *z = PEN_Z0 + 0.6f + hf(h + k * 31 + 7) * (PEN_Z1 - PEN_Z0 - 1.2f);
+        if (petCorner3dFree(townWorld, *x, *z)) return;
+    }
+    *x = PEN_X0 + 1.7f; *z = PEN_Z0 + 2.9f;
 }
 static int penSlot(int pet) { return pet >= penFirst && pet < penFirst + penN ? pet - penFirst : -1; }
 
@@ -572,7 +573,7 @@ void places3dAdoptDone(void) {
     int k = penSlot(adopt.pet);
     if (k >= 0) {                                               // back in the pen for the next time it rests
         pen[k].x = pen[k].tx = PEN_X0 + 0.8f;
-        pen[k].z = pen[k].tz = PEN_Z0 + 1.7f;                   // by the doghouse
+        pen[k].z = pen[k].tz = PEN_Z0 + 1.7f;                   // in front of their house
         pen[k].wait = 120;
     }
     adopt.phase = AD_NONE; adopt.pet = -1;
@@ -614,6 +615,8 @@ static void adoptTick(const C3State* s) {
         if (sp > d - stop) sp = d - stop;
         if (sp > 0) {
             adopt.x += dx / d * sp; adopt.z += dz / d * sp;
+            if (adopt.phase == AD_TO_GATE && !flies && adopt.t < 60 * 12)
+                petCorner3dKeepOff(townWorld, &adopt.x, &adopt.z, gx, gz, sp);   // round the pond (after 12 s: straight on)
             adopt.walk += sp;
             float want = atan2f(-dx, -dz), diff = angWrap(want - adopt.yaw);
             adopt.yaw = angWrap(adopt.yaw + diff * 0.25f);
@@ -660,8 +663,8 @@ void places3dTick(const C3State* s) {
         // pets in the pen
         if (!penInit) {
             for (int i = 0; i < PEN_MAX; i++) {
-                pen[i].x = pen[i].tx = PEN_X0 + 0.6f + hf(i * 3 + 1) * (PEN_X1 - PEN_X0 - 1.2f);
-                pen[i].z = pen[i].tz = PEN_Z0 + 0.6f + hf(i * 3 + 2) * (PEN_Z1 - PEN_Z0 - 1.2f);
+                penSpot(i * 101 + 1, &pen[i].x, &pen[i].z);
+                pen[i].tx = pen[i].x; pen[i].tz = pen[i].z;
                 pen[i].wait = 30 * i;
             }
             penInit = true;
@@ -673,16 +676,20 @@ void places3dTick(const C3State* s) {
             if (d < 0.05f) {
                 if (--p->wait <= 0) {
                     unsigned h = hsh((unsigned)(s->frame * 13 + i * 977));
-                    p->tx = PEN_X0 + 0.5f + hf(h) * (PEN_X1 - PEN_X0 - 1.0f);
-                    p->tz = PEN_Z0 + 0.5f + hf(h + 7) * (PEN_Z1 - PEN_Z0 - 1.0f);
+                    penSpot(h, &p->tx, &p->tz);
+                    p->going = 0;
                     p->wait = 60 + (int)(h % 200);
                 }
             } else {
                 float sp = 0.018f + 0.004f * i;
                 if (sp > d) sp = d;
+                float x0 = p->x, z0 = p->z;
                 p->x += dx / d * sp; p->z += dz / d * sp;
+                if (!actors3dPetFlies(penFirst + i)) petCorner3dKeepOff(townWorld, &p->x, &p->z, p->tx, p->tz, sp);
                 p->walk += sp;
-                p->yaw = atan2f(-dx, -dz);
+                float want = atan2f(-(p->x - x0), -(p->z - z0));
+                p->yaw = angWrap(p->yaw + angWrap(want - p->yaw) * 0.12f);
+                if (++p->going > 60 * 12) { p->tx = p->x; p->tz = p->z; }   // can't get there: somewhere else, then
             }
         }
     }
@@ -720,17 +727,14 @@ const char* places3dNpcName(int who) {
 // ===================================================================
 static const float DX[4] = { 0, 1, 0, -1 }, DZ[4] = { 1, 0, -1, 0 };
 
-// The part of a facade's 2D art between (ax0, ay0) and (ax1, ay1) (pixels from the art's x0, 190 = ground)
-static void boardOnFacade(int fac, int placedFac, int area, float ax0, float ay0, float ax1, float ay1) {
-    float px, pz; int dir;
+// The writing, in the frame bldg3d.c built for it
+static void boardWriting(int placedFac, int bldg, int area) {
+    float px, pz, r[4], out; int dir;
     if (!c3pPlaced(placedFac, &px, &pz, &dir)) return;
-    const FacRect* r = c3pFacRect(fac);
-    if (!r || r->w <= 0) return;
-    float nx = DX[dir & 3], nz = DZ[dir & 3], rx = nz, rz = -nx, sc = VS * c3pPlacedScale(placedFac);
-    float l = (ax0 + r->cx - r->w * 0.5f) * sc, rr = (ax1 + r->cx - r->w * 0.5f) * sc;
-    float top = (190 - ay0) * sc, bot = (190 - ay1) * sc;
-    float o[3] = { px + rx * l + nx * 0.025f, top, pz + rz * l + nz * 0.025f };
-    float U[3] = { rx * (rr - l), 0, rz * (rr - l) }, V[3] = { 0, bot - top, 0 };
+    bldg3dBoardRect(bldg, r, &out);
+    float nx = DX[dir & 3], nz = DZ[dir & 3], rx = nz, rz = -nx;
+    float o[3] = { px + rx * r[0] + nx * out, r[3], pz + rz * r[0] + nz * out };
+    float U[3] = { rx * (r[1] - r[0]), 0, rz * (r[1] - r[0]) }, V[3] = { 0, r[2] - r[3], 0 };
     boardFace(area, o, U, V, 0.5f, false);
 }
 
@@ -739,6 +743,7 @@ static void boardOnFacade(int fac, int placedFac, int area, float ax0, float ay0
 // ===================================================================
 static void buildWardrobe(const C3State* s) {
     const float x = WARD_X, z = WARD_Z;
+    bldg3dBuild(BLDG_WARDROBE, s, x, z, 3);                         // the pavilion over it, in the world's style (bldg3d.c)
     // wooden deck
     tbox(TEX_PLANK, x - 1.9f, 0, z - 2.1f, x + 1.9f, 0.05f, z + 2.1f, 0.6f);
     // round-ish rug
@@ -845,74 +850,13 @@ static void buildWardrobe(const C3State* s) {
 // ===================================================================
 //  Town: the Pet Corner behind the Shop
 // ===================================================================
-static void fencePost(float x, float z) { tbox(TEX_PLANK, x - 0.08f, 0, z - 0.08f, x + 0.08f, 0.95f, z + 0.08f, 0.6f); }
+// (the place itself: petcorner3d.c, one of its own per world)
 static void buildPetCorner(const C3State* s) {
-    // dirt path through the alley, and a signpost on the plaza
-    {
-        float o[3] = { -18.2f, 0.013f, ALLEY_Z - 0.7f }, U[3] = { 9.3f, 0, 0 }, V[3] = { 0, 0, 1.4f };
-        c3pFace(TEX_PATH, o, U, V, o[0] / 3, o[2] / 3, (o[0] + U[0]) / 3, (o[2] + V[2]) / 3, 0.92f, 0);
-        tbox(TEX_DARKWOOD, -9.68f, 0, 10.52f, -9.52f, 1.75f, 10.68f, 0.6f);
-        float so[3] = { -10.55f, 1.85f, 10.71f }, sU[3] = { 1.6f, 0, 0 }, sV[3] = { 0, -0.5f, 0 };
-        boardFace(SIGN_PETARROW, so, sU, sV, 0.45f, false);
-        float bo[3] = { -8.95f, 1.85f, 10.49f }, bU[3] = { -1.6f, 0, 0 };
-        c3pFace(TEX_PLANK, bo, bU, sV, 0, 0.5f, 1.6f, 0, 0.6f, 0);
-    }
-    // the pen: straw floor, fence, doghouse, hay bale, water trough
-    {
-        float o[3] = { PEN_X0, 0.014f, PEN_Z0 }, U[3] = { PEN_X1 - PEN_X0, 0, 0 }, V[3] = { 0, 0, PEN_Z1 - PEN_Z0 };
-        crect(o, U, V, 196, 168, 100, 0.95f);
-        for (float zz = PEN_Z0; zz <= PEN_Z1 + 0.01f; zz += (PEN_Z1 - PEN_Z0) / 6) { fencePost(PEN_X0, zz); fencePost(PEN_X1, zz); }
-        for (float xx = PEN_X0 + (PEN_X1 - PEN_X0) / 3; xx < PEN_X1 - 0.01f; xx += (PEN_X1 - PEN_X0) / 3) { fencePost(xx, PEN_Z0); fencePost(xx, PEN_Z1); }
-        for (int r = 0; r < 2; r++) {
-            float y = 0.4f + r * 0.38f;
-            tbox(TEX_PLANK, PEN_X1 - 0.04f, y, PEN_Z0, PEN_X1 + 0.04f, y + 0.1f, PEN_Z1 - GATE_W, 0.6f);   // (the gate is the last stretch)
-            tbox(TEX_PLANK, PEN_X0 - 0.04f, y, PEN_Z0, PEN_X0 + 0.04f, y + 0.1f, PEN_Z1, 0.6f);
-            tbox(TEX_PLANK, PEN_X0, y, PEN_Z0 - 0.04f, PEN_X1, y + 0.1f, PEN_Z0 + 0.04f, 0.6f);
-            tbox(TEX_PLANK, PEN_X0, y, PEN_Z1 - 0.04f, PEN_X1, y + 0.1f, PEN_Z1 + 0.04f, 0.6f);
-        }
-        // the gate: hinged on the corner post, swings out toward the lantern when a pet comes out
-        {
-            float a = gateOpen * 1.45f, w = GATE_W - 0.1f;
-            float hx = PEN_X1, hz = PEN_Z1 - 0.06f;
-            float ux = sinf(a) * w, uz = -cosf(a) * w;            // hinge -> latch end
-            for (int r = 0; r < 2; r++) {                        // two rails
-                float y = 0.4f + r * 0.38f;
-                float o[3] = { hx, y + 0.1f, hz }, U[3] = { ux, 0, uz }, V[3] = { 0, -0.1f, 0 };
-                c3pFace(TEX_PLANK, o, U, V, 0, 0.06f, w * 0.6f, 0, 0.8f, 0);
-            }
-            for (int k = 0; k < 2; k++) {                        // stiles at both ends
-                float t = k ? 0.94f : 0.06f;
-                float o[3] = { hx + ux * (t - 0.04f), 0.92f, hz + uz * (t - 0.04f) }, U[3] = { ux * 0.08f, 0, uz * 0.08f }, V[3] = { 0, -0.82f, 0 };
-                c3pFace(TEX_PLANK, o, U, V, 0, 0.5f, 0.05f, 0, 0.72f, 0);
-            }
-            float p[4][3] = { { hx + ux * 0.08f, 0.82f, hz + uz * 0.08f }, { hx + ux * 0.08f, 0.72f, hz + uz * 0.08f },
-                              { hx + ux * 0.92f, 0.4f, hz + uz * 0.92f }, { hx + ux * 0.92f, 0.5f, hz + uz * 0.92f } };   // diagonal brace
-            float uv[4][2] = { { 0, 0.06f }, { 0, 0 }, { w * 0.6f, 0 }, { w * 0.6f, 0.06f } };
-            c3pQuadTint(TEX_PLANK, p, uv, 0.75f, NULL, 0);
-        }
-        // doghouse
-        float hx0 = PEN_X0 + 0.2f, hx1 = PEN_X0 + 1.3f, hz0 = PEN_Z0 + 0.3f, hz1 = PEN_Z0 + 1.4f;
-        tbox(TEX_PLANK, hx0, 0, hz0, hx1, 0.8f, hz1, 0.8f);
-        float rp1[4][3] = { { hx0 - 0.1f, 0.78f, hz0 - 0.1f }, { hx0 - 0.1f, 0.78f, hz1 + 0.1f }, { (hx0 + hx1) / 2, 1.3f, hz1 + 0.1f }, { (hx0 + hx1) / 2, 1.3f, hz0 - 0.1f } };
-        float rp2[4][3] = { { hx1 + 0.1f, 0.78f, hz0 - 0.1f }, { hx1 + 0.1f, 0.78f, hz1 + 0.1f }, { (hx0 + hx1) / 2, 1.3f, hz1 + 0.1f }, { (hx0 + hx1) / 2, 1.3f, hz0 - 0.1f } };
-        cquad(rp1, 180, 60, 50, 0.8f, 0);
-        cquad(rp2, 180, 60, 50, 0.95f, 0);
-        float tri[4][3] = { { hx0, 0.8f, hz1 + 0.005f }, { hx1, 0.8f, hz1 + 0.005f }, { (hx0 + hx1) / 2, 1.28f, hz1 + 0.005f }, { (hx0 + hx1) / 2, 1.28f, hz1 + 0.005f } };
-        cquad(tri, 150, 105, 62, 0.75f, 0);
-        float door[3] = { hx1 + 0.005f, 0.55f, (hz0 + hz1) / 2 + 0.25f }, dU[3] = { 0, 0, -0.5f }, dV[3] = { 0, -0.55f, 0 };
-        crect(door, dU, dV, 30, 22, 18, 1.0f);
-        // hay bale and water trough
-        cbox(PEN_X0 + 0.25f, 0, PEN_Z1 - 1.2f, PEN_X0 + 1.15f, 0.55f, PEN_Z1 - 0.3f, 222, 192, 100);
-        cbox(PEN_X0 + 0.24f, 0.24f, PEN_Z1 - 1.21f, PEN_X0 + 1.16f, 0.3f, PEN_Z1 - 0.29f, 150, 110, 60);
-        tbox(TEX_DARKWOOD, PEN_X1 - 1.2f, 0, PEN_Z1 - 0.7f, PEN_X1 - 0.2f, 0.35f, PEN_Z1 - 0.25f, 0.8f);
-        float wo[3] = { PEN_X1 - 1.15f, 0.36f, PEN_Z1 - 0.65f }, wU[3] = { 0.9f, 0, 0 }, wV[3] = { 0, 0, 0.35f };
-        crect(wo, wU, wV, 90, 150, 220, 1.0f);
-        cbox(PEN_X1 - 0.9f, 0, PEN_Z0 + 0.5f, PEN_X1 - 0.5f, 0.12f, PEN_Z0 + 0.9f, 170, 60, 60);    // food bowl
-    }
     // pets wandering in the pen: the same voxel pets that follow you (actors3d.c)
     {
         float eye[3];
         c3pCamera(eye, NULL, NULL);
+        petCorner3dBuildDynamic(s, eye, gateOpen);
         // from the plaza the pen is ~25 units off, mostly behind the Shop and the alley walls, and
         // five full voxel pets cost as much CPU as the rest of the Pet Corner together: only
         // animate and draw them once you're close enough to see them properly
@@ -936,29 +880,7 @@ static void buildPetCorner(const C3State* s) {
             actors3dDrawPet(adopt.pet, adopt.x, adopt.y + hop, adopt.z, adopt.yaw, adopt.walk + 0.001f, 0, s->frame, ACC_NONE, -1, 0, L, eye);
         }
     }
-    // Willow's stall: crate seat, table, sign arch, lantern
-    tbox(TEX_PLANK, WILLOW_X - 0.36f, 0, ALLEY_Z - 0.4f, WILLOW_X + 0.36f, 0.57f, ALLEY_Z + 0.4f, 1.2f);
-    cbox(WILLOW_X - 0.37f, 0.25f, ALLEY_Z - 0.41f, WILLOW_X + 0.37f, 0.31f, ALLEY_Z + 0.41f, 110, 76, 44);
     drawWillow(WILLOW_X - 0.05f, ALLEY_Z, -(float)M_PI * 0.5f);
-    tbox(TEX_PLANK, -18.65f, 0, ALLEY_Z - 0.75f, -17.95f, 0.72f, ALLEY_Z + 0.75f, 1.0f);
-    tbox(TEX_DARKWOOD, -18.72f, 0.72f, ALLEY_Z - 0.82f, -17.88f, 0.8f, ALLEY_Z + 0.82f, 0.8f);
-    // treat jar and a little bell on the table
-    cbox(-18.45f, 0.8f, ALLEY_Z + 0.3f, -18.2f, 1.08f, ALLEY_Z + 0.55f, 200, 225, 240);
-    cbox(-18.42f, 0.84f, ALLEY_Z + 0.33f, -18.23f, 1.0f, ALLEY_Z + 0.52f, 196, 130, 70);
-    cbox(-18.47f, 1.08f, ALLEY_Z + 0.28f, -18.18f, 1.13f, ALLEY_Z + 0.57f, 170, 60, 60);
-    cbox(-18.4f, 0.8f, ALLEY_Z - 0.45f, -18.25f, 0.92f, ALLEY_Z - 0.3f, 236, 196, 84);
-    // sign arch
-    tbox(TEX_DARKWOOD, -19.9f, 0, ALLEY_Z - 1.45f, -19.7f, 2.75f, ALLEY_Z - 1.25f, 0.6f);
-    tbox(TEX_DARKWOOD, -19.9f, 0, ALLEY_Z + 1.25f, -19.7f, 2.75f, ALLEY_Z + 1.45f, 0.6f);
-    tbox(TEX_DARKWOOD, -19.92f, 2.75f, ALLEY_Z - 1.6f, -19.68f, 2.92f, ALLEY_Z + 1.6f, 0.6f);
-    {
-        float o[3] = { -19.66f, 2.68f, ALLEY_Z + 1.2f }, U[3] = { 0, 0, -2.4f }, V[3] = { 0, -0.6f, 0 };
-        boardFace(SIGN_PETS, o, U, V, 0.45f, false);
-    }
-    // lantern post (lit at night)
-    tbox(TEX_DARKWOOD, -18.28f, 0, ALLEY_Z + 1.72f, -18.12f, 2.0f, ALLEY_Z + 1.88f, 0.6f);
-    cbox(-18.28f, 1.95f, ALLEY_Z + 1.5f, -18.12f, 2.02f, ALLEY_Z + 1.88f, 70, 46, 30);
-    lanternGlow(-18.2f, 1.8f, ALLEY_Z + 1.5f, 0.38f, s->night);
 }
 
 // ===================================================================
@@ -1246,14 +1168,13 @@ void places3dBuildTownPart(const C3State* s, int part) {
     voxFrame(eye);
     if (!modelsBuilt) buildModels();
     if (part != 2) bigJob3dBuildStatic(s);
-    if (part == 1) { buildWardrobe(s); shops3dBuildOutside(s, 1); return; }
-    // Stats Board: the chalkboard (art x 4..96, y 118..162); Quest Board: the cork (x 10..100, y 120..164)
-    boardOnFacade(FAC_STATS, FAC_STATS, BOARD_STATS, 4, 118, 96, 162);
-    boardOnFacade(s->questReady ? FAC_QUEST_READY : FAC_QUEST, FAC_QUEST, BOARD_QUEST, 10, 120, 100, 164);
+    if (part == 1) { buildWardrobe(s); shops3dBuildOutside(s, 1); petCorner3dBuildStatic(s); return; }
+    boardWriting(FAC_STATS, BLDG_STATS, BOARD_STATS);
+    boardWriting(FAC_QUEST, BLDG_QUEST, BOARD_QUEST);
     bigJob3dBuildDynamic(s);                                        // the Big Job's contract and its crystal
     float dw = (eye[0] - WARD_X) * (eye[0] - WARD_X) + (eye[2] - WARD_Z) * (eye[2] - WARD_Z);
     if (part == 0 && dw < 60.0f * 60.0f) buildWardrobe(s);
-    if (part == 0) shops3dBuildOutside(s, 1);
+    if (part == 0) { shops3dBuildOutside(s, 1); petCorner3dBuildStatic(s); }
     shops3dBuildOutside(s, 2);                                      // fire, snowfall, spores, orbiting crystals
     float dp = (eye[0] - WILLOW_X) * (eye[0] - WILLOW_X) + (eye[2] - ALLEY_Z) * (eye[2] - ALLEY_Z);
     if (dp < 60.0f * 60.0f) buildPetCorner(s);
@@ -1286,263 +1207,27 @@ void places3dSetShopInfo(int numPicks, const unsigned char (*rgb)[3], int ownedM
     for (int i = 0; i < numPicks; i++) memcpy(shopPickRgb[i], rgb[i], 3);
 }
 
-static const float LANT[3][3] = { { -2.6f, 2.75f, 298.6f }, { 2.6f, 2.75f, 298.6f }, { 0.0f, 2.75f, 299.7f } };   // the middle one hangs by the door, clear of the big sign
-static void shopLight(float x, float y, float z, float shade, float out[3]) {
-    if (shopWorld > 0) { shops3dLight(shopWorld, RS, x, y, z, shade, out); return; }
-    float day = RS ? (RS->outside[0] + RS->outside[1] + RS->outside[2]) / 3.0f : 1.0f;
-    float l[3] = { 0.26f + 0.14f * day, 0.22f + 0.12f * day, 0.19f + 0.1f * day };
-    for (int i = 0; i < 3; i++) {
-        float dx = x - LANT[i][0], dy = y - LANT[i][1], dz = z - LANT[i][2];
-        float a = 1.0f - (dx * dx + dy * dy + dz * dz) / 16.0f;
-        if (a > 0) { a *= 0.75f; l[0] += a; l[1] += a * 0.78f; l[2] += a * 0.5f; }
-    }
-    for (int k = 0; k < 2; k++) {                              // daylight through the side windows
-        float wx = k ? SHOP_HX : -SHOP_HX, dx = x - wx, dy = y - 2.0f, dz = z - 298.4f;
-        float a = (1.0f - (dx * dx + dy * dy + dz * dz) / 12.0f) * day;
-        if (a > 0) { a *= 0.5f; l[0] += a * 0.9f; l[1] += a * 0.95f; l[2] += a; }
-    }
-    for (int i = 0; i < 3; i++) { float v = l[i] * shade; out[i] = v > 1.25f ? 1.25f : v; }
-}
+static void shopLight(float x, float y, float z, float shade, float out[3]) { shopRoomLight(shopWorld, RS, x, y, z, shade, out); }
 static bool shopSolid(const C3State* s, float x, float z) {
     (void)s;
     if (x < -SHOP_HX + 0.02f || x > SHOP_HX - 0.02f || z < SHOP_Z0 + 0.02f || z > SHOP_Z1 - 0.02f) return true;
     if (fabsf(x) < COUNTER_HX + 0.12f && z < COUNTER_Z1 + 0.1f) return true;      // the counter (and behind it)
+    if (fabsf(x) > SHOP_HX - 0.45f) return true;                                  // up against the side walls
     if (x < -SHOP_HX + 0.95f && z < 296.5f) return true;                          // barrels
     if (x < -SHOP_HX + 1.15f && z > 297.6f && z < 299.4f) return true;            // mine cart
     if (x < -SHOP_HX + 1.0f && z > 300.4f) return true;                           // crates
-    if (x > SHOP_HX - 0.35f && z > 295.8f && z < 300.2f) return true;             // pickaxe rack
     if (x > SHOP_HX - 1.0f && z < 295.4f) return true;                            // tall shelf
+    if (x > SHOP_HX - 1.0f && z > 300.7f) return true;                            // the corner by the door
     return false;
 }
 static bool shopCamSolid(const C3State* s, float x, float y, float z) {
     (void)s;
     if (y < 0.1f || y > SHOP_H - 0.15f) return true;
-    if (fabsf(x) > SHOP_HX - 0.15f || z < SHOP_Z0 + 0.15f || z > SHOP_Z1 - 0.15f) return true;
+    if (fabsf(x) > SHOP_HX - 0.5f || z < SHOP_Z0 + 0.15f || z > SHOP_Z1 - 0.15f) return true;
     if (fabsf(x) < COUNTER_HX + 0.1f && z < COUNTER_Z1 + 0.05f && y < 1.15f) return true;
     return false;
 }
 
-// plaster wall split into small tiles so the lantern light falls smoothly
-static void plaster(const float o[3], const float U[3], const float V[3], float shade) {
-    float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]);
-    int nu = (int)ceilf(lu / 1.0f);
-    if (nu < 1) nu = 1;
-    for (int i = 0; i < nu; i++) {
-        float so[3], su[3];
-        for (int k = 0; k < 3; k++) { su[k] = U[k] / nu; so[k] = o[k] + su[k] * i; }
-        float sv[3] = { V[0] * 0.5f, V[1] * 0.5f, V[2] * 0.5f };
-        crect(so, su, sv, 228, 214, 186, shade);
-        float so2[3] = { so[0] + sv[0], so[1] + sv[1], so[2] + sv[2] };
-        crect(so2, su, sv, 228, 214, 186, shade);
-    }
-}
-static void shopWindow(float wx, float side, float zc) {
-    float day = RS ? (RS->outside[0] + RS->outside[1] + RS->outside[2]) / 3.0f : 1.0f;
-    float g[3] = { RS ? RS->sky[0] : 0.5f, RS ? RS->sky[1] : 0.7f, RS ? RS->sky[2] : 1.0f };
-    float o[3] = { wx + side * 0.01f, 2.65f, zc - 0.9f * side }, U[3] = { 0, 0, 1.8f * side }, V[3] = { 0, -1.2f, 0 };
-    crectGlow(o, U, V, 0.25f + g[0] * day, 0.28f + g[1] * day, 0.35f + g[2] * day);
-    float bx0 = fminf(wx, wx + side * 0.08f), bx1 = fmaxf(wx, wx + side * 0.08f);
-    cbox(bx0, 2.6f, zc - 0.98f, bx1, 2.72f, zc + 0.98f, 70, 46, 30);
-    cbox(bx0, 1.38f, zc - 0.98f, bx1, 1.48f, zc + 0.98f, 70, 46, 30);
-    cbox(bx0, 1.45f, zc - 0.98f, bx1, 2.65f, zc - 0.88f, 70, 46, 30);
-    cbox(bx0, 1.45f, zc + 0.88f, bx1, 2.65f, zc + 0.98f, 70, 46, 30);
-    cbox(bx0, 1.45f, zc - 0.04f, bx1, 2.65f, zc + 0.04f, 70, 46, 30);
-    cbox(bx0, 2.0f, zc - 0.9f, bx1, 2.06f, zc + 0.9f, 70, 46, 30);
-    float sx0 = fminf(wx, wx + side * 0.25f), sx1 = fmaxf(wx, wx + side * 0.25f);
-    cbox(sx0, 1.32f, zc - 1.05f, sx1, 1.4f, zc + 1.05f, 96, 66, 40);                      // sill
-    for (int i = 0; i < 3; i++)                                                            // flower pots
-        if (side > 0 ? 1 : 1) {
-            float pz = zc - 0.6f + i * 0.6f, px = wx + side * 0.13f;
-            cbox(px - 0.08f, 1.4f, pz - 0.08f, px + 0.08f, 1.55f, pz + 0.08f, 170, 90, 60);
-            cbox(px - 0.06f, 1.55f, pz - 0.06f, px + 0.06f, 1.68f, pz + 0.06f, 80, 160, 70);
-            cbox(px - 0.03f, 1.68f, pz - 0.03f, px + 0.03f, 1.74f, pz + 0.03f, i == 1 ? 250 : 240, i == 1 ? 220 : 90, i == 1 ? 90 : 110);
-        }
-}
-
-// Haven: Barnaby's timber shop (the original)
-static void havenRoom(const C3State* s) {
-    const float X0 = -SHOP_HX, X1 = SHOP_HX, Z0 = SHOP_Z0, Z1 = SHOP_Z1, H = SHOP_H;
-    // floor + rug
-    {
-        float o[3] = { X0, 0, Z0 }, U[3] = { X1 - X0, 0, 0 }, V[3] = { 0, 0, Z1 - Z0 };
-        c3pFace(TEX_PLANK, o, U, V, 0, 0, (X1 - X0) / 1.6f, (Z1 - Z0) / 1.6f, 0.85f, 0);
-        float r1[3] = { -2.0f, 0.01f, 297.6f }, rU[3] = { 4.0f, 0, 0 }, rV[3] = { 0, 0, 3.0f };
-        crect(r1, rU, rV, 150, 40, 40, 1.0f);
-        float r2[3] = { -1.8f, 0.012f, 297.8f }, rU2[3] = { 3.6f, 0, 0 }, rV2[3] = { 0, 0, 2.6f };
-        crect(r2, rU2, rV2, 214, 170, 80, 1.0f);
-        float r3[3] = { -1.65f, 0.014f, 297.95f }, rU3[3] = { 3.3f, 0, 0 }, rV3[3] = { 0, 0, 2.3f };
-        crect(r3, rU3, rV3, 170, 50, 46, 1.0f);
-        float dm[4][3] = { { 0, 0.016f, 298.25f }, { 1.2f, 0.016f, 299.1f }, { 0, 0.016f, 299.95f }, { -1.2f, 0.016f, 299.1f } };
-        cquad(dm, 214, 170, 80, 1.0f, 0);
-    }
-    // walls: plank wainscot below, plaster with timber posts above
-    {
-        float o[3], U[3], V[3];
-        struct { float ox, oz, ux, uz; float sh; } W[4] = {
-            { X0, Z0, X1 - X0, 0, 0.8f }, { X1, Z1, X0 - X1, 0, 0.7f }, { X0, Z1, 0, Z0 - Z1, 0.85f }, { X1, Z0, 0, Z1 - Z0, 0.78f } };
-        for (int i = 0; i < 4; i++) {
-            o[0] = W[i].ox; o[1] = 1.1f; o[2] = W[i].oz; U[0] = W[i].ux; U[1] = 0; U[2] = W[i].uz; V[0] = 0; V[1] = -1.1f; V[2] = 0;
-            float len = fabsf(W[i].ux) + fabsf(W[i].uz);
-            c3pFace(TEX_PLANK, o, U, V, 0, 0.7f, len / 1.4f, 0, W[i].sh * 0.9f, 0);
-            o[1] = H; V[1] = -(H - 1.1f);
-            plaster(o, U, V, W[i].sh);
-            // chair rail + top beam
-            float bx0 = fminf(W[i].ox, W[i].ox + W[i].ux), bx1 = fmaxf(W[i].ox, W[i].ox + W[i].ux);
-            float bz0 = fminf(W[i].oz, W[i].oz + W[i].uz), bz1 = fmaxf(W[i].oz, W[i].oz + W[i].uz);
-            float nx = i == 2 ? 0.1f : i == 3 ? -0.1f : 0, nz = i == 0 ? 0.1f : i == 1 ? -0.1f : 0;
-            tbox(TEX_DARKWOOD, fminf(bx0, bx0 + nx), 1.05f, fminf(bz0, bz0 + nz), fmaxf(bx1, bx1 + nx), 1.18f, fmaxf(bz1, bz1 + nz), 0.6f);
-            tbox(TEX_DARKWOOD, fminf(bx0, bx0 + nx), H - 0.22f, fminf(bz0, bz0 + nz), fmaxf(bx1, bx1 + nx), H, fmaxf(bz1, bz1 + nz), 0.6f);
-        }
-        for (int k = 0; k <= 4; k++) {                          // timber posts on the long walls
-            float x = X0 + k * (X1 - X0) / 4;
-            tbox(TEX_DARKWOOD, x - 0.1f, 1.1f, Z0, x + 0.1f, H, Z0 + 0.1f, 0.6f);
-            if (k != 2) tbox(TEX_DARKWOOD, x - 0.1f, 1.1f, Z1 - 0.1f, x + 0.1f, H, Z1, 0.6f);
-        }
-        for (int k = 0; k <= 4; k++) {
-            float z = Z0 + k * (Z1 - Z0) / 4;
-            tbox(TEX_DARKWOOD, X0, 1.1f, z - 0.1f, X0 + 0.1f, H, z + 0.1f, 0.6f);
-            tbox(TEX_DARKWOOD, X1 - 0.1f, 1.1f, z - 0.1f, X1, H, z + 0.1f, 0.6f);
-        }
-    }
-    // ceiling with beams
-    {
-        float o[3] = { X0, H, Z1 }, U[3] = { X1 - X0, 0, 0 }, V[3] = { 0, 0, Z0 - Z1 };
-        c3pFace(TEX_PLANK, o, U, V, 0, 0, (X1 - X0) / 1.6f, (Z1 - Z0) / 1.6f, 0.5f, 0);
-        for (int k = 1; k < 4; k++) {
-            float z = Z0 + k * (Z1 - Z0) / 4;
-            tbox(TEX_DARKWOOD, X0, H - 0.25f, z - 0.12f, X1, H, z + 0.12f, 0.6f);
-        }
-    }
-    // hanging lanterns
-    for (int i = 0; i < 3; i++) {
-        cbox(LANT[i][0] - 0.015f, LANT[i][1] + 0.2f, LANT[i][2] - 0.015f, LANT[i][0] + 0.015f, H - 0.24f, LANT[i][2] + 0.015f, 40, 34, 30);
-        lanternGlow(LANT[i][0], LANT[i][1], LANT[i][2], 0.42f, true);
-    }
-    // door (inside), with the EXIT sign
-    {
-        tbox(TEX_DARKWOOD, -0.85f, 0, Z1 - 0.12f, -0.7f, 2.4f, Z1, 0.6f);
-        tbox(TEX_DARKWOOD, 0.7f, 0, Z1 - 0.12f, 0.85f, 2.4f, Z1, 0.6f);
-        tbox(TEX_DARKWOOD, -0.85f, 2.4f, Z1 - 0.12f, 0.85f, 2.55f, Z1, 0.6f);
-        float o[3] = { -0.7f, 2.4f, Z1 - 0.02f }, U[3] = { 1.4f, 0, 0 }, V[3] = { 0, -2.4f, 0 };
-        c3pFace(TEX_PLANK, o, U, V, 0, 1.6f, 1.0f, 0, 0.7f, 0);
-        float day = (s->outside[0] + s->outside[1] + s->outside[2]) / 3.0f;
-        float wo[3] = { -0.35f, 2.15f, Z1 - 0.03f }, wU[3] = { 0.7f, 0, 0 }, wV[3] = { 0, -0.45f, 0 };
-        crectGlow(wo, wU, wV, 0.25f + s->sky[0] * day, 0.28f + s->sky[1] * day, 0.35f + s->sky[2] * day);
-        cbox(-0.03f, 1.7f, Z1 - 0.04f, 0.03f, 2.15f, Z1 - 0.025f, 70, 46, 30);
-        cbox(0.45f, 1.05f, Z1 - 0.1f, 0.55f, 1.15f, Z1 - 0.02f, 236, 196, 84);                  // knob
-        float so[3] = { 0.65f, 2.95f, Z1 - 0.05f }, sU[3] = { -1.3f, 0, 0 }, sV[3] = { 0, -0.33f, 0 };   // seen from inside: +x is on your left
-        boardFace(SIGN_EXIT, so, sU, sV, 0.5f, false);
-        float mo[3] = { -0.9f, 0.012f, Z1 - 1.1f }, mU[3] = { 1.8f, 0, 0 }, mV[3] = { 0, 0, 0.95f };
-        crect(mo, mU, mV, 120, 90, 60, 1.0f);                                                    // door mat
-    }
-    // windows on both side walls
-    shopWindow(X0, 1, 298.4f);
-    shopWindow(X1, -1, 298.4f);
-    // back wall: big sign, shelves of goods
-    {
-        float so[3] = { -1.95f, 3.5f, Z0 + 0.12f }, sU[3] = { 3.9f, 0, 0 }, sV[3] = { 0, -0.65f, 0 };   // above the top shelf's crates
-        boardFace(SIGN_SHOP, so, sU, sV, 0.5f, false);
-        for (int k = 0; k < 3; k++) {
-            float y = 1.3f + k * 0.55f;
-            tbox(TEX_DARKWOOD, -3.6f, y - 0.06f, Z0, 3.6f, y, Z0 + 0.45f, 0.6f);
-        }
-        tbox(TEX_DARKWOOD, -3.7f, 1.0f, Z0, -3.55f, 2.6f, Z0 + 0.47f, 0.6f);
-        tbox(TEX_DARKWOOD, 3.55f, 1.0f, Z0, 3.7f, 2.6f, Z0 + 0.47f, 0.6f);
-        // shelf 1: backpacks, small to big
-        for (int i = 0; i < 4; i++) {
-            float x = -3.2f + i * 0.62f, w = 0.18f + i * 0.04f, h = 0.26f + i * 0.05f;
-            cbox(x - w, 1.3f, Z0 + 0.1f, x + w, 1.3f + h, Z0 + 0.38f, 150, 100, 56);
-            cbox(x - w * 0.8f, 1.3f + h * 0.55f, Z0 + 0.37f, x + w * 0.8f, 1.3f + h, Z0 + 0.42f, 120, 80, 44);
-            cbox(x - 0.03f, 1.3f + h * 0.62f, Z0 + 0.42f, x + 0.03f, 1.3f + h * 0.75f, Z0 + 0.43f, 230, 200, 90);
-        }
-        // coin sacks and a treasure chest
-        for (int i = 0; i < 3; i++) {
-            float x = 0.6f + i * 0.45f;
-            cbox(x - 0.15f, 1.3f, Z0 + 0.12f, x + 0.15f, 1.55f, Z0 + 0.38f, 190, 160, 110);
-            cbox(x - 0.07f, 1.55f, Z0 + 0.18f, x + 0.07f, 1.62f, Z0 + 0.32f, 160, 130, 90);
-            cbox(x - 0.1f, 1.48f, Z0 + 0.385f, x + 0.1f, 1.5f, Z0 + 0.39f, 240, 196, 60);
-        }
-        cbox(2.4f, 1.3f, Z0 + 0.08f, 3.2f, 1.62f, Z0 + 0.42f, 150, 95, 45);
-        cbox(2.38f, 1.44f, Z0 + 0.06f, 3.22f, 1.48f, Z0 + 0.44f, 240, 196, 60);
-        cbox(2.74f, 1.38f, Z0 + 0.43f, 2.86f, 1.52f, Z0 + 0.45f, 240, 196, 60);
-        // shelf 2: lucky clover jar, lightning bottles, crit stars, gloves
-        cbox(-3.3f, 1.85f, Z0 + 0.12f, -2.9f, 2.25f, Z0 + 0.4f, 200, 230, 210);
-        cbox(-3.22f, 1.9f, Z0 + 0.15f, -2.98f, 2.1f, Z0 + 0.37f, 90, 200, 90);
-        for (int i = 0; i < 4; i++) {
-            float x = -2.4f + i * 0.35f;
-            cbox(x - 0.08f, 1.85f, Z0 + 0.15f, x + 0.08f, 2.12f, Z0 + 0.33f, 255, 220, 80);
-            cbox(x - 0.04f, 2.12f, Z0 + 0.2f, x + 0.04f, 2.2f, Z0 + 0.28f, 150, 100, 56);
-        }
-        for (int i = 0; i < 3; i++) {
-            float x = 0.2f + i * 0.5f;
-            cbox(x - 0.14f, 1.94f, Z0 + 0.2f, x + 0.14f, 2.04f, Z0 + 0.3f, 255, 120, 90);
-            cbox(x - 0.05f, 1.85f, Z0 + 0.2f, x + 0.05f, 2.15f, Z0 + 0.3f, 255, 120, 90);
-        }
-        cbox(1.9f, 1.85f, Z0 + 0.12f, 2.35f, 1.98f, Z0 + 0.4f, 240, 200, 70);
-        cbox(2.6f, 1.85f, Z0 + 0.12f, 3.05f, 1.98f, Z0 + 0.4f, 240, 200, 70);
-        // shelf 3: crates and rolled maps
-        for (int i = 0; i < 5; i++) {
-            float x = -3.1f + i * 1.45f;
-            tbox(TEX_PLANK, x - 0.3f, 2.4f, Z0 + 0.06f, x + 0.3f, 2.78f, Z0 + 0.44f, 1.4f);
-            cbox(x + 0.42f, 2.4f, Z0 + 0.1f, x + 0.52f, 2.5f, Z0 + 0.42f, 236, 224, 190);
-        }
-        // UPGRADES label on the top shelf
-        float lo[3] = { -3.4f, 1.24f, Z0 + 0.46f }, lU[3] = { 1.3f, 0, 0 }, lV[3] = { 0, -0.18f, 0 };
-        boardFace(SIGN_UPGRADES, lo, lU, lV, 0.5f, false);
-    }
-    // the counter
-    {
-        tbox(TEX_PLANK, -COUNTER_HX, 0, COUNTER_Z0, COUNTER_HX, 1.0f, COUNTER_Z1, 1.2f);
-        tbox(TEX_DARKWOOD, -COUNTER_HX - 0.1f, 1.0f, COUNTER_Z0 - 0.1f, COUNTER_HX + 0.1f, 1.1f, COUNTER_Z1 + 0.12f, 0.8f);
-        cbox(-COUNTER_HX - 0.1f, 1.04f, COUNTER_Z1 + 0.12f, COUNTER_HX + 0.1f, 1.08f, COUNTER_Z1 + 0.13f, 230, 190, 90);   // brass trim
-        for (int k = 0; k < 4; k++) {
-            float x = -COUNTER_HX + 0.6f + k * 1.6f;
-            float o[3] = { x, 0.85f, COUNTER_Z1 + 0.005f }, U[3] = { 1.0f, 0, 0 }, V[3] = { 0, -0.65f, 0 };
-            crect(o, U, V, 128, 88, 52, 0.75f);
-        }
-        // cash register, bell, ledger, a pickaxe in your current tier
-        cbox(1.6f, 1.1f, COUNTER_Z0 + 0.1f, 2.3f, 1.42f, COUNTER_Z0 + 0.65f, 110, 80, 60);
-        cbox(1.65f, 1.42f, COUNTER_Z0 + 0.1f, 2.25f, 1.6f, COUNTER_Z0 + 0.35f, 200, 160, 70);
-        for (int i = 0; i < 3; i++) for (int j = 0; j < 2; j++)
-            cbox(1.7f + i * 0.18f, 1.42f, COUNTER_Z0 + 0.42f + j * 0.1f, 1.8f + i * 0.18f, 1.45f, COUNTER_Z0 + 0.48f + j * 0.1f, 236, 226, 200);
-        cbox(-0.95f, 1.1f, COUNTER_Z0 + 0.45f, -0.75f, 1.13f, COUNTER_Z0 + 0.65f, 120, 90, 50);
-        cbox(-0.92f, 1.13f, COUNTER_Z0 + 0.48f, -0.78f, 1.22f, COUNTER_Z0 + 0.62f, 240, 200, 70);
-        cbox(-0.87f, 1.22f, COUNTER_Z0 + 0.53f, -0.83f, 1.26f, COUNTER_Z0 + 0.57f, 240, 200, 70);
-        float bo[3] = { -2.5f, 1.111f, COUNTER_Z0 + 0.2f }, bU[3] = { 0.5f, 0, 0 }, bV[3] = { 0, 0, 0.4f };
-        crect(bo, bU, bV, 236, 228, 200, 1.0f);
-        float bo2[3] = { -2.0f, 1.111f, COUNTER_Z0 + 0.2f };
-        crect(bo2, bU, bV, 226, 218, 190, 1.0f);
-        for (int l = 0; l < 4; l++) {
-            float lo[3] = { -2.45f, 1.113f, COUNTER_Z0 + 0.27f + l * 0.08f }, lU[3] = { 0.85f, 0, 0 }, lV[3] = { 0, 0, 0.015f };
-            crect(lo, lU, lV, 120, 104, 90, 1.0f);
-        }
-    }
-    tbox(TEX_DARKWOOD, -1.2f, 0, BARNABY_Z - 0.55f, 1.2f, BARNABY_STEP, COUNTER_Z0, 0.7f);   // the step Barnaby stands on
-    tbox(TEX_DARKWOOD, X1 - 0.9f, 0, Z0, X1, 2.6f, Z0 + 1.2f, 0.6f);                      // tall shelf in the back corner
-    // west wall: barrels of picks, a display mine cart, crates
-    {
-        for (int i = 0; i < 2; i++) {
-            float z = Z0 + 0.6f + i * 0.9f, x = X0 + 0.5f;
-            cbox(x - 0.38f, 0, z - 0.38f, x + 0.38f, 0.9f, z + 0.38f, 130, 88, 50);
-            cbox(x - 0.4f, 0.2f, z - 0.4f, x + 0.4f, 0.26f, z + 0.4f, 80, 80, 86);
-            cbox(x - 0.4f, 0.64f, z - 0.4f, x + 0.4f, 0.7f, z + 0.4f, 80, 80, 86);
-            for (int k = 0; k < 3; k++) {
-                float px = x - 0.18f + k * 0.18f, pz = z - 0.1f + (k & 1) * 0.15f;
-                cbox(px - 0.03f, 0.9f, pz - 0.03f, px + 0.03f, 1.45f, pz + 0.03f, 140, 94, 54);
-                cbox(px - 0.03f, 1.4f, pz - 0.2f, px + 0.03f, 1.48f, pz + 0.2f, 190, 196, 210);
-            }
-        }
-        float cx = X0 + 0.6f, cz = 298.5f;
-        cbox(cx - 0.45f, 0.18f, cz - 0.75f, cx + 0.45f, 0.8f, cz + 0.75f, 118, 84, 52);
-        cbox(cx - 0.47f, 0.76f, cz - 0.77f, cx + 0.47f, 0.82f, cz + 0.77f, 180, 180, 190);
-        for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++)
-            cbox(cx - 0.5f + j * 0.9f, 0, cz - 0.55f + i * 1.0f, cx - 0.4f + j * 0.9f, 0.25f, cz - 0.4f + i * 1.0f, 50, 50, 56);
-        cbox(cx - 0.3f, 0.8f, cz - 0.5f, cx + 0.1f, 0.95f, cz - 0.1f, 235, 195, 40);
-        cbox(cx - 0.1f, 0.8f, cz + 0.05f, cx + 0.3f, 0.92f, cz + 0.45f, 90, 225, 235);
-        tbox(TEX_PLANK, X0, 0, 300.5f, X0 + 0.85f, 0.7f, 301.6f, 1.4f);
-        tbox(TEX_PLANK, X0 + 0.05f, 0.7f, 300.7f, X0 + 0.7f, 1.25f, 301.4f, 1.4f);
-    }
-}
 static void drawKeeper(void) {
     if (shopWorld == 0) { drawBarnaby(0.0f, BARNABY_Z, (float)M_PI); return; }
     const Npc* n = &npc[NPC_BARNABY];
@@ -1587,33 +1272,27 @@ static void wallTool(int t, float x, float y, float z, float side, float scale, 
     voxSetBatch(TEX_MISC);
     voxHideFacing(NULL);
 }
-// The rack changes only when a tool is forged, the world changes or the daylight does: recorded
-// once (mesh3d MeshRec) and copied every frame.
+// The tools change only when one is forged, the world changes or the daylight does: a mesh3d
+// MeshLayer, like the room itself (shoprooms3d.c builds the rack they hang on).
 #define RACK_SCALE (1.0f / 20.0f)                 // at most: bigger than in your hand (1/28), they're for show
-static MeshRec rackRec;
+static MeshLayer rackLayer;
 static int rackKey = -1;
 static void shopRackBuild(void);
 static void shopRack(void) {
     float day = RS ? (RS->outside[0] + RS->outside[1] + RS->outside[2]) / 3.0f : 1.0f;
     int key = ((((shopWorld * 32 + (shopFirstTool + 1)) * 32 + (shopHeldTool + 1)) * 256 + (shopTier & 255)) * 8 + shopPicks) * 32 + (int)(day * 24.0f + 0.5f);
     if (key != rackKey) {
-        meshRecBegin();
+        meshLayerBegin(298.0f, false);
         shopRackBuild();
-        meshRecEnd(&rackRec);
-        rackKey = rackRec.v ? key : -1;
+        rackKey = meshLayerEnd(&rackLayer) ? key : -1;
         if (rackKey < 0) { shopRackBuild(); return; }
     }
-    meshRecPlay(&rackRec);
+    meshLayerShow(&rackLayer);
 }
-// the east wall: the rack holds this world's set (forged tools in color, the rest dark), in the world's own frame
+// the east wall: this world's set (forged tools in color, the rest dark)
 static void shopRackBuild(void) {
     const float X1 = SHOP_HX;
-    float frame[3], board[3];
-    shops3dRackTint(shopWorld, frame, board);
     {
-        tboxTint(TEX_DARKWOOD, X1 - 0.12f, 1.2f, 295.9f, X1, 2.95f, 300.1f, 0.6f, frame);
-        float o[3] = { X1 - 0.125f, 2.85f, 296.0f }, U[3] = { 0, 0, 4.0f }, V[3] = { 0, -1.55f, 0 };
-        c3pFaceTint(TEX_PLANK, o, U, V, 0, 1.2f, 2.8f, 0, 0.8f, board);
         int n = shopPicks - 1;
         for (int i = 0; i < n; i++) {
             float z = RACK_Z0 + i * (RACK_ZLEN / (n > 1 ? n - 1 : 1));
@@ -1648,12 +1327,11 @@ static C3Room SHOP_ROOM;
 static void shopBuild(const C3State* s, const C3Camera* cam) {
     RS = s;
     shopWorld = s->cave >= 0 && s->cave < 5 ? s->cave : 0;
-    if (shopWorld > 0) shops3dFog(shopWorld, SHOP_ROOM.fogColor);      // (the camera reads it next frame)
-    else { SHOP_ROOM.fogColor[0] = 0.08f; SHOP_ROOM.fogColor[1] = 0.06f; SHOP_ROOM.fogColor[2] = 0.05f; }
+    shops3dFog(shopWorld, SHOP_ROOM.fogColor);                         // (the camera reads it next frame)
     voxFrame(cam->eye);
     if (!modelsBuilt) buildModels();
-    if (shopWorld == 0) havenRoom(s);
-    else                shops3dBuildRoom(shopWorld, s, cam);
+    shopRoomBuild(shopWorld, s);
+    if (!shopRoomReady()) return;                                      // (the rest waits, the screen is still black)
     drawKeeper();
     shopRack();
 }
@@ -1663,9 +1341,12 @@ static C3Room SHOP_ROOM = { shopSolid, shopCamSolid, shopLight, shopBuild, { 0.0
 void places3dInit(void) {
     c3RegisterRoom(ROOM_SHOP, &SHOP_ROOM);
     boardsInit();
+    shopRoomsInit();
     if (!modelsBuilt) buildModels();
 }
+bool places3dShopReady(void) { return c3Room() != ROOM_SHOP || shopRoomReady(); }
 void places3dEnterShop(void) {
+    shopRoomEnter();
     c3EnterRoom(ROOM_SHOP, 0.0f, 300.6f, 0.0f);     // just past the door, facing the counter
     npc[NPC_BARNABY].wave = 70;
 }

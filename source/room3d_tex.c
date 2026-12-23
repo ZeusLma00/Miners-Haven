@@ -269,23 +269,87 @@ static void bakeBanner(void) {
     rc(dx + 6, dy + 15, 4, 2, 255, 255, 255, 255);
 }
 
-// ---- the swirling vortex of the exit portal (rune-ring portal, like the town door) ----
-static void bakePortal(void) {
-    const int ox = R3T_PORTAL_X, oy = R3T_PORTAL_Y;             // 64 x 64
-    for (int y = 0; y < 64; y++)
-        for (int x = 0; x < 64; x++) {
-            float dx = x - 31.5f, dy = y - 31.5f;
-            float r = sqrtf(dx * dx + dy * dy) / 32.0f;
-            if (r > 1.0f) { px(ox + x, oy + y, 0, 0, 0, 0); continue; }
-            float a = atan2f(dy, dx);
-            float s = sinf(a * 3.0f + r * 9.0f);                 // three spiral arms
-            float t = (s * 0.5f + 0.5f) * (1.0f - r * 0.55f);
-            int lvl = (int)(t * 4.0f);                           // banded, pixel-art steps
-            static const unsigned char C[5][3] = { { 30, 10, 54 }, { 70, 24, 120 }, { 120, 50, 190 }, { 180, 110, 250 }, { 235, 200, 255 } };
-            if (lvl > 4) lvl = 4;
-            if (r < 0.16f) lvl = 4;
-            else if (r < 0.26f && lvl < 3) lvl = 3;
-            px(ox + x, oy + y, C[lvl][0], C[lvl][1], C[lvl][2], 255);
+// ---- the rebirth blast: fire and smoke (room3d.c buildBlast) ----
+// A puff is a cauliflower of round lobes. The same shape is baked at four temperatures, so a
+// puff of fire cools on the spot: white hot, then rolling orange with soot on its lobes, then
+// black smoke that still glows in its creases, then plain smoke. The other two are smoke only.
+static float blastNoise(float x, float y, int seed) {           // smooth value noise, 0..1
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    float fx = x - ix, fy = y - iy, v[4];
+    for (int k = 0; k < 4; k++) v[k] = (h32((uint32_t)((ix + (k & 1)) * 57 + (iy + (k >> 1)) * 131 + seed * 977)) % 1000) / 999.0f;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    float a = v[0] + (v[1] - v[0]) * fx, b = v[2] + (v[3] - v[2]) * fx;
+    return a + (b - a) * fy;
+}
+static void heatRamp(float t, float out[3]) {
+    static const float R[6][4] = { { 0.00f, 26, 20, 20 }, { 0.22f, 84, 22, 10 }, { 0.42f, 196, 56, 12 },
+                                   { 0.62f, 250, 122, 26 }, { 0.82f, 255, 206, 92 }, { 1.00f, 255, 250, 226 } };
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    int i = 0;
+    while (i < 4 && t > R[i + 1][0]) i++;
+    float f = (t - R[i][0]) / (R[i + 1][0] - R[i][0]);
+    for (int k = 0; k < 3; k++) out[k] = R[i][k + 1] + (R[i + 1][k + 1] - R[i][k + 1]) * f;
+}
+// heat >= 0: that temperature; heat < 0: smoke. thin = how much of it you can see through (0..1)
+static void bakePuff(int ox, int oy, int seed, float heat, float thin) {
+    enum { S = R3T_PUFF_S, N = 30 };
+    float bx[N], by[N], br[N], bz[N];
+    for (int i = 0; i < N; i++) {                               // the lobes: big in the middle, small round the edge
+        float a = (h32((uint32_t)(seed * 97 + i * 7)) % 6283) / 1000.0f;
+        float d = sqrtf((i + 0.5f) / N) * 0.66f;
+        bx[i] = cosf(a + i * 2.4f) * d; by[i] = sinf(a + i * 2.4f) * d;
+        br[i] = 0.40f - d * 0.32f + 0.07f * ((h32((uint32_t)(seed * 31 + i * 13)) % 100) / 100.0f);
+        bz[i] = (0.72f - d) * 0.6f;
+    }
+    for (int y = 0; y < S; y++)
+        for (int x = 0; x < S; x++) {
+            float u = (x + 0.5f) / S * 2 - 1, v = (y + 0.5f) / S * 2 - 1;
+            float n1 = blastNoise(u * 5 + 20, v * 5 + 20, seed), n2 = blastNoise(u * 11 + 40, v * 11 + 40, seed + 3);
+            float n3 = blastNoise(u * 3 + 60, v * 3 + 60, seed + 7), n4 = blastNoise(u * 19 + 80, v * 19 + 80, seed + 11);
+            float wu = u + (n1 - 0.5f) * 0.30f + (n4 - 0.5f) * 0.07f, wv = v + (n3 - 0.5f) * 0.26f + (n2 - 0.5f) * 0.14f;
+            float h0 = 0, h1 = 0, nx = 0, ny = 0;                // the two highest lobes here
+            for (int i = 0; i < N; i++) {
+                float dx = wu - bx[i], dy = wv - by[i], q = br[i] * br[i] - dx * dx - dy * dy;
+                if (q <= 0) continue;
+                float h = bz[i] + sqrtf(q);
+                if (h > h0) { h1 = h0; h0 = h; nx = dx / br[i]; ny = dy / br[i]; }
+                else if (h > h1) h1 = h;
+            }
+            float r = sqrtf(u * u + v * v);
+            float a = h0 / 0.30f;                                // soft at the rim, solid inside
+            a = a > 1 ? 1 : a;
+            a *= r > 0.99f ? 0 : r > 0.86f ? (0.99f - r) / 0.13f : 1;
+            a *= 1 - thin * (0.35f + 0.65f * n1);
+            float crease = 1 - (h0 - h1) / (0.07f + 0.22f * n3);  // 1 where two lobes meet; some gape, some barely show
+            crease = crease < 0 ? 0 : crease * (0.35f + 0.65f * n2);
+            float dome = 1 - (nx * nx + ny * ny);                // 1 on top of a lobe, 0 at its foot
+            float c[3];
+            if (heat >= 0) {
+                float t = heat + (n3 - 0.5f) * 0.46f + (n1 - 0.5f) * 0.44f + (n2 - 0.5f) * 0.26f + (n4 - 0.5f) * 0.14f;
+                t += heat > 0.75f ? 0.10f - 0.10f * crease - 0.42f * r * r * r
+                                  : (0.34f - 0.12f * heat) * crease - 0.10f * dome + 0.05f - 0.20f * r * r;
+                heatRamp(t, c);
+                float sh = 0.74f + 0.26f * dome * (0.6f + 0.4f * n2);
+                for (int k = 0; k < 3; k++) c[k] *= sh;
+            } else {
+                float l = 118 + 84 * dome * (0.7f + 0.3f * n2) - 46 * crease + 44 * (n1 - 0.5f) + 22 * (n4 - 0.5f);
+                l = l < 50 ? 50 : l;
+                c[0] = l; c[1] = l * 0.965f; c[2] = l * 0.95f;
+            }
+            px(ox + x, oy + y, (int)c[0], (int)c[1], (int)c[2], x == 0 || y == 0 || x == S - 1 || y == S - 1 ? 0 : (int)(a * 255));
+        }
+}
+static void bakeBlast(void) {
+    static const float HEAT[4] = { 0.92f, 0.60f, 0.30f, 0.06f };
+    for (int i = 0; i < 4; i++) bakePuff(R3T_PUFF_X(i), R3T_PUFF_Y(i), 5, HEAT[i], 0);
+    bakePuff(R3T_PUFF_X(4), R3T_PUFF_Y(4), 5, -1, 0);           // the same puff burnt out
+    bakePuff(R3T_PUFF_X(5), R3T_PUFF_Y(5), 12, -1, 0.10f);
+    bakePuff(R3T_PUFF_X(6), R3T_PUFF_Y(6), 23, -1, 0.75f);      // thin haze
+    for (int y = 0; y < 32; y++)                                // a spark: bright head, tail fading out
+        for (int x = 0; x < 8; x++) {
+            float d = fabsf(x - 3.5f) / 3.5f, v = y / 31.0f;
+            float a = (1 - d * d) * powf(1 - v, 1.4f) * (y < 2 ? (y + 1) / 3.0f : 1);
+            px(R3T_SPARK_X + x, R3T_SPARK_Y + y, 255, 255, 255, (int)((a < 0 ? 0 : a) * 255));
         }
 }
 
@@ -396,7 +460,7 @@ void r3TexBake(uint32_t* pix) {
     bakeSmall();
     bakeGlow();
     bakeBanner();
-    bakePortal();
+    bakeBlast();
     bakeCircle();
     bakeFlames();
     bakeRobe();

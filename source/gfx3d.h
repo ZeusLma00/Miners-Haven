@@ -45,6 +45,9 @@ bool gfx3dProjectEye(const C3Camera* cam, const float p[3], float iod, float* sx
 bool gfx3dReady(void);                        // gfx3dInit worked (shader + textures)
 // citro2d after anything else touched the GPU state: rebind it, 2D draws in order (no depth)
 void gfx3dRestore2D(void);
+// Settings > Brightness (50..150) and Color (0 = black and white .. 200 = extra vivid) for one finished
+// screen, just before C3D_FrameEnd. 100 and 100 = returns at once, no cost.
+void gfx3dGrade(C3D_RenderTarget* t, int bright, int color);
 // TEX_BOARD (the Stats/Quest Board writing, shop signs): w x h 0xRRGGBBAA pixels, row 0 = top,
 // painted by boards3d.c; rows [y0, y1) changed. Uploaded at the next gfx3dUpload (the first upload
 // sends every row); pix must stay valid until then.

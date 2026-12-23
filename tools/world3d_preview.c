@@ -4,15 +4,18 @@
 // screenshots without a 3DS.
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/world3d_preview.c (continued)
-//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
+//     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c \
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c -lm -o world3d_preview
 //   ./world3d_preview outdir       (writes .ppm files)
+#include "shopkit3d.h"
 #include "cave3d.h"
 #include "facades.h"
+#include "bldg3d.h"
 #include "tex3d.h"
 #include "blockart.h"
 #include "riverside.h"
 #include "deco3d.h"
+#include "entrance3d.h"
 #include "scenery.h"
 #include <math.h>
 #include <stdio.h>
@@ -22,14 +25,17 @@
 
 static uint64_t fakeMs;
 uint64_t osGetTime(void) { return fakeMs; }
+#ifndef W                         // -DW=800 -DH=480: twice as sharp as the 3DS, for looking at detail
 #define W 400
 #define H 240
+#endif
 static unsigned char fb[W * H * 3];
 // the real scenery.c draws the 3D skybox (drawSky3D) through this: blend into the frame
 static int skyRects;                // 2D rects drawn this frame (sky cost check)
 bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, uint32_t c) {
     (void)z;
     skyRects++;
+    x *= W / 400.0f; w *= W / 400.0f; y *= H / 240.0f; h *= H / 240.0f;
     int x0 = (int)floorf(x), y0 = (int)floorf(y), x1 = (int)floorf(x + w), y1 = (int)floorf(y + h);
     int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = (int)(c >> 24);
     for (int yy = y0 < 0 ? 0 : y0; yy < y1 && yy < H; yy++)
@@ -161,32 +167,83 @@ static void drawBatch(int texId, bool blend) {
     }
 }
 
-// mesh3d's static town layer: the cells in view, class 0 times the outdoor light (like the GPU's TexEnv)
+// What's baked: mesh3d's static town layer (the cells in view) and the placed models, lit like the vertex shader does it
 static int staticQuadsDrawn;
-static void drawStatic(const C3State* s) {
-    Vtx3* v; int nq; unsigned ver;
-    meshStaticBuffer(&v, &nq, &ver);
+static void drawRuns(const VtxS* v, const int* first, const int* count, int n, const float sky[3], const float lamp[3], const Tex* t) {
+    for (int r = 0; r < n; r++)
+        for (int q = first[r]; q < first[r] + count[r]; q++) {
+            Vtx3 w[4];
+            for (int i = 0; i < 4; i++) {
+                const VtxS* s = &v[q * 4 + i];
+                float k = s->c[3] / 255.0f;
+                w[i] = (Vtx3){ s->x, s->y, s->z, s->u, s->v, s->c[0] / 128.0f * (sky[0] + lamp[0] * k), s->c[1] / 128.0f * (sky[1] + lamp[1] * k), s->c[2] / 128.0f * (sky[2] + lamp[2] * k) };
+            }
+            const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
+            const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
+            drawTri(t0, t, false);
+            drawTri(t1, t, false);
+            staticQuadsDrawn++;
+        }
+}
+static void drawStatic(void) {
+    VtxS* v; int nq; unsigned ver;
+    static int first[MESH_RUNS], count[MESH_RUNS];
+    static const float one[3] = { 1, 1, 1 }, none[3] = { 0, 0, 0 };
+    float lit[3];
     staticQuadsDrawn = 0;
-    if (!meshStaticOn() || !v) return;
-    static int first[512], count[512];
+    if (!meshStaticOn()) return;
+    meshStaticBuffer(&v, &nq, &ver);
+    meshStaticLight(lit);
     for (int t = 0; t < NUM_TEX3; t++) {
         if (t == TEX_SKYLINE || t == TEX_WATER || !tex[t].pix) continue;
-        for (int cls = 0; cls < 2; cls++) {
-            int n = meshStaticRuns(t, cls, first, count, 512);
-            if (getenv("STDBG")) { int c = 0; for (int r = 0; r < n; r++) c += count[r]; if (c) fprintf(stderr, "static tex %d cls %d: %d quads, %d runs\n", t, cls, c, n); }
-            for (int r = 0; r < n; r++)
-                for (int q = first[r]; q < first[r] + count[r]; q++) {
-                    Vtx3 w[4];
-                    for (int i = 0; i < 4; i++) {
-                        w[i] = v[q * 4 + i];
-                        if (cls == 0) { w[i].r *= s->outside[0]; w[i].g *= s->outside[1]; w[i].b *= s->outside[2]; }
-                    }
-                    const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
-                    const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
-                    drawTri(t0, &tex[t], false);
-                    drawTri(t1, &tex[t], false);
-                    staticQuadsDrawn++;
-                }
+        for (int cls = 0; cls < 2; cls++)
+            drawRuns(v, first, count, meshStaticRuns(t, cls, first, count, MESH_RUNS), cls ? one : lit, cls ? none : meshLampsColor(), &tex[t]);
+    }
+    meshModelsBuffer(&v, &nq, &ver);
+    for (int k = 0; k < MESH_MK_KINDS; k++)
+        drawRuns(v, first, count, meshModelsRuns(k, first, count, MESH_RUNS), meshModelsLightOf(k), k == MESH_MK_LIT ? meshLampsColor() : none, &tex[TEX_VOXW]);
+}
+// The lamps' halos, added on top (gfx3d.c drawGlow): flat on the screen, so one depth and size each will do
+static void drawGlow(void) {
+    Batch3* b = meshBatch(TEX_GLOW);
+    for (int q = 0; q + 3 < b->n; q += 4) {
+        float c[4], v4[4], sx[2], sy[2], w = 1, d = 0;
+        for (int i = 0; i < 2; i++) {
+            const Vtx3* s = &b->v[q + i * 2];
+            float p[4] = { s->x, s->y, s->z, 1 };
+            mul4(V, p, v4); mul4(P, v4, c);
+            w = c[3]; d = c[2];
+            sx[i] = (c[0] / w * 0.5f + 0.5f) * W; sy[i] = (1 - (c[1] / w * 0.5f + 0.5f)) * H;
+        }
+        if (w < 0.1f) continue;
+        float cx = (sx[0] + sx[1]) / 2, cy = (sy[0] + sy[1]) / 2, r = fabsf(sy[1] - sy[0]) / 2, f = 1 - (w - fogNear) / (fogFar - fogNear);
+        f = f < 0 ? 0 : f > 1 ? 1 : f;
+        for (int y = (int)fmaxf(0, cy - r); y < H && y < cy + r; y++) for (int x = (int)fmaxf(0, cx - r); x < W && x < cx + r; x++) {
+            float k = 1 - sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy)) / r;
+            if (k <= 0 || zbuf[y * W + x] < d) continue;
+            const float* rgb = &b->v[q].r;
+            for (int i = 0; i < 3; i++) { float o = fb[(y * W + x) * 3 + i] + 255 * rgb[i] * k * k * f; fb[(y * W + x) * 3 + i] = o > 255 ? 255 : (unsigned char)o; }
+        }
+    }
+}
+
+// mesh3d's room layers (a Shop's still insides, with shopkit3d.c's texture)
+static int layerQuadsDrawn;
+static void drawLayers(void) {
+    const MeshLayerRun* r;
+    int n = meshLayerRuns(&r);
+    layerQuadsDrawn = 0;
+    if (skTexPixels()) { tex[TEX_SHOP].pix = skTexPixels(); tex[TEX_SHOP].w = tex[TEX_SHOP].h = SK_TEX; }
+    for (int i = 0; i < n; i++) {
+        if (!tex[r[i].tex].pix) continue;
+        for (int q = r[i].first; q < r[i].first + r[i].count; q++) {
+            Vtx3 w[4];
+            for (int k = 0; k < 4; k++) meshLayerVertex(&r[i].v[q * 4 + k], r[i].oz, &w[k]);
+            const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
+            const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
+            drawTri(t0, &tex[r[i].tex], false);
+            drawTri(t1, &tex[r[i].tex], false);
+            layerQuadsDrawn++;
         }
     }
 }
@@ -209,6 +266,7 @@ static void setCamera(const C3Camera* cam) {
     memcpy(P, Pm, sizeof P);
 }
 
+static bool noCrosshair;
 static void render(const C3State* s, const char* dir, const char* name) {
     C3Camera cam;
     for (int i = 0; i < 40; i++) c3Camera(s, &cam);      // let the third-person camera settle
@@ -218,16 +276,19 @@ static void render(const C3State* s, const char* dir, const char* name) {
     if (cam.inCave) memset(fb, 6, sizeof fb);
     else drawSky3D(cam.yaw, cam.pitch, 0.0f, s->frame);
     for (int i = 0; i < W * H; i++) zbuf[i] = 1e30f;
-    c3Build(s, &cam, rects);
+    for (int i = 0; i < 3; i++)                          // (a new day/night bake of the town takes three frames)
+        c3Build(s, &cam, rects);
     fogNear = cam.fogNear; fogFar = cam.fogFar;
     memcpy(fogC, cam.fogColor, sizeof fogC);
     fogOn = false; drawBatch(TEX_SKYLINE, false);
     fogOn = true;
-    for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t, false);
-    drawStatic(s);
+    for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER && t != TEX_GLOW) drawBatch(t, false);
+    drawLayers();
+    drawStatic();
     drawBatch(TEX_WATER, true);
+    drawGlow();
     // crosshair
-    for (int i = -4; i <= 4; i++) { unsigned char* o = &fb[(120 * W + 200 + i) * 3]; o[0] = o[1] = o[2] = 255; o = &fb[((120 + i) * W + 200) * 3]; o[0] = o[1] = o[2] = 255; }
+    if (!noCrosshair) for (int i = -4; i <= 4; i++) { unsigned char* o = &fb[(H / 2 * W + W / 2 + i) * 3]; o[0] = o[1] = o[2] = 255; o = &fb[((H / 2 + i) * W + W / 2) * 3]; o[0] = o[1] = o[2] = 255; }
     char path[512];
     snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
     FILE* f = fopen(path, "wb");
@@ -236,7 +297,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     fclose(f);
     int q = 0;
     for (int t = 0; t < NUM_TEX3; t++) q += meshQuadCount(t);
-    printf("%-28s static %d/%d, sky rects %d, quads %d (ores %d, misc %d, facade %d, voxw %d)\n", name, staticQuadsDrawn, meshStaticQuads(), skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE), meshQuadCount(TEX_VOXW));
+    printf("%-28s layer %d, static %d/%d, sky rects %d, quads %d (ores %d, misc %d, facade %d, voxw %d)\n", name, layerQuadsDrawn, staticQuadsDrawn, meshStaticQuads(), skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE), meshQuadCount(TEX_VOXW));
     for (int t = 0; t < NUM_TEX3; t++) if (meshQuadCount(t) >= MESH_CAP[t]) printf("   !! batch %d full (%d)\n", t, MESH_CAP[t]);
 }
 
@@ -270,8 +331,15 @@ static void setupWorld(int world, C3State* s) {
     static uint32_t decoPix[DECO_ATLAS * DECO_ATLAS];
     deco3dBake(world, decoPix);
     tex[TEX_DECO].pix = decoPix; tex[TEX_DECO].w = tex[TEX_DECO].h = DECO_ATLAS;
+    static uint32_t gatePix[GATE_ATLAS * GATE_ATLAS];
+    entrance3dBake(world, gatePix);
+    tex[TEX_GATE].pix = gatePix; tex[TEX_GATE].w = tex[TEX_GATE].h = GATE_ATLAS;
     tex[TEX_FACADE].pix = tex[TEX_SKYLINE].pix = facPix;
     tex[TEX_FACADE].w = tex[TEX_SKYLINE].w = FACADE_ATLAS_W; tex[TEX_FACADE].h = tex[TEX_SKYLINE].h = FACADE_ATLAS_H;
+    static uint32_t bldgPix[BLDG_ATLAS * BLDG_ATLAS];
+    bldg3dPaint(world, bldgPix);
+    bldg3dSetTrophies(tr, 34);
+    tex[TEX_BLDG].pix = bldgPix; tex[TEX_BLDG].w = tex[TEX_BLDG].h = BLDG_ATLAS;
     static const int TINT[5][4] = { {0,0,0,0},{45,150,8,8},{30,120,200,255},{30,110,230,60},{25,235,200,255} };
     blockArtBake(world, ORE_RGB, TINT[world][0], TINT[world][1], TINT[world][2], TINT[world][3]);
     tex[TEX_ORES].pix = (const uint32_t*)blockArtPixels(); tex[TEX_ORES].w = BLOCKART_W; tex[TEX_ORES].h = BLOCKART_H;

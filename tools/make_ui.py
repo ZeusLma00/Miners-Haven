@@ -937,12 +937,13 @@ def cap(label, rgb, w=15, dark=False):
 def pad_cap(kind):
     p = Pic(15, 15)
     X, Y = np.meshgrid(np.arange(15) + 0.5 - 7.5, np.arange(15) + 0.5 - 7.5)
-    if kind in ("DPAD", "UD", "LR"):
+    if kind in ("DPAD", "UD", "LR", "UP", "DOWN", "LEFT", "RIGHT"):
         m = ((np.abs(X) < 2.6) & (np.abs(Y) < 6.6)) | ((np.abs(Y) < 2.6) & (np.abs(X) < 6.6))
         p.outline((18, 14, 20), m)
         p.put((206, 208, 220), m)
         p.put((150, 152, 168), m & (Y > 1.2) & ((np.abs(X) >= 2.6) | (Y > 5)))
-        hot = {"DPAD": np.zeros_like(m), "UD": (np.abs(X) < 2.6) & (np.abs(Y) > 2.6), "LR": (np.abs(Y) < 2.6) & (np.abs(X) > 2.6)}[kind]
+        hot = {"DPAD": np.zeros_like(m), "UD": (np.abs(X) < 2.6) & (np.abs(Y) > 2.6), "LR": (np.abs(Y) < 2.6) & (np.abs(X) > 2.6),
+               "UP": (np.abs(X) < 2.6) & (Y < -2.6), "DOWN": (np.abs(X) < 2.6) & (Y > 2.6), "LEFT": (np.abs(Y) < 2.6) & (X < -2.6), "RIGHT": (np.abs(Y) < 2.6) & (X > 2.6)}[kind]
         p.put((255, 206, 84), m & hot)
         p.put((90, 90, 108), np.hypot(X, Y) < 1.5)
     elif kind == "STICK":
@@ -1052,9 +1053,11 @@ def shared_sheet():
         P.append(("KEY_" + name, cap(name, rgb).img()))
     P.append(("KEY_L", cap("L", (196, 198, 212), 16, True).img()))
     P.append(("KEY_R", cap("R", (196, 198, 212), 16, True).img()))
+    P.append(("KEY_ZL", cap("ZL", (196, 198, 212), 20, True).img()))
+    P.append(("KEY_ZR", cap("ZR", (196, 198, 212), 20, True).img()))
     P.append(("KEY_START", cap("START", (196, 198, 212), 40, True).img()))
     P.append(("KEY_SELECT", cap("SELECT", (196, 198, 212), 46, True).img()))
-    for k in ("DPAD", "UD", "LR", "STICK", "TOUCH"):
+    for k in ("DPAD", "UD", "LR", "UP", "DOWN", "LEFT", "RIGHT", "STICK", "TOUCH"):
         P.append(("KEY_" + k, pad_cap(k).img()))
     P.append(("GLOW", glow_img()))
     P.append(("PAPER", paper()))

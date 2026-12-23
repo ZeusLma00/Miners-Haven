@@ -21,6 +21,7 @@ Nothing listed. Ask chase.
 
 | Item | Agent | Merged in |
 |---|---|---|
+| V1.8.2: new cave entrances, outside buildings, Shop interiors, Pet Corners, both portals, rebirth explosion, world keys, clothes and hats per world; Cave Map tab, new Bag tab, faster Mine Cart without teleport buttons, own controls + brightness + saturation + head bobbing, working post lights, plaza lag, cart selling after a world switch, Fungal mushroom colors | claude | V1.8.2 |
 | V1.8.1: the UI redesign on the shared menu kit (every menu, top screen, Bag, bottom screen, fishing), in-game updates + patch notes screen, battery meter, seamless cave walls + lead-in floors + finale caves, 7 crack stages, Celestial decorations, smaller town boards, HOME Menu icon / banner / jingle, choppy characters + deco detail + stereo particle fixes, pickaxe skins removed | claude | V1.8.1 |
 | V1.7 idea batch (1-4, 6-10): per-world fish, World Brews, new quests + the weekly Big Job, a weather event per world, Trophy Walk, rebirth-world achievements + unlocks, rebirth modifiers, pet Style, Merchant stock by world. Idea 5 (traveler) dropped by chase | hermes, then claude | V1.8.0 |
 | Tool materials + new pickaxe / drill animations | claude | V1.8.0 |

@@ -2,10 +2,10 @@
 // using world3d_preview.c's software rasterizer.
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/shops3d_preview.c (continued)
-//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
-//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c $S/deco3d.c $S/celdeco3d.c $S/places3d.c $S/wares3d.c \
+//     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c \
+//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c $S/deco3d.c $S/celdeco3d.c $S/places3d.c $S/petcorner3d.c $S/wares3d.c \
 //     $S/boards3d.c $S/font_data.c $S/vox3d.c $S/actors3d.c $S/portals3d.c $S/wall3d.c $S/pets3d.c $S/wardrobe3d.c \
-//     $S/shopkeep3d.c $S/shops3d.c \
+//     $S/shopkeep3d.c $S/shops3d.c $S/shopkit3d.c $S/shoptex3d.c $S/shoprooms3d.c \
 //     -lm -o shops3d_preview
 //   ./shops3d_preview outdir [world]     (writes .ppm files)
 #define main w3d_main
@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
         places3dEnterShop();
         s.room = c3Room();
         for (int f = 0; f < 60; f++) { s.frame = 300 + f; places3dTick(&s); }
+        { C3Camera cam; c3Camera(&s, &cam); for (int f = 0; f < 60 && (!f || !places3dShopReady()); f++) c3Build(&s, &cam, rects); }   // (the room is built over a few frames)
         c3p.thirdPerson = false;
         c3p.x = 0; c3p.z = 300.6f; c3p.yaw = 0; c3p.pitch = 0;
         snprintf(nm, sizeof nm, "%s_3_inside_door", WN[w]); render(&s, dir, nm);

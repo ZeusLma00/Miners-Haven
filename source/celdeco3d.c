@@ -219,7 +219,8 @@ void celDecoMedallion(uint32_t* pix, int n) {
 //  Inks: what a voxel is made of
 // ===================================================================
 // How it takes the light
-enum { L_LIT, L_GEM, L_MOON, L_GLOW, L_STAR0, L_STAR1, L_STAR2, NUM_L };
+enum { L_LIT, L_GEM, L_MOON, L_GLOW, L_STAR0, L_STAR1, L_STAR2, NUM_L };     // (= mesh3d.h's kinds for placed models)
+_Static_assert(L_LIT == MESH_MK_LIT && L_GLOW == MESH_MK_GLOW && NUM_L <= MESH_MK_KINDS, "placed models' kinds of light");
 //  GEM: softer shadows by day, lights itself at night (breathing slowly). MOON: the same, paler.
 //  GLOW: always lights itself. STAR0..2: glows and twinkles, each in its own time.
 typedef struct { unsigned char lo[3], hi[3], tile, light; } Ink;    // the color runs lo -> hi up the part
@@ -675,6 +676,7 @@ void celDecoBegin(const float eye[3], const float light[3], bool night, int fram
         lamp[L_GLOW][i] = 1.1f;
         for (int k = 0; k < 3; k++) lamp[L_STAR0 + k][i] = 1.0f + 0.14f * sinf(frame * (0.06f + 0.017f * k) + k * 2.1f);
     }
+    for (int k = 0; k < NUM_L; k++) meshModelsLight(k, lamp[k]);
 }
 // How much of its light a face turned to n gets, per kind
 static void facing(const float n[3], float k[NUM_L]) {
@@ -686,10 +688,17 @@ static void facing(const float n[3], float k[NUM_L]) {
 }
 
 static float wu, wv;                               // the plain white tile
+static void whiteUV(void) {
+    if (wu > 0) return;
+    float u0, v0, u1, v1;
+    tex3dMiscUV(MT_WHITE, &u0, &v0, &u1, &v1);
+    wu = (u0 + u1) * 0.5f; wv = (v0 + v1) * 0.5f;
+}
+static const float WHITE[NUM_L][3] = { { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 } };
 // flat: too far off to make out the tiles (a voxel is under a pixel), so their average color
 // instead, and they don't shimmer
-static inline void paint(Vtx3* o, const Skin* q, const float k[NUM_L], bool flat) {
-    const float f = k[q->light], *l = lamp[q->light];
+static inline void paint(Vtx3* o, const Skin* q, const float k[NUM_L], bool flat, const float light[NUM_L][3]) {
+    const float f = k[q->light], *l = light[q->light];
     float r = l[0] * f, g = l[1] * f, b = l[2] * f;
     if (!q->tile || flat) {
         const float* av = tileAvg[q->tile];
@@ -753,112 +762,56 @@ static void drawPart(int tex, const Part* P, const VoxXf* xf, int lod) {
             o[1].x = x + ux;      o[1].y = y + uy;      o[1].z = z + uz;
             o[2].x = x + ux + vx; o[2].y = y + uy + vy; o[2].z = z + uz + vz;
             o[3].x = x + vx;      o[3].y = y + vy;      o[3].z = z + vz;
-            paint(o, sk, k, flat);
+            paint(o, sk, k, flat, lamp);
         }
     }
     meshRunEnd(tex, used);
 }
 
-// The parts that stand still are kept in world space: the first time a model is placed at a spot
-// they're transformed once, after that they're only copied out. A run = one part's faces turned one
-// way, the ones an eye further out along n sees first in front, so what's hidden is never looked at
-typedef struct { float p[4][3], d; Skin skin; } WQ;
-typedef struct { float n[3], vs, k[NUM_L]; int q0, cnt; } Run;
-typedef struct { int model, lod; float x, y, z, scale, yaw; int r0, runs; } Placed;
-#define MAX_PLACED 96
-static Placed placed[MAX_PLACED];
-static int    nPlaced;
-static WQ*    wq;
-static Run*   runs_;
-static int    nWq, capWq, nRun, capRun;
-static bool grow(void** p, int* cap, int need, size_t size) {
-    if (need <= *cap) return true;
-    int c = *cap ? *cap : 1024;
-    while (c < need) c += c / 2;
-    void* n = realloc(*p, size * c);
-    if (!n) return false;
-    *p = n; *cap = c;
-    return true;
-}
 static VoxXf stand(float x, float y, float z, float scale, float yaw) {
     VoxXf t = at(x, y, z);
     voxXfRotY(&t, yaw); voxXfScale(&t, scale);
     return t;
 }
-static const Placed* place(int model, float x, float y, float z, float scale, float yaw, int lod) {
-    static int last;
-    for (int i = 0; i < nPlaced; i++) {                             // (the town draws them in the same order every frame)
-        if (++last >= nPlaced) last = 0;
-        const Placed* w = &placed[last];
-        if (w->x == x && w->z == z && w->model == model && w->lod == lod && w->y == y && w->scale == scale && w->yaw == yaw) return w;
-    }
-    if (nPlaced >= MAX_PLACED) { nPlaced = nWq = nRun = 0; }         // (Low detail switches copies as you walk: start over)
-    int need = 0, p0 = MOD[model].p0, p1 = p0 + MOD[model].n;
-    for (int i = p0; i < p1; i++) if (!parts[i].anim) for (int d = 0; d < 6; d++) need += parts[i].f[lod].n[d];
-    if (!grow((void**)&wq, &capWq, nWq + need, sizeof(WQ)) || !grow((void**)&runs_, &capRun, nRun + (p1 - p0) * 6, sizeof(Run))) return NULL;
-    Placed* w = &placed[nPlaced++];
-    *w = (Placed){ model, lod, x, y, z, scale, yaw, nRun, 0 };
+// The parts that stand still go into mesh3d's placed models, lit per kind each frame (celDecoBegin).
+// Close by they wear their tiles, far off the tiles' average colors. True if the model has parts that move
+bool celDecoStatic(int model, float x, float y, float z, float scale, float yaw, int lod) {
+    whiteUV();
     const VoxXf W = stand(x, y, z, scale, yaw);
-    for (int i = p0; i < p1; i++) {
+    bool moving = false;
+    for (int i = MOD[model].p0, e = i + MOD[model].n; i < e; i++) {
         const Part* P = &parts[i];
-        if (P->anim) continue;
+        if (P->anim) { moving = true; continue; }
         VoxXf t;
         voxXfMul(&t, &W, &P->xf); voxXfMul(&t, &t, &P->grid);
         const CQ* q = &cq[P->f[lod].q0];
         const float vs = sqrtf(t.m[0] * t.m[0] + t.m[3] * t.m[3] + t.m[6] * t.m[6]);
         for (int d = 0; d < 6; d++) {
-            int n = P->f[lod].n[d], a = d >> 1;
-            if (!n) continue;
-            Run* r = &runs_[nRun++];
-            for (int e = 0; e < 3; e++) r->n[e] = t.m[a + e * 3] * (d & 1 ? -1.0f : 1.0f) / vs;
-            facing(r->n, r->k);
-            r->vs = vs; r->q0 = nWq; r->cnt = n;
-            for (int j = 0; j < n; j++) {
-                const CQ* c = &q[d & 1 ? n - 1 - j : j];
-                VoxQuad vq = { { c->p[0], c->p[1], c->p[2] }, c->w, c->h, 0, (unsigned char)d };
-                float m[4][3];
-                WQ* o = &wq[nWq++];
-                voxCorners(&vq, m);
-                for (int e = 0; e < 4; e++) voxXfApply(&t, m[e], o->p[e]);
-                o->d = r->n[0] * o->p[0][0] + r->n[1] * o->p[0][1] + r->n[2] * o->p[0][2];
-                skinOf(&o->skin, c, a);
+            const int a = d >> 1;
+            float n[3], k[NUM_L];
+            for (int j = 0; j < 3; j++) n[j] = t.m[a + j * 3] * (d & 1 ? -1.0f : 1.0f) / vs;
+            facing(n, k);
+            for (int j = 0; j < P->f[lod].n[d]; j++, q++) {
+                VoxQuad vq = { { q->p[0], q->p[1], q->p[2] }, q->w, q->h, 0, (unsigned char)d };
+                float mc[4][3], p[4][3], uv[4][2], c[4][3];
+                Skin s;
+                voxCorners(&vq, mc);
+                for (int m = 0; m < 4; m++) voxXfApply(&t, mc[m], p[m]);
+                skinOf(&s, q, a);
+                for (int flat = 0; flat < (s.tile ? 2 : 1); flat++) {
+                    Vtx3 o[4];
+                    paint(o, &s, k, flat, WHITE);
+                    for (int m = 0; m < 4; m++) { uv[m][0] = o[m].u; uv[m][1] = o[m].v; c[m][0] = o[m].r; c[m][1] = o[m].g; c[m][2] = o[m].b; }
+                    meshModelQuad(s.light, !s.tile ? MESH_MW_ALWAYS : flat ? MESH_MW_FAR : MESH_MW_NEAR, p, uv, c, n);
+                }
             }
-            q += n;
         }
     }
-    w->runs = nRun - w->r0;
-    return w;
-}
-static void drawPlaced(int tex, const Placed* w) {
-    Vtx3* run;
-    int room = meshRun(tex, &run), used = 0;
-    if (!run) return;
-    const float oz = meshOriginZ(), dx = EYE[0] - w->x, dy = EYE[1] - w->y, dz = EYE[2] - w->z;
-    const Run* r = &runs_[w->r0];
-    for (int i = 0; i < w->runs; i++, r++) {
-        const float eye = EYE[0] * r->n[0] + EYE[1] * r->n[1] + EYE[2] * r->n[2];
-        const WQ* q = &wq[r->q0];
-        if (q->d >= eye) continue;                                  // all turned away
-        const bool flat = farOff(r->vs, dx, dy, dz);
-        for (int n = r->cnt; n > 0 && q->d < eye && used < room; n--, q++, used++) {
-            Vtx3* o = run + used * 4;
-            const float* p = q->p[0];
-            o[0].x = p[0]; o[0].y = p[1];  o[0].z = p[2] - oz;  o[1].x = p[3]; o[1].y = p[4];  o[1].z = p[5] - oz;
-            o[2].x = p[6]; o[2].y = p[7];  o[2].z = p[8] - oz;  o[3].x = p[9]; o[3].y = p[10]; o[3].z = p[11] - oz;
-            paint(o, &q->skin, r->k, flat);
-        }
-    }
-    meshRunEnd(tex, used);
+    return moving;
 }
 
 void celDecoDraw(int tex, int model, float x, float y, float z, float scale, float yaw, int lod) {
-    if (wu <= 0) {
-        float u0, v0, u1, v1;
-        tex3dMiscUV(MT_WHITE, &u0, &v0, &u1, &v1);
-        wu = (u0 + u1) * 0.5f; wv = (v0 + v1) * 0.5f;
-    }
-    const Placed* w = place(model, x, y, z, scale, yaw, lod);
-    if (w) drawPlaced(tex, w);
+    whiteUV();
     VoxXf W = stand(x, y, z, scale, yaw);
     float ph = x * 1.7f + z * 0.9f;                                // every one in its own time
     for (int i = MOD[model].p0, e = i + MOD[model].n; i < e; i++) {
@@ -875,4 +828,3 @@ void celDecoDraw(int tex, int model, float x, float y, float z, float scale, flo
         drawPart(tex, P, &t, lod);
     }
 }
-void celDecoForget(void) { free(wq); free(runs_); wq = NULL; runs_ = NULL; capWq = capRun = nPlaced = nWq = nRun = 0; }

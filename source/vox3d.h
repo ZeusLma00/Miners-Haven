@@ -22,6 +22,7 @@ typedef struct { VoxQuad* q; int n, cap; } VoxMesh;
 void voxBegin(int w, int h, int d);                       // empty grid
 void voxSet(int x, int y, int z, int col);                // col 0 = empty; outside the grid is ignored
 int  voxGet(int x, int y, int z);                         // 0 outside the grid
+const unsigned char* voxRow(int y, int z);                // the cells of one row (x = 0 ..), for reading the whole grid quickly
 void voxBox(int x0, int y0, int z0, int x1, int y1, int z1, int col);     // half-open box
 // Halves the grid (w, h, d in/out), for a far-away copy: each 2x2x2 block becomes its most common
 // color (empty unless at least 3 of the 8 are filled). Mesh it with twice the scale.
@@ -71,6 +72,7 @@ typedef struct {
                                 // IRID = metal with a rainbow sheen
     unsigned char decal;        // 1: the tile is stretched over each face (eyes, gems, emblems); 0: it repeats, 2 texels a voxel
     unsigned char rot;          // 1: the pattern turned 90 degrees (runs up the tool instead of along it)
+    unsigned char shift;        // where the repeat starts, in voxels: 8 on clothes, so the seams (where faces are cut) miss the middle
     float u0, v0, du;           // the tile's top-left corner in the atlas (v = 1 at the top) and its width in uv
     float mu0, mv0, mdu;        // the same tile at 1 texel a voxel (drawn when the tool is small on screen)
     float inv[3], invGray;      // 1 / the tile's average color, brightness: tints it to the palette color
@@ -87,6 +89,7 @@ typedef struct {
     float sweepDir[3], sweepPos, sweepW;    // the glint: a band across the tool at sweepPos along sweepDir (model voxels); sweepW 0 = none
     int   detail;                       // the most detail allowed (voxDraw picks it by size on screen): 2 = sharp
                                         // tiles + shine per corner, 1 = soft tiles + shine per face, 0 = plain colors
+    bool  faceShine;                    // shine per face even up close (whole outfits: hundreds of small faces)
 } VoxMatFx;
 void voxMatFx(const VoxMatFx* fx);
 

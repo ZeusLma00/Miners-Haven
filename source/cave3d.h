@@ -186,7 +186,6 @@ void  c3Look(float dYaw, float dPitch);
 bool  c3Raycast(const C3State* s, int* cx, int* cy, float* dist);   // block under the crosshair (current floor)
 int   c3Spot(const C3State* s);                 // SPOT_* the player can use right now
 void  c3SpotLabel(int spot, float out[3]);      // where to float the spot's name
-bool  c3PlacedSize(int spot, float* w, float* h);   // a town building's facade art size (world units)
 const char* c3SpotName(int spot);
 int   c3PlayerFloor(const C3State* s);          // floor the player is standing in (0 = town / entrance)
 float c3DistToTown(void);                       // blocks of tunnel between you and the cave mouth
@@ -208,13 +207,13 @@ void  c3ForgetRoom(void);
 void  c3KeepOut(const C3State* s);              // step out of rock after the floor changed under you
 bool  c3CellExposed(const C3State* s, int cx, int cy);   // a face of the block touches air
 float c3CellDist(const C3State* s, int cx, int cy);      // miner's eyes -> block middle
-bool  c3CanRide(const C3State* s);              // standing on the rails with the Mine Cart
+bool  c3CanRide(const C3State* s);              // standing on the Mine Cart's rails
 void  c3CellCenter(const C3State* s, int cx, int cy, float out[3]);
 void  c3Camera(const C3State* s, C3Camera* cam);
+float c3FloorAt(const C3State* s, float z);     // the floor at z, with how far through it (47.5 = halfway); 0 = town, the entrance
 float c3FloorFrontZ(const C3State* s);          // z of the current floor's front (where its chunk starts)
 // A boss knocked you back a floor: if you stand in (or past) the current floor's chunk,
 // step back out in front of it, facing it. Nothing happens in town or in a room.
-void  c3PlaceAtFace(const C3State* s);          // pause menu teleport: in front of the floor you're digging
 void  c3PlaceBeforeFloor(const C3State* s);
 
 // Effects
@@ -222,6 +221,7 @@ void  c3Tick(const C3State* s);                 // particles, swing, ride
 void  c3BreakFx(const C3State* s, int cx, int cy, int ore, int count);   // debris burst from a broken block
 void  c3HitFx(const C3State* s, int cx, int cy, bool crit);              // chips + sparks on a hit
 void  c3Shake(float amount);
+extern bool  c3HeadBob;                        // Settings: head bobbing (1st person: the view and your tool sway as you walk)
 extern float c3ShakeScale;                     // 0 = Settings: screen shake off
 
 // Builds every batch for this frame (mesh3d.h). facRects = facades.h FacRect[NUM_FACADES].

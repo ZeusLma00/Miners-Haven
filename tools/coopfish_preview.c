@@ -4,9 +4,9 @@
 // world3d_preview.c's software rasterizer. Build like actors3d_preview.c with
 // this file instead, plus source/fish3d_geom.c + fishart.c:
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/coopfish_preview.c $S/fish3d_geom.c $S/fishart.c (continued)
-//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c \
-//     $S/facades_riv.c $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/vox3d.c $S/actors3d.c \
-//     $S/portals3d.c $S/deco3d.c $S/celdeco3d.c $S/places3d.c $S/wares3d.c $S/boards3d.c $S/font_data.c $S/wall3d.c $S/wardrobe3d.c -lm -o coopfish_preview
+//     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c \
+//     $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/vox3d.c $S/actors3d.c \
+//     $S/portals3d.c $S/deco3d.c $S/celdeco3d.c $S/places3d.c $S/petcorner3d.c $S/wares3d.c $S/boards3d.c $S/font_data.c $S/wall3d.c $S/wardrobe3d.c -lm -o coopfish_preview
 //   ./coopfish_preview outdir      (writes .ppm files)
 #define main world3d_preview_main
 #include "world3d_preview.c"

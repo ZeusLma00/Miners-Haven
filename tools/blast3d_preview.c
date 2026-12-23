@@ -3,7 +3,7 @@
 // (based on room3d_preview.c): renders the room's batches and
 // cave3d.c's (player, partner, pets) with world3d_preview's software rasterizer.
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/room3d_preview.c $S/room3d.c $S/room3d_tex.c 
-//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c 
+//     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c 
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c (+ the 3D part files) -lm -o room3d_preview
 //   ./room3d_preview outdir
 #include "room3d.h"
@@ -42,7 +42,27 @@ static bool fogOn;
 
 typedef struct { float x, y, z, w, u, v, r, g, b, d; } SV;   // screen-space vertex (x,y pixels), d = view distance
 
-static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, bool blend) {
+// blend: 0 solid, 1 added (glows), 2 smoke (see-through), 3 the fire's light on the walls (added, times tint)
+static float tint[3];
+static long  filled;                 // pixels blended (overdraw)
+static uint32_t texel(const Tex* t, int x, int y) {
+    x = x < 0 ? 0 : x >= t->w ? t->w - 1 : x; y = y < 0 ? 0 : y >= t->h ? t->h - 1 : y;
+    return t->pix[y * t->w + x];
+}
+static uint32_t smoothTexel(const Tex* t, float u, float v) {      // = GPU_LINEAR
+    float x = u * t->w - 0.5f, y = v * t->h - 0.5f;
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    float fx = x - ix, fy = y - iy;
+    uint32_t p[4] = { texel(t, ix, iy), texel(t, ix + 1, iy), texel(t, ix, iy + 1), texel(t, ix + 1, iy + 1) }, o = 0;
+    for (int s = 0; s < 32; s += 8) {
+        float a = ((p[0] >> s) & 255) * (1 - fx) + ((p[1] >> s) & 255) * fx, b = ((p[2] >> s) & 255) * (1 - fx) + ((p[3] >> s) & 255) * fx;
+        o |= (uint32_t)(a + (b - a) * fy + 0.5f) << s;
+    }
+    return o;
+}
+static bool linear;
+static float dim = 1;
+static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, int blend) {
     float minx = fminf(a->x, fminf(b->x, c->x)), maxx = fmaxf(a->x, fmaxf(b->x, c->x));
     float miny = fminf(a->y, fminf(b->y, c->y)), maxy = fmaxf(a->y, fmaxf(b->y, c->y));
     int x0 = (int)fmaxf(0, floorf(minx)), x1 = (int)fminf(W - 1, ceilf(maxx));
@@ -73,19 +93,25 @@ static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, bool 
             if (tx >= t->w) tx = t->w - 1;
             if (ty < 0) ty = 0;
             if (ty >= t->h) ty = t->h - 1;
-            uint32_t p = t->pix[ty * t->w + tx];
+            uint32_t p = linear ? smoothTexel(t, tu, tv) : t->pix[ty * t->w + tx];
+            if (blend) filled++;
             int alpha = p & 255;
             if (!blend && alpha <= 128) continue;
             if (blend && alpha == 0) continue;                   // alpha test
             float r = (p >> 24) / 255.0f * cr, g = ((p >> 16) & 255) / 255.0f * cg, bb = ((p >> 8) & 255) / 255.0f * cb;
-            if (fogOn) {
+            if (blend == 3) { r = fminf(1, fminf(1, r) * tint[0] * 4); g = fminf(1, fminf(1, g) * tint[1] * 4); bb = fminf(1, fminf(1, bb) * tint[2] * 4); }
+            else if (fogOn) {
                 float f = (d - fogNear) / (fogFar - fogNear);
                 f = f < 0 ? 0 : f > 1 ? 1 : f;
                 r = r + (fogC[0] - r) * f; g = g + (fogC[1] - g) * f; bb = bb + (fogC[2] - bb) * f;
             }
+            r *= dim; g *= dim; bb *= dim;
             unsigned char* o = &fb[(y * W + x) * 3];
             float rr = fminf(1, r) * 255, gg = fminf(1, g) * 255, b2 = fminf(1, bb) * 255;
-            if (blend) {                                            // additive (the room's glow batch)
+            if (blend == 2) {
+                float a = alpha / 255.0f;
+                o[0] = (unsigned char)(o[0] * (1 - a) + rr * a); o[1] = (unsigned char)(o[1] * (1 - a) + gg * a); o[2] = (unsigned char)(o[2] * (1 - a) + b2 * a);
+            } else if (blend) {                                     // additive (the room's glow batch)
                 float a = alpha / 255.0f;
                 o[0] = (unsigned char)fminf(255, o[0] + rr * a); o[1] = (unsigned char)fminf(255, o[1] + gg * a); o[2] = (unsigned char)fminf(255, o[2] + b2 * a);
             } else {
@@ -96,7 +122,7 @@ static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, bool 
 }
 
 // clip a triangle against the near plane (view z < -near) then raster
-static void drawTri(const Vtx3* in[3], const Tex* t, bool blend) {
+static void drawTri(const Vtx3* in[3], const Tex* t, int blend) {
     float vv[3][4], cl[3][4];
     SV sv[4];
     int n = 0;
@@ -135,7 +161,7 @@ static void drawTri(const Vtx3* in[3], const Tex* t, bool blend) {
     if (pc == 4) rasterTri(&sv[0], &sv[2], &sv[3], t, blend);
 }
 
-static void drawBatch(int texId, bool blend) {
+static void drawBatch(int texId, int blend) {
     Batch3* b = meshBatch(texId);
     for (int q = 0; q + 3 < b->n; q += 4) {
         const Vtx3* t0[3] = { &b->v[q], &b->v[q + 1], &b->v[q + 2] };
@@ -164,7 +190,7 @@ static void setCamera(const C3Camera* cam) {
 }
 
 
-static void drawB(Batch3* b, const Tex* t, bool blend) {
+static void drawB(Batch3* b, const Tex* t, int blend) {
     for (int q = 0; q + 3 < b->n; q += 4) {
         const Vtx3* t0[3] = { &b->v[q], &b->v[q + 1], &b->v[q + 2] };
         const Vtx3* t1[3] = { &b->v[q], &b->v[q + 2], &b->v[q + 3] };
@@ -194,16 +220,24 @@ static void render(C3State* s, const char* dir, const char* name) {
     c3Build(s, &cam, rects);
     fogNear = cam.fogNear; fogFar = cam.fogFar; memcpy(fogC, cam.fogColor, sizeof fogC); fogOn = true;
     for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t, false);
+    dim = r3BlastDim();
     drawB(r3Batch(R3B_STATIC), &roomTex, false);
+    dim = 1;
     drawB(r3Batch(R3B_DYNAMIC), &roomTex, false);
-    drawB(r3Batch(R3B_GLOW), &roomTex, true);
+    filled = 0;
+    if (r3BlastLight()) { r3BlastTint(tint); drawB(r3BlastLight(), &roomTex, 3); }
+    linear = r3Batch(R3B_SMOKE)->n > 0;
+    drawB(r3Batch(R3B_SMOKE), &roomTex, 2);
+    drawB(r3Batch(R3B_GLOW), &roomTex, 1);
+    linear = false;
     char path[512];
     snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
     FILE* f = fopen(path, "wb");
     fprintf(f, "P6\n%d %d\n255\n", W, H);
     fwrite(fb, 1, sizeof fb, f);
     fclose(f);
-    printf("%-26s static %d dynamic %d glow %d  facade %d misc %d\n", name, r3Batch(R3B_STATIC)->n / 4, r3Batch(R3B_DYNAMIC)->n / 4,
+    printf("%-18s blended %4.1f screens  light %d smoke %d static %d dynamic %d glow %d  facade %d misc %d\n", name, filled / (float)(W * H),
+           r3BlastLight() ? r3BlastLight()->n / 4 : 0, r3Batch(R3B_SMOKE)->n / 4, r3Batch(R3B_STATIC)->n / 4, r3Batch(R3B_DYNAMIC)->n / 4,
            r3Batch(R3B_GLOW)->n / 4, meshQuadCount(TEX_FACADE), meshQuadCount(TEX_MISC));
 }
 
@@ -211,9 +245,9 @@ static void render(C3State* s, const char* dir, const char* name) {
 static void overlay(int t) {            // = main.c drawFx (FX_* timeline)
     int r = 255, g = 255, b = 255, a = 0;
     if (t < 12)       { a = 235 - t * 18; g = 250; b = 230; }
-    else if (t < 78)  { a = 0; }
-    else if (t < 104) { a = 255 * (t - 78) / 26; g = 240; b = 215; }
-    else if (t < 128) { r = g = b = 255 * (128 - t) / 24; a = 255; }
+    else if (t < 150) { a = 0; }
+    else if (t < 176) { a = 255 * (t - 150) / 26; g = 240; b = 215; }
+    else if (t < 200) { r = g = b = 255 * (200 - t) / 24; a = 255; }
     else              { r = g = b = 0; a = 255; }
     for (int i = 0; i < W * H; i++) {
         fb[i * 3]     = (unsigned char)((fb[i * 3] * (255 - a) + r * a) / 255);
@@ -261,7 +295,7 @@ int main(int argc, char** argv) {
     // where you say yes: in front of the guide, looking at him (the circle is behind you)
     c3p.thirdPerson = true;
     c3p.z = R3_ORIGIN_Z - 18.4f; c3p.yaw = 3.14159f; c3p.pitch = 0.22f;   // (main.c startRebirth turns you round)
-    static const int T[] = { 3, 10, 20, 32, 46, 62, 76, 90 };
+    static const int T[] = { 2, 5, 9, 14, 20, 28, 38, 50, 64, 80, 98, 118, 134, 148, 160 };
     for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) shot(&s, dir, T[i], "guide");
     // the same blast seen from the door end of the hall
     c3p.z = R3_ORIGIN_Z - 6.0f; c3p.x = R3_ORIGIN_X; c3p.yaw = 0; c3p.pitch = 0.25f;
