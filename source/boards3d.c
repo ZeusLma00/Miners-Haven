@@ -702,15 +702,43 @@ bool boardsSetShopWorld(int world, const char* name, const char* motto, int* y0,
     return true;
 }
 
-// The plank over the cave mouth: "<WORLD>" over "CAVE", repainted when the world changes
+// The sign over the cave mouth: "<WORLD>" over "CAVE", repainted when the world changes
 static char caveSignName[24] = "HAVEN";
+static int  caveSignWorld;
 static void paintCaveSign(void) {
+    // each world's own: planks / charred stone with ember letters / an ice slab / bark with a glowing edge / midnight and gold
+    static const struct { unsigned char lo[3], hi[3], rimA[3], rimB[3], name[3], sub[3]; } W[5] = {
+        { { 120, 86, 52 }, { 130, 94, 58 }, { 72, 50, 30 }, { 60, 42, 26 }, { 252, 214, 96 }, { 236, 220, 190 } },
+        { { 30, 20, 26 }, { 58, 40, 46 }, { 186, 150, 118 }, { 120, 88, 70 }, { 255, 156, 48 }, { 255, 214, 170 } },
+        { { 46, 104, 172 }, { 86, 156, 214 }, { 236, 248, 255 }, { 158, 206, 240 }, { 255, 255, 255 }, { 206, 238, 255 } },
+        { { 62, 44, 52 }, { 96, 72, 72 }, { 150, 240, 150 }, { 84, 170, 108 }, { 206, 255, 176 }, { 255, 196, 232 } },
+        { { 30, 22, 74 }, { 60, 46, 126 }, { 250, 206, 96 }, { 176, 112, 36 }, { 255, 236, 170 }, { 214, 210, 255 } },
+    };
     const Area* A = &AREA[SIGN_CAVE]; clip = *A;
-    woodSign(A, 0);
+    int w = caveSignWorld < 0 || caveSignWorld > 4 ? 0 : caveSignWorld;
+    if (w == 0) woodSign(A, 0);
+    else {
+        for (int y = 0; y < A->h; y++) for (int x = 0; x < A->w; x++) {
+            int n = (int)(hsh((unsigned)((x / 3) * 71 + (y / 3) * 9029 + w)) % 100), slant = w == 2 ? (x + y * 2) / 22 % 3 * 26 : w == 3 ? (int)(hsh((unsigned)(y / 3 * 131 + x / 14)) % 60) : 0;
+            int k = (n * (w == 4 ? 30 : 55)) / 100 + slant;
+            if (k > 100) k = 100;
+            int c[3];
+            for (int i = 0; i < 3; i++) c[i] = W[w].lo[i] + (W[w].hi[i] - W[w].lo[i]) * k / 100;
+            int e = x < y ? x : y, f = A->w - 1 - x < A->h - 1 - y ? A->w - 1 - x : A->h - 1 - y;
+            if (f < e) e = f;
+            if (e < 4) for (int i = 0; i < 3; i++) c[i] = e == 0 || e == 3 ? W[w].rimB[i] : W[w].rimA[i];
+            put(A->x + x, A->y + y, c[0], c[1], c[2], 255);
+        }
+        if (w == 4) for (int i = 0; i < 14; i++) { unsigned h = hsh((unsigned)i * 977 + 5); put(A->x + 7 + (int)(h % 114), A->y + 7 + (int)((h >> 8) % 50), 226, 230, 255, 255); }
+        for (int i = 0; i < 4; i++) {                              // studs in the corners
+            int x = A->x + (i & 1 ? A->w - 11 : 7), y = A->y + (i & 2 ? A->h - 11 : 7);
+            fill(x, y, 4, 4, W[w].rimB[0], W[w].rimB[1], W[w].rimB[2]); fill(x, y, 3, 3, W[w].rimA[0], W[w].rimA[1], W[w].rimA[2]);
+        }
+    }
     int sz = SZ18;                                    // shrink long names (CELESTIAL) to fit the plank
     while (sz > SZ12 && textW(sz, caveSignName) > A->w - 20) sz--;
-    textC(A->x + A->w / 2, A->y + 6, sz, 252, 214, 96, 0, caveSignName);
-    textC(A->x + A->w / 2, A->y + 34, SZ16, 236, 220, 190, 0, "CAVE");
+    textC(A->x + A->w / 2, A->y + 6, sz, W[w].name[0], W[w].name[1], W[w].name[2], 0, caveSignName);
+    textC(A->x + A->w / 2, A->y + 34, SZ16, W[w].sub[0], W[w].sub[1], W[w].sub[2], 0, "CAVE");
 }
 
 // ===================================================================
@@ -771,10 +799,11 @@ bool boardsUpdate(const BoardsInput* in, int* y0, int* y1) {
     return true;
 }
 
-bool boardsSetCaveSign(const char* world, int* y0, int* y1) {
+bool boardsSetCaveSign(int world, const char* name, int* y0, int* y1) {
     if (!painted) boardsInit();
-    if (!strcmp(world, caveSignName)) return false;
-    copyStr(caveSignName, sizeof caveSignName, world);
+    if (world == caveSignWorld && !strcmp(name, caveSignName)) return false;
+    caveSignWorld = world;
+    copyStr(caveSignName, sizeof caveSignName, name);
     paintCaveSign();
     if (y0) *y0 = AREA[SIGN_CAVE].y;
     if (y1) *y1 = AREA[SIGN_CAVE].y + AREA[SIGN_CAVE].h;

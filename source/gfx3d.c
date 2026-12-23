@@ -1,6 +1,7 @@
 // 3DS GPU drawing for the 3D beta. See gfx3d.h.
 #include "gfx3d.h"
 #include "tex3d.h"
+#include "entrance3d.h"
 #include "blockart.h"
 #include "scenery.h"
 #include "riverside.h"
@@ -25,6 +26,7 @@ static C3D_Tex* texFor[NUM_TEX3];
 static uint32_t* facPix;                 // CPU copy of the facade atlas (baked by facades.c)
 static uint32_t* txPix;                  // scratch for tex3d.c
 static C3D_Tex  decoTex;                 // TEX_DECO: deco3d.c's per-world decorations
+static C3D_Tex  gateTex;                 // TEX_GATE: entrance3d.c's per-world cave entrance
 static FacRect  rects[NUM_FACADES];
 
 static u16*  ibo;
@@ -101,6 +103,10 @@ void gfx3dInit(void) {
     C3D_TexSetFilter(&decoTex, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetWrap(&decoTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     texFor[TEX_DECO] = &decoTex;
+    C3D_TexInit(&gateTex, GATE_ATLAS, GATE_ATLAS, GPU_RGBA8);
+    C3D_TexSetFilter(&gateTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(&gateTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    texFor[TEX_GATE] = &gateTex;
     ready = dvlb && ibo && facPix && txPix;
 }
 
@@ -112,6 +118,7 @@ void gfx3dExit(void) {
     dvlb = NULL;
     C3D_TexDelete(&facTex);
     C3D_TexDelete(&decoTex);
+    C3D_TexDelete(&gateTex);
     if (boardTexReady) C3D_TexDelete(&boardTex);
     boardTexReady = false;
     for (int t = 0; t < NUM_TX; t++) C3D_TexDelete(&txTex[t]);
@@ -175,6 +182,8 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
     }
     deco3dBake(lk->world, txPix);                 // plaza medallion (txPix is 128x128) + this world's voxel decorations
     uploadPix(&decoTex, DECO_ATLAS, DECO_ATLAS, txPix);
+    entrance3dBake(lk->world, txPix);             // the cave entrance: its tiles and its shape
+    uploadPix(&gateTex, GATE_ATLAS, GATE_ATLAS, txPix);
 }
 
 // ---- per frame ----

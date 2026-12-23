@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| New cave entrance for every world (V1.8.2 batch) | claude | `claude/project-thread-niz3fs` | `entrance3d.c/.h` (new), `cave3d.c`, `gfx3d.c`, `mesh3d.c/.h`, `boards3d.c/.h`, `deco3d.c` (two lamp posts, four props moved) | Dec 23 |
 
 ## Up next (unclaimed)
 

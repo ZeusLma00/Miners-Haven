@@ -4,7 +4,7 @@
 // screenshots without a 3DS.
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/world3d_preview.c (continued)
-//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
+//     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c -lm -o world3d_preview
 //   ./world3d_preview outdir       (writes .ppm files)
 #include "cave3d.h"
@@ -13,6 +13,7 @@
 #include "blockart.h"
 #include "riverside.h"
 #include "deco3d.h"
+#include "entrance3d.h"
 #include "scenery.h"
 #include <math.h>
 #include <stdio.h>
@@ -270,6 +271,9 @@ static void setupWorld(int world, C3State* s) {
     static uint32_t decoPix[DECO_ATLAS * DECO_ATLAS];
     deco3dBake(world, decoPix);
     tex[TEX_DECO].pix = decoPix; tex[TEX_DECO].w = tex[TEX_DECO].h = DECO_ATLAS;
+    static uint32_t gatePix[GATE_ATLAS * GATE_ATLAS];
+    entrance3dBake(world, gatePix);
+    tex[TEX_GATE].pix = gatePix; tex[TEX_GATE].w = tex[TEX_GATE].h = GATE_ATLAS;
     tex[TEX_FACADE].pix = tex[TEX_SKYLINE].pix = facPix;
     tex[TEX_FACADE].w = tex[TEX_SKYLINE].w = FACADE_ATLAS_W; tex[TEX_FACADE].h = tex[TEX_SKYLINE].h = FACADE_ATLAS_H;
     static const int TINT[5][4] = { {0,0,0,0},{45,150,8,8},{30,120,200,255},{30,110,230,60},{25,235,200,255} };

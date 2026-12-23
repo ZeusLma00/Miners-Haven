@@ -6565,7 +6565,7 @@ static void boards3dFeed(void) {
         for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
         wn[k] = 0;
         int y0, y1;
-        if (boardsSetCaveSign(wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+        if (boardsSetCaveSign(curCave, wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
     }
     static bool first = true;
     if (c3Room() || (!first && frameCount % 30 != 7)) return;

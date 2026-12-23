@@ -543,13 +543,13 @@ void deco3dBake(int world, uint32_t* pix) {
 // ---------------- placement ----------------
 typedef struct { float x, z; int slot; float scale; } Deco;
 static const Deco SPOTS[] = {
-    { -6.5f, 1.1f, 0, 1.1f }, { -4.3f, 0.9f, 2, 0.9f }, { 5.2f, 1.0f, 1, 1.0f }, { 7.6f, 1.2f, 0, 0.95f },
+    { -9.6f, 1.1f, 0, 1.1f }, { -11.5f, 1.3f, 2, 0.9f }, { 9.6f, 1.1f, 1, 1.0f }, { 11.4f, 1.3f, 0, 0.95f },
     { -13.5f, 1.4f, 2, 1.1f }, { 15.5f, 1.6f, 1, 1.0f }, { -11.4f, 4.4f, 0, 1.0f }, { 11.6f, 4.3f, 2, 0.95f },
     { -10.3f, 12.4f, 1, 0.9f }, { -10.3f, 21.9f, 2, 0.9f }, { 10.7f, 11.6f, 0, 0.9f }, { 10.7f, 21.0f, 2, 0.9f },
     { -5.5f, 37.6f, 2, 1.0f }, { 5.0f, 37.8f, 1, 0.95f }, { 18.0f, 11.3f, 0, 1.0f }, { 17.6f, 17.4f, 2, 1.0f },
 };
 #define NUM_SPOTS_D ((int)(sizeof SPOTS / sizeof SPOTS[0]))
-static const float LAMP[8][2] = { { -9.5f, 4 }, { 9.5f, 4 }, { -9.5f, 32 }, { 9.5f, 32 }, { -3, 1.5f }, { 3, 1.5f }, { -9.5f, 19.05f }, { 9.5f, 12.2f } };
+static const float LAMP[8][2] = { { -9.5f, 4 }, { 9.5f, 4 }, { -9.5f, 32 }, { 9.5f, 32 }, { -5.6f, 4.6f }, { 5.6f, 4.6f }, { -9.5f, 19.05f }, { 9.5f, 12.2f } };
 
 static void spotAt(int world, int i, float* x, float* z) {      // Celestial's are wider: two stand a little further from the buildings
     *x = SPOTS[i].x; *z = SPOTS[i].z;

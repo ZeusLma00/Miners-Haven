@@ -727,7 +727,7 @@ def models():
     root = os.path.dirname(HERE)
     src = """cave3d mesh3d vox3d actors3d pets3d portals3d wardrobe3d deco3d wall3d boards3d font_data facades facades_scn facades_riv
              scenery riverside blockart blockart_data blockart_hd blockart_cracks tex3d shopkeep3d shops3d cart3d fish3d_geom fishart boss3d amb3d cavefx
-             trophy3d toolmat3d wares3d wx3d bigjob3d room3d room3d_tex rebmods celdeco3d""".split()
+             trophy3d toolmat3d wares3d wx3d bigjob3d room3d room3d_tex rebmods celdeco3d entrance3d""".split()
     with tempfile.TemporaryDirectory() as d:
         flags = ["-O1", "-w", "-DSCENERY_PREVIEW", "-I" + HERE, "-I" + os.path.join(root, "source")]
         objs, jobs = [], []

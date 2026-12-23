@@ -5,6 +5,7 @@
 #include "places3d.h"
 #include "bigjob3d.h"
 #include "deco3d.h"
+#include "entrance3d.h"
 #include "actors3d.h"
 #include "portals3d.h"
 #include "cart3d.h"
@@ -186,6 +187,7 @@ static bool townSolid(const C3State* s, float x, float z) {
     }
     if (places3dTownSolid(s, x, z)) return true;                   // Wardrobe, Pet Corner (places3d.c)
     if (deco3dSolid(s->cave, x, z)) return true;                   // each world's bigger decorations (deco3d.c)
+    if (entrance3dSolid(s->cave, x, z)) return true;               // what stands beside the cave mouth (entrance3d.c)
     if (wx3dSolid(x, z)) return true;                              // what a weather event grew (wx3d.c)
     if (trophy3dSolid(x, z)) return true;                          // the Trophy Walk's pedestals (trophy3d.c)
     return false;
@@ -306,6 +308,7 @@ static bool camSolid(const C3State* s, float x, float y, float z) {
         if (y < 0.1f) return true;
         if (z < 0.25f && y < CLIFF_H && fabsf(x) > ENTRY_HALF_W - 0.25f) return true;
         if (z < 0.25f && y > 2.85f && y < CLIFF_H) return true;
+        if (entrance3dCamSolid(s->cave, x, y, z)) return true;
         for (int i = 0; i < NUM_PLACED; i++) {
             if (!placedShown(s, i)) continue;
             float x0, z0, x1, z1;
@@ -745,7 +748,10 @@ static void lightRaw(float x, float y, float z, float c, float l[3]) {
         if (r2 >= 30.0f) continue;                        // out of this lantern's reach
         float dx = x - lx[i];
         float a = 1.0f - (dx * dx + r2) / 30.0f;
-        if (a > 0) { a *= 0.95f; l[0] += a; l[1] += a * 0.72f; l[2] += a * 0.42f; }
+        if (a <= 0) continue;
+        a *= 0.95f;
+        if (i < 2) { const float* m = entrance3dLight(S->cave); l[0] += a * m[0]; l[1] += a * 0.72f * m[1]; l[2] += a * 0.42f * m[2]; }   // the mouth: lava, cold fire, mushrooms...
+        else { l[0] += a; l[1] += a * 0.72f; l[2] += a * 0.42f; }
     }
     {   // your helmet lamp
         float dx = x - c3p.x, hy = y - (c3p.y + EYE_H + 0.2f), dz = z - c3p.z;
@@ -1490,20 +1496,6 @@ static void buildEntrance(void) {
             voxFace(F_PZ, (float)x, (float)y, -ENTRY_LEN - 1, 1, o, U, V);
             wallFace(sec, blockArtWallSlot(sec), o, U, V, 0.68f);
         }
-    // timber frame at the cave mouth + lanterns
-    box(TEX_DARKWOOD, -2.45f, 0.0f, -0.25f, -2.0f, 3.3f, 0.3f, 0.5f, 0);
-    box(TEX_DARKWOOD, 2.0f, 0.0f, -0.25f, 2.45f, 3.3f, 0.3f, 0.5f, 0);
-    box(TEX_DARKWOOD, -2.8f, 3.0f, -0.25f, 2.8f, 3.55f, 0.35f, 0.5f, 0);
-    float lc[3] = { 1.3f, 1.2f, 1.0f };
-    spriteMisc(MT_LANTERN, -2.85f, 2.45f, 0.45f, 0.48f, lc);
-    spriteMisc(MT_LANTERN, 2.85f, 2.45f, 0.45f, 0.48f, lc);
-    // sign board over the mouth: "<WORLD>" / "CAVE", painted into the board texture (boards3d.c)
-    {
-        float su0, sv0, su1, sv1;
-        boardsUV(SIGN_CAVE, &su0, &sv0, &su1, &sv1);
-        float so[3] = { -1.6f, 4.9f, 0.4f }, sU[3] = { 3.2f, 0, 0 }, sV[3] = { 0, -1.6f, 0 };
-        face(TEX_BOARD, so, sU, sV, su0, sv0, su1, sv1, 0.9f, 0);
-    }
     if (cart3dShown(s)) {                                          // the Mine Cart's rails out of the mine + a buffer stop
         railRun(-ENTRY_LEN, CART3D_RAIL_END);
         box(TEX_DARKWOOD, CART3D_X - 0.6f, 0.0f, CART3D_RAIL_END, CART3D_X + 0.6f, 0.45f, CART3D_RAIL_END + 0.35f, 0.5f, 0);
@@ -1678,6 +1670,16 @@ static void buildTownStatic(void) {
         box(TEX_PLANK, x - 0.15f, 0, TOWN_Z1 - 0.15f, x + 0.15f, 1.1f, TOWN_Z1 + 0.15f, 0.5f, 0);
         if (x + 3 < RIVER_X0) box(TEX_PLANK, x, 0.65f, TOWN_Z1 - 0.07f, x + 3, 0.85f, TOWN_Z1 + 0.07f, 0.5f, 0);
     }
+    entrance3dBuildStatic(s);                                     // round the cave mouth (entrance3d.c), under its sign: "<WORLD>" / "CAVE" (boards3d.c)
+    {
+        float su0, sv0, su1, sv1, y, z, w, lean;
+        boardsUV(SIGN_CAVE, &su0, &sv0, &su1, &sv1);
+        entrance3dSign(s->cave, &y, &z, &w, &lean);
+        float h = w * 0.5f, dy = h * cosf(lean), dz = h * sinf(lean);
+        float so[3] = { -w * 0.5f, y + dy * 0.5f, z - dz * 0.5f }, sU[3] = { w, 0, 0 }, sV[3] = { 0, -dy, dz };
+        face(TEX_BOARD, so, sU, sV, su0, sv0, su1, sv1, 0.95f, s->night ? 0.8f : 0);   // (lit at night)
+        box(TEX_DARKWOOD, -w * 0.5f + 0.03f, y - h * 0.5f + 0.03f, z - 0.16f - dz * 0.5f, w * 0.5f - 0.03f, y + h * 0.5f - 0.03f, z - 0.02f - dz * 0.5f, 0.5f, 0);
+    }
     buildPlaced(1);
     places3dBuildTownPart(s, 1);                                  // the Wardrobe
     trophy3dBuildStatic();                                       // the Trophy Walk's pedestals (trophy3d.c)
@@ -1696,7 +1698,7 @@ static void buildTrees(void) {
         else if (i < 34) { x = -40 + hashf(h) * 80; z = -2.5f - hashf(h + 1) * 24; y = CLIFF_H; kind = i % 3 == 0 ? DECO_TREE_BIG : DECO_TREE; if (z < -30) y = CLIFF_H + 6; }
         else if (i < 40) { x = RIVER_X1 + 2 + hashf(h) * 14; z = hashf(h + 1) * 44; kind = i % 2 ? DECO_TREE : DECO_TREE_BIG; }
         else             { x = -20 + hashf(h) * 8; z = 2 + hashf(h + 1) * 30; kind = DECO_BUSH; scale = 1.9f; }
-        if (y == CLIFF_H && fabsf(x) < 4 && z > -4) continue;       // keep the cave mouth clear
+        if (y == CLIFF_H && fabsf(x) < 8 && z > -5) continue;       // room for the cave entrance's top
         if (y == 0 && places3dKeepClear(x, z)) continue;            // and the Pet Corner / Wardrobe
         deco3dPlace(kind, x, y, z, scale / (kind == DECO_TREE_BIG ? 1.75f : 1.9f), hashf(h + 5) * 6.2832f);
     }
@@ -1713,6 +1715,7 @@ static void buildTownDynamic(void) {
     {   // voxel props, lamp posts + plaza medallion (deco3d.c: placed models are cached in world space)
         float eye[3] = { camX, camY, camZ };
         deco3dBuild(s, eye);
+        entrance3dBuild(s, eye);                                  // the cave entrance's moving pieces
         buildTrees();                                             // (before the next two: those can spill into another batch when this one is full)
         wx3dBuild(s, eye, c3p.x, c3p.z);                          // the weather event's props (wx3d.c)
         trophy3dBuild(s, eye);                                    // what stands on the Trophy Walk (trophy3d.c)

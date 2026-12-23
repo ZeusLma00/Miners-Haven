@@ -13,6 +13,7 @@ const int MESH_CAP[NUM_TEX3] = {
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
     8,      // TEX_DECO: the medallion
     10240,  // TEX_VOXW: voxel town models (deco3d.c)
+    512,    // TEX_GATE: the cave entrance's moving pieces (the rest is in the static layer)
 };
 static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];
@@ -295,7 +296,7 @@ bool meshStaticCapturing(void) { return stPass != 0; }
 static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
     if (stPass == 2) {
         if (stBN >= stBCap) {
-            stBCap = stBCap ? stBCap * 2 : 4096;
+            stBCap = stBCap ? stBCap + stBCap / 2 : 4096;
             float* nb = (float*)realloc(stB, sizeof(float) * 12 * stBCap);
             if (!nb) return true;
             stB = nb;
@@ -305,7 +306,7 @@ static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const 
         return true;
     }
     if (stAN >= stACap) {
-        stACap = stACap ? stACap * 2 : 4096;
+        stACap = stACap ? stACap + stACap / 2 : 4096;
         StQ* na = (StQ*)realloc(stA, sizeof(StQ) * stACap);
         if (!na) return true;
         stA = na;

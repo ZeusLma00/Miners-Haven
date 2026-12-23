@@ -37,7 +37,7 @@ void boardsInit(void);                                    // paints the boards' 
 bool boardsUpdate(const BoardsInput* in, int* y0, int* y1);
 // The sign over the cave mouth reads "<world>" / "CAVE" (world in capitals, e.g. "FUNGAL").
 // True if it changed; *y0..*y1 = rows to upload.
-bool boardsSetCaveSign(const char* world, int* y0, int* y1);
+bool boardsSetCaveSign(int world, const char* name, int* y0, int* y1);   // world 0..4: what the sign is made of
 const uint32_t* boardsPixels(void);                       // 0xRRGGBBAA, row 0 = top
 void boardsArea(int area, int* x, int* y, int* w, int* h);
 void boardsUV(int area, float* u0, float* v0, float* u1, float* v1);   // u0,v0 = top-left (v = 1 is row 0)
