@@ -626,7 +626,11 @@ void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
         bindWorld(&proj, &bview, cam, false);
     }
 
-    if (hook) { hook(0, &proj, &view); bindWorld(&proj, &view, cam, false); }
+    if (hook) {
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &view);      // what a hook draws is in world coordinates, not from meshOriginZ on
+        hook(0, &proj, &view);
+        bindWorld(&proj, &view, cam, false);
+    }
     if (vcount[TEX_WATER] > 0) {
         bindWorld(&proj, &bview, cam, true);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
