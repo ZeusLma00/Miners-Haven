@@ -54,6 +54,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `cave3d.c`, `wall3d.c`, `cavefx.c`, `blockart*.c` | Cave floors, living walls, block textures |
 | `world3d` (`gfx3d.c`, `mesh3d.c`, `tex3d.c`, `vox3d.c`, `*.v.pica`) | 3D renderer, meshes, textures, voxel models, GPU shaders |
 | `places3d.c`, `shops3d.c`, `shopkeep3d.c`, `facades*.c`, `deco3d.c`, `celdeco3d.c` (Celestial), `amb3d.c` | Town buildings, per-world Shops and keepers, decorations, ambient particles |
+| `shoprooms3d.c`, `shopkit3d.c`, `shoptex3d.c` | Inside every world's Shop: the rooms, the kit their props are built with (how-to in `shopkit3d.h`) and the 256x256 atlas of materials + pictures. A room is built once over a few black frames when you walk in and kept as a `MeshLayer` (`mesh3d.h`) the GPU draws by itself; only the `live*()` functions run every frame, so moving things go there |
 | `actors3d.c`, `wardrobe3d.c`, `pets3d.c` | Player model, Wardrobe outfits, tool models, pets |
 | `boss3d.c`, `bossmech.c`, `rebmods.c`, `room3d*.c` | Bosses, boss mechanics, rebirth modifiers, Rebirth Room |
 | `cart3d.c`, `fish3d*.c`, `riverside.c`, `portals3d.c`, `boards3d.c` | Mine Cart, fishing, Riverside, portals, signs/boards |

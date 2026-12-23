@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.8.2: decoration inside all five Shops redone + new tool racks (waits for the V1.8.2 combine) | claude | claude/project-thread-oecq9m | shoprooms3d.c, shopkit3d.c, shoptex3d.c (new), mesh3d.c, gfx3d.c, places3d.c, shops3d.c | Dec 23 |
 
 ## Up next (unclaimed)
 
