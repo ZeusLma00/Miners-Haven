@@ -56,11 +56,19 @@ void  r3Fog(float col[3], float* fogNear, float* fogFar);
 #define R3_ATLAS 256
 void  r3TexBake(uint32_t* pix);      // R3_ATLAS x R3_ATLAS, 0xRRGGBBAA, row 0 = top
 void  r3TileUV(int x, int y, int w, int h, float* u0, float* v0, float* u1, float* v1);
-enum { R3B_STATIC, R3B_DYNAMIC, R3B_GLOW, R3B_NUM };   // STATIC + DYNAMIC: alpha-tested; GLOW: additive, no depth write
+// STATIC + DYNAMIC: alpha-tested. SMOKE: see-through, back to front. GLOW: added on top. (Those two don't write depth.)
+enum { R3B_STATIC, R3B_DYNAMIC, R3B_SMOKE, R3B_GLOW, R3B_NUM };
 #define R3_CAP_STATIC  3800
 #define R3_CAP_DYNAMIC 1700
-#define R3_CAP_GLOW    1500
+#define R3_CAP_SMOKE   320
+#define R3_CAP_GLOW    1180
 Batch3* r3Batch(int which);
+// The rebirth blast lighting up the hall: the room's faces the fireball can reach, brightness in the
+// vertex colors (pillars throw shadows), drawn once more on top, added, times the tint. NULL = no blast.
+#define R3_CAP_LIGHT   2800
+Batch3* r3BlastLight(void);
+void  r3BlastTint(float out[3]);        // the fire's color right now (0..1; the GPU draws it 4 times as bright)
+float r3BlastDim(void);                 // the room's own light meanwhile: the torches are out, your eyes are dazzled (1 = normal)
 int   r3StaticVersion(void);
 
 // Atlas tiles (pixels)
@@ -90,8 +98,11 @@ int   r3StaticVersion(void);
 #define R3T_DIAMOND_Y  64
 #define R3T_SHAFT_X    48
 #define R3T_SHAFT_Y    64
-#define R3T_PORTAL_X   64
-#define R3T_PORTAL_Y   64
+#define R3T_PUFF_S     48                                    // the blast's fire and smoke puffs, 7 of them:
+#define R3T_PUFF_X(i)  ((i) == 6 ? 64 : 96 + (i) % 3 * 48)   // 0-3 fire cooling down, 4-5 smoke, 6 thin haze
+#define R3T_PUFF_Y(i)  ((i) == 6 ? 64 : 160 + (i) / 3 * 48)
+#define R3T_SPARK_X    240
+#define R3T_SPARK_Y    160
 #define R3T_CIRCLE_X   128
 #define R3T_CIRCLE_Y   64
 #define R3T_CGLOW_X    192

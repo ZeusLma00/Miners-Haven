@@ -195,6 +195,7 @@ static void render(C3State* s, const char* dir, const char* name) {
     for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t, false);
     drawB(r3Batch(R3B_STATIC), &roomTex, false);
     drawB(r3Batch(R3B_DYNAMIC), &roomTex, false);
+    // (the rebirth blast has its own preview: tools/blast3d_preview.c)
     drawB(r3Batch(R3B_GLOW), &roomTex, true);
     char path[512];
     snprintf(path, sizeof path, "%s/%s.ppm", dir, name);

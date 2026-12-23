@@ -539,13 +539,14 @@ static float roomX = 160.0f, roomY = 220.0f;
 static int   roomPrompt = PROMPT_NONE;
 static bool  promptCooldown;
 static int   fxTimer;                  // rebirth explosion timeline (0 = not running)
-// The rebirth blast timeline (chase #41): flash, ~1.3 s of the blast tearing through the
-// Rebirth Room (room3d.c buildBlast), fade to white, white to black, reborn, fade back in
-#define FX_WHITE    78                   // start fading to white
-#define FX_BLACK   104                   // fully white: start fading to black
-#define FX_REBIRTH 128                   // fully black: the rebirth happens here
-#define FX_FADEIN  152
-#define FX_END     212
+// The rebirth blast timeline (chase #41): flash, 2.5 s of the blast tearing through the
+// Rebirth Room (room3d.c buildBlast), fade to white, white to black, reborn, fade back in.
+// Its sound (renderRebirthBlast) runs 5 s, so the last rumble dies as you come back.
+#define FX_WHITE   150                   // start fading to white
+#define FX_BLACK   176                   // fully white: start fading to black (room3d.c BLAST_LAST)
+#define FX_REBIRTH 200                   // fully black: the rebirth happens here
+#define FX_FADEIN  224
+#define FX_END     284
 
 static int  holdTimer;
 static int  frameCount;
@@ -6902,7 +6903,12 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     // Rebirth explosion: nothing else happens until it finishes
     if (fxTimer > 0) {
         fxTimer++;
-        if (fxTimer < FX_WHITE) c3Shake(fxTimer < 12 ? 0.45f : 0.45f * (FX_WHITE - fxTimer) / (FX_WHITE - 12.0f) + 0.05f);   // the ground heaves
+        if (fxTimer < FX_BLACK) {                // the ground heaves, kicks again as the shock comes back off the walls, and never quite settles
+            float s = 0.5f * expf(-fxTimer / 22.0f) + 0.045f;
+            if (fxTimer >= 25) s += 0.16f * expf(-(fxTimer - 25) / 9.0f);        // (in step with the echoes in its sound)
+            if (fxTimer >= 63) s += 0.10f * expf(-(fxTimer - 63) / 9.0f);
+            c3Shake(s);
+        }
         if (fxTimer == FX_REBIRTH) doRebirth();  // the screen is fully black here
         if (fxTimer >= FX_END) fxTimer = 0;
         return;
