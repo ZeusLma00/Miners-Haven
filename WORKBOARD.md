@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Bag tab redesign (bottom screen) | claude | `claude/project-thread-mmg791` | `main.c`: `drawBagPage`, `bagTouch`, `toggleCart` | Dec 23 |
 
 ## Up next (unclaimed)
 

@@ -6245,6 +6245,13 @@ static bool infoRailTouch(touchPosition t) {
 }
 
 static bool petsPageTouch(touchPosition t);
+static bool bagTouch(touchPosition t);
+static void toggleCart(void) {                             // Mine Cart auto-sell on / off (SELECT, or the switch on the Bag page)
+    cartOn = !cartOn;
+    setToast(cartOn ? "Mine cart ON: auto-sells a full backpack" : "Mine cart OFF: your ore stays for crafting");
+    playSfx(SFX_TAB);
+    saveDirty = true;
+}
 // Home page teleport buttons (where the floor map used to be; the only teleport now)
 static bool teleportOk(void);
 static void doTeleport(void);
@@ -6508,6 +6515,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         return;
     }
     if (infoTab == TAB_HOME && (kDown & KEY_TOUCH) && homeTeleportTouch(touch)) return;   // Home page teleport buttons
+    if (infoTab == TAB_BAG && (kDown & KEY_TOUCH) && bagTouch(touch)) return;             // Bag page: pick an ore, next page, Mine Cart switch
     if (infoTab != TAB_FLOOR) return;                  // mining taps only on the Floor page
     if (kDown & KEY_TOUCH) {
         if (touchCell(touch, &cx, &cy) && cx < COLS && cy < ROWS) {
@@ -6933,12 +6941,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     }
 #endif
 
-    if ((kDown & KEY_SELECT) && upgradeLevel[UP_CART] > 0) {   // Mine Cart on/off, from anywhere
-        cartOn = !cartOn;
-        setToast(cartOn ? "Mine cart ON: auto-sells a full backpack" : "Mine cart OFF: your ore stays for crafting");
-        playSfx(SFX_TAB);
-        saveDirty = true;
-    }
+    if ((kDown & KEY_SELECT) && upgradeLevel[UP_CART] > 0) toggleCart();   // Mine Cart on/off, from anywhere
 
     if (scene == SCENE_ROOM) { updateRoom(kDown, kHeld, touch, cp); goto done; }
 
@@ -10447,42 +10450,134 @@ static void drawHomePage(void) {
     }
 }
 
+// Bag page layout: the fill bar, a grid of ore slots (icon + how many), a card about the picked ore, the Mine Cart switch.
+// Names and prices only show on the card, where there's room for them: a slot is too small.
+#define BAG_COLS     6
+#define BAG_SLOTS    18              // 3 rows; more kinds go on a next page
+#define BAG_X        4
+#define BAG_Y        42
+#define BAG_DX       44
+#define BAG_DY       41
+#define BAG_W        43
+#define BAG_H        40
+#define BAG_PAGE_X   222             // the page button, next to the bar (only with more than BAG_SLOTS kinds)
+#define BAG_PAGE_W   46
+#define BAG_CARD_Y   166
+#define BAG_CART_Y   221
+static int bagSel;                   // the picked ore (an ore type; when it's gone: your most valuable stack)
+static int bagPage;
+static int bagPages(int n) { return n > BAG_SLOTS ? (n + BAG_SLOTS - 1) / BAG_SLOTS : 1; }
+static const char* countStr(int n) { // how many, never more than 4 characters
+    static char b[16];
+    if (n < 10000)        snprintf(b, sizeof b, "%d", n);
+    else if (n < 1000000) snprintf(b, sizeof b, "%dK", n / 1000);
+    else                  snprintf(b, sizeof b, "%dM", n / 1000000);
+    return b;
+}
+static void drawOre2x(int ore, float x, float y) {                       // an ore at double size (30 x 30)
+    C2D_ViewScale(2, 2);
+    drawOreBlock(ore, x / 2, y / 2, 100, 0);
+    C2D_ViewReset();
+}
+static bool bagTouch(touchPosition t) {
+    int held[NUM_TYPES], n = heldOres(held, NUM_TYPES);
+    if (upgradeLevel[UP_CART] > 0 && inRect(t, 0, BAG_CART_Y - 2, RAIL_X, 240 - BAG_CART_Y + 2)) { toggleCart(); return true; }
+    if (bagPages(n) > 1 && inRect(t, BAG_PAGE_X - 4, 22, BAG_PAGE_W + 8, BAG_Y - 22)) {
+        bagPage = (bagPage + 1) % bagPages(n);
+        bagSel = held[bagPage * BAG_SLOTS];              // the card follows to the new page
+        playSfx(SFX_TAB);
+        return true;
+    }
+    if (t.px < BAG_X || t.py < BAG_Y) return false;
+    int cx = (t.px - BAG_X) / BAG_DX, cy = (t.py - BAG_Y) / BAG_DY, i = bagPage * BAG_SLOTS + cy * BAG_COLS + cx;
+    if (cx >= BAG_COLS || cy >= BAG_SLOTS / BAG_COLS || i >= n) return false;
+    if (held[i] != bagSel) { bagSel = held[i]; playSfx(SFX_CURSOR); }
+    return true;
+}
+
 static void drawBagPage(void) {
-    bool full = backpackCount() >= backpackCap();
+    int used = backpackCount(), cap = backpackCap();
+    bool full = used >= cap;
+    int held[NUM_TYPES], n = heldOres(held, NUM_TYPES), pages = bagPages(n);
+    if (bagPage >= pages) bagPage = pages - 1;
+    int sel = -1;
+    double sum = 0;
+    for (int i = 0; i < n; i++) {
+        sum += (double)worthOf(held[i], inventory[held[i]]);
+        if (held[i] == bagSel) sel = i;
+    }
+    if (sel < 0 && n > 0) sel = bagPage * BAG_SLOTS;
+
+    // what the bag is worth, how full it is
     infoHead("Bag", UI_IC_BAG);
-    float w = uiText(UI_RIGHT, RAIL_X - 7, 3, 0.44f, uiCol(UIC_GOOD), "$%s", moneyStr(sellTotal()));
+    float w = uiTextFit(UI_RIGHT, RAIL_X - 7, 3, 0.44f, 130, uiCol(UIC_GOOD), "$%s", moneyStr(sellTotal()));
     uiIcon(UI_IC_COIN, floorf(RAIL_X - 7 - w - 19), 2, 1.0f, 1.0f);
-    uiBar(4, 26, RAIL_X - 8, backpackCap() > 0 ? (float)backpackCount() / backpackCap() : 0, full ? C2D_Color32(255, 150, 60, 255) : uiCol(UIC_GLOW));
-    uiText(UI_CENTER, RAIL_X / 2, 25, 0.40f, uiCol(UIC_TEXT), full ? "%d / %d  -  Full!" : "%d / %d", backpackCount(), backpackCap());
-    int held[NUM_TYPES];
-    int n = heldOres(held, NUM_TYPES);
-    const int shown = 20;                               // 5 x 4 slots, your most valuable stack first
-    for (int i = 0; i < shown; i++) {
-        float x = 3 + (i % 5) * 53, y = 43 + (i / 5) * 44, cx = x + 26;
-        if (i >= n) { uiWell(x, y, 52, 42); continue; }
-        uiRow(x, y, 52, 42, i == 0);
-        if (i == shown - 1 && n > shown) {
-            uiText(UI_CENTER, cx, y + 7, 0.48f, uiCol(UIC_TITLE), "+%d", n - shown + 1);
-            uiText(UI_CENTER, cx, y + 23, 0.33f, uiCol(UIC_DIM), "more");
-            break;
+    float bw = pages > 1 ? BAG_PAGE_X - 8 : RAIL_X - 8;
+    uiBar(4, 25, bw, cap > 0 ? (float)used / cap : 0, full ? C2D_Color32(255, 150, 60, 255) : uiCol(UIC_GLOW));
+    uiTextFit(UI_CENTER, 4 + bw / 2, 24, 0.40f, bw - 16, uiCol(UIC_TEXT), full ? "%d / %d  -  Full! Time to sell" : "%d / %d", used, cap);
+    if (pages > 1) {
+        char l[16];
+        snprintf(l, sizeof l, "%d/%d >", bagPage + 1, pages);
+        uiMini(BAG_PAGE_X, 24, BAG_PAGE_W, 16, l, -1, UIB_IDLE);
+    }
+
+    // the ore, your most valuable stack first: all the slots, then the ore, then the numbers (fewer texture switches)
+    const int first = bagPage * BAG_SLOTS;
+    for (int i = 0; i < BAG_SLOTS; i++) {
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        if (first + i >= n) { uiWell(x, y, BAG_W, BAG_H); continue; }
+        const BlockInfo* b = &BLOCKS[held[first + i]];
+        bool on = first + i == sel;
+        uiRow(x, y, BAG_W, BAG_H, on);
+        uiGlow(x + 21, y + 18, 22, C2D_Color32((b->r + 255) / 2, (b->g + 255) / 2, (b->b + 255) / 2, 255), on ? 0.75f : 0.35f);
+    }
+    for (int i = 0; i < BAG_SLOTS && first + i < n; i++) {
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        rect(x + 5, y + 2, 32, 32, 0, 0, 0, 170);
+        drawOre2x(held[first + i], x + 6, y + 3);
+    }
+    for (int i = 0; i < BAG_SLOTS && first + i < n; i++) {
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        const char* c = countStr(inventory[held[first + i]]);
+        float cw = fontWidthC(c, 0.44f, uiCol(UIC_TEXT));
+        rect(floorf(x + BAG_W - 6 - cw), y + 23, cw + 4, 14, 8, 6, 12, 190);
+        uiText(UI_RIGHT, x + BAG_W - 4, y + 21, 0.44f, uiCol(UIC_TEXT), "%s", c);
+        if (coopTradeLocked(held[first + i]) > 0) uiIcon(UI_IC_LOCK, x + 1, y, 1.0f, 1.0f);
+    }
+
+    // the picked ore
+    uiRow(3, BAG_CARD_Y, RAIL_X - 7, 53, false);
+    if (sel >= 0) {
+        int t = held[sel], locked = coopTradeLocked(t);
+        long long worth = worthOf(t, inventory[t]);
+        const BlockInfo* b = &BLOCKS[t];
+        uiSocket(7, BAG_CARD_Y + 5, 43);
+        uiGlow(28, BAG_CARD_Y + 26, 26, C2D_Color32((b->r + 255) / 2, (b->g + 255) / 2, (b->b + 255) / 2, 255), 0.55f + 0.1f * sinf(uiFrame() * 0.06f));
+        drawOre2x(t, 14, BAG_CARD_Y + 11);
+        float r = RAIL_X - 11, y = BAG_CARD_Y + 2;
+        w = uiText(UI_RIGHT, r, y, 0.50f, uiCol(UIC_GOLD), "x%s", countStr(inventory[t]));
+        uiTextFit(UI_LEFT, 56, y, 0.50f, r - w - 62, uiCol(UIC_TITLE), "%s", b->name);
+        w = uiText(UI_RIGHT, r, y + 18, 0.44f, uiCol(UIC_GOOD), "$%s", moneyStr(worth));
+        uiTextFit(UI_LEFT, 56, y + 18, 0.40f, r - w - 62, uiCol(UIC_DIM), "$%s each", moneyStr(worthOf(t, 1)));
+        float share = sum > 0 ? (float)((double)worth / sum) : 0;
+        if (locked > 0) uiTextFit(UI_LEFT, 56, y + 34, 0.36f, r - 56, uiCol(UIC_GOLD), "%s held for your trade", countStr(locked));
+        else {
+            w = uiText(UI_RIGHT, r, y + 34, 0.36f, uiCol(UIC_DIM), share < 0.01f ? "under 1%% of the value" : "%d%% of the value", (int)(share * 100 + 0.5f));
+            infoBar(56, y + 39, floorf(r - w - 62), share, uiCol(UIC_GOOD));
         }
-        rect(x + 4, y + 3, 18, 18, 0, 0, 0, 150);
-        drawOreBlock(held[i], x + 5, y + 4, 100, 0);
-        uiTextFit(UI_RIGHT, x + 48, y + 4, 0.44f, 25, uiCol(UIC_TEXT), "%d", inventory[held[i]]);
-        uiTextFit(UI_CENTER, cx, y + 20, 0.33f, 48, uiCol(UIC_DIM), "%s", BLOCKS[held[i]].name);
-        uiTextFit(UI_CENTER, cx, y + 29, 0.33f, 48, uiCol(UIC_GOOD), "$%s", moneyStr(worthOf(held[i], inventory[held[i]])));
+    } else {
+        uiIcon(UI_IC_PICK, 14, BAG_CARD_Y + 10 + floorf(sinf(uiFrame() * 0.06f) * 2), 2.0f, 1.0f);
+        uiText(UI_LEFT, 56, BAG_CARD_Y + 8, 0.50f, uiCol(UIC_TITLE), "Nothing in here yet");
+        uiText(UI_LEFT, 56, BAG_CARD_Y + 27, 0.40f, uiCol(UIC_DIM), "Go dig up some ore!");
     }
-    if (n == 0) {
-        uiPlate(46, 96, 180, 58, 1);
-        uiIcon(UI_IC_PICK, 58, 109, 2.0f, 1.0f);
-        uiText(UI_LEFT, 98, 106, 0.48f, uiCol(UIC_TITLE), "Nothing yet");
-        uiText(UI_LEFT, 98, 125, 0.40f, uiCol(UIC_DIM), "Go dig up some ore!");
-    }
+
+    // the Mine Cart: tap or SELECT
     if (upgradeLevel[UP_CART] > 0) {
-        uiIcon(UI_IC_CART, 6, 221, 1.0f, cartOn ? 1.0f : 0.5f);
-        uiText(UI_LEFT, 26, 222, 0.36f, cartOn ? uiCol(UIC_GOOD) : uiCol(UIC_OFF), cartOn ? "Mine Cart on: sells when full" : "Mine Cart off");
-        uiHint(RAIL_X - 6, 222, UI_RIGHT, cartOn ? "{SELECT}Off" : "{SELECT}On");
-    } else uiHint(RAIL_X / 2, 222, UI_CENTER, "{R}Look inside on the top screen");
+        uiIcon(UI_IC_CART, 6, BAG_CART_Y + 1, 1.0f, cartOn ? 1.0f : 0.5f);
+        uiTextFit(UI_LEFT, 26, BAG_CART_Y + 1, 0.40f, 150, cartOn ? uiCol(UIC_GOOD) : uiCol(UIC_DIM), cartOn ? "Cart sells when full" : "Mine Cart is off");
+        uiHint(RAIL_X - 42, BAG_CART_Y + 2, UI_RIGHT, "{SELECT}");
+        uiSwitch(RAIL_X - 39, BAG_CART_Y, cartOn);
+    } else uiHint(RAIL_X / 2, BAG_CART_Y + 1, UI_CENTER, "{R}Look inside on the top screen");
 }
 
 static void drawQuestsPage(void) {
