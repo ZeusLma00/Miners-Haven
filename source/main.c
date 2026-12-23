@@ -4044,42 +4044,22 @@ static void sellAll(void) {
 
 // Mine Cart (Shop upgrade): when the backpack fills up, the cart hauls the
 // ore to the surface and sells it for CART_BASE_PCT + 5% per level of its
-// price. It leaves the ores your next tool here needs. Up to half the bag it
-// also leaves the ores for the other worlds' next tools and one brew of each
-// potion: more than that and ores saved in one world would fill the bag in the
-// next, with the cart running for a block or two at a time.
+// price. It leaves only the ores your next tool in this world needs: anything
+// more (potions, other worlds' tools) and it hauls off half a bag at a time.
 // Select = on/off.
 static int cartPct(void) { return CART_BASE_PCT + 5 * upgradeLevel[UP_CART]; }
-static void cartKeepSome(int* keep, int* room, const int (*ing)[2], int n) {   // these ingredients too, as far as there's room
-    for (int j = 0; j < n; j++) {
-        int t = ing[j][0], want = ing[j][1], have = want > 0 ? invFree(t) : 0;
-        int more = (want < have ? want : have) - keep[t];
-        if (more > *room) more = *room;
-        if (want > 0 && more > 0) { keep[t] += more; *room -= more; }
-    }
-}
-static void cartKeeps(int* keep, int cap) {        // what the cart leaves of every ore, for a bag of this size
-    int all = cap, room = cap / 2, tier = nextPickIn(curCave);
-    memset(keep, 0, NUM_TYPES * sizeof keep[0]);
-    if (tier >= 0) cartKeepSome(keep, &all, PICKS[tier].ing, 3);
-    room -= cap - all;
-    for (int w = 0; w < NUM_CAVES; w++) {
-        tier = nextPickIn(w);
-        if (w != curCave && tier >= 0) cartKeepSome(keep, &room, PICKS[tier].ing, 3);
-    }
-    for (int pass = 0; pass < 2; pass++)           // potions: the ones brewed from this world's ores first
-        for (int r = 0; r < NUM_CRAFTABLE; r++) {
-            bool here = curCave == 0 ? r < NUM_CLASSICS : r == NUM_CLASSICS + curCave - 1;
-            if (here == (pass == 0)) cartKeepSome(keep, &room, RECIPES[r].ing, 4);
-        }
+static int cartKeep(int t) {                       // what the cart leaves of an ore
+    int tier = nextPickIn(curCave), keep = 0;
+    if (tier >= 0)
+        for (int j = 0; j < 3; j++) if (PICKS[tier].ing[j][0] == t && PICKS[tier].ing[j][1] > keep) keep = PICKS[tier].ing[j][1];
+    return keep;
 }
 // One trip: sells all it doesn't leave you. False: there was nothing to sell
-static bool cartSell(int cap) {
-    int keep[NUM_TYPES], n = 0;
+static bool cartSell(void) {
+    int n = 0;
     double sum = 0;
-    cartKeeps(keep, cap);
     for (int t = STONE; t < NUM_TYPES; t++) {
-        int sell = invFree(t) - keep[t];
+        int sell = invFree(t) - cartKeep(t);
         if (sell <= 0) continue;
         sum += (double)sell * orePriceX100(t) / 100.0;
         n += sell;
@@ -4103,8 +4083,7 @@ static bool cartSell(int cap) {
 // Pack and Nebula Pouch only work in their world), so what you dug here gets this world's price
 static void cartLeaveWorld(int c) {
     if (upgradeLevel[UP_CART] <= 0 || !cartOn || c == curCave) return;
-    int cap = backpackCapIn(c);
-    if (CAVES[c].valuePct < cave()->valuePct || backpackCount() >= cap) cartSell(cap);
+    if (CAVES[c].valuePct < cave()->valuePct || backpackCount() >= backpackCapIn(c)) cartSell();
 }
 static void cartToggle(void) {                      // the auto-sell switch (Select, Home page)
     if (upgradeLevel[UP_CART] <= 0) { setToast("Buy the Mine Cart upgrade in the Shop to auto-sell"); playSfx(SFX_DENY); return; }
@@ -4117,7 +4096,7 @@ static void cartTick(void) {
     if (cartTimer > 0 && ++cartTimer >= DEPTH_CART_TRIP) cartTimer = 0;
     if (upgradeLevel[UP_CART] <= 0 || !cartOn) return;
     if (backpackCount() < backpackCap()) { cartWarned = false; return; }
-    if (!cartSell(backpackCap()) && !cartWarned) {  // nothing but tool ores: leave them
+    if (!cartSell() && !cartWarned) {  // nothing but tool ores: leave them
         setToast("Cart kept your %s ores. Sell or craft!", nextPickIn(curCave) >= 0 && PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
         cartWarned = true;
     }
