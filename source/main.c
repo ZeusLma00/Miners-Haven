@@ -6363,7 +6363,7 @@ static void forgeTouch(touchPosition t) {
 }
 static void enterShop3(void) {
     places3dEnterShop();
-    roomFade = 16;
+    roomFade = 17;                                     // black, until the room is ready
     invOpen = false;
     playSfx(SFX_SHOP_OPEN);
     places3dSay(NPC_BARNABY, keeperIntroSeen() ? KEEPER_HELLO[curCave][rand() % 4] : "Come in, come in!");
@@ -6679,7 +6679,7 @@ static void update3dWorld(void) {
     look3d();
     places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
     boards3dFeed();                                    // the Stats + Quest Boards' writing
-    if (roomFade > 0) roomFade--;
+    if (roomFade > 0 && places3dShopReady()) roomFade--;
     c3Detail = gSettings.detail;        // Settings > Graphics detail (chase #48)
     amb3dKeep = osGet3DSliderState() > 0.01f ? AMB_STEREO_KEEP : 1.0f;   // 3D slider up: everything is drawn twice, so fewer particles in town
     meshSetOriginZ(cam3.eye[2] < -32.0f || cam3.eye[2] > 128.0f ? floorf(cam3.eye[2]) : 0.0f);   // down in the mine, or in the Shop: keep the GPU's numbers small

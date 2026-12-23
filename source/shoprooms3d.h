@@ -9,6 +9,8 @@
 #pragma once
 #include "cave3d.h"
 
-void shopRoomEnter(void);                 // you walk in: the daylight may have changed
+void shopRoomsInit(void);                 // while the game starts
+void shopRoomEnter(void);                 // you walk in: the room is built over the next frames, if it isn't there yet...
+bool shopRoomReady(void);                 // ...and now it's done (keep the screen black until then)
 void shopRoomBuild(int world, const C3State* s);
 void shopRoomLight(int world, const C3State* s, float x, float y, float z, float shade, float out[3]);

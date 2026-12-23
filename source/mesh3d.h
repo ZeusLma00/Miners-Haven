@@ -89,14 +89,15 @@ typedef struct { int16_t x, y, z, u, v; uint8_t r, g, b, pad[3]; } VtxS;   // ha
 #define VTXS_UV  (1.0f / 16384.0f)           // ...a texture
 #define VTXS_RGB (2.0f / 255.0f)             // ...the light
 typedef struct {
-    VtxS* v; int quads, cap;                 // z is stored from oz on (see meshSetOriginZ)
+    VtxS* v; int quads, cap, reserved;                 // z is stored from oz on (see meshSetOriginZ)
     MeshRecChunk* ch; int nCh, capCh;
     float oz;
-    bool  slow;                              // no GPU memory left: copied into the batches every frame instead
 } MeshLayer;
 typedef struct { const VtxS* v; int tex, first, count; float oz; } MeshLayerRun;    // quads [first, first + count) of v
-void meshLayerBegin(void);
-bool meshLayerEnd(MeshLayer* L, float oz);
+void meshLayerBegin(float oz, bool more);    // z is kept from oz on (the room's middle); more: go on after a meshLayerPause
+void meshLayerPause(void);                   // half done: back to building the frame
+bool meshLayerEnd(MeshLayer* L);             // false: no GPU memory left
+void meshLayerReserve(MeshLayer* L, int quads);   // at the start of the game: its memory, so there's always some
 void meshLayerShow(const MeshLayer* L);      // while building a frame
 int  meshLayerRuns(const MeshLayerRun** r);  // what the last built frame shows
 void meshLayerVertex(const VtxS* s, float oz, Vtx3* out);

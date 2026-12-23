@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
         places3dEnterShop();
         s.room = c3Room();
         for (int f = 0; f < 60; f++) { s.frame = 300 + f; places3dTick(&s); }
+        { C3Camera cam; c3Camera(&s, &cam); for (int f = 0; f < 60 && (!f || !places3dShopReady()); f++) c3Build(&s, &cam, rects); }   // (the room is built over a few frames)
         c3p.thirdPerson = false;
         c3p.x = 0; c3p.z = 300.6f; c3p.yaw = 0; c3p.pitch = 0;
         snprintf(nm, sizeof nm, "%s_3_inside_door", WN[w]); render(&s, dir, nm);

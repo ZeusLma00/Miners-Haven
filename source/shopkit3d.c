@@ -21,6 +21,16 @@ static int   nQuads;
 #define MAX_SHADE 24
 static float shadeR[MAX_SHADE][5];     // skShade: where props stand on the floor
 static int   nShade;
+static int   item, sliceFrom, sliceQuads, sliceNext;       // skSlice
+static bool  off;                      // what's being built belongs to another slice
+void skSlice(int from, int quads) { item = 0; sliceFrom = from; sliceQuads = nQuads + quads; sliceNext = 0; nShade = 0; off = false; }
+bool skNext(void) {
+    off = item < sliceFrom || nQuads >= sliceQuads;
+    if (off && item >= sliceFrom && !sliceNext) sliceNext = item;
+    item++;
+    return !off;
+}
+int skSliceEnd(void) { return sliceNext; }
 static float cl01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
 // ===================================================================
@@ -39,11 +49,13 @@ static void inkSet(Ink* k, int lo, int hi, int tile) {
     for (int i = 0; i < 3; i++) { k->lo[i] /= a[i]; k->hi[i] /= a[i]; }      // a gray tile keeps the ink's color on average
 }
 int skInk(int lo, int hi, int tile) {
+    if (off) return 1;
     if (nInk >= MAX_INK) return MAX_INK - 1;
     inkSet(&inks[nInk], lo, hi, tile);
     return nInk++;
 }
 int skTint(int rgb, int tile) {
+    if (off) return 1;
     int o[2] = { 0, 0 };
     for (int s = 16; s >= 0; s -= 8) {
         int v = rgb >> s & 255, a = v * 78 / 100, b = v * 112 / 100;
@@ -95,22 +107,25 @@ static float tiltX, tiltZ;
 bool skOpen(int world, SkLight light) {
     static int painted = -1;
     if (painted != world) { skTilesPaint(world); painted = world; }
-    lightAt = light; nQuads = nShade = 0;
-    tmp = (VoxQuad*)malloc(sizeof(VoxQuad) * MAX_Q);
+    lightAt = light; nQuads = 0;
+    skSlice(0, 1 << 24);
+    if (!tmp) tmp = (VoxQuad*)malloc(sizeof(VoxQuad) * MAX_Q);
     return tmp != NULL;
 }
 void skClose(void) { free(tmp); tmp = NULL; }
 int  skQuads(void) { return nQuads; }
 
 void skBegin(int w, int h, int d) {
+    if (!skNext()) return;
     gw = w > VOX_MAX ? VOX_MAX : w; gh = h > VOX_MAX ? VOX_MAX : h; gd = d > VOX_MAX ? VOX_MAX : d;
     voxBegin(gw, gh, gd);
     nInk = 1; tiltX = tiltZ = 0;
 }
-void skBox(int x0, int y0, int z0, int x1, int y1, int z1, int ink) { voxBox(x0, y0, z0, x1, y1, z1, ink); }
+void skBox(int x0, int y0, int z0, int x1, int y1, int z1, int ink) { if (!off) voxBox(x0, y0, z0, x1, y1, z1, ink); }
 // Big round shapes are cut from 2-voxel blocks: a quarter of the faces, just as round from where you stand
 static float blk(int i, bool big) { return big ? (float)((i & ~1) + 1) : i + 0.5f; }
 static void tube(int axis, float cu, float cv, float r0, float r1, int a0, int a1, int ink) {
+    if (off) return;
     for (int a = a0; a < a1; a++) {
         float r = a1 - a0 > 1 ? r0 + (r1 - r0) * (a - a0) / (a1 - a0 - 1) : r0;
         for (int v = (int)floorf(cv - r) - 1; v <= cv + r + 1; v++) for (int u = (int)floorf(cu - r) - 1; u <= cu + r + 1; u++) {
@@ -124,6 +139,7 @@ void skTubeY(float cx, float cz, float r0, float r1, int y0, int y1, int ink) { 
 void skTubeX(float cy, float cz, float r0, float r1, int x0, int x1, int ink) { tube(0, cy, cz, r0, r1, x0, x1, ink); }
 void skTubeZ(float cx, float cy, float r0, float r1, int z0, int z1, int ink) { tube(2, cx, cy, r0, r1, z0, z1, ink); }
 void skBall(float cx, float cy, float cz, float rx, float ry, float rz, int ink) {
+    if (off) return;
     bool bx = rx > 4.4f, by = ry > 3.4f && bx, bz = rz > 4.4f;
     for (int y = (int)floorf(cy - ry) - 1; y <= cy + ry + 1; y++) for (int z = (int)floorf(cz - rz) - 1; z <= cz + rz + 1; z++) for (int x = (int)floorf(cx - rx) - 1; x <= cx + rx + 1; x++) {
         float dx = (blk(x, bx) - cx) / rx, dy = (blk(y, by) - cy) / ry, dz = (blk(z, bz) - cz) / rz;
@@ -131,6 +147,7 @@ void skBall(float cx, float cy, float cz, float rx, float ry, float rz, int ink)
     }
 }
 void skLine(float x0, float y0, float z0, float x1, float y1, float z1, float r, int ink) {
+    if (off) return;
     float len = fmaxf(fabsf(x1 - x0), fmaxf(fabsf(y1 - y0), fabsf(z1 - z0)));
     int n = (int)(len * 1.5f) + 1;
     for (int i = 0; i <= n; i++) {
@@ -141,6 +158,7 @@ void skLine(float x0, float y0, float z0, float x1, float y1, float z1, float r,
 }
 static unsigned hsh(unsigned x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
 void skSwap(int from, int to, int percent, int seed) {
+    if (off) return;
     for (int y = 0; y < gh; y++) for (int z = 0; z < gd; z++) for (int x = 0; x < gw; x++)
         if (voxGet(x, y, z) == from && (int)(hsh((unsigned)(x * 7919 + y * 104729 + z * 1299709 + seed * 15485863)) % 100) < percent) voxSet(x, y, z, to);
 }
@@ -159,7 +177,7 @@ static float nook(const VoxQuad* q, const float c[3]) {
 }
 void skPutAt(float x, float y, float z, float yaw, float scale, float ox, float oy, float oz) {
     static const float NRM[6][3] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
-    if (!tmp) return;
+    if (!tmp || off) return;
     VoxMesh m = { tmp, 0, MAX_Q };
     voxMeshCell(16, NULL);                                 // no face crosses the edge of its tile
     voxMesh(&m, 0, 0, 0, 1);
@@ -248,6 +266,7 @@ static void wallAt(int side, float u, float y, float d, float p[3]) {
 static const float WALLN[4][3] = { { 0, 0, 1 }, { 0, 0, -1 }, { 1, 0, 0 }, { -1, 0, 0 } };
 static bool flips(int side) { return side == SK_FRONT || side == SK_WEST; }   // seen from inside, u runs right to left there
 void skWall(int side, float u0, float u1, float y0, float y1, float out, int tile, int lo, int hi, float size) {
+    if (!skNext()) return;
     Ink k; inkSet(&k, lo, hi, tile);
     float o[3], r[3], d[3], U[3], V[3];
     if (flips(side)) { float s = u0; u0 = u1; u1 = s; }
@@ -256,18 +275,21 @@ void skWall(int side, float u0, float u1, float y0, float y1, float out, int til
     sheet(&k, o, U, V, WALLN[side], size, 1, true);
 }
 void skFloor(float x0, float z0, float x1, float z1, float y, int tile, int rgb, float size) {
+    if (!skNext()) return;
     static const float N[3] = { 0, 1, 0 };
     Ink k; inkSet(&k, rgb, rgb, tile);
     float o[3] = { x0, y, z0 }, U[3] = { x1 - x0, 0, 0 }, V[3] = { 0, 0, z1 - z0 };
     sheet(&k, o, U, V, N, size, size > 0.7f ? 2 : 1, true);
 }
 void skCeil(float x0, float z0, float x1, float z1, float y, int tile, int rgb, float size) {
+    if (!skNext()) return;
     static const float N[3] = { 0, -1, 0 };
     Ink k; inkSet(&k, rgb, rgb, tile);
     float o[3] = { x0, y, z1 }, U[3] = { x1 - x0, 0, 0 }, V[3] = { 0, 0, z0 - z1 };
     sheet(&k, o, U, V, N, size, 1, true);
 }
 void skBeam(float x0, float y0, float z0, float x1, float y1, float z1, int tile, int lo, int hi, float size) {
+    if (!skNext()) return;
     float sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
     // per face: corner, right edge, down edge, normal
     const float o[6][3] = { { x0, y1, z1 }, { x1, y1, z0 }, { x1, y1, z1 }, { x0, y1, z0 }, { x0, y1, z0 }, { x0, y0, z1 } };
@@ -284,6 +306,7 @@ void skBeam(float x0, float y0, float z0, float x1, float y1, float z1, int tile
     }
 }
 void skPic(int pic, const float o[3], const float U[3], const float V[3], float bright) {
+    if (!skNext()) return;
     int x, y, w, h;
     skPicRect(pic, &x, &y, &w, &h);
     float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]), lv = sqrtf(V[0] * V[0] + V[1] * V[1] + V[2] * V[2]);

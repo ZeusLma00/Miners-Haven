@@ -9,7 +9,7 @@
 #define M_PI 3.14159265358979f
 #endif
 
-static uint32_t* pix;                    // SK_TEX x SK_TEX (kept only until it's on the GPU, see skTexDone)
+static uint32_t* pix;                    // SK_TEX x SK_TEX
 static bool fresh;
 static float avg[SK_TILES][3];
 
@@ -128,9 +128,9 @@ static void paintTile(int t) {
     case SK_KNIT:                                        // rows of V stitches
         EACH { int cx = x % 8, cy = wr(y + (cx < 4 ? cx : 7 - cx), 6); float v = cy == 0 ? 0.58f : cy == 1 ? 1.0f : cy == 5 ? 0.76f : 0.90f; if (cx == 0 || cx == 7) v -= 0.16f; gray(x, y, qz(v, 0.03f)); }
         break;
-    case SK_FUR:                                         // overlapping tufts
-        EACH { int row = y / 4, xx = wr(x + (row & 1) * 3 + (int)(hf(row, 0, 81) * 5), 32), c = xx % 6, r = y % 4;
-            float v = 0.94f - 0.05f * r; if (c == 0 || (r == 3 && (c == 1 || c == 5))) v = 0.72f; v += 0.10f * (hf(xx / 6, row, 82) - 0.5f); gray(x, y, qz(v, 0.03f)); }
+    case SK_FUR:                                         // long hairs in soft overlapping locks
+        EACH { int row = wr((int)(y + 3 * vn(x, y, 4, 4, 81) + (x / 4 & 1) * 3), 32), r = row % 8;
+            float v = 0.97f - 0.032f * r + 0.10f * (hf(x, row / 8, 82) - 0.5f) + 0.05f * (vn(x, y, 8, 4, 83) - 0.5f); if (r == 7 && hf(x, row / 8, 84) < 0.5f) v -= 0.10f; gray(x, y, qz(v, 0.03f)); }
         break;
     case SK_ROPE: EACH { static const float P[8] = { 0.98f, 0.94f, 0.88f, 0.80f, 0.70f, 0.56f, 0.44f, 0.80f }; gray(x, y, qz(P[wr(x + y, 8)] + 0.06f * (hf(x, y, 91) - 0.5f), 0.03f)); } break;
     case SK_PAPER:
@@ -490,8 +490,9 @@ static void paintCelestial(void) {
     for (int i = 0; i < 8; i++) star(i * 16 + 8, 8 + 3 * sinf((i * 16 + 8) * (float)M_PI / 32), 1.2f, 5, 4, 0, 0xffffff, 0xffe49a);
 }
 
-void skTilesPaint(int world) {
-    if (!pix) pix = (uint32_t*)malloc(sizeof(uint32_t) * SK_TEX * SK_TEX);
+void skTilesInit(void) {
+    if (pix) return;
+    pix = (uint32_t*)malloc(sizeof(uint32_t) * SK_TEX * SK_TEX);
     if (!pix) return;
     for (int t = 0; t < SK_TILES; t++) {
         paintTile(t);
@@ -504,6 +505,10 @@ void skTilesPaint(int world) {
         bool own = t == SK_BOOKS || t == SK_BOOKS2 || t == SK_COINS || t == SK_COALS || t == SK_TINS || t == SK_STARS || t == SK_FLOWERS;
         for (int i = 0; i < 3; i++) avg[t][i] = own ? 1.0f : s[i] / 1024;       // (a tile with its own colors isn't evened out)
     }
+}
+void skTilesPaint(int world) {
+    skTilesInit();
+    if (!pix) return;
     for (int i = 160 * SK_TEX; i < SK_TEX * SK_TEX; i++) pix[i] = 0;
     switch (world) {
     case 0: paintHaven(); break;
@@ -516,4 +521,4 @@ void skTilesPaint(int world) {
 }
 const uint32_t* skTexPixels(void) { return pix; }
 const uint32_t* skTexFresh(void) { return fresh ? pix : NULL; }
-void skTexDone(void) { fresh = false; free(pix); pix = NULL; }
+void skTexDone(void) { fresh = false; }

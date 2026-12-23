@@ -26,8 +26,9 @@ enum {
 #define SK_GLOWS 0x80                  // add to a tile: lights itself
 // Pictures painted for each world (all in their own colors)
 enum { SKD_RUG, SKD_BANNER, SKD_BANNER2, SKD_PIC1, SKD_PIC2, SKD_PIC3, SKD_PIC4, SKD_FRIEZE, SKD_FRIEZE2, SKD_PICS };
-void skTilesPaint(int world);                              // paints the atlas (skOpen calls it when the world changed)
-const uint32_t* skTexPixels(void);                         // 0xRRGGBBAA, row 0 = top; NULL before the first room
+void skTilesInit(void);                                    // paints the tiles, once (while the game starts: it takes a moment)
+void skTilesPaint(int world);                              // paints the world's pictures below them (skOpen calls it when the world changed)
+const uint32_t* skTexPixels(void);                         // 0xRRGGBBAA, row 0 = top; NULL before skTilesInit
 const uint32_t* skTexFresh(void);                          // the same, only while it waits to be uploaded...
 void skTexDone(void);                                      // ...uploaded
 void skTileAvg(int tile, float rgb[3]);
@@ -37,6 +38,11 @@ void skPicRect(int pic, int* x, int* y, int* w, int* h);   // in texels, from th
 typedef void (*SkLight)(const float p[3], const float n[3], float out[3]);   // light on a surface facing n
 bool skOpen(int world, SkLight light);                     // false: out of memory
 void skClose(void);
+// A whole room takes the console about half a second, so it's built a bit per frame: skSlice, then run
+// all of the room's code again; whatever was built before `from`, or comes after `quads` more, is skipped.
+void skSlice(int from, int quads);
+bool skNext(void);                                         // one more thing to build (each prop, beam, wall... calls it): false = not in this slice
+int  skSliceEnd(void);                                     // where the next slice starts; 0 = that was all of it
 
 // ---- props ----
 void skBegin(int w, int h, int d);                         // up to 48 each way

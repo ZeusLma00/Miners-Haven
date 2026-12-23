@@ -161,8 +161,10 @@ void meshQuadC(int tex, const float p[4][3], const float uv[4][2], const float c
 }
 static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);
 static int stPass;
+#define ST_LAYER 3                        // stPass: capturing for a room layer (meshLayerBegin)
+static void layCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]);
 void meshQuadSeen(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
-    if (stPass) { stCapture(tex, p, uv, c); return; }
+    if (stPass) { if (stPass == ST_LAYER) layCapture(tex, p, uv, c); else stCapture(tex, p, uv, c); return; }
     if (tex < 0 || tex >= NUM_TEX3 || !arr[tex] || cnt[tex] + 4 > 4 * MESH_CAP[tex]) return;
     Vtx3* v = &arr[tex][cnt[tex]];
     const float oz = recOn ? 0.0f : originZ;
@@ -298,20 +300,20 @@ bool meshStaticCapturing(void) { return stPass != 0; }
 static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
     if (stPass == 2) {
         if (stBN >= stBCap) {
-            stBCap = stBCap ? stBCap * 2 : 4096;
-            float* nb = (float*)realloc(stB, sizeof(float) * 12 * stBCap);
+            int cap = stBCap ? stBCap * 2 : 4096;
+            float* nb = (float*)realloc(stB, sizeof(float) * 12 * cap);
             if (!nb) return true;
-            stB = nb;
+            stB = nb; stBCap = cap;
         }
         float* d = &stB[stBN++ * 12];
         for (int i = 0; i < 4; i++) { d[i * 3] = c[i][0]; d[i * 3 + 1] = c[i][1]; d[i * 3 + 2] = c[i][2]; }
         return true;
     }
     if (stAN >= stACap) {
-        stACap = stACap ? stACap * 2 : 4096;
-        StQ* na = (StQ*)realloc(stA, sizeof(StQ) * stACap);
+        int cap = stACap ? stACap * 2 : 4096;
+        StQ* na = (StQ*)realloc(stA, sizeof(StQ) * cap);
         if (!na) return true;
-        stA = na;
+        stA = na; stACap = cap;
     }
     StQ* q = &stA[stAN++];
     for (int i = 0; i < 4; i++) {
@@ -441,7 +443,7 @@ int meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns) {
 // ===================================================================
 //  Room layers (see mesh3d.h)
 // ===================================================================
-#define LAYER_CELL 2.0f                   // a layer is cut into 2 x 2 x 2 unit cells, each a chunk that's drawn or not
+#define LAYER_CELL 2048                   // (VTXS_POS steps) a layer is cut into 2 x 2 x 2 unit cells, each a chunk that's drawn or not
 #define MAX_RUNS   160
 static MeshLayerRun run[MAX_RUNS];
 static int nRun;
@@ -466,81 +468,111 @@ void meshLayerVertex(const VtxS* s, float oz, Vtx3* o) {
     o->u = s->u * VTXS_UV; o->v = s->v * VTXS_UV;
     o->r = s->r * VTXS_RGB; o->g = s->g * VTXS_RGB; o->b = s->b * VTXS_RGB;
 }
-static int16_t packS(float v, float step) { v = floorf(v / step + 0.5f); return (int16_t)(v < -32767 ? -32767 : v > 32767 ? 32767 : v); }
-static uint8_t packC(float v) { v = v / VTXS_RGB + 0.5f; return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
-static void packQuad(const Vtx3 q[4], float oz, VtxS* o) {
-    float u0 = q[0].u, v0 = q[0].v;
-    for (int i = 1; i < 4; i++) { if (q[i].u < u0) u0 = q[i].u; if (q[i].v < v0) v0 = q[i].v; }
-    u0 = floorf(u0); v0 = floorf(v0);                     // (a repeating texture: start from its first copy)
-    for (int i = 0; i < 4; i++) {
-        o[i].x = packS(q[i].x, VTXS_POS); o[i].y = packS(q[i].y, VTXS_POS); o[i].z = packS(q[i].z - oz, VTXS_POS);
-        o[i].u = packS(q[i].u - u0, VTXS_UV); o[i].v = packS(q[i].v - v0, VTXS_UV);
-        o[i].r = packC(q[i].r); o[i].g = packC(q[i].g); o[i].b = packC(q[i].b);
-        memset(o[i].pad, 0, sizeof o[i].pad);
+// (stored rounded down from + 0.5; the + 32768 keeps it off floorf, which is slow on the 3DS)
+static int16_t packS(float v, float perUnit) {
+    v = v * perUnit + 32768.5f;
+    return (int16_t)((int)(v < 1.0f ? 1.0f : v > 65535.0f ? 65535.0f : v) - 32768);
+}
+static uint8_t packC(float v) { v = v * (1.0f / VTXS_RGB) + 0.5f; return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+// What's captured since meshLayerBegin, packed right away
+typedef struct { VtxS v[4]; int tex; } LayQ;
+static LayQ* lay;
+static int   layN, layCap;
+static float layOz;
+static void layCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
+    if (layN >= layCap) {
+        int cap = layCap + 4096;
+        LayQ* n = (LayQ*)realloc(lay, sizeof(LayQ) * (unsigned)cap);
+        if (!n) return;
+        lay = n; layCap = cap;
     }
+    LayQ* q = &lay[layN++];
+    float u0 = uv[0][0], v0 = uv[0][1];
+    for (int i = 1; i < 4; i++) { if (uv[i][0] < u0) u0 = uv[i][0]; if (uv[i][1] < v0) v0 = uv[i][1]; }
+    if (u0 < 0 || u0 >= 1) u0 = floorf(u0); else u0 = 0;  // (a repeating texture: start from its first copy)
+    if (v0 < 0 || v0 >= 1) v0 = floorf(v0); else v0 = 0;
+    for (int i = 0; i < 4; i++) {
+        VtxS* o = &q->v[i];
+        o->x = packS(p[i][0], 1.0f / VTXS_POS); o->y = packS(p[i][1], 1.0f / VTXS_POS); o->z = packS(p[i][2] - layOz, 1.0f / VTXS_POS);
+        o->u = packS(uv[i][0] - u0, 1.0f / VTXS_UV); o->v = packS(uv[i][1] - v0, 1.0f / VTXS_UV);
+        o->r = packC(c[i][0]); o->g = packC(c[i][1]); o->b = packC(c[i][2]);
+        memset(o->pad, 0, sizeof o->pad);
+    }
+    q->tex = tex;
 }
-void meshLayerBegin(void) {
+void meshLayerBegin(float oz, bool more) {
+    if (!more) layN = 0;
+    layOz = oz;
     recViewWas = vOn; vOn = false;
-    stPass = 1; stLod = MESH_ST_ALL; stAN = 0;            // the town bake's capture, minus its second pass
+    stPass = ST_LAYER;
 }
-bool meshLayerEnd(MeshLayer* L, float oz) {
-    stPass = 0; vOn = recViewWas;
+void meshLayerPause(void) { stPass = 0; vOn = recViewWas; }
+void meshLayerReserve(MeshLayer* L, int quads) {
     if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
-    if (stAN <= 0) { L->quads = L->nCh = 0; return false; }
+    L->v = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)quads);
+    L->cap = L->reserved = L->v ? quads : 0;
+}
+bool meshLayerEnd(MeshLayer* L) {
+    meshLayerPause();
+    if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
+    L->quads = L->nCh = 0;
+    if (layN <= 0) return false;
+    if (layN > L->reserved) {                             // a new buffer, the GPU may still be reading the old one
+        VtxS* v = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)layN);
+        if (v) { bury(L->v); L->v = v; L->cap = layN; L->reserved = 0; }
+        else if (!L->reserved) return false;
+        else layN = L->reserved;                          // (no memory left: what fits the reserved one)
+    }
     // the box round it all, cut into cells
-    float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-    for (int k = 0; k < stAN; k++) for (int i = 0; i < 4; i++) {
-        const float* p = &stA[k].v[i].x;
+    int lo[3] = { 32767, 32767, 32767 }, hi[3] = { -32768, -32768, -32768 }, n[3];
+    for (int k = 0; k < layN; k++) for (int i = 0; i < 4; i++) {
+        const int16_t* p = &lay[k].v[i].x;
         for (int a = 0; a < 3; a++) { if (p[a] < lo[a]) lo[a] = p[a]; if (p[a] > hi[a]) hi[a] = p[a]; }
     }
-    int n[3];
-    for (int a = 0; a < 3; a++) { n[a] = (int)((hi[a] - lo[a]) / LAYER_CELL) + 1; if (n[a] > 12) n[a] = 12; }
+    for (int a = 0; a < 3; a++) { n[a] = (hi[a] - lo[a]) / LAYER_CELL + 1; if (n[a] > 12) n[a] = 12; }
     int cells = n[0] * n[1] * n[2], buckets = cells * NUM_TEX3;
     int* at = (int*)calloc((size_t)buckets + 1, sizeof(int));
-    if (!at) { L->quads = L->nCh = 0; return false; }
+    if (!at) return false;
     for (int pass = 0; pass < 2; pass++) {
         if (pass == 1) {                                  // the counts become where each bucket starts
-            int sum = 0, used = 0;
-            for (int b = 0; b < buckets; b++) { int c = at[b]; at[b] = sum; sum += c; used += c > 0; }
-            at[buckets] = sum;
+            int sum = 0, used = 0, next = 0;
+            for (int b = 0; b < buckets; b++) used += at[b] > 0;
             if (used > L->capCh) { free(L->ch); L->ch = (MeshRecChunk*)malloc(sizeof(MeshRecChunk) * used); L->capCh = L->ch ? used : 0; }
-            if (stAN > L->cap || stAN < L->cap * 3 / 4 || !L->v) {
-                if (L->slow) free(L->v); else bury(L->v);
-                L->slow = false;
-                L->v = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN);
-                if (!L->v) { L->slow = true; L->v = (VtxS*)malloc(sizeof(VtxS) * 4 * (unsigned)stAN); }
-                L->cap = L->v ? stAN : 0;
-            }
-            if (!L->v || !L->ch) { free(at); L->quads = L->nCh = 0; return false; }
-            L->nCh = 0;
-            for (int b = 0; b < buckets; b++) if (at[b + 1] > at[b]) {
-                MeshRecChunk* c = &L->ch[L->nCh++];
-                c->tex = b / cells; c->first = at[b]; c->quads = 0;      // (filled up below)
+            if (!L->ch) { free(at); return false; }
+            for (int b = 0; b < buckets; b++) {           // ...and at[b] = the bucket's chunk
+                int quads = at[b];
+                if (quads <= 0) continue;
+                MeshRecChunk* c = &L->ch[next];
+                c->tex = b / cells; c->first = sum; c->quads = 0;        // (filled up below)
                 for (int a = 0; a < 3; a++) { c->box[a] = 1e9f; c->box[a + 3] = -1e9f; }
+                sum += quads; at[b] = next++;
             }
-            int next = 0;                                 // from now on at[b] = the bucket's chunk
-            for (int b = 0; b < buckets; b++) at[b] = next < L->nCh && at[b + 1] > at[b] ? next++ : -1;
+            L->nCh = used;
         }
-        for (int k = 0; k < stAN; k++) {
-            const StQ* q = &stA[k];
+        for (int k = 0; k < layN; k++) {
+            const LayQ* q = &lay[k];
+            const int16_t *p0 = &q->v[0].x, *p2 = &q->v[2].x;
             int c[3];
-            for (int a = 0; a < 3; a++) {
-                c[a] = (int)(((&q->v[0].x)[a] + (&q->v[2].x)[a]) * 0.5f / LAYER_CELL - lo[a] / LAYER_CELL);
-                c[a] = c[a] < 0 ? 0 : c[a] >= n[a] ? n[a] - 1 : c[a];
-            }
+            for (int a = 0; a < 3; a++) { c[a] = ((p0[a] + p2[a]) / 2 - lo[a]) / LAYER_CELL; if (c[a] >= n[a]) c[a] = n[a] - 1; }
             int b = q->tex * cells + (c[1] * n[2] + c[2]) * n[0] + (c[2] & 1 ? n[0] - 1 - c[0] : c[0]);
             if (pass == 0) { at[b]++; continue; }
             MeshRecChunk* ch = &L->ch[at[b]];
-            packQuad(q->v, oz, &L->v[(ch->first + ch->quads++) * 4]);
+            memcpy(&L->v[(ch->first + ch->quads++) * 4], q->v, sizeof q->v);
             for (int i = 0; i < 4; i++) {
-                const float* p = &q->v[i].x;
-                for (int a = 0; a < 3; a++) { if (p[a] < ch->box[a]) ch->box[a] = p[a]; if (p[a] > ch->box[a + 3]) ch->box[a + 3] = p[a]; }
+                const int16_t* p = &q->v[i].x;
+                for (int a = 0; a < 3; a++) {
+                    float f = p[a] * VTXS_POS + (a == 2 ? layOz : 0);
+                    if (f < ch->box[a]) ch->box[a] = f;
+                    if (f > ch->box[a + 3]) ch->box[a + 3] = f;
+                }
             }
         }
     }
     free(at);
-    L->quads = stAN; L->oz = oz;
-    if (!L->slow && nFresh < 4) { fresh[nFresh].p = L->v; fresh[nFresh++].bytes = (unsigned)(sizeof(VtxS) * 4 * stAN); }
+    L->quads = layN; L->oz = layOz;
+    if (nFresh < 4) { fresh[nFresh].p = L->v; fresh[nFresh++].bytes = (unsigned)(sizeof(VtxS) * 4 * (unsigned)layN); }
+    layN = 0;
+    if (layCap > 4096) { free(lay); lay = NULL; layCap = 0; }
     return true;
 }
 void meshLayerShow(const MeshLayer* L) {
@@ -548,13 +580,6 @@ void meshLayerShow(const MeshLayer* L) {
     for (int i = 0; i < L->nCh; i++) {
         const MeshRecChunk* c = &L->ch[i];
         if (!meshBoxView(c->box[0], c->box[1], c->box[2], c->box[3], c->box[4], c->box[5])) continue;
-        if (L->slow) {
-            int t = c->tex;
-            if (!arr[t] || cnt[t] + 4 * c->quads > 4 * MESH_CAP[t]) continue;
-            for (int k = 0; k < 4 * c->quads; k++) meshLayerVertex(&L->v[c->first * 4 + k], L->oz - originZ, &arr[t][cnt[t] + k]);
-            cnt[t] += 4 * c->quads;
-            continue;
-        }
         MeshLayerRun* r = nRun ? &run[nRun - 1] : NULL;
         if (r && r->v == L->v && r->tex == c->tex && r->first + r->count == c->first) r->count += c->quads;
         else if (nRun < MAX_RUNS) { run[nRun].v = L->v; run[nRun].tex = c->tex; run[nRun].first = c->first; run[nRun].count = c->quads; run[nRun++].oz = L->oz; }

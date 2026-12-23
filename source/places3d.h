@@ -24,6 +24,7 @@ bool  places3dWagonSolid(bool merchantHere, float x, float z);   // the merchant
 // ---- called by main.c ----
 void  places3dInit(void);                     // registers the Shop room
 void  places3dEnterShop(void);                // inside, just past the door, facing the counter
+bool places3dShopReady(void);          // the Shop you walked into has been built (keep the screen black until then)
 void  places3dLeaveShop(void);                // back in the plaza, in front of the Shop door
 void  places3dTick(const C3State* s);         // NPCs turn to you, wave, pets play (every frame)
 void  places3dSetTalking(int npc, bool talking);
