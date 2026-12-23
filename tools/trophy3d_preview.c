@@ -1,5 +1,5 @@
 // PC preview of the Trophy Walk (trophy3d.c): the pedestals by the Hall of Fame and every trophy
-// that can stand on them. Build like amb3d_preview.c (its file list includes source/trophy3d.c):
+// that can stand on them. Build like amb3d_preview.c (and source/trophy3d.c, keyart.c, pets3d.c, fishart.c, shops3d.c, shopkeep3d.c, toolmat3d.c, wx3d.c, bigjob3d.c, blockart_hd.c, blockart_cracks.c):
 //   ./trophy3d_preview outdir              every trophy, from the menu's own camera
 //   ./trophy3d_preview outdir walk [world] a mixed collection seen from the town
 #define main world3d_preview_main

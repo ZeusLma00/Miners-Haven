@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| World key redesign (V1.9.0 list) | claude | claude/project-thread-v70q0x | keyart.c/.h (new), trophy3d.c, main.c (drawWorldKey, drawKeyBanner), progress_menus.h | Dec 23 |
 
 ## Up next (unclaimed)
 

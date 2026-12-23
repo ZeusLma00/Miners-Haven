@@ -63,6 +63,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `progress_menus.h` | Part of `main.c` (included once): the Worlds, Stats Board, Trophy Hall, Wardrobe and Rebirth Room menus |
 | `hud.c/.h` | The top screen while you play: money and Bag plaques, notification cards (the words pick icon and size: `NOTES`), ore pickups flying to the Bag, boss bar, timers, button hints. main.c feeds it through `hudTick` / `hudNote` / `hudGot`; the draw functions change nothing (stereo 3D draws twice) |
 | `townart.c`, `townart.h`, `townart_data.c` | The town menus' scenes and portraits (Marketplace scale, Alchemist lab, forge, merchant's wagon, a pen per world, all 15 pets, Willow). The menus themselves are in `main.c` under "The town menus". `townart_data.c` is generated: `cd tools && python3 make_town_ui.py ../source/townart_data.c ../source/townart_data.h` (pictures the pets from their 3D models with `pet_portraits.c`; run it again when a pet model changes) |
+| `keyart.c/.h` | The five world keys: one voxel model each, used for the Trophy Walk and for every key picture in the menus (painted at start-up, one size per use) |
 | `title.c`, `saveslots.c`, `settings.c`, `npcui.c`, `font*.c` | Title screen, unlimited save slots (`saves/` and separate `coop/` list), settings, NPC dialogue box, the game font |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |
 

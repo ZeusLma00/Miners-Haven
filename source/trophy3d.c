@@ -6,6 +6,7 @@
 #include "wardrobe3d.h"
 #include "pets3d.h"
 #include "fishart.h"
+#include "keyart.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,7 +56,7 @@ void trophy3dCamera(int slot, float eye[3], float target[3]) {
 //  Building kit
 // ===================================================================
 typedef struct { VoxQuad* quads; VoxMesh mesh; int q[3], n[3]; VoxCol pal[W3_PAL]; bool turned; float up, side; } TModel;   // turned: a tool, lies along z; up / side: puts its foot on the cushion, its middle over it
-#define SCRATCH 3000                    // quads while building, then kept in an exact-size copy
+#define SCRATCH 3500                    // quads while building, then kept in an exact-size copy
 static VoxQuad* scratch;
 static TModel* CUR;
 static int nPal, gw, gh, gd;
@@ -246,42 +247,25 @@ static void buildBoss(int world) {
     finish();
 }
 
-// ---- the world keys, bow up (the art is main.c drawWorldKey's, two voxels a pixel, thicker toward the middle) ----
+// ---- the world keys: keyart.c's models, bow up, their tip in a little socket of the world's own metal ----
+#define KEY_V (TV * 0.79f)              // one voxel of a key: they're finer than the other trophies
 static void buildKey(int world) {
-    static const char* const BOW[5][9] = {
-        { "..XXX..", ".XhhhX.", "Xh...dX", "Xh...dX", "Xh...dX", "Xh...dX", "Xh...dX", ".XdddX.", "..XXX.." },
-        { "...X...", "..XhX..", ".XhgdX.", "XhgggdX", "XhgggdX", "XhgggdX", ".XhgdX.", "..XdX..", "...X..." },
-        { "X..X..X", ".XhXdX.", "..XhX..", "XhXgXdX", "XXgggXX", "XhXgXdX", "..XdX..", ".XhXdX.", "X..X..X" },
-        { "..XX...", ".XgXX..", "XXXXgX.", "XgXXXXg", "XXXgXXg", "XgXXXXg", "XXXXgX.", ".XgXX..", "..XX..." },
-        { "...X...", "...X...", "..XhX..", "XXhgdXX", ".XgggXX", "..XgX..", ".XX.XX.", ".X...X.", "......." },
+    static const unsigned char SOCK[5][2][3] = {   // the socket: metal, its lit edge
+        { { 214, 158, 54 }, { 255, 222, 120 } }, { { 78, 58, 64 }, { 255, 122, 40 } }, { { 128, 190, 236 }, { 244, 250, 255 } },
+        { { 108, 74, 50 }, { 128, 196, 84 } }, { { 70, 58, 160 }, { 255, 216, 116 } },
     };
-    static const unsigned char COL[5][4][3] = {   // X, h (light), d (dark), g (gem)
-        { { 228, 176,  58 }, { 255, 236, 140 }, { 146,  98,  30 }, { 255, 250, 210 } },
-        { { 196,  58,  48 }, { 255, 128, 110 }, { 104,  16,  22 }, { 255,  60, 110 } },
-        { { 136, 206, 255 }, { 232, 250, 255 }, {  58, 118, 188 }, { 255, 255, 255 } },
-        { { 118, 198,  70 }, { 200, 255, 140 }, {  48, 108,  40 }, { 244, 232, 170 } },
-        { { 186, 138, 255 }, { 246, 226, 255 }, {  98,  58, 168 }, { 255, 236, 140 } },
-    };
-    static const unsigned short TEETH[5] = { 0x1A, 0x15, 0x1B, 0x0D, 0x17 };
-    int w = world < 0 || world > 4 ? 0 : world, c[4];
-    for (int i = 0; i < 4; i++) c[i] = col(COL[w][i][0], COL[w][i][1], COL[w][i][2], i == 3);
-    int base = col(74, 56, 48, 0), baseHi = col(110, 84, 66, 0), gold = col(236, 188, 70, 0);
-    begin(22, 38, 14);
-    voxBox(5, 0, 2, 17, 2, 12, base); voxBox(5, 1, 2, 17, 2, 12, baseHi); voxBox(8, 2, 4, 14, 4, 10, gold);   // a little stand
-    for (int r = 0; r < 9; r++)
-        for (int k = 0; k < 16; k++) {
-            char ch = '.';
-            if (k < 7) ch = BOW[w][r][k];
-            else if (r == 3) ch = 'X';
-            else if (r == 4) ch = k == 15 ? 'X' : 'h';
-            else if (r == 5) ch = 'd';
-            else if ((r == 6 || r == 7) && k >= 10 && k <= 14 && (TEETH[w] >> (k - 10) & 1)) ch = r == 7 ? 'd' : 'X';
-            if (ch == '.') continue;
-            int i = ch == 'h' ? 1 : ch == 'd' ? 2 : ch == 'g' ? 3 : 0;
-            int x = 2 + r * 2, y = 4 + (15 - k) * 2, t = ch == 'g' ? 3 : ch == 'h' || (k >= 7 && r == 4) ? 2 : 1;   // gems and ridges stand out
-            voxBox(x, y, 7 - t, x + 2, y + 2, 7 + t, c[i]);
-        }
-    for (int x = 5; x < 15; x++) for (int k = 0; k < 2; k++) { int y = 4 + 16 + k; if (x > 6 && x < 13) voxBox(x, y, 4, x + 1, y + 1, 10, k ? c[1] : c[0]); }   // the collar under the bow
+    int w = world < 0 || world > 4 ? 0 : world;
+    begin(KA_W, KA_H, KA_D);
+    const VoxCol* p = keyArtBuild(w, true);
+    for (int i = 1; i < KA_PAL; i++) col(p[i].r, p[i].g, p[i].b, p[i].glow);   // (all of them, in order: a color keeps its number)
+    int m = col(SOCK[w][0][0], SOCK[w][0][1], SOCK[w][0][2], 0), hi = col(SOCK[w][1][0], SOCK[w][1][1], SOCK[w][1][2], w == 1);
+    int base = col(74, 56, 48, 0), baseHi = col(110, 84, 66, 0);
+    voxBox(5, 0, 1, 21, 1, 13, base); voxBox(5, 1, 1, 21, 2, 13, baseHi); voxBox(6, 1, 0, 20, 2, 14, baseHi);
+    voxBox(8, 2, 3, 18, 3, 11, m); voxBox(9, 3, 4, 17, 4, 10, hi);
+    for (int k = 0; k < 4; k++) {                                              // four claws hold it upright
+        int x = k & 1 ? 16 : 9, z = k & 2 ? 9 : 4;
+        voxBox(x, 4, z, x + 1, 6, z + 1, m); voxSet(k & 1 ? 15 : 10, 6, k & 2 ? 8 : 5, hi);
+    }
     finish();
 }
 
@@ -459,7 +443,7 @@ static void place(int i, int lv, float yaw) {
     if (m->turned) {                                                           // a tool: its side to you, head up, standing on its handle
         voxXfTrans(&xf, x, PED_H + m->up * TV * 1.15f, z); voxXfRotY(&xf, yaw + (float)M_PI * 0.5f); voxXfRotX(&xf, (float)M_PI * 0.5f); voxXfScale(&xf, TV * 1.15f); voxXfTrans(&xf, 0, m->side, 0);
     } else {
-        voxXfTrans(&xf, x, PED_H, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, TV * (t->kind == TROPHY_KEY ? 0.92f : 1.0f));
+        voxXfTrans(&xf, x, PED_H, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, t->kind == TROPHY_KEY ? KEY_V : TV);
     }
     slot[i].wqN = voxBakeWorld(&m->mesh, m->q[lv], m->q[lv] + m->n[lv], &xf, slot[i].wq);
 }
@@ -497,6 +481,7 @@ void trophy3dBuild(const C3State* s, const float eye[3]) {
         float k = c3Detail == C3_DETAIL_HIGH ? 1.0f : c3Detail == C3_DETAIL_MED ? 0.65f : 0.4f;
         float full = foc ? 9.0f : t->kind == TROPHY_PET || t->kind == TROPHY_TOOL ? 2.7f : 4.2f;   // (those two are the big models)
         int lv = c3Detail != C3_DETAIL_LOW ? 0 : d > 13.0f * k ? 2 : d > full * k ? 1 : 0;   // only Low swaps in simpler copies
+        if (t->kind == TROPHY_KEY && c3Detail != C3_DETAIL_LOW) lv = d > 15.0f ? 2 : d > 7.5f ? 1 : 0;   // (the keys are finer: from there one of their voxels is smaller than a pixel)
         if (lv != slot[i].wqLv || slot[i].yaw != yaw) { place(i, lv, yaw); slot[i].yaw = yaw; }
         voxTownBatch(slot[i].wqN + 60);                                        // (a weather event can fill the town's batch)
         voxDrawWorld(slot[i].wq, slot[i].wqN, slot[i].m.pal, light);
@@ -514,6 +499,18 @@ void trophy3dBuild(const C3State* s, const float eye[3]) {
         else if (t->kind == TROPHY_BOSS && t->idx == 4) for (int q = 0; q < 8; q++) {   // a tilted ring of stars going round it
             float a = T * 0.02f + q * 0.7854f;
             spark(x + 0.62f * cosf(a), PED_H + 0.48f + 0.14f * sinf(a + 0.6f), z + 0.62f * sinf(a), q & 1 ? 0.014f : 0.024f, 1.3f, 1.2f, q & 1 ? 1.5f : 0.7f);
+        }
+        else if (t->kind == TROPHY_KEY && t->idx == 1) for (int q = 0; q < 4; q++) {   // embers off the ruby's flames
+            float a = fmodf(T + q * 19, 76) / 76;
+            spark(x + 0.20f * sinf(a * 5 + q * 1.7f), PED_H + 38 * KEY_V + a * 0.45f, z + 0.12f * cosf(a * 5 + q), 0.014f * (1.1f - a), 1.4f, 0.5f + 0.6f * (1 - a), 0.15f);
+        }
+        else if (t->kind == TROPHY_KEY && t->idx == 3) for (int q = 0; q < 4; q++) {   // spores sinking from the cap
+            float a = fmodf(T + q * 40, 160) / 160;
+            spark(x + 0.32f * sinf(a * 3 + q * 1.6f), PED_H + 38 * KEY_V - a * 0.7f, z + 0.30f * cosf(a * 3 + q * 1.6f), 0.013f * sinf(a * 3.14159f), 0.8f, 1.4f, 0.6f);
+        }
+        else if (t->kind == TROPHY_KEY && t->idx == 4) for (int q = 0; q < 5; q++) {   // little stars following the planet round
+            float a = T * 0.025f + q * 1.2566f;
+            spark(x + 0.44f * cosf(a), PED_H + (35 + 3 * sinf(a + 0.8f)) * KEY_V, z + 0.44f * sinf(a), q & 1 ? 0.010f : 0.017f, 1.3f, 1.2f, q & 1 ? 1.5f : 0.7f);
         }
         else if (t->kind != TROPHY_BOSS || t->idx == 0 || t->idx == 2) {       // metal and ice catch the light now and then
             int p = (s->frame + i * 53) % 150;

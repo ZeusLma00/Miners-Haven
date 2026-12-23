@@ -38,6 +38,7 @@
 #endif
 #include "fish3d.h"
 #include "itemart.h"
+#include "keyart.h"
 #include "trophy3d.h"        // the Trophy Walk's pedestals
 #include "cave3d.h"
 #include "actors3d.h"       // 3D miner, partner and pets (voxel models)
@@ -7090,45 +7091,12 @@ static u32 green(void)  { return C2D_Color32(130, 238, 130, 255); }
 static u32 red(void)    { return C2D_Color32(255, 125, 120, 255); }
 static u32 gold(void)   { return C2D_Color32(255, 200, 70, 255); }
 
-// A world key (#42), 16 x 9 pixels of size s, top-left at (x, y). Each world's key has its own
-// bow (ring, ruby diamond, snowflake, spotted mushroom cap, star), colors and teeth.
-// dim = a used key (greyed out)
+// A world key (keyart.c), in the middle of a box of 16 x 9 pixels of size s, top-left at (x, y):
+// the picture painted for that size is used. dim = a key you don't have (dark)
 static void drawWorldKey(float x, float y, float s, int world, bool dim) {
-    static const char* const BOW[5][9] = {
-        { "..XXX..", ".XhhhX.", "Xh...dX", "Xh...dX", "Xh...dX", "Xh...dX", "Xh...dX", ".XdddX.", "..XXX.." },   // Haven: gold ring
-        { "...X...", "..XhX..", ".XhgdX.", "XhgggdX", "XhgggdX", "XhgggdX", ".XhgdX.", "..XdX..", "...X..." },   // Crimson: ruby diamond
-        { "X..X..X", ".XhXdX.", "..XhX..", "XhXgXdX", "XXgggXX", "XhXgXdX", "..XdX..", ".XhXdX.", "X..X..X" },   // Frost: snowflake
-        { "..XX...", ".XgXX..", "XXXXgX.", "XgXXXXg", "XXXgXXg", "XgXXXXg", "XXXXgX.", ".XgXX..", "..XX..." },   // Fungal: spotted mushroom cap
-        { "...X...", "...X...", "..XhX..", "XXhgdXX", ".XgggXX", "..XgX..", ".XX.XX.", ".X...X.", "......." },   // Celestial: star
-    };
-    static const u8 COL[5][4][3] = {   // X, h (light), d (dark), g (gem)
-        { { 228, 176,  58 }, { 255, 236, 140 }, { 146,  98,  30 }, { 255, 250, 210 } },
-        { { 196,  58,  48 }, { 255, 128, 110 }, { 104,  16,  22 }, { 255,  60, 110 } },
-        { { 136, 206, 255 }, { 232, 250, 255 }, {  58, 118, 188 }, { 255, 255, 255 } },
-        { { 118, 198,  70 }, { 200, 255, 140 }, {  48, 108,  40 }, { 244, 232, 170 } },
-        { { 186, 138, 255 }, { 246, 226, 255 }, {  98,  58, 168 }, { 255, 236, 140 } },
-    };
-    static const u16 TEETH[5] = { 0x1A, 0x15, 0x1B, 0x0D, 0x17 };   // which of the 5 tooth spots (shaft x 10-14) hang down
-    if (world < 0 || world > 4) return;
-    for (int pass = 0; pass < 2; pass++) {             // a soft shadow, then the key
-        float ox = pass ? 0 : s * 0.6f, oy = pass ? 0 : s * 0.6f;
-        for (int r = 0; r < 9; r++)
-            for (int c = 0; c < 16; c++) {
-                char k = '.';
-                if (c < 7) k = BOW[world][r][c];
-                else if (r == 3) k = 'X';
-                else if (r == 4) k = c == 15 ? 'X' : 'h';
-                else if (r == 5) k = 'd';
-                else if ((r == 6 || r == 7) && c >= 10 && c <= 14 && (TEETH[world] >> (c - 10) & 1)) k = r == 7 ? 'd' : 'X';
-                if (k == '.') continue;
-                int ci = k == 'h' ? 1 : k == 'd' ? 2 : k == 'g' ? 3 : 0;
-                const u8* q = COL[world][ci];
-                int R = q[0], G = q[1], B = q[2];
-                if (dim) { int g = (R + G + B) / 3; R = G = B = g * 6 / 10; }
-                if (!pass) C2D_DrawRectSolid(x + c * s + ox, y + r * s + oy, 0, s, s, C2D_Color32(0, 0, 0, 120));
-                else C2D_DrawRectSolid(x + c * s, y + r * s, 0, s, s, C2D_Color32(R, G, B, 255));
-            }
-    }
+    int w, h, size = s >= 5 ? KEYPIC_HERO : s >= 3 ? KEYPIC_LARGE : s >= 2 ? KEYPIC_MED : s >= 1.5f ? KEYPIC_SMALL : KEYPIC_TINY;
+    keyPicSize(size, &w, &h);
+    drawKeyPic(world, size, floorf(x + (16 * s - w) / 2), floorf(y + (9 * s - h) / 2), dim);
 }
 static u32 purple(void) { return C2D_Color32(225, 175, 255, 255); }
 
@@ -9126,20 +9094,44 @@ static const signed char WX_ICON[] = {
     [TOWNWX_NONE] = UI_IC_NONE, [TOWNWX_GOLDRUSH] = UI_IC_COIN, [TOWNWX_METEORS] = UI_IC_METEOR, [TOWNWX_EMBER] = UI_IC_FLAME, [TOWNWX_AURORA] = UI_IC_AURORA,
     [TOWNWX_SPORE] = UI_IC_SPORE, [TOWNWX_STARFALL] = UI_IC_STARFALL, [TOWNWX_MARKET] = UI_IC_TENT,
 };
-static void drawKeyBanner(void) {            // a world key: drops in, bobs, lifts out
-    int age = 360 - keyBanner;
-    float in = age < 20 ? uiEase(age, 20) : keyBanner < 16 ? uiEase(keyBanner, 16) : 1.0f, y = floorf(88 - (1 - in) * 180);
-    uiGlow(200, y + 38, 170, uiCol(UIC_GOLD), 0.35f * in);
-    uiPanel(58, y, 284, 78);
-    uiGlow(100, y + 39, 34, uiCol(UIC_GOLD), 0.7f);
-    drawWorldKey(76, y + 26 + sinf(age * 0.12f) * 2, 3, keyBannerWorld, false);
-    for (int i = 0; i < 3; i++) {            // glints
-        float t = age * 0.05f + i * 2.1f;
-        rect(100 + cosf(t) * 30, y + 40 + sinf(t * 1.3f) * 16, 2, 2, 255, 250, 200, 220);
+// What drifts round a key you just won, by world: glints of gold, embers, snow, spores, stars
+static const u8 KEY_GLOW[NUM_CAVES][3] = { { 255, 196, 70 }, { 255, 96, 40 }, { 120, 214, 255 }, { 130, 240, 150 }, { 176, 140, 255 } };
+static void drawKeyMotes(int world, float cx, float cy, int age, float a) {
+    const u8* q = KEY_GLOW[world];
+    for (int i = 0; i < 12; i++) {
+        float t = fmodf(age + i * 23.7f, 90) / 90, side = (i * 37 % 100 - 50) * 1.0f, x = cx + side, y;
+        switch (world) {
+        case 1:  x += sinf(t * 6 + i) * 3; y = cy + 28 - t * 58; break;                    // up
+        case 2:  x += sinf(t * 4 + i) * 6; y = cy - 32 + t * 60; break;                    // down
+        case 3:  x += sinf(t * 5 + i * 2) * 7; y = cy + 20 - t * 40; break;
+        default: y = cy + (i * 53 % 60 - 30); break;                                       // twinkle where they are
+        }
+        float k = sinf(t * 3.1416f) * a;
+        u8 al = (u8)(230 * k);
+        x = floorf(x); y = floorf(y);
+        if (world == 0 || world == 4) {                                                    // a four-pointed glint
+            int r = k > 0.7f ? 2 : k > 0.35f ? 1 : 0;
+            rect(x - r, y, 2 * r + 1, 1, q[0], q[1], q[2], al); rect(x, y - r, 1, 2 * r + 1, q[0], q[1], q[2], al);
+            rect(x, y, 1, 1, 255, 255, 255, al);
+        } else {
+            rect(x, y, 2, 2, q[0], q[1], q[2], al);
+            rect(x, y, 1, 1, 255, 255, 240, al);
+        }
     }
-    uiTitle(UI_LEFT, 136, y + 9, 0, KEY_NAMES[keyBannerWorld]);
-    uiText(UI_LEFT, 136, y + 35, 0.42f, uiCol(UIC_TEXT), "Bring it to the Rebirth Room:");
-    uiText(UI_LEFT, 136, y + 50, 0.42f, uiCol(UIC_TEXT), "it opens the way to a rebirth.");
+}
+static void drawKeyBanner(void) {            // a world key: drops in, bobs, lifts out
+    int age = 360 - keyBanner, w = keyBannerWorld;
+    if (w < 0 || w >= NUM_CAVES) return;
+    float in = age < 20 ? uiEase(age, 20) : keyBanner < 16 ? uiEase(keyBanner, 16) : 1.0f, y = floorf(82 - (1 - in) * 180);
+    u32 glow = C2D_Color32(KEY_GLOW[w][0], KEY_GLOW[w][1], KEY_GLOW[w][2], 255);
+    uiGlow(200, y + 42, 190, glow, 0.35f * in);
+    uiPanel(38, y, 324, 84);
+    uiGlow(103, y + 42, 52, glow, 0.6f + 0.12f * sinf(age * 0.07f));
+    drawKeyMotes(w, 103, y + 42, age, in);
+    drawKeyPic(w, KEYPIC_HERO, 58, y + 15 + floorf(sinf(age * 0.08f) * 2 + 0.5f), false);
+    uiTitle(UI_LEFT, 160, y + 12, 0, KEY_NAMES[w]);
+    uiText(UI_LEFT, 160, y + 39, 0.42f, uiCol(UIC_TEXT), "Bring it to the Rebirth Room:");
+    uiText(UI_LEFT, 160, y + 54, 0.42f, uiCol(UIC_TEXT), "it opens the way to a rebirth.");
 }
 static void drawTownHud(void) {
     if (drawProgressTop()) return;                     // a whole screen of its own
@@ -11115,6 +11107,7 @@ int main(void) {
     hudInit(moneyStr);                  // the top screen while you play (hud.c)
     blockArtInit();                     // ore textures + mine back walls (blockart.c)
     itemArtInit();                      // fish, potion and goods pictures (itemart.c)
+    keyArtInit();                       // the world keys (keyart.c)
     gfx3dInit();                        // 3D world: shader, textures, vertex buffers (gfx3d.c)
     places3dInit();                     // the Shop room, NPCs, board writing (places3d.c, boards3d.c)
     fish3dInit();                       // 3D fishing scene (fish3d.c)
@@ -11361,6 +11354,7 @@ int main(void) {
     room3dGpuExit();
     gfx3dExit();
     itemArtExit();
+    keyArtExit();
     blockArtExit();
     uiExit();
     townArtExit();
