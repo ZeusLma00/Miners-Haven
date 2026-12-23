@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Fungal World: background mushrooms in 5 cap colors (V1.8.2 batch) | claude | claude/project-thread-tb3bu9 | deco3d.c, scenery.c, shroomcaps.h | Dec 23 |
 
 ## Up next (unclaimed)
 

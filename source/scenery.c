@@ -2,6 +2,7 @@
 // mine backgrounds. See scenery.h. Only uses C2D_DrawRectSolid, so it is
 // all chunky "pixel art" made of rectangles.
 #include "scenery.h"
+#include "shroomcaps.h"
 #include <math.h>
 
 #ifndef M_PI
@@ -535,17 +536,18 @@ static void drawDeadTree(float x, float baseY, int h, int seed) {
 
 // Fungal: a giant mushroom with a spotted cap that glows a little at night
 static void drawShroom(float x, float baseY, int h, int seed) {
+    const ShroomCap* sc = &SHROOM_CAP[(seed / 2) % SHROOM_CAPS];     // (only even seeds are drawn)
     R(x - 1, baseY - h + 6, 4, h - 6, C3(WL->trunk));
     R(x + 2, baseY - h + 6, 1, h - 6, 190, 178, 150);
     static const int widths[5] = { 8, 14, 18, 20, 20 };
-    for (int r = 0; r < 5; r++) R(x + 1 - widths[r] / 2, baseY - h - 4 + r * 2, widths[r], 2, C3(WL->leaf));
-    R(x + 1 - 9, baseY - h + 6, 18, 1, 120, 40, 90);                 // shadow under the cap
-    R(x - 4, baseY - h - 2, 3, 2, C3(WL->leafLit));
+    for (int r = 0; r < 5; r++) R(x + 1 - widths[r] / 2, baseY - h - 4 + r * 2, widths[r], 2, C3(sc->cap));
+    R(x + 1 - 9, baseY - h + 6, 18, 1, C3(sc->gill));                 // shadow under the cap
+    R(x - 4, baseY - h - 2, 3, 2, C3(sc->lit));
     R(x + 3, baseY - h, 2, 2, 250, 240, 230);                        // spots
     R(x - 6, baseY - h + 2, 2, 2, 250, 240, 230);
     R(x + 6, baseY - h + 3, 2, 1, 250, 240, 230);
     float n = night();
-    if (n > 0.3f) glow(x + 1, baseY - h + 1, 12, C3(WL->leafLit), (int)(70 * n + (seed % 3) * 10));
+    if (n > 0.3f) glow(x + 1, baseY - h + 1, 12, C3(sc->lit), (int)(70 * n + (seed % 3) * 10));
 }
 
 // Celestial: a tall crystal spire
@@ -579,17 +581,18 @@ static void drawBigDeadTree(float x, float baseY, int h, int seed) {
 }
 
 static void drawBigShroom(float x, float baseY, int h, int seed) {
+    const ShroomCap* sc = &SHROOM_CAP[seed % SHROOM_CAPS];
     R(x - 3, baseY - h + 10, 7, h - 10, C3(WL->trunk));
     R(x + 2, baseY - h + 10, 2, h - 10, 190, 178, 150);
     R(x - 5, baseY - 3, 11, 3, C3(WL->trunk));
     static const int widths[7] = { 12, 22, 28, 32, 34, 34, 30 };
-    for (int r = 0; r < 7; r++) R(x - widths[r] / 2, baseY - h - 4 + r * 2, widths[r], 2, C3(WL->leaf));
-    R(x - 15, baseY - h + 10, 30, 2, 110, 36, 84);              // gills under the cap
-    R(x - 8, baseY - h - 2, 5, 2, C3(WL->leafLit));
+    for (int r = 0; r < 7; r++) R(x - widths[r] / 2, baseY - h - 4 + r * 2, widths[r], 2, C3(sc->cap));
+    R(x - 15, baseY - h + 10, 30, 2, C3(sc->gill));              // gills under the cap
+    R(x - 8, baseY - h - 2, 5, 2, C3(sc->lit));
     static const int spots[5][2] = { { -10, 2 }, { -2, -2 }, { 6, 1 }, { 11, 5 }, { -5, 6 } };
     for (int i = 0; i < 5; i++) R(x + spots[i][0], baseY - h + spots[i][1], 3, 2, 250, 240, 230);
     float n = night();
-    if (n > 0.2f) glow(x, baseY - h + 3, 24, C3(WL->leafLit), (int)(80 * n) + (seed % 3) * 8);
+    if (n > 0.2f) glow(x, baseY - h + 3, 24, C3(sc->lit), (int)(80 * n) + (seed % 3) * 8);
 }
 
 static void drawBigSpire(float x, float baseY, int h, int seed) {
@@ -3695,8 +3698,7 @@ static void drawBalloonAt(float x, float y, int frame) {
 
 // Fungal: a giant mushroom far away on the horizon (glowing spots at night)
 static void drawGiantShroomAt(float x, float y, int sc, int frame, int seed) {
-    static const u8 caps[3][3] = { { 170, 70, 150 }, { 70, 150, 160 }, { 200, 110, 70 } };
-    const u8* c = caps[seed % 3];
+    const u8* c = SHROOM_CAP[seed % SHROOM_CAPS].cap;
     float n = night();
     R(x - 3 * sc, y, 6 * sc, 40 * sc, 200, 186, 170);                 // stem
     R(x - 3 * sc, y, 2 * sc, 40 * sc, 226, 214, 200);

@@ -13,6 +13,7 @@
 #include "celdeco3d.h"
 #include "mesh3d.h"
 #include "places3d.h"
+#include "shroomcaps.h"
 #include "vox3d.h"
 #include <math.h>
 #include <string.h>
@@ -54,6 +55,25 @@ static int colDN(int r, int g, int b, int nr, int ng, int nb) {
     VoxCol d = { (unsigned char)r, (unsigned char)g, (unsigned char)b, 0 }, n = { (unsigned char)nr, (unsigned char)ng, (unsigned char)nb, 1 };
     palDay[nPal] = d; palNight[nPal] = n;
     return nPal++;
+}
+
+// Fungal: the giant mushrooms are one set of models, recolored when drawn. capRole says which
+// colors change; capDay / capNight hold the palette once per cap color (shroomcaps.h).
+enum { CAP_NONE, CAP_TOP, CAP_LIT, CAP_GILL, CAP_SPOT };
+static unsigned char capRole[MAX_PAL];
+static VoxCol capDay[SHROOM_CAPS][MAX_PAL], capNight[SHROOM_CAPS][MAX_PAL];
+static void setRgb(VoxCol* c, const unsigned char rgb[3]) { c->r = rgb[0]; c->g = rgb[1]; c->b = rgb[2]; }
+static void buildCapPalettes(void) {
+    for (int k = 0; k < SHROOM_CAPS; k++) {
+        const ShroomCap* sc = &SHROOM_CAP[k];
+        memcpy(capDay[k], palDay, sizeof palDay);
+        memcpy(capNight[k], palNight, sizeof palNight);
+        for (int i = 1; i < nPal; i++) {
+            const unsigned char* rgb = capRole[i] == CAP_TOP ? sc->cap : capRole[i] == CAP_LIT ? sc->lit : capRole[i] == CAP_GILL ? sc->gill : NULL;
+            if (rgb) { setRgb(&capDay[k][i], rgb); setRgb(&capNight[k][i], rgb); }
+            else if (capRole[i] == CAP_SPOT) setRgb(&capNight[k][i], sc->spotNight);
+        }
+    }
 }
 
 // ===================================================================
@@ -200,6 +220,7 @@ static void giantShroom(const TreeLook* t, int H, float stemR, float capR) {
     int stem = colA(t->trunk, G_NONE), stemLit = col(190, 178, 150, G_NONE);
     int cap = colA(t->leaf, G_NONE), capLit = colA(t->leafLit, G_NONE), gill = col(110, 36, 84, G_NONE);
     int spot = colDN(250, 240, 230, 255, 236, 250);
+    capRole[cap] = CAP_TOP; capRole[capLit] = CAP_LIT; capRole[gill] = CAP_GILL; capRole[spot] = CAP_SPOT;
     int capH = (int)(capR * 0.75f) + 2, capY0 = H - capH;
     cyl(c, c, stemR + 1.0f, 0, 2, stem);
     cyl(c, c, stemR, 0, capY0 + 1, stem);
@@ -471,6 +492,7 @@ static void fungalProps(void) {
 
 static void buildModels(int world) {
     MESH.n = 0; nPal = 1;
+    memset(capRole, 0, sizeof capRole);
     bakedWorld = world;
     if (world == 4) { celDecoBake(); return; }                 // (celdeco3d.c)
     const TreeLook* t = &TL[world < 0 || world > 4 ? 0 : world];
@@ -499,6 +521,7 @@ static void buildModels(int world) {
     }
     begin(12, 5, 10, 0.18f); bush(t, world * 13 + 1); finish(M_BUSH);
     begin(8, 34, 8, 0.12f); lamp(); finish(M_LAMP);
+    if (world == 3) buildCapPalettes();
 }
 // ---------------- plaza medallion ----------------
 static void medallion(int world) {
@@ -571,6 +594,7 @@ static void quad(const float o[3], const float U[3], const float V[3], int px, i
 // per-frame state
 static float EYE[3], LIT[3];
 static const VoxCol* PAL;
+static bool NIGHT;
 static bool frameOn;
 static int  forceLod = -1;          // static bake: every model at this detail level (-1 = by distance)
 void deco3dForceLod(int lv) { forceLod = lv; }
@@ -578,7 +602,8 @@ void deco3dForceLod(int lv) { forceLod = lv; }
 void deco3dBegin(const C3State* s, const float eye[3]) {
     EYE[0] = eye[0]; EYE[1] = eye[1]; EYE[2] = eye[2];
     LIT[0] = s->outside[0]; LIT[1] = s->outside[1]; LIT[2] = s->outside[2];
-    PAL = s->night ? palNight : palDay;
+    NIGHT = s->night;
+    PAL = NIGHT ? palNight : palDay;
     frameOn = bakedWorld >= 0;
     voxFrame(eye);
     if (bakedWorld == 4) celDecoBegin(eye, LIT, s->night, s->frame);
@@ -623,6 +648,12 @@ static const DInst* decoCached(int model, float x, float y, float z, float scale
     }
     return d;
 }
+// The palette for a model standing at x, z: each giant mushroom's spot picks its cap color
+static const VoxCol* palAt(int model, float x, float z) {
+    if (bakedWorld != 3 || model < M_TREE_BIG || model > M_TREE_SMALL) return PAL;
+    int k = (int)(h3((int)floorf(x * 4), 7, (int)floorf(z * 4)) % SHROOM_CAPS);
+    return NIGHT ? capNight[k] : capDay[k];
+}
 void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
     if (!frameOn || model < 0 || model >= NUM_MODELS) return;
     const Model* m = &MOD[model];
@@ -648,12 +679,13 @@ void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
     voxSetBatch(TEX_VOXW);
     if (vis == 1) meshViewSkip(true);
     while (lv > 0 && m->n[lv] < 8) lv--;                   // thin models lose everything at quarter size: keep the half one
+    const VoxCol* pal = palAt(model, x, z);
     const DInst* ci = decoCached(model, x, y, z, scale, yaw);
-    if (ci) voxDrawWorld(dq + ci->q[lv], ci->n[lv], PAL, LIT);
+    if (ci) voxDrawWorld(dq + ci->q[lv], ci->n[lv], pal, LIT);
     else {
         VoxXf xf; voxXfIdent(&xf);
         voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, scale);
-        voxDraw(&MESH, m->q[lv], m->q[lv] + m->n[lv], &xf, PAL, LIT);
+        voxDraw(&MESH, m->q[lv], m->q[lv] + m->n[lv], &xf, pal, LIT);
     }
     if (vis == 1) meshViewSkip(false);
     voxSetBatch(TEX_MISC);
