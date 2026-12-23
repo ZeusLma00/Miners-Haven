@@ -831,20 +831,52 @@ static void gear(float cx, float cy, float r0, float r1, int teeth, float tooth,
         if (!in && from >= 0) { skBox(from, y, z0, x, y + 1, z1, ink); from = -1; }
     }
 }
-// The counter's five panels: a riveted iron frame round a plate, a different piece of the trade raised on each
-static void forgePanel(int k, float x) {
+static void oval(float cx, float cy, float rx, float ry, int z0, int z1, int ink) {                  // filled, exact to the voxel
+    for (int y = (int)(cy - ry); y <= (int)(cy + ry); y++) {
+        float dy = (y + 0.5f - cy) / ry, w = 1 - dy * dy;
+        if (w <= 0) continue;
+        w = sqrtf(w) * rx;
+        int a = (int)(cx - w + 0.5f), b = (int)(cx + w + 0.5f);
+        if (b > a) skBox(a, y, z0, b, y + 1, z1, ink);
+    }
+}
+static void peak(int cx, int y0, int h, float w, int z0, int z1, int ink) {                          // a triangle standing on y0
+    for (int i = 0; i < h; i++) { int a = (int)(w * (h - i) / h + 0.5f); skBox(cx - a, y0 + i, z0, cx + a + 1, y0 + i + 1, z1, ink); }
+}
+static void bar(float x0, float y0, float x1, float y1, float w0, float w1, int z0, int z1, int ink) {   // a slanted strip, w0 wide at one end, w1 at the other
+    float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy), w = (w0 > w1 ? w0 : w1) * 0.5f + 1;
+    int xa = (int)((x0 < x1 ? x0 : x1) - w), xb = (int)((x0 > x1 ? x0 : x1) + w), ya = (int)((y0 < y1 ? y0 : y1) - w), yb = (int)((y0 > y1 ? y0 : y1) + w);
+    dx /= l; dy /= l;
+    for (int y = ya; y <= yb; y++) for (int x = xa, from = -1; x <= xb + 1; x++) {
+        float a = (x + 0.5f - x0) * dx + (y + 0.5f - y0) * dy, c = (y + 0.5f - y0) * dx - (x + 0.5f - x0) * dy;
+        bool in = x <= xb && a >= 0 && a <= l && fabsf(c) <= (w0 + (w1 - w0) * a / l) * 0.5f;
+        if (in && from < 0) from = x;
+        if (!in && from >= 0) { skBox(from, y, z0, x, y + 1, z1, ink); from = -1; }
+    }
+}
+static void star(int x, int y, int r, int z1, int ink) {                                             // four points
+    skBox(x, y - r, 2, x + 1, y + r + 1, z1, ink); skBox(x - r, y, 2, x + r + 1, y + 1, z1, ink);
+    if (r > 2) skBox(x - 1, y - 1, 2, x + 2, y + 2, z1, ink);
+}
+// The panels on a counter's front, five different ones in a world: a frame with knobs round a plate (40 x 28),
+// something of the world raised on it from z 2 on
+static void panelBegin(int back, int frame, int knob) {
+    skBox(0, 0, 0, 40, 28, 2, back);
+    skBox(0, 0, 0, 40, 2, 3, frame); skBox(0, 26, 0, 40, 28, 3, frame); skBox(0, 0, 0, 2, 28, 3, frame); skBox(38, 0, 0, 40, 28, 3, frame);
+    for (int i = 0; i < 4; i++) { int a = i & 1 ? 36 : 0, b = i & 2 ? 24 : 0; skBox(a, b, 0, a + 4, b + 4, 3, frame); skBox(a + 1, b + 1, 3, a + 3, b + 3, 4, knob); }
+}
+static void panelPut(int k) { skPut(-2.4f + k * 1.2f, 0.24f, COUNTER_Z1 + 0.05f, 0, 0.6f); }
+static void forgePanel(int k) {
     skBegin(40, 28, 5);
     int fr = skTint(0x8a7e8c, SK_IRON), rv = skTint(0xe0a040, SK_BRASS), bk = k & 1 ? skInk(0x5c1c1c, 0x8a2c24, SK_GRIT) : skInk(0x2c262e, 0x443a46, SK_IRON);
     int st = skInk(0x8c8894, 0xd8d4dc, SK_IRON), br = skInk(0xb87020, 0xffc850, SK_BRASS), cu = skInk(0xa04420, 0xf08848, SK_BRASS), wd = skInk(0x6a3c22, 0x9a5c34, SK_WOOD);
     int hot = skInk(0xff8020, 0xffd860, SK_FLAT | SK_GLOWS), red = skInk(0xe84418, 0xc82c14, SK_FLAT | SK_GLOWS), pale = skInk(0xfff0a0, 0xffe070, SK_FLAT | SK_GLOWS);
-    skBox(0, 0, 0, 40, 28, 2, bk);
-    skBox(0, 0, 0, 40, 2, 3, fr); skBox(0, 26, 0, 40, 28, 3, fr); skBox(0, 0, 0, 2, 28, 3, fr); skBox(38, 0, 0, 40, 28, 3, fr);
-    for (int i = 0; i < 4; i++) { int a = i & 1 ? 36 : 0, b = i & 2 ? 24 : 0; skBox(a, b, 0, a + 4, b + 4, 3, fr); skBox(a + 1, b + 1, 3, a + 3, b + 3, 4, rv); }
+    panelBegin(bk, fr, rv);
     if (k == 0) {                                                       // crossed hammers
         for (int m = 0; m < 2; m++) {
             float d = m ? -1 : 1;
             skLine(20 - d * 11, 5, 2 + m, 20 + d * 9, 22.5f, 2 + m, 1.1f, wd);
-            skLine(20 + d * 4, 22, 2 + m, 20 + d * 11, 15.5f, 2 + m, 1.9f, st);
+            bar(20 + d * 3.2f, 23, 20 + d * 11.2f, 15, 4.6f, 4.6f, 2 + m, 4 + m, st);
             skBox(20 - (int)(d * 11) - 1, 4, 2, 20 - (int)(d * 11) + 2, 7, 4 + m, br);
         }
         skBox(18, 11, 3, 22, 15, 5, br);
@@ -874,7 +906,7 @@ static void forgePanel(int k, float x) {
         gear(28.0f, 17.5f, 2.6f, 4.8f, 8, 1.9f, 0.2f, 2, 4, cu); gear(28.0f, 17.5f, 0, 1.5f, 0, 0, 0, 2, 5, st);
         skBox(26, 5, 2, 34, 7, 4, st); skBox(24, 4, 2, 26, 8, 5, st);    // a bolt under the small one
     }
-    skPut(x, 0.24f, COUNTER_Z1 + 0.05f, 0, 0.6f);
+    panelPut(k);
 }
 static void roomCrimson(void) {
     static const Stuff LAVA = { SK_COALS | SK_GLOWS, 0xffffff, 0xffffff };
@@ -902,7 +934,7 @@ static void roomCrimson(void) {
     for (int k = 0; k < 24; k++) BEAM(-3.62f + k * 0.32f, 0, 300.03f, -3.54f + k * 0.32f, 0.018f, 300.33f, DIRON, 0.5f);
     doorway(IRON, CPLANK, 0x988a96, 0xd89c3c);
     counter(BASALT, CBRICK, CPLANK, IRON, 0.02f);
-    for (int k = 0; k < 5; k++) forgePanel(k, -2.4f + k * 1.2f);
+    for (int k = 0; k < 5; k++) forgePanel(k);
     BEAM(-3.13f, 0.99f, COUNTER_Z1 + 0.07f, 3.13f, 1.11f, COUNTER_Z1 + 0.12f, IRON, 0.6f);                          // an iron edge on the top
     shelves(CPLANK, IRON, CBRICK, 0x988a96);
 
@@ -1149,6 +1181,67 @@ static void snowView(float a, float b) {                 // pines on a snowy hil
 }
 static void iceLantern(float x, float y, float z) { lamp(x, y, z, H - 0.05f, 0x8a94a4, 0xffd890, true); }
 static const float FL[4][3] = { { -2.6f, 2.72f, 298.6f }, { 2.6f, 2.72f, 298.6f }, { -2.4f, 2.62f, 296.7f }, { 2.4f, 2.62f, 296.7f } };
+static void frostPanel(int k) {
+    skBegin(40, 28, 5);
+    int fr = skTint(0xb89468, SK_BARK), kn = skInk(0xb8ecff, 0xd8f8ff, SK_ICE), bk = k & 1 ? skInk(0x1c4a5c, 0x2c6c84, SK_KNIT) : skInk(0x1c2850, 0x2c3e78, SK_CLOTH);
+    int ice = skInk(0xa0e4ff, 0xe0faff, SK_ICE | SK_GLOWS), sn = skInk(0xe8f4ff, 0xffffff, SK_SNOW), wd = skInk(0x5a3a26, 0x8a5c3c, SK_WOOD), bone = skInk(0xc8a878, 0xf0e0c0, SK_WOOD);
+    int dk = skInk(0x181820, 0x181820, SK_FLAT), gl = skInk(0xfff0b0, 0xfff0b0, SK_FLAT | SK_GLOWS);
+    panelBegin(bk, fr, kn);
+    if (k == 0) {                                                       // a snowflake
+        for (int i = 0; i < 6; i++) {
+            float a = i * 1.0472f + 0.5236f, c = cosf(a), d = sinf(a);
+            skLine(20, 14, 2, 20 + c * 10.5f, 14 + d * 10.5f, 2, 0.8f, ice);
+            for (int t = 0; t < 2; t++) for (int e = -1; e <= 1; e += 2) {
+                float q = t ? 7.5f : 4.5f, l = t ? 3.0f : 3.4f, b = a + e * 0.95f;
+                skLine(20 + c * q, 14 + d * q, 2, 20 + c * q + cosf(b) * l, 14 + d * q + sinf(b) * l, 2, 0.5f, ice);
+            }
+        }
+        oval(20.5f, 14.5f, 2.6f, 2.6f, 2, 4, sn);
+        star(6, 20, 1, 3, sn); star(33, 21, 1, 3, sn); star(7, 7, 1, 3, sn); star(33, 6, 1, 3, sn);
+    } else if (k == 1) {                                                // mountains, pines and the moon
+        int r1 = skInk(0x40587c, 0x7890b4, SK_BLOCK), r2 = skInk(0x587498, 0xa0b8d4, SK_BLOCK), pi = skInk(0x1c5040, 0x348468, SK_LEAF);
+        oval(9, 20.5f, 3.6f, 3.6f, 2, 3, gl); star(17, 23, 1, 3, gl); star(34, 22, 1, 3, gl);
+        peak(15, 4, 14, 11, 2, 3, r1); peak(15, 14, 4, 3, 2, 4, sn); skBox(13, 13, 2, 15, 14, 4, sn); skBox(16, 12, 2, 18, 14, 4, sn);
+        peak(26, 4, 19, 11, 2, 4, r2); peak(26, 17, 6, 3.4f, 3, 5, sn); skBox(23, 15, 3, 25, 17, 5, sn); skBox(26, 14, 3, 28, 17, 5, sn); skBox(29, 16, 3, 30, 17, 5, sn);
+        for (int i = 0; i < 3; i++) {
+            int x = i == 0 ? 6 : i == 1 ? 14 : 34; skBox(x, 3, 3, x + 1, 6, 5, wd);
+            for (int t = 0; t < 3; t++) peak(x, 5 + t * 3, 3, 3.0f - t * 0.6f, 3, 5, pi);
+            skBox(x, 13, 3, x + 1, 15, 5, sn); skBox(x - 2, 9, 4, x, 10, 5, sn); skBox(x + 1, 6, 4, x + 3, 7, 5, sn);
+        }
+        skBox(2, 2, 2, 38, 4, 5, sn);
+    } else if (k == 2) {                                                // a stag
+        int fu = skInk(0x7a4a2c, 0xb47848, SK_FUR), mu = skInk(0xd8b890, 0xe8d0a8, SK_FUR), cl = skInk(0xa82c38, 0xd84850, SK_KNIT);
+        for (int e = -1; e <= 1; e += 2) {
+            float x = 20 + e * 2.2f;
+            skLine(x, 16, 2, x + e * 5, 19, 2, 0.8f, bone); skLine(x + e * 5, 19, 2, x + e * 8.5f, 24, 2, 0.8f, bone);
+            skLine(x + e * 3, 18, 2, x + e * 2.6f, 23.5f, 2, 0.6f, bone); skLine(x + e * 5.5f, 20, 2, x + e * 5.4f, 24.5f, 2, 0.6f, bone);
+            skLine(x + e * 6.5f, 21, 2, x + e * 12, 21.5f, 2, 0.6f, bone); skLine(x + e * 4.5f, 18.6f, 2, x + e * 10.5f, 17, 2, 0.6f, bone);
+            oval(20.5f + e * 6.2f, 14, 2.8f, 1.5f, 2, 3, fu);
+        }
+        oval(20.5f, 6, 6.5f, 3.6f, 2, 3, fu); skBox(15, 3, 2, 26, 6, 4, cl); oval(20.5f, 13, 4.3f, 4.6f, 2, 4, fu); oval(20.5f, 9, 3, 3.6f, 2, 5, mu);
+        skBox(19, 8, 4, 22, 10, 5, dk); skBox(17, 13, 3, 18, 15, 4, dk); skBox(23, 13, 3, 24, 15, 4, dk); skBox(20, 3, 3, 21, 5, 5, gl);
+    } else if (k == 3) {                                                // the one on the hook
+        int f = skInk(0xd86838, 0xffa058, SK_CAP), be = skInk(0xffd8a0, 0xffe8c0, SK_FLAT), wa = skInk(0x3080b0, 0x60c0e0, SK_ICE);
+        for (int i = 0; i < 9; i++) skBox(2 + i * 4, 2, 2, 6 + i * 4, 4 + (i & 1) * 2, 3 + (i & 1), wa);
+        oval(19, 13, 9.5f, 5.2f, 2, 4, f); oval(18, 10.6f, 7, 2.6f, 3, 5, be);
+        for (int i = 0; i < 5; i++) { skBox(8 - i, 13, 2, 9 - i, 15 + i, 3, f); skBox(8 - i, 12 - i, 2, 9 - i, 13, 3, f); }
+        peak(18, 17, 4, 4, 2, 3, f); skBox(15, 6, 2, 19, 9, 3, f);
+        for (int i = 0; i < 3; i++) skBox(12 + i * 4, 12 + (i & 1), 4, 14 + i * 4, 15 + (i & 1), 5, f);
+        skBox(24, 14, 4, 26, 16, 5, sn); skBox(25, 14, 4, 26, 15, 5, dk);
+        skBox(32, 14, 2, 33, 26, 3, bone); skLine(32.5f, 13.5f, 2, 30.5f, 11, 2, 0.6f, kn); skBox(28, 11, 2, 31, 12, 4, kn); skBox(28, 12, 2, 29, 14, 4, kn);
+        star(7, 21, 1, 3, wa); star(28, 21, 1, 3, wa);
+    } else {                                                            // a snow owl on its branch
+        int gr = skInk(0x98a8c0, 0xc0d0e4, SK_FUR), ye = skInk(0xffc830, 0xffd850, SK_FLAT | SK_GLOWS), be = skInk(0xe08828, 0xe08828, SK_FLAT);
+        oval(29, 18, 5.4f, 5.4f, 2, 3, gl); oval(27.4f, 19, 1.2f, 1.2f, 2, 3, bone); oval(31, 16, 1.4f, 1.0f, 2, 3, bone);
+        skBox(5, 5, 2, 35, 7, 4, wd); skLine(29, 6, 2, 33, 10, 2, 0.6f, wd); skBox(6, 7, 2, 14, 8, 4, sn); skBox(24, 7, 2, 34, 8, 3, sn);
+        oval(18.5f, 12, 5.6f, 6, 2, 4, sn); oval(14, 11.5f, 1.8f, 4.6f, 3, 5, gr); oval(23, 11.5f, 1.8f, 4.6f, 3, 5, gr);
+        oval(18.5f, 19, 5.0f, 4.4f, 2, 5, sn); skBox(14, 22, 2, 16, 24, 4, gr); skBox(21, 22, 2, 23, 24, 4, gr);
+        for (int e = 0; e < 2; e++) { int x = 15 + e * 4; skBox(x, 18, 4, x + 3, 21, 5, ye); skBox(x + 1, 19, 4, x + 2, 20, 5, dk); }
+        skBox(18, 16, 4, 19, 18, 5, be); skBox(16, 6, 3, 18, 8, 5, be); skBox(19, 6, 3, 21, 8, 5, be);
+        for (int i = 0; i < 4; i++) skBox(16 + (i & 1) * 2 + i / 2, 10 + i / 2 * 3, 3, 17 + (i & 1) * 2 + i / 2, 11 + i / 2 * 3, 4, gr);
+    }
+    panelPut(k);
+}
 static void roomFrost(void) {
     static const Stuff PLK = { SK_PLANK, 0x9a7050, 0xc09470 };
     floorShades();
@@ -1162,16 +1255,17 @@ static void roomFrost(void) {
     }
     skRug(SKD_RUG, -1.75f, 297.25f, 1.75f, 299.87f);
     doorway(PINED, PLK, 0x5a6070, 0xe0b050);
-    counter(LOGS, PINE, PINE, PINED, 0.04f);
+    counter(LOGS, PINE, PINE, PINED, 0.02f);
     BEAM(-3.13f, 1.0f, COUNTER_Z1 + 0.06f, 3.13f, 1.115f, COUNTER_Z1 + 0.115f, SNOWY, 0.8f);                       // frost on the edge, icicles under it
-    skBegin(48, 9, 2);
+    skBegin(48, 6, 2);
     {
         int c = skInk(0xc8f0ff, 0x8accec, SK_ICE);
         for (int k = 0; k < 12; k++) {
-            int l = 3 + (int)(hsh(k * 7) % 6); skBox(k * 4, 9 - l, 0, k * 4 + 2, 9, 2, c); if (k & 1) skBox(k * 4 + 2, 8, 0, k * 4 + 4, 9, 2, c);
+            int l = 2 + (int)(hsh(k * 7) % 4); skBox(k * 4, 6 - l, 0, k * 4 + 2, 6, 2, c); if (k & 1) skBox(k * 4 + 2, 5, 0, k * 4 + 4, 6, 2, c);
         }
     }
-    skPut(-2.1f, 0.68f, COUNTER_Z1 + 0.085f, 0, 1); skPut(0.02f, 0.68f, COUNTER_Z1 + 0.085f, 0, 1); skPut(2.1f, 0.68f, COUNTER_Z1 + 0.085f, 0, 1);
+    skPut(-2.1f, 0.79f, COUNTER_Z1 + 0.085f, 0, 1); skPut(0.02f, 0.79f, COUNTER_Z1 + 0.085f, 0, 1); skPut(2.1f, 0.79f, COUNTER_Z1 + 0.085f, 0, 1);
+    for (int k = 0; k < 5; k++) frostPanel(k);
     shelves(PINE, PINED, PLK, 0x6a7080);
 
     iceCase(-2.35f, CT, CZ - 0.02f); furHat(-1.55f, CT, CZ, 0.2f, 0xa83038, 0xe8e0d0); bell(-1.05f, CT, CZ + 0.2f, 0xe0b050);
@@ -1380,6 +1474,60 @@ static void terrarium(void) {                            // floor to shoulder: g
     skWallPic(SKD_PIC2, SK_BACK, 4.55f, 1.65f, 0.5f, 0.5f, 0.09f); potPlant(4.5f, 2.42f, 294.75f, 0x6a5a8a, 0x5ab050, 0xff90d0, 4);
 }
 static const float ML[5][3] = { { -2.6f, 2.3f, 298.9f }, { 2.6f, 2.3f, 298.9f }, { 0, 2.5f, 300.5f }, { -2.4f, 2.32f, 296.7f }, { 2.4f, 2.32f, 296.7f } };
+static void sporePanel(int k) {
+    skBegin(40, 28, 5);
+    int fr = skTint(0x8a6a48, SK_BARK), kn = skInk(0x68b848, 0x90e060, SK_MOSS), bk = k & 1 ? skInk(0x2c1c44, 0x4a3070, SK_GRIT) : skInk(0x14342c, 0x28584a, SK_MOSS);
+    int st = skInk(0xc8bc98, 0xf4ecd0, SK_GILL), lf = skInk(0x2c7038, 0x64c050, SK_LEAF), wh = skInk(0xfff4e0, 0xfff8ec, SK_FLAT), dk = skInk(0x1c1420, 0x1c1420, SK_FLAT);
+    int gc = skInk(0x40e8d0, 0x80fff0, SK_FLAT | SK_GLOWS), gp = skInk(0xe070ff, 0xf0a8ff, SK_FLAT | SK_GLOWS), gy = skInk(0xffe070, 0xfff0a0, SK_FLAT | SK_GLOWS);
+    panelBegin(bk, fr, kn);
+    if (k == 0) {                                                       // three that glow
+        static const float M[3][5] = { { 11, 9, 5.4f, 4, 1.2f }, { 29.5f, 11, 5.0f, 4, 1.2f }, { 20.5f, 15, 7.6f, 6.4f, 1.9f } };   // x, cap's foot, cap, how high, stem
+        for (int i = 0; i < 3; i++) {
+            const float* m = M[i]; int z = i == 2 ? 5 : 4, c = i == 0 ? gp : i == 1 ? gy : gc, d = skInk(i == 0 ? 0x8838b0 : i == 1 ? 0xb87820 : 0x188878, i == 0 ? 0xb858e0 : i == 1 ? 0xe8a838 : 0x30c0b0, SK_CAP);
+            skBox((int)(m[0] - m[4]), 3, 2, (int)(m[0] + m[4] + 0.5f), (int)m[1] + 1, z - 1, st); oval(m[0], m[1] + 1, m[2], m[3], 2, z, d);
+            skBox((int)(m[0] - m[2]), (int)(m[1] - m[3]), 2, (int)(m[0] + m[2]) + 1, (int)m[1], z, 0);
+            skBox((int)(m[0] - m[4]), 3, 2, (int)(m[0] + m[4] + 0.5f), (int)m[1], z - 1, st); skBox((int)(m[0] - m[2]) + 1, (int)m[1], 2, (int)(m[0] + m[2]), (int)m[1] + 1, z, c);
+            oval(m[0] - m[2] * 0.4f, m[1] + m[3] * 0.55f, 1.2f, 1.0f, 3, z, c); oval(m[0] + m[2] * 0.35f, m[1] + m[3] * 0.65f, 1.3f, 1.0f, 3, z, c); oval(m[0] + m[2] * 0.05f, m[1] + m[3] * 1.0f, 0.9f, 0.8f, 3, z, c);
+        }
+        for (int i = 0; i < 7; i++) { static const unsigned char S[7][2] = { { 6, 19 }, { 9, 22 }, { 13, 18 }, { 28, 22 }, { 33, 20 }, { 31, 24 }, { 5, 14 } }; skBox(S[i][0], S[i][1], 2, S[i][0] + 1, S[i][1] + 1, 3, i & 1 ? gp : gc); }
+        for (int i = 0; i < 9; i++) skBox(2 + i * 4, 2, 2, 6 + i * 4, 4 + (i * 5 & 3) / 2, 4, kn);
+    } else if (k == 1) {                                                // a snail
+        int sh = skInk(0xa04838, 0xe88858, SK_CAP), sw = skInk(0xffd890, 0xffe8b8, SK_FLAT), bd = skInk(0xa89868, 0xe0d0a0, SK_LEATHER);
+        oval(17, 5.2f, 13, 2.6f, 2, 4, bd); skBox(24, 5, 2, 29, 13, 4, bd); oval(28, 13.5f, 3.4f, 3.0f, 2, 5, bd);
+        skLine(27, 16, 2, 26, 21, 2, 0.5f, bd); skLine(29.5f, 16, 2, 32, 20.5f, 2, 0.5f, bd); oval(26, 21.5f, 1.3f, 1.3f, 2, 4, gy); oval(32.5f, 21.0f, 1.3f, 1.3f, 2, 4, gy);
+        skBox(29, 14, 4, 30, 15, 5, dk);
+        oval(16, 13.5f, 8.6f, 8.2f, 2, 5, sh);
+        for (int i = 0; i < 40; i++) { float a = i * 0.33f, q = 6.8f - i * 0.16f; int x = (int)(16 + cosf(a) * q), y = (int)(13.5f + sinf(a) * q); skBox(x, y, 4, x + 1, y + 1, 5, sw); }
+        for (int i = 0; i < 9; i++) skBox(2 + i * 4, 2, 2, 6 + i * 4, 3 + (i & 1), 4, kn);
+        skLine(35, 3, 2, 35, 10, 2, 0.5f, lf); oval(34, 7.5f, 1.6f, 1, 2, 3, lf); oval(36, 9.5f, 1.4f, 1, 2, 3, lf); star(6, 22, 1, 3, gp); star(20, 23, 1, 3, gc);
+    } else if (k == 2) {                                                // a toadstool someone lives in
+        int cp = skInk(0xa81c28, 0xf04848, SK_CAP), wd = skInk(0x5a3820, 0x906038, SK_WOOD);
+        oval(20.5f, 14, 13.5f, 10.5f, 2, 5, cp); skBox(6, 2, 2, 36, 13, 5, 0);
+        skBox(9, 12, 2, 32, 13, 4, st); skBox(15, 3, 2, 26, 12, 4, st); skBox(14, 3, 2, 27, 5, 4, st);
+        skBox(18, 3, 4, 23, 9, 5, wd); skBox(19, 9, 4, 22, 10, 5, wd); skBox(21, 5, 4, 22, 6, 5, gy); skBox(24, 7, 3, 26, 10, 4, gy); skBox(15, 7, 3, 17, 10, 4, gy);
+        oval(13, 16.5f, 2.2f, 1.7f, 4, 5, wh); oval(21, 19.5f, 2.6f, 2.0f, 4, 5, wh); oval(28.5f, 16.5f, 2.2f, 1.7f, 4, 5, wh); oval(17.5f, 23, 1.4f, 0.9f, 4, 5, wh); oval(26, 22, 1.4f, 1, 4, 5, wh);
+        for (int i = 0; i < 9; i++) if (i != 4) skBox(2 + i * 4, 2, 2, 6 + i * 4, 4 + (i & 1), 4, kn);
+        skBox(18, 2, 2, 23, 3, 5, bk); oval(7, 7, 1.6f, 1.2f, 2, 4, gc); skBox(7, 4, 2, 8, 6, 3, st); oval(33, 8, 1.6f, 1.2f, 2, 4, gp); skBox(33, 4, 2, 34, 7, 3, st);
+    } else if (k == 3) {                                                // a glow moth
+        int w1 = skInk(0x7048c0, 0xb890f8, SK_CLOTH), w2 = skInk(0x4830a0, 0x9068e0, SK_CLOTH), bd = skInk(0x584058, 0xa890a0, SK_FUR);
+        for (int e = -1; e <= 1; e += 2) {
+            oval(20.5f + e * 8, 17.5f, 7.5f, 5.0f, 2, 4, w1); oval(20.5f + e * 5.5f, 9, 5.0f, 4.6f, 2, 3, w2); skLine(20.5f + e * 10, 21, 2, 20.5f + e * 14.5f, 23, 2, 0.8f, w1);
+            oval(20.5f + e * 9.5f, 18, 2.8f, 2.4f, 3, 5, gc); oval(20.5f + e * 9.5f, 18, 1.3f, 1.2f, 4, 5, dk); oval(20.5f + e * 6, 8.5f, 1.8f, 1.7f, 2, 4, gp);
+            skLine(20.5f + e, 21, 2, 20.5f + e * 4.5f, 24.5f, 2, 0.5f, bd); skBox(20 + e * 14, 14, 2, 21 + e * 14, 15, 3, gy); skBox(20 + e * 8, 4, 2, 21 + e * 8, 5, 3, gy);
+        }
+        oval(20.5f, 13, 2.2f, 7.5f, 2, 5, bd); oval(20.5f, 20.5f, 2.4f, 2.2f, 2, 5, bd); skBox(19, 21, 4, 20, 22, 5, gy); skBox(21, 21, 4, 22, 22, 5, gy);
+        for (int i = 0; i < 3; i++) skBox(19, 8 + i * 3, 4, 22, 9 + i * 3, 5, gy);
+    } else {                                                            // a potion on the boil
+        int gs = skInk(0x7cb8b0, 0xc8f0e8, SK_GLASS), li = skInk(0x50d030, 0xa8ff60, SK_FLAT | SK_GLOWS), ck = skInk(0x8a5c38, 0xb88050, SK_WOOD);
+        oval(20.5f, 11, 9, 8, 2, 4, gs); skBox(18, 18, 2, 23, 23, 4, gs); skBox(17, 22, 2, 24, 23, 5, gs); skBox(18, 23, 2, 23, 25, 4, ck);
+        oval(20.5f, 11, 7.6f, 6.6f, 3, 5, li); skBox(12, 13, 4, 30, 19, 5, 0); skBox(13, 13, 3, 28, 18, 4, gs); oval(17, 9, 1.4f, 1.3f, 4, 5, wh); oval(23, 7.5f, 1, 1, 4, 5, wh); oval(21.5f, 11, 1, 1, 4, 5, wh);
+        skBox(14, 14, 4, 15, 17, 5, wh); skBox(15, 17, 4, 16, 18, 5, wh);
+        skBox(9, 2, 2, 32, 4, 4, ck);
+        for (int e = 0; e < 2; e++) { int x = e ? 33 : 7; skLine(x, 3, 2, x + (e ? 1.5f : -1.5f), 14, 2, 0.5f, lf); for (int i = 0; i < 3; i++) oval(x + (i & 1 ? 1.8f : -1.0f), 6 + i * 3.4f, 1.9f, 1.1f, 2, 4, lf); oval(x + (e ? 1.6f : -1.4f), 15.5f, 1.6f, 1.6f, 2, 4, gp); }
+        star(11, 22, 1, 3, li); star(29, 23, 1, 3, li); star(32, 20, 1, 3, gy);
+    }
+    panelPut(k);
+}
 static void roomFungal(void) {
     static const Stuff STONE = { SK_COBBLE, 0x4c4a5a, 0x767286 }, EARTH = { SK_PLASTER, 0x5a4a66, 0x7e6a88 }, LEAFD = { SK_PLANK, 0x7a6a4c, 0xa49468 };
     floorShades();
@@ -1399,13 +1547,14 @@ static void roomFungal(void) {
     }
     skRug(SKD_RUG, -1.75f, 297.2f, 1.75f, 299.82f);
     doorway(FROOT, LEAFD, 0x7a6a50, 0xe0b050); vine(-0.72f, 2.5f, Z1 - 0.2f, 40, 6, 0xff90d0); vine(0.74f, 2.5f, Z1 - 0.2f, 30, 9, 0xffe080);
-    counter(FBARK, FWOOD, FWOOD, FROOT, 0.035f); BEAM(-3.13f, 1.06f, COUNTER_Z1 + 0.05f, 3.13f, 1.115f, COUNTER_Z1 + 0.13f, MOSS, 0.8f);
+    counter(FBARK, FWOOD, FWOOD, FROOT, 0.02f); BEAM(-3.13f, 1.06f, COUNTER_Z1 + 0.05f, 3.13f, 1.115f, COUNTER_Z1 + 0.13f, MOSS, 0.8f);
     for (int k = 0; k < 6; k++) {
         static const int BN[3] = { 0x60e8d8, 0xe890ff, 0xa8f060 };
         if (k & 1) button(-3.0f + k * 1.2f, 0, COUNTER_Z1 + 0.14f, BN[k % 3], k); else toadstool(-3.0f + k * 1.2f, 0, COUNTER_Z1 + 0.16f, 0.42f, 6,
             k == 2 ? 0xc83a40 : 0xd89040, 0xfff0e0, false, k);
     }
-    for (int k = 0; k < 5; k++) vine(-2.4f + k * 1.2f, 1.02f, COUNTER_Z1 + 0.13f, 10 + (int)(hsh(k * 5) % 8), k + 20, k & 1 ? 0xff90d0 : 0xffe080);
+    for (int k = 0; k < 6; k++) vine(-3.0f + k * 1.2f, 1.02f, COUNTER_Z1 + 0.13f, 10 + (int)(hsh(k * 5) % 8), k + 20, k & 1 ? 0xff90d0 : 0xffe080);   // down the posts
+    for (int k = 0; k < 5; k++) sporePanel(k);
     shelves(FWOOD, FROOT, ((Stuff){ SK_MOSS, 0x34503e, 0x527a58 }), 0x7a6a50);
 
     bellJar(-2.4f, CT, CZ, 0x60e8f0, 1); mortar(-1.7f, CT, CZ + 0.1f); sprouts(-1.75f, CT, CZ - 0.25f, 0, 25, 0x8a6444, 3); bell(-1.05f, CT, CZ + 0.22f, 0xd8a848);
@@ -1569,6 +1718,56 @@ static void meteorite(float x, float y, float z, float sc) {
 }
 static const float OX = 0, OY = 2.92f, OZ = 300.35f;      // the orrery's sun
 static const float CL[4][3] = { { -2.55f, 2.35f, 298.9f }, { 2.55f, 2.35f, 298.9f }, { -2.4f, 2.4f, 296.75f }, { 2.4f, 2.4f, 296.75f } };
+static void skyPanel(int k) {
+    skBegin(40, 28, 5);
+    int fr = skInk(0xc89848, 0xf0c868, SK_FILIGREE), kn = skInk(0x80f0ff, 0xb8f8ff, SK_CRYSTAL | SK_GLOWS), bk = k & 1 ? skInk(0x3a2478, 0x5838a8, SK_CLOTH) : skInk(0x141440, 0x24246c, SK_CLOTH);
+    int go = skInk(0xd89028, 0xffe078, SK_BRASS), gg = skInk(0xffc040, 0xffe888, SK_FLAT | SK_GLOWS), wh = skInk(0xfff8e0, 0xffffff, SK_FLAT | SK_GLOWS);
+    int br = skInk(0x9a5010, 0xb87020, SK_FLAT), cy = skInk(0x50c0ff, 0x90e8ff, SK_FLAT | SK_GLOWS), vi = skInk(0xa060f0, 0xd0a0ff, SK_FLAT | SK_GLOWS), si = skInk(0xb0b0d8, 0xf0f0ff, SK_MARBLE);
+    panelBegin(bk, fr, kn);
+    static const unsigned char S[5][5][2] = { { { 5, 21 }, { 34, 22 }, { 6, 6 }, { 34, 7 }, { 7, 14 } }, { { 6, 20 }, { 33, 6 }, { 12, 24 }, { 7, 6 }, { 35, 21 } }, { { 7, 21 }, { 32, 22 }, { 35, 13 }, { 6, 8 }, { 31, 5 } },
+        { { 33, 22 }, { 34, 14 }, { 7, 5 }, { 27, 5 }, { 13, 6 } }, { { 5, 23 }, { 12, 21 }, { 18, 24 }, { 34, 9 }, { 5, 12 } } };
+    for (int i = 0; i < 5; i++) skBox(S[k][i][0], S[k][i][1], 2, S[k][i][0] + 1, S[k][i][1] + 1, 3, i & 1 ? cy : wh);
+    if (k == 0) {                                                       // the sun
+        for (int i = 0; i < 16; i++) {
+            float a = i * 0.3927f, l = i & 1 ? 9.2f : 11.6f; skLine(20.5f + cosf(a) * 7, 14 + sinf(a) * 7, 2, 20.5f + cosf(a) * l, 14 + sinf(a) * l, 2, i & 1 ? 0.5f : 0.8f, i & 1 ? gg : go);
+        }
+        oval(20.5f, 14, 7.2f, 7.2f, 2, 4, go); oval(20.5f, 14, 5.8f, 5.8f, 4, 5, gg);
+        for (int e = 0; e < 2; e++) { int x = 17 + e * 5; skBox(x, 15, 4, x + 2, 17, 5, br); }
+        skBox(18, 11, 4, 23, 12, 5, br); skBox(17, 12, 4, 18, 13, 5, br); skBox(23, 12, 4, 24, 13, 5, br);
+    } else if (k == 1) {                                                // a planet with rings
+        int p1 = skInk(0xd05890, 0xffa8b0, SK_GRIT), p2 = skInk(0x6c2898, 0xa848c0, SK_GRIT);
+        for (int i = 0; i < 64; i++) {                                  // (the ring's far half first)
+            float a = i * 0.09817f, c = cosf(a), d = sinf(a); if (d < 0) continue;
+            for (int q = 0; q < 2; q++) { float x = 20.5f + c * (14.5f - q * 2) + d * 1.0f, y = 14 + c * 4.4f + d * (3.6f - q * 0.7f); skBox((int)x, (int)y, 2, (int)x + 1, (int)y + 1, 3, q ? cy : go); }
+        }
+        oval(20.5f, 14, 7.8f, 7.8f, 2, 4, p1);
+        for (int i = 0; i < 3; i++) for (int x = 13; x < 28; x++) { int y = 9 + i * 4 + (x - 20) / 4; float dx = x + 0.5f - 20.5f, dy = y + 0.5f - 14; if (dx * dx + dy * dy < 56) skBox(x, y, 3, x + 1, y + 1 + (i == 1), 4, p2); }
+        for (int i = 0; i < 64; i++) {
+            float a = i * 0.09817f, c = cosf(a), d = sinf(a); if (d >= 0) continue;
+            for (int q = 0; q < 2; q++) { float x = 20.5f + c * (14.5f - q * 2) + d * 1.0f, y = 14 + c * 4.4f + d * (3.6f - q * 0.7f); skBox((int)x, (int)y, 3, (int)x + 1, (int)y + 1, 5, q ? cy : go); }
+        }
+        oval(33, 22, 1.8f, 1.8f, 2, 4, si);
+    } else if (k == 2) {                                                // the moon and its star
+        oval(18.5f, 14, 10.4f, 10.4f, 2, 4, si); oval(23, 16, 8.8f, 8.8f, 2, 4, 0);
+        oval(11.5f, 13, 1.4f, 1.5f, 3, 4, vi); oval(15, 7, 1.2f, 1, 3, 4, vi); oval(13, 19, 1, 1, 3, 4, vi);
+        star(24, 16, 5, 4, gg); skBox(22, 14, 2, 27, 19, 4, gg); skBox(23, 15, 4, 26, 18, 5, wh); star(31, 10, 2, 3, cy); star(32, 18, 1, 3, wh);
+    } else if (k == 3) {                                                // a comet
+        for (int i = 0; i < 5; i++) {
+            float o = (i - 2) * 1.7f, l = 21 - (i - 2 < 0 ? 2 - i : i - 2) * 4.0f; int c = i == 2 ? wh : i & 1 ? cy : vi;
+            skLine(26 + o * 0.45f, 10 + o * 0.9f, 2, 26 + o * 0.45f - l * 0.9f, 10 + o * 0.9f + l * 0.52f, 2, i == 2 ? 0.9f : 0.7f, c);
+        }
+        oval(27, 10, 5, 5, 2, 4, cy); oval(27.5f, 9.6f, 3.6f, 3.6f, 4, 5, wh); star(12, 10, 2, 3, gg); star(31, 19, 2, 3, gg);
+    } else {                                                            // a telescope
+        int bl = skInk(0x2c3c98, 0x6078e0, SK_IRON);
+        for (int e = -1; e <= 1; e++) skLine(18.5f, 11, 2, 18.5f + e * 6.5f, 2.6f, 2, 0.7f, go);
+        bar(8, 7.4f, 15, 11, 2.6f, 2.6f, 2, 4, si); bar(6.8f, 6.8f, 8.8f, 7.8f, 4, 4, 2, 5, go);                       // eyepiece, two tubes, rings, the lens
+        bar(14.5f, 10.8f, 23, 15.2f, 4.2f, 4.6f, 2, 5, bl); bar(22, 14.7f, 30, 18.8f, 6.2f, 7, 2, 5, bl);
+        bar(13.8f, 10.4f, 15.2f, 11.1f, 5, 5, 2, 5, go); bar(21.6f, 14.5f, 23, 15.2f, 7.2f, 7.2f, 2, 5, go); bar(29.4f, 18.5f, 31, 19.3f, 8.4f, 8.4f, 2, 5, go); bar(31, 19.3f, 31.9f, 19.8f, 6, 6, 2, 4, cy);
+        oval(18.5f, 11.4f, 1.8f, 1.8f, 2, 5, go);
+        star(35, 23, 1, 4, wh); star(9, 19, 2, 3, gg); star(33, 10, 1, 3, cy); star(21, 22, 1, 3, gg);
+    }
+    panelPut(k);
+}
 static void roomCelestial(void) {
     static const Stuff SKYW = { SK_STARS, 0xd8d0f0, 0xffffff }, DOORW = { SK_PLANK, 0x4a4490, 0x6e68c0 }, SHLF = { SK_WOOD, 0x6a5088, 0x9a7cb8 };
     floorShades();
@@ -1587,13 +1786,7 @@ static void roomCelestial(void) {
     skRug(SKD_RUG, -1.75f, 297.25f, 1.75f, 299.87f);
     doorway(GOLD, DOORW, 0xe0b450, 0xfff0b0);
     counter(MARB, NIGHT, MARBL, GOLD, 0.02f);
-    { static const float C[5][4][2] = { { { 0.1f, 0.2f }, { 0.35f, 0.45f }, { 0.55f, 0.3f }, { 0.75f, 0.5f } }, { { 0.1f, 0.45f }, { 0.3f, 0.2f }, { 0.55f, 0.25f },
-        { 0.75f, 0.42f } }, { { 0.12f, 0.15f }, { 0.3f, 0.35f }, { 0.52f, 0.5f }, { 0.75f, 0.3f } }, { { 0.1f, 0.3f }, { 0.3f, 0.5f }, { 0.5f, 0.2f },
-        { 0.75f, 0.35f } }, { { 0.1f, 0.5f }, { 0.35f, 0.3f }, { 0.6f, 0.48f }, { 0.72f, 0.18f } } };
-      for (int k = 0; k < 5; k++) { skBegin(26, 17, 2); int l = skInk(0xc8a860, 0xc8a860, SK_FLAT | SK_GLOWS), s = skInk(0xfff8d8, 0xffffff, SK_FLAT | SK_GLOWS);   // a constellation on every panel
-        for (int i = 0; i < 3; i++) skLine(C[k][i][0] * 28, C[k][i][1] * 28, 0, C[k][i + 1][0] * 28, C[k][i + 1][1] * 28, 0, 0.5f, l);
-        for (int i = 0; i < 4; i++) { int a = (int)(C[k][i][0] * 28), b = (int)(C[k][i][1] * 28); skBox(a - 1, b - 1, 0, a + 2, b + 2, 2, s); }
-        skPut(-2.4f + k * 1.2f, 0.27f, COUNTER_Z1 + 0.035f, 0, 1); } }
+    for (int k = 0; k < 5; k++) skyPanel(k);
     BEAM(-3.13f, 1.02f, COUNTER_Z1 + 0.09f, 3.13f, 1.08f, COUNTER_Z1 + 0.115f, FILI, 0.5f);
     shelves(SHLF, GOLD, NIGHT, 0xe0b450);
 
@@ -1688,7 +1881,7 @@ static void liveCelestial(void) {
 // ===================================================================
 static void (*const ROOMS[5])(void) = { roomHaven, roomCrimson, roomFrost, roomFungal, roomCelestial };
 static void (*const LIVE[5])(void)  = { liveHaven, liveCrimson, liveFrost, liveFungal, liveCelestial };
-#define ROOM_QUADS 14600                               // the biggest is 14,100
+#define ROOM_QUADS 16200                               // the biggest (Fungal) is 15,900
 #define SLICE_QUADS 1500                               // built per frame while the screen is black
 static MeshLayer LAYER;
 static int  layerKey = -1;                             // what LAYER holds
