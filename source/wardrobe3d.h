@@ -67,7 +67,7 @@ enum { W3_DS_MYCELITE, W3_DS_VENOM, W3_DS_BLOOM, W3_DS_ASTRAL, W3_DS_NEBULA, W3_
 
 // Builds look into m (appends quads; m->cap must be big enough, see W3_MAX_QUADS).
 // Returns false when it ran out of room.
-#define W3_MAX_QUADS 6200    // heaviest look (Spore, Wizard Hat, Mycelium Mantle, Starforge Drill): 4677, and its far copy
+#define W3_MAX_QUADS 6200    // heaviest look (Spore, Wizard Hat, Mycelium Mantle, Starforge Drill): 4677, 5808 with its far copy
 bool wardrobe3dBuild(VoxMesh* m, W3Model* out, const int look[4]);
 // The same figure at half the resolution for far away (about a fifth of the faces; its tool is left
 // out: draw the full one), appended to m. The parts turn round the same points.

@@ -984,7 +984,7 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     partBegin(-15, HY0 - 18, -13, 15, HY0 + 25, 17);
     buildHead();
     if (hatCoversTop()) {               // the hat hides the top of the head: clear it so hair can't poke through
-        static const signed char CUT[W3_NUM_HATS] = { -4, 0, -3, -4, -4, -3, 0, -3, -3, 0, -3, -4, -4, -4, -4, -4, -4, 0 };
+        static const signed char CUT[W3_NUM_HATS] = { -4, 0, -3, -4, -4, -4, 0, -3, -3, 0, -3, -4, -4, -4, -4, -4, -4, 0 };
         for (int y = HTOP + CUT[HAT]; y < HY0 + 25; y++) for (int z = -13; z < 17; z++) for (int x = -15; x < 15; x++)
             if ((x + 0.5f) * (x + 0.5f) + (z + 0.5f) * (z + 0.5f) <= 11.6f * 11.6f) V(x, y, z, 0);
     }

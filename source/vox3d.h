@@ -88,6 +88,7 @@ typedef struct {
     float sweepDir[3], sweepPos, sweepW;    // the glint: a band across the tool at sweepPos along sweepDir (model voxels); sweepW 0 = none
     int   detail;                       // the most detail allowed (voxDraw picks it by size on screen): 2 = sharp
                                         // tiles + shine per corner, 1 = soft tiles + shine per face, 0 = plain colors
+    bool  faceShine;                    // shine per face even up close (whole outfits: hundreds of small faces)
 } VoxMatFx;
 void voxMatFx(const VoxMatFx* fx);
 

@@ -74,7 +74,7 @@ static void buildMiner(MinerModel* M, const int look[4]) {
 
 // Figures farther than this from the camera (co-op partners across the plaza, the title's crowd) are
 // drawn from the half-resolution copy, made the first time one is that far. So are closer ones when
-// the frame's batch is nearly full (four heavy outfits side by side), or parts of them would be missing
+// the frame's batches are nearly full (four heavy outfits side by side), or parts would be missing
 #define MINER_FAR 5.5f
 static bool drawFar;
 static void farMiner(MinerModel* M) {
@@ -499,6 +499,7 @@ static void clothFx(int frame) {
         fx.sweepW = 3.5f; fx.sweepPos = -16.0f + 48.0f * (ph / 40.0f);
     }
     fx.detail = c3Detail == C3_DETAIL_LOW ? 1 : 2;
+    fx.faceShine = true;
     voxMatFx(&fx);
 }
 
@@ -629,12 +630,15 @@ void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]) {
     memcpy(sparkEye, camEye, sizeof sparkEye);
     MinerModel* M = minerFor(p->look);
     float dx = p->x - camEye[0], dy = p->y + 1.0f - camEye[1], dz = p->z - camEye[2];
-    int room = MESH_CAP[TEX_MISC] - meshQuadCount(TEX_MISC) - 1000;             // (1000: pets, portals, sparks after it)
-    if (dx * dx + dy * dy + dz * dz > MINER_FAR * MINER_FAR || M->mesh.n * 6 / 10 > room) farMiner(M);   // (about half its faces look at you)
+    const int need = M->mesh.n * 6 / 10, spare = 1000;                          // (about half its faces look at you; pets, portals, sparks come after it)
+    bool tight = meshQuadCount(TEX_MISC) + need + spare > MESH_CAP[TEX_MISC];
+    if (tight && meshQuadCount(TEX_VOXW) + need + spare <= MESH_CAP[TEX_VOXW]) { voxSetBatch(TEX_VOXW); tight = false; }   // (a full shop: the town's batch, same texture)
+    if (tight || dx * dx + dy * dy + dz * dz > MINER_FAR * MINER_FAR) farMiner(M);
     VoxXf base; voxXfIdent(&base);
     voxXfTrans(&base, p->x, p->y, p->z); voxXfRotY(&base, p->yaw); voxXfScale(&base, W3_PX);
     minerDraw(M, p, &base, false);
     drawFar = false;
+    voxSetBatch(TEX_MISC);
 }
 
 // ===================================================================

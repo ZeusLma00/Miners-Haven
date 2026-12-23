@@ -253,8 +253,8 @@ static float shadeFor(const float n[3]) {
 // ===================================================================
 //  Materials (vox3d.h): the crafted tools' surfaces
 // ===================================================================
-static const VoxMatFx MFX_STILL = { 0.0f, { 0, 0, 0 }, 0.0f, 0.0f, 2 };
-static VoxMatFx MFX = { 0.0f, { 0, 0, 0 }, 0.0f, 0.0f, 2 };
+static const VoxMatFx MFX_STILL = { 0.0f, { 0, 0, 0 }, 0.0f, 0.0f, 2, false };
+static VoxMatFx MFX = { 0.0f, { 0, 0, 0 }, 0.0f, 0.0f, 2, false };
 void voxMatSet(int slot, const VoxMat* m) { if (slot >= 2 && slot < VOX_MATS && m) MATS[slot] = *m; }
 const VoxMat* voxMatGet(int slot) { return slot >= 2 && slot < VOX_MATS && MATS[slot].model ? &MATS[slot] : NULL; }
 void voxMatFx(const VoxMatFx* fx) { MFX = fx ? *fx : MFX_STILL; }
@@ -291,15 +291,15 @@ static unsigned qhash(unsigned n) { n ^= n >> 15; n *= 0x2c1b3c6du; n ^= n >> 12
 // repeats a handful of colors over hundreds of quads): its flat color for each of the six face
 // directions, the color its reflections take, and how strong they, the glint and a flash are
 // (whole = the finished color of a face direction, when nothing changes along it: bit per direction in have)
-// quick = once a direction's color is known, its other quads need nothing but their place on the
-// tile (from ub, vb, k16 uv a voxel): voxDraw writes them straight out
+// quick = every quad facing the same way has one color (matWhole), and needs nothing else but its
+// place on the tile (from ub, vb, k16 uv a voxel): voxDraw writes them straight out
 typedef struct { float flat[6][3], tint[3], shine, glintK, flashK, waveK, whole[6][3], ub, vb, k16; unsigned stamp, have; bool quick; } MatCol;
 static MatCol   mcol[256];
 static unsigned mcolDraw;
 static float    dirE[6], dirRy[6], dirRk[6];   // reflections per face direction, seen from the model's middle
 static unsigned dirDraw;
 
-static void matPrep(MatCol* o, const VoxMat* m, const VoxCol* col, const float light[3], int texLod, const float wn[6][3]) {
+static void matPrep(MatCol* o, const VoxMat* m, const VoxCol* col, const float light[3], int texLod, const float wn[6][3], bool oneShine) {
     float kr = col->r * (1.0f / 255.0f), kg = col->g * (1.0f / 255.0f), kb = col->b * (1.0f / 255.0f);
     float base[3] = { kr * m->inv[0], kg * m->inv[1], kb * m->inv[2] };
     float invGray = m->invGray;
@@ -331,7 +331,17 @@ static void matPrep(MatCol* o, const VoxMat* m, const VoxCol* col, const float l
     o->waveK = m->pulseLen > 0.0f ? 6.2831853f / m->pulseLen : 0.0f;
     const float du = texLod == 2 ? m->du : m->mdu, in = 0.03f / TX_MISC_SIZE;      // (as in matQuad)
     o->ub = (texLod == 2 ? m->u0 : m->mu0) + in; o->vb = (texLod == 2 ? m->v0 : m->mv0) - du + in; o->k16 = (du - 2.0f * in) * (1.0f / 16.0f);
-    o->quick = texLod > 0 && !m->decal && m->twinkle <= 0.0f && !(self && m->pulse > 0.0f) && model != VM_AURORA && !(MFX.sweepW > 0.0f && m->glint > 0.0f);
+    o->quick = texLod > 0 && !m->decal && m->twinkle <= 0.0f && !(self && m->pulse > 0.0f) && model != VM_AURORA && model != VM_IRID && !(MFX.sweepW > 0.0f && m->glint > 0.0f)
+            && (oneShine || m->sheen <= 0.0f || model == VM_GLOW);
+}
+// The one color of a quick material's faces in direction d (as matQuad works it out for a whole face); e = the reflection there
+static void matWhole(MatCol* o, const VoxMat* m, int d, float e) {
+    float sh = m->sheen > 0.0f && m->model != VM_GLOW ? (m->model == VM_GEM ? e * e * 1.6f : e) * o->shine : 0.0f;
+    for (int i = 0; i < 3; i++) {
+        float c = o->flat[d][i] + o->tint[i] * sh;
+        o->whole[d][i] = c < 0.0f ? 0.0f : c > 2.0f ? 2.0f : c;
+    }
+    o->have |= 1u << d;
 }
 static void dirPrep(const VoxXf* xf, const float wn[6][3]) {
     float v[3] = { xf->t[0] - eyeX, xf->t[1] - eyeY, xf->t[2] - eyeZ };
@@ -506,6 +516,7 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
     bool perDir = ppv < 4.0f || MFX.detail < 2;         // (low detail: always)
     if (texLod > MFX.detail) texLod = MFX.detail;
     if (shineLod > MFX.detail) shineLod = MFX.detail;
+    if (MFX.faceShine && shineLod > 1) { shineLod = 1; perDir = true; }
     bool mats = texLod > 0 || shineLod > 0;             // (far off: plain colors)
     if (++mcolDraw == 0) { for (int i = 0; i < 256; i++) mcol[i].stamp = 0; mcolDraw = 1; }
     if (U8F[255] == 0.0f) for (int i = 0; i < 256; i++) U8F[i] = i / 255.0f;
@@ -549,8 +560,10 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
         int g = col->glow, model = g >= 2 ? MATS[g].model : 0;
         if (model && mats) {
             MatCol* mc = &mcol[q->col];
-            if (mc->stamp != mcolDraw) { matPrep(mc, &MATS[g], col, light, texLod, wn); mc->stamp = mcolDraw; }
-            if (mc->quick && (mc->have >> d & 1)) {         // most of a figure's quads: this color facing this way is known
+            if (mc->stamp != mcolDraw) { matPrep(mc, &MATS[g], col, light, texLod, wn, shineLod == 0 || (shineLod == 1 && perDir)); mc->stamp = mcolDraw; }
+            if (perDir && shineLod == 1 && dirDraw != mcolDraw) { dirPrep(xf, wn); dirDraw = mcolDraw; }
+            if (mc->quick) {                                // most of a figure's quads
+                if (!(mc->have >> d & 1)) matWhole(mc, &MATS[g], d, shineLod == 1 ? dirE[d] : 0.62f);
                 float sh = MATS[g].shift, tu = p0[u] + sh, tv = p0[v] + sh, k16 = mc->k16;
                 tu -= (float)((int)(tu * (1.0f / 16.0f) + 1024.001f) - 1024) * 16.0f;
                 tv -= (float)((int)(tv * (1.0f / 16.0f) + 1024.001f) - 1024) * 16.0f;
@@ -570,7 +583,6 @@ void voxDraw(const VoxMesh* m, int q0, int q1, const VoxXf* xf, const VoxCol* pa
                 continue;
             }
             float p[4][3] = { { x, y, z }, { x + ux, y + uy, z + uz }, { x + ux + vx, y + uy + vy, z + uz + vz }, { x + vx, y + vy, z + vz } };
-            if (perDir && shineLod == 1 && dirDraw != mcolDraw) { dirPrep(xf, wn); dirDraw = mcolDraw; }
             matQuad(&MATS[g], mc, q, k, p, wn[d], texLod, shineLod, perDir, o);
             for (int i = 0; i < 4; i++) o[i].z -= oz;
             if (!run) putQuad(o);

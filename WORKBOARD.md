@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.8.2: clothes and hats refresh | claude | `claude/project-thread-dfwpwm` | wardrobe3d.c/.h, hats3d.h, outfits3d.h, actors3d.c, toolmat3d.c/.h, vox3d.c/.h, scenery.c (2D miner) | Dec 23 |
 
 ## Up next (unclaimed)
 

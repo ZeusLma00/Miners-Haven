@@ -229,7 +229,7 @@ static void buildHat(void) {
         else B(-1, E(4), -10, 1, E(10), -9, KH(2));
         if (!CAPPED) for (int z = -3; z < 11; z++) for (int x = -11; x < 11; x++) {                // mail to the shoulders, a wavy gold hem
             float d = sq4(x, z);
-            if (d < 9.3f || d > 10.4f) continue;
+            if (d < 9.3f || d > 10.4f || (CH == CH_NOVA && z > 3)) continue;      // (Nova's hair falls over it)
             int s = abs(z) > abs(x) ? x : z, y0 = T - 16 + (z < 1 ? (1 - z) * 2 : 0) + (((s + 40) >> 1) & 1);
             B(x, y0, z, x + 1, T - 5, z + 1, KH(7)); V(x, y0, z, KH(3));
         }
@@ -473,7 +473,7 @@ static void buildHat(void) {
             int s = abs(z) > abs(x) ? x : z, v = y - T;
             if (y < T - 3) { V(x, y, z, y == T - 5 ? KH(1) : KH(2)); continue; }
             int m = (s + 48 + (v > 0 ? 3 : 0)) % 6;                                    // two rows of big dots
-            if (v >= -2 && v < 3 && v != 0 && m < 2) V(x, y, z, KH(2));
+            if (v >= -2 && v < 3 && v != 0 && m < 2 && z < 6) V(x, y, z, KH(2));
         }
         static const char* const STAR[9] = { "....g....", "....g....", "...ggg...", "ggggggggg", ".ggggggg.", "..ggggg..", "..ggggg..", ".ggg.ggg.", ".g.....g." };
         Art('z', -11, 1, -4, T + 4, STAR, 9, KH(0)); Art('z', -12, 1, -4, T + 4, (const char* const[]){ "", "", "....g....", "...ggg...", "..ggggg..", "...ggg...", "...g.g..." }, 7, KH(0));
