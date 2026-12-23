@@ -24,7 +24,7 @@ static float cl(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 // ===================================================================
 enum { K_LIT, K_GLOW, K_NIGHT };              // lit like the town / always lights itself / lights itself at night
 typedef struct { float lo[3], hi[3], night[3], uvs; unsigned char tex, kind, rot, over; } Ink;
-#define MAX_INK 48
+#define MAX_INK 256                           // as many as a voxel can name (one byte)
 static Ink inks[MAX_INK];
 static int nInk, W;                           // W: the world being built
 // the textures' average colors, so an ink comes out the color it says
@@ -54,7 +54,18 @@ static void rgbOf(int c, const unsigned char* av, float out[3]) {
     }
 }
 static int ink(int lo, int hi, int tex, float uvs, int rot, int kind, int night) {      // 0xRRGGBB
-    if (nInk >= MAX_INK) return MAX_INK - 1;
+    if (nInk >= MAX_INK) {                                        // full: the ink most like it
+        const unsigned char* av = texAvg(tex);
+        float want[3], best = 1e9f;
+        int at = 0;
+        rgbOf(lo, av, want);
+        for (int i = 1; i < MAX_INK; i++) {
+            float d = (inks[i].tex != tex) * 100.0f + (inks[i].kind != kind) * 10.0f;
+            for (int j = 0; j < 3; j++) d += fabsf(inks[i].lo[j] - want[j]);
+            if (d < best) { best = d; at = i; }
+        }
+        return at;
+    }
     Ink* k = &inks[nInk];
     const unsigned char* av = texAvg(tex);
     rgbOf(lo, av, k->lo); rgbOf(hi, av, k->hi); rgbOf(night, NULL, k->night);
@@ -70,7 +81,7 @@ static int cn(int day, int night)    { return ink(day, day, TEX_MISC, 0, 0, K_NI
 
 // An ink painted ONTO another one (spots, cracks, stars): the surface under it stays in one piece, and
 // the marks are laid just over it. Far fewer quads than cutting the surface up round every mark
-static int on(int mark, int base)    { inks[mark].over = (unsigned char)base; return mark; }
+static int on(int mark, int base)    { if (nInk < MAX_INK) inks[mark].over = (unsigned char)base; return mark; }
 
 // ===================================================================
 //  Shapes on vox3d's scratch grid (x = toward the plaza, y = up, z = south)

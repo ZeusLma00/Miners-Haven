@@ -1077,11 +1077,12 @@ static void buildDust(void) {
 //    0-25   the shock front crosses the floor, shatters the crystals, blows out the torches
 //    5-70   the fireball climbs, cools from white to orange to soot, hits the roof and rolls
 //           along it both ways down the hall; rubble with smoke trails, sparks that bounce
-//    40-120 black smoke rolls over the camera, roof stones fall, embers drift, cracks glow
-//    112-   starlight swells inside the smoke until it swallows the screen (main.c's white)
+//    40-100 black smoke rolls over the camera, roof stones fall, embers drift, cracks glow
+//    64-    as the fire dies a star lights up inside it and swells until it swallows the screen (main.c's white).
+//           (chase: no standing around waiting for it)
 //  The fire really lights the hall: r3BlastLight below.
 // ===================================================================
-#define BLAST_LAST  176                                         // main.c's screen is solid white from here on
+#define BLAST_LAST  132                                         // main.c's screen is solid white from here on
 #define BLAST_Y     2.6f                                        // where the light sits
 static const Tile T_SPARK = { R3T_SPARK_X, R3T_SPARK_Y, 8, 32 };
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
@@ -1097,7 +1098,7 @@ static bool blownOut(float x, float z) {                       // torches: out o
 static float fireNow(float t, float col[3]) {
     float k = t < 6 ? 1 : 0.16f + 0.84f * expf(-(t - 6) / 34.0f);
     k *= 0.93f + 0.07f * sinf(t * 0.9f) * sinf(t * 0.37f + 1.0f);
-    float w = expf(-t / 12.0f), s = smooth(112, 150, t);         // white at first; starlight at the end
+    float w = expf(-t / 12.0f), s = smooth(68, 106, t);         // white at first; starlight at the end
     col[0] = 1.0f;
     col[1] = 0.46f + 0.46f * w - 0.10f * clamp01(t / 110.0f);
     col[2] = 0.13f + 0.72f * w;
@@ -1514,7 +1515,7 @@ static void buildBlast(void) {
         k = 0.34f * fk;
         float c[3] = { k * fc[0], k * fc[1], k * fc[2] };
         glare(T_GLOW, firey, 10.0f, c);
-        float s = smooth(108, 156, t);
+        float s = smooth(64, 112, t);
         if (s > 0) {
             float a[3] = { 1.5f * s, 1.25f * s, 1.9f * s }, b[3] = { 1.9f * s, 1.8f * s, 1.9f * s };
             glare(T_GLOW, 2.4f, 2.0f + 15.0f * s, a);

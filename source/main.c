@@ -539,14 +539,14 @@ static float roomX = 160.0f, roomY = 220.0f;
 static int   roomPrompt = PROMPT_NONE;
 static bool  promptCooldown;
 static int   fxTimer;                  // rebirth explosion timeline (0 = not running)
-// The rebirth blast timeline (chase #41): flash, 2.5 s of the blast tearing through the
-// Rebirth Room (room3d.c buildBlast), fade to white, white to black, reborn, fade back in.
+// The rebirth blast timeline (chase #41): flash, the blast tearing through the Rebirth Room
+// (room3d.c buildBlast), a star swelling out of the dying fire, all white at 2.2 s (chase: 2.5 s at most), white to black, reborn, fade back in.
 // Its sound (renderRebirthBlast) runs 5 s, so the last rumble dies as you come back.
-#define FX_WHITE   150                   // start fading to white
-#define FX_BLACK   176                   // fully white: start fading to black (room3d.c BLAST_LAST)
-#define FX_REBIRTH 200                   // fully black: the rebirth happens here
-#define FX_FADEIN  224
-#define FX_END     284
+#define FX_WHITE   106                   // start fading to white
+#define FX_BLACK   132                   // fully white: start fading to black (room3d.c BLAST_LAST)
+#define FX_REBIRTH 156                   // fully black: the rebirth happens here
+#define FX_FADEIN  180
+#define FX_END     240
 
 static int  holdTimer;
 static int  frameCount;
@@ -6831,7 +6831,7 @@ static bool depthWanted(void) {
 static void cameraTick(u32 kDown, u32 kHeld, circlePosition cp) {
     if (townInputAge < 100000) townInputAge++;
     if (mineTapAge < 100000) mineTapAge++;
-    if ((kDown & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT | KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL))
+    if ((kDown & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT | KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_SELECT))   // (any button: players can move them)
         || (kHeld & (KEY_DLEFT | KEY_DRIGHT)) || cp.dx < -30 || cp.dx > 30)
         townInputAge = 0;
     if (kHeld & KEY_TOUCH) mineTapAge = 0;
