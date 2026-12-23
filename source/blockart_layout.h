@@ -74,7 +74,7 @@ static inline float seamMix(float t) {        // t = 0..1 along the way: how muc
 int  mineLeadsTo(int cave, int floor, int* last);
 // What the 3D view shows this frame (cave3d.c): the cave type round the eye, and the change of cave
 // type in or near view, if any: secA turns into secB (secA = -1: none) from z0 down, over len blocks.
-// These walls are the ones that move. now: it's in view, have the seam walls ready when this returns
-// (else they're worked out a piece a frame, ahead of time).
-void blockArtView(int secEye, int secA, int secB, int z0, int len, float eyeZ, bool now);
+// These walls are the ones that move. hurry 2: it's in view, have the seam walls ready when this returns;
+// 0: they're worked out a piece a frame, ahead of time; 1: two pieces (riding the cart).
+void blockArtView(int secEye, int secA, int secB, int z0, int len, float eyeZ, int hurry);
 const char* mineSectionName(int section);

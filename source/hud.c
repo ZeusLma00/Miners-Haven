@@ -29,7 +29,7 @@ static const struct { const char* key; short icon; char kind; } NOTES[] = {
     { "Only the", UI_IC_TENT, N_NO }, { "*is already at", UI_IC_CROSS, N_NO }, { "A stronger", UI_IC_POTION, N_NO },
     { "Achievement", UI_IC_TROPHY, N_BIG }, { "BOSS", UI_IC_SKULL, N_BIG }, { "FIGHT!", UI_IC_SKULL, N_BIG }, { "TIME'S UP", UI_IC_CLOCK, N_PLAIN },
     { "GOLDEN FLOOR", UI_IC_STAR, N_BIG }, { "REBORN", UI_IC_STAR, N_BIG }, { "Quest complete", UI_IC_SCROLL, N_BIG }, { "BIG JOB", UI_IC_SCROLL, N_BIG },
-    { "Quest reward", UI_IC_COIN, N_BIG }, { "New quests", UI_IC_SCROLL, N_PLAIN }, { "While you were", UI_IC_COIN, N_BIG }, { "MAX COMBO", UI_IC_BOLT, N_BIG },
+    { "Quest reward", UI_IC_COIN, N_BIG }, { "New quests", UI_IC_SCROLL, N_PLAIN }, { "While you were", UI_IC_COIN, N_BIG },
     { "NEW ", UI_IC_FISH, N_BIG }, { "DRIP", UI_IC_CHAIN, N_BIG }, { "Drip Log", UI_IC_CHAIN, N_BIG }, { "Fish Log", UI_IC_FISH, N_BIG },
     { "MASTER ANGLER", UI_IC_FISH, N_BIG }, { "Something FLASHY", UI_IC_HOOK, N_BIG }, { "*fish caught", UI_IC_FISH, N_BIG },
     { "GOLD RUSH", UI_IC_COIN, N_BIG }, { "METEOR", UI_IC_METEOR, N_BIG }, { "EMBER", UI_IC_FLAME, N_BIG }, { "AURORA", UI_IC_AURORA, N_BIG },
@@ -37,7 +37,7 @@ static const struct { const char* key; short icon; char kind; } NOTES[] = {
     { "Forged", UI_IC_PICK, N_BIG }, { "New look", UI_IC_SHIRT, N_BIG }, { "New for your pets", UI_IC_PAW, N_BIG }, { "You adopted", UI_IC_PAW, N_BIG },
     { "*and learned", UI_IC_PAW, N_BIG }, { "*chest", UI_IC_CHEST, N_BIG },
     { "Sold", UI_IC_COIN, N_PLAIN }, { "Mine cart", UI_IC_CART, N_PLAIN }, { "Cart", UI_IC_CART, N_PLAIN }, { "All aboard", UI_IC_CART, N_PLAIN },
-    { "*the cart", UI_IC_CART, N_PLAIN }, { "*Mine Cart", UI_IC_CART, N_PLAIN }, { "Teleported", UI_IC_HOUSE, N_PLAIN }, { "Waiting for", UI_IC_COOP, N_PLAIN },
+    { "*the cart", UI_IC_CART, N_PLAIN }, { "*Mine Cart", UI_IC_CART, N_PLAIN }, { "Waiting for", UI_IC_COOP, N_PLAIN },
     { "Entered", UI_IC_GLOBE, N_PLAIN }, { "*went to", UI_IC_GLOBE, N_PLAIN }, { "*took everyone", UI_IC_GLOBE, N_PLAIN }, { "Digging", UI_IC_PICK, N_PLAIN },
     { "*Star Shard", UI_IC_STAR, N_PLAIN }, { "*potion", UI_IC_POTION, N_PLAIN }, { "*Potion", UI_IC_POTION, N_PLAIN }, { "*brew", UI_IC_POTION, N_PLAIN },
     { "*minutes", UI_IC_POTION, N_PLAIN }, { "*ingredients", UI_IC_POTION, N_PLAIN }, { "*fish", UI_IC_FISH, N_PLAIN }, { "*merchant", UI_IC_TENT, N_PLAIN },
@@ -309,8 +309,8 @@ void hudDrawTimer(float x, float y, float w, int icon, const char* title, u32 co
     uiGlow(x + 15, y + 15, 16, color, 0.5f + 0.15f * sinf(uiFrame() * 0.08f));
     uiIcon(icon, x + 7, y + 7, 1.0f, 1.0f);
     uiTextFit(UI_LEFT, x + 27, y + 2, 0.44f, w - 33, color, "%s", title);
-    uiText(UI_LEFT, x + 27, y + 16, 0.36f, uiCol(UIC_TEXT), "%s", what);
-    uiText(UI_RIGHT, x + w - 7, y + 16, 0.36f, secs < 10 && uiFrame() / 15 % 2 ? uiCol(UIC_BAD) : uiCol(UIC_DIM), "%d:%02d", secs / 60, secs % 60);
+    float tw = uiText(UI_RIGHT, x + w - 7, y + 16, 0.36f, secs < 10 && uiFrame() / 15 % 2 ? uiCol(UIC_BAD) : uiCol(UIC_DIM), "%d:%02d", secs / 60, secs % 60);
+    uiTextFit(UI_LEFT, x + 27, y + 16, 0.36f, w - 39 - tw, uiCol(UIC_TEXT), "%s", what);   // never into the time
     rect(x + 6, y + 30, w - 12, 2, rgba(0, 0, 0, 170));
     rect(x + 6, y + 30, floorf((w - 12) * (left < 0 ? 0 : left > 1 ? 1 : left)), 2, color);
 }

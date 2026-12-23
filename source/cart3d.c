@@ -143,7 +143,7 @@ static void buildCart(void) {
 // ===================================================================
 enum { CS_HOME, CS_UP, CS_UNLOAD, CS_DOWN, CS_CALL, CS_RIDE };
 static struct {
-    bool  init, sawHidden;
+    bool  init;
     int   state, t, legT;
     float z, z0, z1, lastZ;
     float wheel, tilt;
@@ -154,15 +154,20 @@ static struct {
     float fill;                  // heap shown while it waits (smoothed)
 } C;
 
-bool cart3dShown(const C3State* s) { return s->hasCart || s->partnerCart; }
+// Every 25 floors deeper it rolls faster (chase, Dec 23), so a ride stays a few
+// seconds however long the tunnel gets: blocks per frame on the open stretch
+float cart3dTopSpeed(const C3State* s) { return 0.36f + 0.30f * (float)(s->floor / 25); }
 float cart3dHomeZ(const C3State* s) {
     return c3FloorFrontZ(s) + 1.0f;                     // the last stretch of rails before the floor you dig
+}
+int cart3dRideSecs(const C3State* s) {                  // the stretch at top speed + getting going and braking (measured)
+    return (int)((CART3D_TOWN_Z - cart3dHomeZ(s)) / (cart3dTopSpeed(s) * 60.0f) + 1.6f);
 }
 bool  cart3dAboard(void) { return C.state == CS_RIDE && C.rider == 0; }
 // The cart is solid: its box is 13 x 18 voxels (about 0.93 x 1.29 blocks) on the rails.
 // r = the walker's half size. Not while you ride it (you're inside it then).
 bool cart3dHit(const C3State* s, float x, float z, float r) {
-    if (!C.init || !cart3dShown(s) || s->room != ROOM_NONE) return false;
+    if (!C.init || s->room != ROOM_NONE) return false;
     if ((C.state == CS_CALL || C.state == CS_RIDE) && C.rider == 0) return false;
     return fabsf(x - CART3D_X) < 6.5f * PXU + r && fabsf(z - C.z) < 9.0f * PXU + r;
 }
@@ -183,17 +188,10 @@ static void startTrip(void) {
 }
 
 void cart3dTick(const C3State* s) {
-    if (!cart3dShown(s)) {
-        C.init = false; C.sawHidden = true;
-        C.mineKnown = C.mateKnown = false;
-        C.lift[0] = C.lift[1] = 0;
-        return;
-    }
     float home = cart3dHomeZ(s);
     if (!C.init) {
         C.init = true;
         C.state = CS_HOME; C.z = C.lastZ = home; C.tilt = 0; C.fill = 0;
-        if (C.sawHidden) { C.z = C.lastZ = CART3D_TOWN_Z; startLeg(CS_DOWN, home); }   // just bought: it rolls down from town
     }
 
     // trips: yours, and (co-op) your partner's, on the same cart
@@ -213,8 +211,7 @@ void cart3dTick(const C3State* s) {
     if (want >= 0) {
         if ((C.state != CS_CALL && C.state != CS_RIDE) || C.rider != want) { C.state = CS_CALL; C.rider = want; C.t = 0; C.tilt = 0; }
     } else if (C.state == CS_CALL || C.state == CS_RIDE) {
-        if (fabsf(C.z - home) > 60.0f) { C.state = CS_HOME; C.z = home; }    // whisked away (a room, the dock...)
-        else if (fabsf(C.z - home) < 0.5f) C.state = CS_HOME;
+        if (fabsf(C.z - home) < 0.5f) C.state = CS_HOME;
         else startLeg(CS_DOWN, home);                                   // got off in town: it rolls back down
     }
 
@@ -278,7 +275,7 @@ void cart3dTick(const C3State* s) {
 //  Drawing
 // ===================================================================
 void cart3dBuild(const C3State* s, const C3Camera* cam) {
-    if (!C.init || !cart3dShown(s) || s->room != ROOM_NONE) return;
+    if (!C.init || s->room != ROOM_NONE) return;
     float far = cam->fogFar + 4.0f;
     float ex = cam->eye[0] - CART3D_X, ez = cam->eye[2] - C.z;
     if (ex * ex + ez * ez > far * far) return;            // lost in the dark up the tunnel
@@ -324,8 +321,9 @@ void cart3dBuild(const C3State* s, const C3Camera* cam) {
     for (int i = 0; i < n && i < N_LUMPS; i++) voxDraw(&cartM, rLump[i].q0, rLump[i].q1, &base, pal, L);
 
     // switched off: the little stop sign (only when nobody's cart is on)
+    bool owned = s->hasCart || s->partnerCart;            // (without the upgrade there's nothing to switch)
     bool anyOn = (s->hasCart && s->cartOn) || (s->partnerCart && s->partnerCartOn);
-    if (!anyOn && C.state == CS_HOME) voxDraw(&cartM, rSign.q0, rSign.q1, &base, pal, L);
+    if (owned && !anyOn && C.state == CS_HOME) voxDraw(&cartM, rSign.q0, rSign.q1, &base, pal, L);
 
     // unloading: coins sparkle up out of it
     if (C.state == CS_UNLOAD && C.t > 10) {

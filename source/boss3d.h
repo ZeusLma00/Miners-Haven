@@ -1,5 +1,5 @@
 // Boss floors in 3D (the beta). Every 25th floor's giant boss ore, drawn
-// like the 2D one (cavefx.c drawBossOre): a beveled chunk of rock packed with
+// like the old 2D one: a beveled chunk of rock packed with
 // crystals of its ore that glint and twinkle, a pulsing glow in the ore's
 // color, cracks that spread as it loses health, and a white flash + shake on
 // every hit. It fills the middle of the floor's chunk (8 wide, 3 tall, 3 deep)

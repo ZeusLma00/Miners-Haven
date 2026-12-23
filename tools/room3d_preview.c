@@ -1,7 +1,7 @@
 // PC preview of the 3D Rebirth Room (room3d.c): renders the room's batches and
 // cave3d.c's (player, partner, pets) with world3d_preview's software rasterizer.
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/room3d_preview.c $S/room3d.c $S/room3d_tex.c 
-//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c 
+//     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c 
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c (+ the 3D part files) -lm -o room3d_preview
 //   ./room3d_preview outdir
 #include "room3d.h"
@@ -195,6 +195,7 @@ static void render(C3State* s, const char* dir, const char* name) {
     for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t, false);
     drawB(r3Batch(R3B_STATIC), &roomTex, false);
     drawB(r3Batch(R3B_DYNAMIC), &roomTex, false);
+    // (the rebirth blast has its own preview: tools/blast3d_preview.c)
     drawB(r3Batch(R3B_GLOW), &roomTex, true);
     char path[512];
     snprintf(path, sizeof path, "%s/%s.ppm", dir, name);

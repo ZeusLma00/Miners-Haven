@@ -3,8 +3,10 @@
 // gfx3dDrawWorld calls the hook (stage 0) right after the town batches, with
 // its shader, attribute layout, uniforms, fog and texture combiners still
 // bound, so this only binds the room atlas and draws: the walls/floor/pillars
-// (uploaded once, they never move), this frame's moving parts, then the glows
-// added on top without writing depth. gfx3dDrawWorld rebinds its state after.
+// (uploaded once, they never move), this frame's moving parts, then smoke and
+// the glows added on top, both without writing depth. During the rebirth blast
+// the walls are drawn a second time, added, with the fire's light in their vertex
+// colors. gfx3dDrawWorld rebinds its state after.
 #include <3ds.h>
 #include <string.h>
 #include <stdlib.h>
@@ -14,13 +16,17 @@
 static C3D_Tex tex;
 static Vtx3*  vStatic;                 // walls, floor, pillars, dais (rebuilt only when r3StaticVersion changes)
 static int    nStatic, staticVer = -1;
-static Vtx3*  vbo[2][R3B_NUM];         // DYNAMIC and GLOW, double-buffered (the GPU may still read last frame's)
+static Vtx3*  vLight;                  // the rebirth blast's light on them (only there during the blast)
+static int    nLight, lightIdle;
+static Vtx3*  vbo[2][R3B_NUM];         // DYNAMIC, SMOKE and GLOW, double-buffered (the GPU may still read last frame's)
 static int    vcount[R3B_NUM];
 static u16*   ibo;
 static int    cur;
 static bool   ready;
 
-static int capOf(int b) { return b == R3B_STATIC ? R3_CAP_STATIC : b == R3B_DYNAMIC ? R3_CAP_DYNAMIC : R3_CAP_GLOW; }
+static int capOf(int b) {
+    return b == R3B_STATIC ? R3_CAP_STATIC : b == R3B_DYNAMIC ? R3_CAP_DYNAMIC : b == R3B_SMOKE ? R3_CAP_SMOKE : R3_CAP_GLOW;
+}
 
 void room3dGpuInit(void) {
     uint32_t* pix = (uint32_t*)malloc(sizeof(uint32_t) * R3_ATLAS * R3_ATLAS);
@@ -44,7 +50,9 @@ void room3dGpuInit(void) {
     vStatic = (Vtx3*)linearAlloc(sizeof(Vtx3) * 4 * R3_CAP_STATIC);
     for (int s = 0; s < 2; s++)
         for (int b = R3B_DYNAMIC; b < R3B_NUM; b++) vbo[s][b] = (Vtx3*)linearAlloc(sizeof(Vtx3) * 4 * capOf(b));
-    if (!ibo || !vStatic || !vbo[0][R3B_DYNAMIC] || !vbo[1][R3B_DYNAMIC] || !vbo[0][R3B_GLOW] || !vbo[1][R3B_GLOW]) return;
+    if (!ibo || !vStatic) return;
+    for (int s = 0; s < 2; s++)
+        for (int b = R3B_DYNAMIC; b < R3B_NUM; b++) if (!vbo[s][b]) return;
     for (int q = 0; q < maxCap; q++) {
         u16 b = (u16)(q * 4);
         u16* i = &ibo[q * 6];
@@ -57,9 +65,10 @@ void room3dGpuExit(void) {
     if (tex.data) C3D_TexDelete(&tex);
     if (ibo) linearFree(ibo);
     if (vStatic) linearFree(vStatic);
+    if (vLight) linearFree(vLight);
     for (int s = 0; s < 2; s++)
         for (int b = R3B_DYNAMIC; b < R3B_NUM; b++) if (vbo[s][b]) linearFree(vbo[s][b]);
-    ibo = NULL; vStatic = NULL; memset(vbo, 0, sizeof vbo);
+    ibo = NULL; vStatic = NULL; vLight = NULL; nLight = 0; memset(vbo, 0, sizeof vbo);
     ready = false;
 }
 
@@ -71,6 +80,18 @@ void room3dGpuUpload(void) {
         if (nStatic > 0) memcpy(vStatic, b->v, sizeof(Vtx3) * nStatic);
         GSPGPU_FlushDataCache(vStatic, sizeof(Vtx3) * nStatic);
         staticVer = r3StaticVersion();
+    }
+    Batch3* l = r3BlastLight();
+    if (l) {                                            // the blast: its light is worked out once, at the start
+        lightIdle = 0;
+        if (!vLight && l->n > 0 && (vLight = (Vtx3*)linearAlloc(sizeof(Vtx3) * l->n)) != NULL) {   // (no room for it: no light)
+            nLight = l->n;
+            memcpy(vLight, l->v, sizeof(Vtx3) * nLight);
+            GSPGPU_FlushDataCache(vLight, sizeof(Vtx3) * nLight);
+        }
+    } else if (vLight && ++lightIdle > 3) {             // over, and the GPU is done with it
+        linearFree(vLight);
+        vLight = NULL; nLight = 0;
     }
     cur ^= 1;
     for (int t = R3B_DYNAMIC; t < R3B_NUM; t++) {
@@ -89,17 +110,56 @@ static void drawVerts(Vtx3* v, int n) {
     C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, ibo);
 }
 
+// The walls once more, added on top: texture x the light on that spot x the fire's color now
+static void drawBlastLight(void) {
+    float c[3];
+    r3BlastTint(c);
+    C3D_TexEnv fog = *C3D_GetTexEnv(1);                 // (stage 1 is the fog: borrow it)
+    C3D_TexEnv* e = C3D_GetTexEnv(1);
+    C3D_TexEnvInit(e);
+    C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
+    C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
+    C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_4);
+    C3D_TexEnvSrc(e, C3D_Alpha, GPU_PREVIOUS, 0, 0);
+    C3D_TexEnvFunc(e, C3D_Alpha, GPU_REPLACE);
+    C3D_TexEnvColor(e, (u32)(c[0] * 255) | (u32)(c[1] * 255) << 8 | (u32)(c[2] * 255) << 16 | 0xFF000000u);
+    drawVerts(vLight, nLight);
+    C3D_SetTexEnv(1, &fog);
+}
+
 void room3dGpuHook(int stage, const C3D_Mtx* proj, const C3D_Mtx* view) {
     (void)proj; (void)view;
     if (stage != 0 || !ready) return;
     C3D_TexBind(0, &tex);
-    drawVerts(vStatic, nStatic);
+    float dim = r3BlastDim();
+    if (dim < 0.999f) {                                 // one more multiply after the fog
+        C3D_TexEnv* e = C3D_GetTexEnv(2);
+        C3D_TexEnvInit(e);
+        C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
+        C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
+        u32 k = (u32)(dim * 255);
+        C3D_TexEnvColor(e, k | k << 8 | k << 16 | 0xFF000000u);
+        drawVerts(vStatic, nStatic);
+        C3D_TexEnvInit(C3D_GetTexEnv(2));
+    } else drawVerts(vStatic, nStatic);
     drawVerts(vbo[cur][R3B_DYNAMIC], vcount[R3B_DYNAMIC]);
-    // glows: added on top (light shafts, halos, starlight), tested against depth but never writing it
-    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    bool blast = nLight > 0 && lightIdle == 0;
     C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_COLOR);
+    if (blast) {
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+        drawBlastLight();
+    }
+    C3D_AlphaTest(true, GPU_GREATER, 0);
+    if (vcount[R3B_SMOKE] > 0) {                        // smoke: smooth, big pixels would look like blocks
+        C3D_TexSetFilter(&tex, GPU_LINEAR, GPU_LINEAR);
+        C3D_TexBind(0, &tex);
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
+        drawVerts(vbo[cur][R3B_SMOKE], vcount[R3B_SMOKE]);
+    }
+    // glows: added on top (light shafts, halos, starlight), tested against depth but never writing it
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
     drawVerts(vbo[cur][R3B_GLOW], vcount[R3B_GLOW]);
+    C3D_TexSetFilter(&tex, GPU_NEAREST, GPU_NEAREST);
     C3D_AlphaTest(true, GPU_GREATER, 0x80);
     C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);

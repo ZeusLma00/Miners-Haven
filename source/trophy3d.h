@@ -1,7 +1,7 @@
 // The Trophy Walk (V1.7, idea 7): eight marble pedestals flanking the way to the Hall of Fame,
 // each showing a trophy you've earned:
 //   boss statues   a little boss ore golem per world, with that world's trick (nuggets, lava, ice, mushrooms, stars)
-//   world keys     the key each final boss drops, standing on its bow (main.c drawWorldKey's art)
+//   world keys     the key each final boss drops, bow up in a socket (keyart.c's models)
 //   Drip fish      your catch mounted on a wooden shield, shades and gold chain on
 //   tools          any pickaxe or drill you own, on a stand
 //   golden pets    a gold statue of a pet you raised to the top level

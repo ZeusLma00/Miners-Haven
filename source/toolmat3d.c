@@ -645,7 +645,8 @@ enum {
     R_NEBULA, R_PINKGLOW, R_RINGICE, R_PINKBIT,
     R_IVORY, R_DIVINEGOLD, R_GOLDMARBLE, R_SUNGLOW, R_HALO, R_WHITEGOLD,
     R_SCORCHED, R_MOLTEN, R_BLACKIRON, R_HOTBAND, R_VENT, R_HOTBIT,
-    NUM_R
+    R_CLOTH0,                                   // the clothes' own: R_CLOTH0 + CM_* - CM_CLOTH
+    NUM_R = R_CLOTH0 + CM_NUM - CM_CLOTH
 };
 _Static_assert(NUM_R + 2 <= VOX_MATS, "every recipe needs a vox3d material slot");
 static const Recipe REC[NUM_R] = {
@@ -730,6 +731,45 @@ static const Recipe REC[NUM_R] = {
     [R_HOTBAND]     = { T_BRUSH,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.0f, 0.15f, 0.07f, 12.0f },
     [R_VENT]        = { T_GLASS,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.0f, 0.30f, 0.21f, 5.0f },
     [R_HOTBIT]      = { T_HOTMETAL,   VM_HOT,   0, 0, 0, 0, 0.0f, 0.0f, 0.20f, 0.12f, 7.0f },
+    // ---- clothes and hats ----
+#define C(m) [R_CLOTH0 + (m) - CM_CLOTH]
+    C(CM_CLOTH)     = { T_VELVET,     VM_MATTE, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    C(CM_CANVAS)    = { T_VELVET,     VM_MATTE, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    C(CM_KNIT)      = { T_FIBER,      VM_MATTE, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    C(CM_ROPE)      = { T_ROPE,       VM_MATTE, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    C(CM_VELVET)    = { T_VELVET,     VM_SATIN, 0, 0, 0.45f, 0.9f, 0.0f, 0.0f, 0, 0, 0 },
+    C(CM_SILK)      = { T_PETAL,      VM_SATIN, 0, 0, 0.75f, 0.6f, 0.5f, 0.0f, 0, 0, 0 },
+    C(CM_FUR)       = { T_FROST,      VM_MATTE, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    C(CM_FEATHER)   = { T_PETAL,      VM_SATIN, 0, 0, 0.25f, 0.4f, 0.0f, 0.0f, 0, 0, 0 },
+    C(CM_LEATHER)   = { T_LEATHER,    VM_SATIN, 0, 0, 0.35f, 0.6f, 0.0f, 0.0f, 0, 0, 0 },
+    C(CM_WOOD)      = { T_WOOD,       VM_SATIN, 0, 0, 0.35f, 0.5f, 0.0f, 0.0f, 0, 0, 0 },
+    C(CM_LEAF)      = { T_LEAF,       VM_SATIN, 0, 0, 0.25f, 0.6f, 0.0f, 0.0f, 0, 0, 0 },
+    C(CM_BARK)      = { T_WOOD,       VM_MATTE, 0, 1, 0, 0, 0, 0, 0, 0, 0 },
+    C(CM_PAINT)     = { T_POLISH,     VM_SATIN, 0, 0, 0.85f, 0.3f, 0.9f, 0.0f, 0, 0, 0 },
+    C(CM_IRON)      = { T_RIVET,      VM_METAL, 0, 0, 0.60f, 0.3f, 0.6f, 0.0f, 0, 0, 0 },
+    C(CM_STEEL)     = { T_POLISH,     VM_METAL, 0, 0, 1.00f, 0.15f, 1.1f, 0.0f, 0, 0, 0 },
+    C(CM_BRUSHED)   = { T_BRUSH,      VM_METAL, 0, 0, 0.75f, 0.4f, 0.8f, 0.0f, 0, 0, 0 },
+    C(CM_GOLD)      = { T_FILIGREE,   VM_METAL, 0, 0, 1.05f, 0.95f, 1.2f, 0.0f, 0, 0, 0 },
+    C(CM_SHINE)     = { T_POLISH,     VM_METAL, 0, 0, 1.15f, 0.90f, 1.3f, 0.0f, 0, 0, 0 },
+    C(CM_HAMMER)    = { T_HAMMER,     VM_METAL, 0, 0, 0.75f, 0.8f, 0.8f, 0.0f, 0, 0, 0 },
+    C(CM_MAIL)      = { T_SCALE_S,    VM_METAL, 0, 0, 0.70f, 0.3f, 0.6f, 0.0f, 0, 0, 0 },
+    C(CM_SCALE)     = { T_SCALE,      VM_METAL, 0, 0, 0.75f, 0.9f, 0.8f, 0.0f, 0, 0, 0 },
+    C(CM_HORN)      = { T_HORN,       VM_SATIN, 0, 1, 0.45f, 0.3f, 0.4f, 0.0f, 0, 0, 0 },
+    C(CM_GEM)       = { T_FACET,      VM_GEM,   0, 0, 1.10f, 0.7f, 1.2f, 1.2f, 0, 0, 0 },
+    C(CM_ICE)       = { T_ICE,        VM_GEM,   0, 1, 0.95f, 0.5f, 1.1f, 0.8f, 0, 0, 0 },
+    C(CM_RIME)      = { T_FROST,      VM_GEM,   0, 0, 0.45f, 0.2f, 0.5f, 0.6f, 0, 0, 0 },
+    C(CM_GLASS)     = { T_GLASS,      VM_GEM,   0, 0, 1.00f, 0.3f, 1.0f, 0.2f, 0, 0, 0 },
+    C(CM_PEARL)     = { T_STARS,      VM_IRID,  0, 0, 0.75f, 0.0f, 1.0f, 0.6f, 0, 0, 0 },
+    C(CM_CAP)       = { T_CAP,        VM_SATIN, 0, 0, 0.65f, 0.4f, 0.4f, 0.0f, 0, 0, 0 },
+    C(CM_FLESH)     = { T_FIBER,      VM_SATIN, 0, 0, 0.25f, 0.5f, 0.0f, 0.0f, 0, 0, 0 },
+    C(CM_HOLO)      = { T_POLISH,     VM_IRID,  0, 0, 0.95f, 0.0f, 1.2f, 0.0f, 0, 0, 0 },
+    C(CM_LIGHT)     = { T_GLASS,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.0f, 0.16f, 0.06f, 0 },
+    C(CM_SPARKLE)   = { T_STARS,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.0f, 0.25f, 0.07f, 9.0f },
+    C(CM_MOLTEN)    = { T_MOLTEN,     VM_HOT,   0, 0, 0.35f, 0.2f, 0.0f, 0.0f, 0.22f, 0.10f, 9.0f },
+    C(CM_FLAME)     = { T_PETAL,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.0f, 0.24f, 0.19f, 7.0f },
+    C(CM_NEBULA)    = { T_NEBULA,     VM_HOT,   0, 0, 0.35f, 0.3f, 0.6f, 0.6f, 0.10f, 0.03f, 16.0f },
+    C(CM_RUNES)     = { T_RUNES,      VM_GLOW,  0, 0, 0, 0, 0.0f, 0.0f, 0.35f, 0.07f, 9.0f },
+#undef C
 };
 
 // Which recipe each palette key of each tool uses (-1: plain color). Pickaxes: keys
@@ -770,7 +810,7 @@ static void setupSlots(void) {
         memset(&m, 0, sizeof m);
         int tx, ty;
         tileXY(rc->tile, &tx, &ty);
-        m.model = rc->model; m.decal = rc->decal; m.rot = rc->rot;
+        m.model = rc->model; m.decal = rc->decal; m.rot = rc->rot; m.shift = r >= R_CLOTH0 ? 8 : 0;
         m.u0 = tx / (float)TM_ATLAS; m.v0 = 1.0f - ty / (float)TM_ATLAS; m.du = TP / (float)TM_ATLAS;
         mipXY(rc->tile, &tx, &ty);
         m.mu0 = tx / (float)TM_ATLAS; m.mv0 = 1.0f - ty / (float)TM_ATLAS; m.mdu = MP / (float)TM_ATLAS;
@@ -804,3 +844,10 @@ int toolmat3dGlow(int tool, int key, int glow) {
     return slotsReady ? 2 + r : glow;
 }
 
+
+int toolmat3dCloth(int cm) {
+    if (cm <= CM_GLOW || cm >= CM_NUM) return cm == CM_GLOW;
+    if (!slotsReady) setupSlots();
+    if (slotsReady) return 2 + R_CLOTH0 + cm - CM_CLOTH;
+    return cm >= CM_LIGHT;                       // no memory for the tiles: plain, or lit by itself
+}

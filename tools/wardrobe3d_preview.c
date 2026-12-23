@@ -1,7 +1,7 @@
 // PC preview of the 3D Wardrobe looks (wardrobe3d.c drawn by actors3d.c) in
 // a plain "studio": every character, hat, outfit and pickaxe, front and back,
 // at the 3DS top screen's 400x240. Reuses world3d_preview.c's rasterizer.
-// Build like actors3d_preview.c plus source/wardrobe3d.c:
+// Build like actors3d_preview.c plus source/wardrobe3d.c + toolmat3d.c:
 //   ./wardrobe3d_preview outdir   (writes .ppm files + quads.txt)
 #define main world3d_preview_main
 #include "world3d_preview.c"

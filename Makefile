@@ -46,7 +46,7 @@ APP_TITLE   :=  Miner's Haven 3D
 # description, the title-screen corner text and the CIA version.
 APP_VER_MAJOR := 1
 APP_VER_MINOR := 8
-APP_VER_MICRO := 1
+APP_VER_MICRO := 2
 APP_VERSION := V$(APP_VER_MAJOR).$(APP_VER_MINOR).$(APP_VER_MICRO)
 # The number the 3DS itself compares (written into the .cia by assets/tools/cia_version.py,
 # because makerom loses the middle part: V1.8.0 was packed as 1.0.0).

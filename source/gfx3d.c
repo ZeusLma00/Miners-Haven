@@ -1,10 +1,13 @@
 // 3DS GPU drawing for the 3D beta. See gfx3d.h.
 #include "gfx3d.h"
 #include "tex3d.h"
+#include "entrance3d.h"
 #include "blockart.h"
 #include "scenery.h"
 #include "riverside.h"
 #include "deco3d.h"
+#include "bldg3d.h"
+#include "shopkit3d.h"           // the Shop rooms' texture (TEX_SHOP)
 #include "world3d_shbin.h"
 #include <math.h>
 #include <string.h>
@@ -12,9 +15,10 @@
 
 static DVLB_s*        dvlb;
 static shaderProgram_s prog;
-static int            uProj, uView, uFog;
-static C3D_AttrInfo   attr;
+static int            uProj, uView, uFog, uSky, uLamp, uScale, uAttrScale;
+static C3D_AttrInfo   attr, attrS, attrRoom;      // of a Vtx3, a VtxS (what's baked), a RoomVtx (room layers)
 static bool           ready;
+_Static_assert(BLDG_ATLAS * BLDG_ATLAS >= FACADE_ATLAS_W * FACADE_ATLAS_H, "facPix holds either atlas");
 
 static C3D_Tex  facTex, txTex[NUM_TX];
 static C3D_Tex  boardTex;                // TEX_BOARD: board writing (boards3d.c), see gfx3dSetBoardTex
@@ -22,9 +26,13 @@ static bool     boardTexReady;
 static const uint32_t* boardPix;         // waiting to be uploaded (NULL = nothing new)
 static int      boardW, boardH, boardY0, boardY1;   // rows [y0, y1) changed
 static C3D_Tex* texFor[NUM_TEX3];
-static uint32_t* facPix;                 // CPU copy of the facade atlas (baked by facades.c)
+static uint32_t* facPix;                 // scratch for facades.c and bldg3d_tex.c
 static uint32_t* txPix;                  // scratch for tex3d.c
 static C3D_Tex  decoTex;                 // TEX_DECO: deco3d.c's per-world decorations
+static C3D_Tex  bldgTex;                 // TEX_BLDG: the town's buildings (bldg3d_tex.c)
+static C3D_Tex  gateTex;                 // TEX_GATE: entrance3d.c's per-world cave entrance
+static C3D_Tex  shopTex;                 // TEX_SHOP: shopkit3d.c, made when you first walk into a Shop
+static bool     shopTexReady;
 static FacRect  rects[NUM_FACADES];
 
 static u16*  ibo;
@@ -33,8 +41,11 @@ static int   vcount[NUM_TEX3];
 static Vtx3* vdraw[NUM_TEX3];            // the set drawn this frame
 static unsigned flushedId;               // last mesh build pushed out of the CPU cache
 
-static Gfx3dLook lastLook;
-static bool      haveLook;
+static C3D_Tex   gradeTex;                // Settings: brightness + color (gfx3dGrade), made when first needed
+static Vtx3*     gradeVbo;
+
+static int   lastWorld;
+static bool  haveLook;
 
 // ---- textures ----
 static void uploadPart(C3D_Tex* t, int w, const uint32_t* pix, int x0, int y0, int x1, int y1) {
@@ -49,8 +60,11 @@ static void uploadPart(C3D_Tex* t, int w, const uint32_t* pix, int x0, int y0, i
 }
 static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) { uploadPart(t, w, pix, 0, 0, w, h); }
 
-static Vtx3* stDraw;                       // the static town layer (mesh3d.h), as of the last gfx3dUpload
+static VtxS* stDraw;                       // the static town layer (mesh3d.h), as of the last gfx3dUpload
 static int   stDrawQuads;
+static VtxS* mdDraw;                       // the placed models (mesh3d.h)
+static int   mdDrawQuads;
+static C3D_Tex glowTex;                    // TEX_GLOW: a soft round light
 static void* stAlloc(unsigned n) { return linearAlloc(n); }
 void gfx3dInit(void) {
     dvlb = DVLB_ParseFile((u32*)world3d_shbin, world3d_shbin_size);
@@ -59,11 +73,23 @@ void gfx3dInit(void) {
     uProj = shaderInstanceGetUniformLocation(prog.vertexShader, "projection");
     uView = shaderInstanceGetUniformLocation(prog.vertexShader, "modelView");
     uFog  = shaderInstanceGetUniformLocation(prog.vertexShader, "fogParam");
+    uSky  = shaderInstanceGetUniformLocation(prog.vertexShader, "skyLight");
+    uLamp = shaderInstanceGetUniformLocation(prog.vertexShader, "lampLight");
+    uScale = shaderInstanceGetUniformLocation(prog.vertexShader, "colScale");
+    uAttrScale = shaderInstanceGetUniformLocation(prog.vertexShader, "attrScale");
 
     AttrInfo_Init(&attr);
     AttrInfo_AddLoader(&attr, 0, GPU_FLOAT, 3);   // v0 = position
     AttrInfo_AddLoader(&attr, 1, GPU_FLOAT, 2);   // v1 = texcoord
     AttrInfo_AddLoader(&attr, 2, GPU_FLOAT, 3);   // v2 = light color
+    AttrInfo_Init(&attrS);                        // the baked town: the color in bytes, w = lamp light
+    AttrInfo_AddLoader(&attrS, 0, GPU_FLOAT, 3);
+    AttrInfo_AddLoader(&attrS, 1, GPU_FLOAT, 2);
+    AttrInfo_AddLoader(&attrS, 2, GPU_UNSIGNED_BYTE, 4);
+    AttrInfo_Init(&attrRoom);
+    AttrInfo_AddLoader(&attrRoom, 0, GPU_SHORT, 3);
+    AttrInfo_AddLoader(&attrRoom, 1, GPU_SHORT, 2);
+    AttrInfo_AddLoader(&attrRoom, 2, GPU_UNSIGNED_BYTE, 3);
 
     ibo = (u16*)linearAlloc(sizeof(u16) * 6 * MESH_MAX_QUADS);
     for (int q = 0; q < MESH_MAX_QUADS; q++) {
@@ -86,7 +112,7 @@ void gfx3dInit(void) {
         if (t == TX_MISC) C3D_TexSetWrap(&txTex[t], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         else              C3D_TexSetWrap(&txTex[t], GPU_REPEAT, GPU_REPEAT);
     }
-    facPix = (uint32_t*)malloc(sizeof(uint32_t) * FACADE_ATLAS_W * FACADE_ATLAS_H);
+    facPix = (uint32_t*)malloc(sizeof(uint32_t) * BLDG_ATLAS * BLDG_ATLAS);
     txPix  = (uint32_t*)malloc(sizeof(uint32_t) * TX_MISC_SIZE * TX_MISC_SIZE);
 
     texFor[TEX_ORES] = blockArtTexture();
@@ -101,21 +127,46 @@ void gfx3dInit(void) {
     C3D_TexSetFilter(&decoTex, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetWrap(&decoTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     texFor[TEX_DECO] = &decoTex;
+    C3D_TexInit(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, GPU_RGBA8);
+    C3D_TexSetFilter(&bldgTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(&bldgTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    texFor[TEX_BLDG] = &bldgTex;
+    C3D_TexInit(&gateTex, GATE_ATLAS, GATE_ATLAS, GPU_RGBA8);
+    C3D_TexSetFilter(&gateTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(&gateTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    texFor[TEX_GATE] = &gateTex;
+    uint32_t glow[32 * 32];
+    for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+        float r = sqrtf((x - 15.5f) * (x - 15.5f) + (y - 15.5f) * (y - 15.5f)) / 15.5f, k = r < 1 ? 1 - r : 0;
+        glow[y * 32 + x] = 0xFFFFFF00u | (uint32_t)(255 * k * k);
+    }
+    C3D_TexInit(&glowTex, 32, 32, GPU_RGBA8);
+    C3D_TexSetFilter(&glowTex, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetWrap(&glowTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    uploadPix(&glowTex, 32, 32, glow);
+    texFor[TEX_GLOW] = &glowTex;
     ready = dvlb && ibo && facPix && txPix;
 }
 
 void gfx3dExit(void) {
     if (!dvlb) return;
     meshStaticDrop();
+    while (!meshModelsDrop()) {}
     shaderProgramFree(&prog);
     DVLB_Free(dvlb);
     dvlb = NULL;
     C3D_TexDelete(&facTex);
     C3D_TexDelete(&decoTex);
+    C3D_TexDelete(&bldgTex);
+    C3D_TexDelete(&glowTex);
+    C3D_TexDelete(&gateTex);
     if (boardTexReady) C3D_TexDelete(&boardTex);
     boardTexReady = false;
+    if (shopTexReady) C3D_TexDelete(&shopTex);
+    shopTexReady = false;
     for (int t = 0; t < NUM_TX; t++) C3D_TexDelete(&txTex[t]);
     for (int s = 0; s < 2; s++) for (int t = 0; t < NUM_TEX3; t++) linearFree(vbo[s][t]);
+    if (gradeVbo) { C3D_TexDelete(&gradeTex); linearFree(gradeVbo); gradeVbo = NULL; }
     linearFree(ibo);
     free(facPix); free(txPix);
     ready = false;
@@ -123,37 +174,21 @@ void gfx3dExit(void) {
 
 const FacRect* gfx3dFacRects(void) { return rects; }
 
-#define MAX_TROPHIES 128
 void gfx3dSetLook(const Gfx3dLook* lk) {
     if (!ready) return;
-    int n = lk->nTrophies > MAX_TROPHIES ? MAX_TROPHIES : lk->nTrophies;     // (a count over the cap would never match and re-bake every frame)
-    bool newWorld = !haveLook || lk->world != lastLook.world;
-    bool newTrophies = !haveLook || n != lastLook.nTrophies;
-    if (!newTrophies && lk->trophies && lastLook.trophies)
-        for (int i = 0; i < n; i++) newTrophies |= lk->trophies[i] != ((const bool*)lastLook.trophies)[i];
-    if (!newWorld && !newTrophies && !memcmp(lk->look, lastLook.look, sizeof lk->look)
-        && !memcmp(lk->partnerLook, lastLook.partnerLook, sizeof lk->partnerLook)) return;
-    static bool trophyCopy[MAX_TROPHIES];
-    for (int i = 0; i < n; i++) trophyCopy[i] = lk->trophies ? lk->trophies[i] : false;
-    lastLook = *lk;
-    lastLook.trophies = trophyCopy;
-    lastLook.nTrophies = n;
+    bldg3dSetTrophies(lk->trophies, lk->nTrophies);     // the Hall of Fame's cups (the town bakes again if they changed)
+    if (haveLook && lk->world == lastWorld) return;     // same world: nothing to paint (the miners are voxel models: actors3d.c)
+    lastWorld = lk->world;
     haveLook = true;
 
+    bldg3dPaint(lk->world, facPix);
+    uploadPix(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, facPix);
     FacadeInput in;
     in.world = lk->world;
     memcpy(in.look, lk->look, sizeof in.look);
     memcpy(in.partnerLook, lk->partnerLook, sizeof in.partnerLook);
-    in.trophies = trophyCopy;
-    in.nTrophies = n;
-    if (!newWorld) {                            // same world: painting everything again froze the game for a moment
-        if (!newTrophies) return;               // (the miners are voxel models now: their look isn't in the atlas's drawn art)
-        if (facadesRebake(FAC_TROPHY, &in, facPix, rects)) {   // an achievement: just the Hall of Fame's shelves
-            const FacRect* r = &rects[FAC_TROPHY];
-            uploadPart(&facTex, FACADE_ATLAS_W, facPix, r->x, r->y, r->x + r->w, r->y + r->h);
-            return;
-        }
-    }
+    in.trophies = lk->trophies;
+    in.nTrophies = lk->nTrophies;
     facadesBake(&in, facPix, rects);
     uploadPix(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, facPix);
 
@@ -175,9 +210,34 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
     }
     deco3dBake(lk->world, txPix);                 // plaza medallion (txPix is 128x128) + this world's voxel decorations
     uploadPix(&decoTex, DECO_ATLAS, DECO_ATLAS, txPix);
+    entrance3dBake(lk->world, txPix);             // the cave entrance: its tiles and its shape
+    uploadPix(&gateTex, GATE_ATLAS, GATE_ATLAS, txPix);
 }
 
 // ---- per frame ----
+static void flushRange(const void* p, unsigned bytes) { GSPGPU_FlushDataCache(p, bytes); }
+static void shopTexUpload(void) {               // a Shop's materials were painted (once per world you visit)
+    const uint32_t* pix = skTexFresh();
+    if (!pix) return;
+    if (!shopTexReady && C3D_TexInit(&shopTex, SK_TEX, SK_TEX, GPU_RGBA5551)) {
+        C3D_TexSetFilter(&shopTex, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(&shopTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        shopTexReady = true;
+        texFor[TEX_SHOP] = &shopTex;
+    }
+    if (shopTexReady) {
+        u16* dst = (u16*)shopTex.data;
+        for (int y = 0; y < SK_TEX; y++)
+            for (int x = 0; x < SK_TEX; x++) {
+                u32 p = pix[y * SK_TEX + x];
+                u32 tile = ((y >> 3) * (SK_TEX >> 3) + (x >> 3)) << 6;
+                u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+                dst[tile + m] = (u16)((p >> 27) << 11 | (p >> 19 & 31) << 6 | (p >> 11 & 31) << 1 | (p >> 7 & 1));
+            }
+        C3D_TexFlush(&shopTex);
+    }
+    skTexDone();
+}
 void gfx3dUpload(void) {
     if (!ready) return;
     bool fresh = meshBuildId() != flushedId;
@@ -186,9 +246,14 @@ void gfx3dUpload(void) {
         static unsigned stSeen;
         unsigned ver;
         meshStaticBuffer(&stDraw, &stDrawQuads, &ver);
-        if (ver != stSeen && stDraw && stDrawQuads > 0) GSPGPU_FlushDataCache(stDraw, sizeof(Vtx3) * 4 * stDrawQuads);
+        if (ver != stSeen && stDraw && stDrawQuads > 0) GSPGPU_FlushDataCache(stDraw, sizeof(VtxS) * 4 * stDrawQuads);
         stSeen = ver;
+        static unsigned mdSeen;                      // ... and the placed models
+        meshModelsBuffer(&mdDraw, &mdDrawQuads, &ver);
+        if (ver != mdSeen && mdDraw && mdDrawQuads > 0) { GSPGPU_FlushDataCache(mdDraw, sizeof(VtxS) * 4 * mdDrawQuads); mdSeen = ver; }
     }
+    meshLayerFlushed(flushRange);                    // room layers baked since the last frame
+    shopTexUpload();
     for (int t = 0; t < NUM_TEX3; t++) {
         Batch3* b = meshBatch(t);
         vcount[t] = b->v ? b->n : 0;
@@ -278,40 +343,18 @@ static u32 abgr(const float c[3], int a) {
     return ((u32)a << 24) | ((u32)b << 16) | ((u32)g << 8) | (u32)r;
 }
 
-// TexEnv for the world. lit != NULL: the static town layer's class-0 quads, stored at full daylight:
-// texture x lit (the outdoor light, a constant) x vertex color x2, then fog. NULL: texture x vertex
-// color x2, then fog (everything else).
-static void setWorldEnv(const C3Camera* cam, bool water, const float* lit) {
+// TexEnv for the world: texture x vertex color x2, then fog
+static void setWorldEnv(const C3Camera* cam, bool water) {
     C3D_TexEnv* e = C3D_GetTexEnv(0);
-    int fogStage = 1;
-    if (lit) {
-        C3D_TexEnvInit(e);
-        C3D_TexEnvSrc(e, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
-        C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
-        C3D_TexEnvSrc(e, C3D_Alpha, GPU_TEXTURE0, 0, 0);
-        C3D_TexEnvFunc(e, C3D_Alpha, GPU_REPLACE);
-        float l[3];
-        for (int i = 0; i < 3; i++) l[i] = lit[i] < 0 ? 0 : lit[i] > 1 ? 1 : lit[i];
-        C3D_TexEnvColor(e, abgr(l, 0xFF));
-        e = C3D_GetTexEnv(1);
-        C3D_TexEnvInit(e);
-        C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PRIMARY_COLOR, 0);
-        C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
-        C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_2);
-        C3D_TexEnvSrc(e, C3D_Alpha, GPU_PREVIOUS, 0, 0);
-        C3D_TexEnvFunc(e, C3D_Alpha, GPU_REPLACE);
-        fogStage = 2;
-    } else {
-        // stage 0: texture x light (x2, so lamps can over-brighten); alpha = texture (alpha test)
-        C3D_TexEnvInit(e);
-        C3D_TexEnvSrc(e, C3D_RGB, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
-        C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
-        C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_2);
-        C3D_TexEnvSrc(e, C3D_Alpha, GPU_TEXTURE0, 0, 0);
-        C3D_TexEnvFunc(e, C3D_Alpha, GPU_REPLACE);
-    }
+    // stage 0: texture x light (x2, so lamps can over-brighten); alpha = texture (alpha test)
+    C3D_TexEnvInit(e);
+    C3D_TexEnvSrc(e, C3D_RGB, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
+    C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_2);
+    C3D_TexEnvSrc(e, C3D_Alpha, GPU_TEXTURE0, 0, 0);
+    C3D_TexEnvFunc(e, C3D_Alpha, GPU_REPLACE);
     // then: fade to the fog color by the vertex alpha (1 = clear)
-    e = C3D_GetTexEnv(fogStage);
+    e = C3D_GetTexEnv(1);
     C3D_TexEnvInit(e);
     C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, GPU_PRIMARY_COLOR);
     C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
@@ -320,7 +363,21 @@ static void setWorldEnv(const C3Camera* cam, bool water, const float* lit) {
     else       C3D_TexEnvSrc(e, C3D_Alpha, GPU_PREVIOUS, 0, 0);
     C3D_TexEnvFunc(e, C3D_Alpha, GPU_REPLACE);
     C3D_TexEnvColor(e, abgr(cam->fogColor, water ? 0xB8 : 0xFF));
-    for (int i = fogStage + 1; i < 6; i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
+    for (int i = 2; i < 6; i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
+}
+// The light the vertex shader puts on what's baked (sky = the outdoor light, lamp = the lamp posts').
+// sky NULL: this frame's own batches, whose colors are lit already
+static void setLight(const float* sky, const float* lamp) {
+    const float k = 255.0f / 128.0f;                  // bytes come in as 0..255, 128 = 1.0
+    if (!sky) {
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, uSky, 1.0f, 1.0f, 1.0f, 0.0f);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, uLamp, 0.0f, 0.0f, 0.0f, 0.0f);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, 1.0f, 1.0f, 1.0f, 0.0f);
+        return;
+    }
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uSky, sky[0], sky[1], sky[2], 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uLamp, lamp ? lamp[0] : 0.0f, lamp ? lamp[1] : 0.0f, lamp ? lamp[2] : 0.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, k / 255.0f, k / 255.0f, k / 255.0f, 1.0f / 255.0f);
 }
 static void bindWorld(const C3D_Mtx* proj, const C3D_Mtx* view, const C3Camera* cam, bool water) {
     C3D_BindProgram(&prog);
@@ -331,8 +388,10 @@ static void bindWorld(const C3D_Mtx* proj, const C3D_Mtx* view, const C3Camera* 
     C3D_DepthTest(true, GPU_GREATER, water ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uProj, proj);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, view);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uAttrScale, 1.0f, 1.0f, 1.0f, 0.0f);
 
-    setWorldEnv(cam, water, NULL);
+    setWorldEnv(cam, water);
+    setLight(NULL, NULL);
 }
 
 static void drawBatch(int t) {
@@ -345,33 +404,96 @@ static void drawBatch(int t) {
     C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, ibo);
 }
 
-// The static town layer (mesh3d.h): only the cells in view, as runs of quads. Class 0 (lit) quads
-// get the outdoor light from the TexEnv constant, class 1 (glowing) ones are drawn as they are.
-static void drawStatic(const C3Camera* cam) {
-    if (!stDraw || !meshStaticOn()) return;
-    static int first[256], count[256];
+// Runs of quads out of a baked buffer (VtxS)
+static void drawRuns(const VtxS* v, int quads, const int* first, const int* count, int n) {
+    for (int r = 0; r < n; r++)
+        for (int q = first[r], left = count[r]; left > 0;) {
+            int k = left > MESH_MAX_QUADS ? MESH_MAX_QUADS : left;
+            if (q + k > quads) break;
+            C3D_BufInfo* bi = C3D_GetBufInfo();
+            BufInfo_Init(bi);
+            BufInfo_Add(bi, v + q * 4, sizeof(VtxS), 3, 0x210);
+            C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
+            q += k; left -= k;
+        }
+}
+// The static town layer (mesh3d.h), only the cells in view, and the placed models. Class 0 (lit) quads
+// get the outdoor light and the lamp posts' in the vertex shader, class 1 (glowing) ones are drawn as they are.
+static void drawStatic(void) {
+    static int first[MESH_RUNS], count[MESH_RUNS];
+    static const float one[3] = { 1, 1, 1 };
     float lit[3];
     meshStaticLight(lit);
-    for (int cls = 0; cls < 2; cls++) {
-        setWorldEnv(cam, false, cls == 0 ? lit : NULL);
-        for (int t = 0; t < NUM_TEX3; t++) {
-            if (t == TEX_SKYLINE || t == TEX_WATER || !texFor[t]) continue;
-            int n = meshStaticRuns(t, cls, first, count, 256);
+    for (int i = 0; i < 3; i++) lit[i] = lit[i] < 0 ? 0 : lit[i] > 1 ? 1 : lit[i];
+    C3D_SetAttrInfo(&attrS);
+    if (stDraw && meshStaticOn())
+        for (int cls = 0; cls < 2; cls++) {
+            setLight(cls == 0 ? lit : one, cls == 0 ? meshLampsColor() : NULL);
+            for (int t = 0; t < NUM_TEX3; t++) {
+                if (t == TEX_SKYLINE || t == TEX_WATER || t == TEX_GLOW || !texFor[t]) continue;
+                int n = meshStaticRuns(t, cls, first, count, MESH_RUNS);
+                if (n <= 0) continue;
+                C3D_TexBind(0, texFor[t]);
+                drawRuns(stDraw, stDrawQuads, first, count, n);
+            }
+        }
+    if (mdDraw && mdDrawQuads > 0) {
+        C3D_TexBind(0, texFor[TEX_VOXW]);
+        for (int k = 0; k < MESH_MK_KINDS; k++) {
+            int n = meshModelsRuns(k, first, count, MESH_RUNS);
             if (n <= 0) continue;
-            C3D_TexBind(0, texFor[t]);
-            for (int r = 0; r < n; r++)
-                for (int q = first[r], left = count[r]; left > 0;) {
-                    int k = left > MESH_MAX_QUADS ? MESH_MAX_QUADS : left;
-                    if (q + k > stDrawQuads) break;
-                    C3D_BufInfo* bi = C3D_GetBufInfo();
-                    BufInfo_Init(bi);
-                    BufInfo_Add(bi, stDraw + q * 4, sizeof(Vtx3), 3, 0x210);
-                    C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
-                    q += k; left -= k;
-                }
+            setLight(meshModelsLightOf(k), k == MESH_MK_LIT ? meshLampsColor() : NULL);
+            drawRuns(mdDraw, mdDrawQuads, first, count, n);
         }
     }
-    setWorldEnv(cam, false, NULL);
+}
+// The lamps' halos: added on top of everything, tested against depth but never writing it
+static void drawGlow(void) {
+    if (vcount[TEX_GLOW] <= 0) return;
+    C3D_TexEnv* e = C3D_GetTexEnv(0);                  // color = the vertex's x2, strength = the texture's x (1 - fog)
+    C3D_TexEnvInit(e);
+    C3D_TexEnvSrc(e, C3D_RGB, GPU_PRIMARY_COLOR, 0, 0);
+    C3D_TexEnvFunc(e, C3D_RGB, GPU_REPLACE);
+    C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_2);
+    C3D_TexEnvSrc(e, C3D_Alpha, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(e, C3D_Alpha, GPU_MODULATE);
+    C3D_TexEnvInit(C3D_GetTexEnv(1));
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_COLOR);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+    drawBatch(TEX_GLOW);
+}
+
+// The room layers (mesh3d.h): a run of quads for every stretch in view
+static void drawLayers(const C3Camera* cam) {
+    const MeshLayerRun* r;
+    int n = meshLayerRuns(&r), tex = -1;
+    float oz = 1e9f;
+    if (n <= 0) return;
+    C3D_SetAttrInfo(&attrRoom);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uAttrScale, ROOMV_POS, ROOMV_UV, 0.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, ROOMV_RGB, ROOMV_RGB, ROOMV_RGB, 0.0f);     // (the light: 1 x sky, no lamps)
+    for (int i = 0; i < n; i++) {
+        if (!texFor[r[i].tex]) continue;
+        if (r[i].oz != oz) {
+            C3D_Mtx v;
+            oz = r[i].oz;
+            viewMtx(cam, oz, &v);
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &v);
+        }
+        if (r[i].tex != tex) { tex = r[i].tex; C3D_TexBind(0, texFor[tex]); }
+        for (int q = r[i].first, left = r[i].count; left > 0;) {
+            int k = left > MESH_MAX_QUADS ? MESH_MAX_QUADS : left;
+            C3D_BufInfo* bi = C3D_GetBufInfo();
+            BufInfo_Init(bi);
+            BufInfo_Add(bi, r[i].v + q * 4, sizeof(RoomVtx), 3, 0x210);
+            C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
+            q += k; left -= k;
+        }
+    }
+    C3D_SetAttrInfo(&attr);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uAttrScale, 1.0f, 1.0f, 1.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, 1.0f, 1.0f, 1.0f, 0.0f);
 }
 
 void gfx3dRestore2D(void) {
@@ -379,6 +501,106 @@ void gfx3dRestore2D(void) {
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);      // 2D draws in plain painter's order
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+// ---- Settings: brightness + color ----
+// The finished screen is copied to a texture and drawn back over itself through the six color
+// stages: 0-3 mix each pixel with its own grey (or push it away from it), 4-5 bend it brighter or
+// darker so black stays black and white stays white.
+static u32 rgbaConst(int rgb, int a) { return (u32)a << 24 | (u32)rgb << 16 | (u32)rgb << 8 | (u32)rgb; }
+void gfx3dGrade(C3D_RenderTarget* t, int bright, int color) {
+    if (!ready || (bright == 100 && color == 100)) return;
+    const int W = 256, H = 512;
+    if (!gradeVbo) {                                   // first time it's needed
+        if (!C3D_TexInitVRAM(&gradeTex, W, H, GPU_RGBA8) && !C3D_TexInit(&gradeTex, W, H, GPU_RGBA8)) return;
+        C3D_TexSetFilter(&gradeTex, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(&gradeTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        gradeVbo = (Vtx3*)linearAlloc(sizeof(Vtx3) * 8);
+        if (!gradeVbo) { C3D_TexDelete(&gradeTex); return; }
+        memset(gradeVbo, 0, sizeof(Vtx3) * 8);
+        for (int k = 0; k < 8; k++) {                  // a strip over the whole screen: 0-3 top (400 long), 4-7 bottom (320)
+            Vtx3* v = &gradeVbo[k];
+            int right = k & 1, low = k >> 1 & 1;
+            v->x = right ? 1.0f : -1.0f; v->y = low ? -1.0f : 1.0f; v->z = -0.5f;
+            v->u = right ? 240.0f / W : 0.0f; v->v = low ? 1.0f - (k < 4 ? 400.0f : 320.0f) / H : 1.0f;
+        }
+        GSPGPU_FlushDataCache(gradeVbo, sizeof(Vtx3) * 8);
+    }
+    C2D_Flush();
+    const int w = t->frameBuf.width, h = t->frameBuf.height;       // 240 x 400 or 320: the screens lie on their side
+    if (w != 240 || (h != 400 && h != 320)) return;
+    // rows of 8x8 tiles, with a gap up to the texture's width (sizes in 16 byte steps)
+    C3D_SyncTextureCopy((u32*)t->frameBuf.colorBuf, GX_BUFFER_DIM(w * 8 * 4 / 16, 0), (u32*)gradeTex.data,
+                        GX_BUFFER_DIM(w * 8 * 4 / 16, (W - w) * 8 * 4 / 16), w * h * 4, GX_TRANSFER_RAW_COPY(1));
+
+    C3D_FrameDrawOn(t);
+    C3D_BindProgram(&prog);
+    C3D_SetAttrInfo(&attr);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_Mtx id;
+    Mtx_Identity(&id);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uProj, &id);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &id);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, 0.0f, 0.0f, 0.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uAttrScale, 1.0f, 1.0f, 1.0f, 0.0f);
+    setLight(NULL, NULL);
+
+    // color = s x pixel + (1 - s) x grey. The grey is added up in the alpha stages, one channel each.
+    // Over 100% that's s x pixel - (s - 1) x grey, at half size and doubled at the end (s goes up to 2).
+    color = color < 0 ? 0 : color > 200 ? 200 : color;
+    bool vivid = color > 100;
+    int s = vivid ? (color * 255 + 100) / 200 : color * 255 / 100, g = vivid ? s - 128 : 255 - s;
+    if (g < 0) g = 0;
+    int gr = (g * 77 + 128) >> 8, gb = (g * 29 + 128) >> 8, gg = g - gr - gb;
+    static const GPU_TEVOP_A CH[3] = { GPU_TEVOP_A_SRC_R, GPU_TEVOP_A_SRC_G, GPU_TEVOP_A_SRC_B };
+    const int add[3] = { gr, gg, gb };
+    for (int i = 0; i < 6; i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
+    for (int i = 0; i < 3; i++) {
+        C3D_TexEnv* e = C3D_GetTexEnv(i);
+        if (i == 0) {
+            C3D_TexEnvSrc(e, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
+            C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
+        }
+        C3D_TexEnvSrc(e, C3D_Alpha, GPU_TEXTURE0, GPU_CONSTANT, GPU_PREVIOUS);
+        C3D_TexEnvOpAlpha(e, CH[i], GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA);
+        C3D_TexEnvFunc(e, C3D_Alpha, i == 0 ? GPU_MODULATE : GPU_MULTIPLY_ADD);
+        C3D_TexEnvColor(e, rgbaConst(s, add[i]));
+    }
+    C3D_TexEnv* e = C3D_GetTexEnv(3);
+    C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS, 0);
+    C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, GPU_TEVOP_RGB_SRC_COLOR);
+    C3D_TexEnvFunc(e, C3D_RGB, vivid ? GPU_SUBTRACT : GPU_ADD);
+    if (vivid) C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_2);
+    if (bright != 100) {
+        bool up = bright > 100;
+        int k = (up ? bright - 100 : 100 - bright) * 255 / 50;
+        C3D_TexEnvBufUpdate(C3D_RGB, BIT(3));          // stage 5 needs stage 3's color again
+        e = C3D_GetTexEnv(4);
+        if (up) {                                      // c + c x (1 - c)
+            C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
+            C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_ONE_MINUS_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR);
+            C3D_TexEnvFunc(e, C3D_RGB, GPU_MULTIPLY_ADD);
+        } else {                                       // c x c
+            C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS, 0);
+            C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
+        }
+        e = C3D_GetTexEnv(5);                          // as much of it as you asked for
+        C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS_BUFFER, GPU_CONSTANT);
+        C3D_TexEnvFunc(e, C3D_RGB, GPU_INTERPOLATE);
+        C3D_TexEnvColor(e, rgbaConst(k > 255 ? 255 : k, 255));
+    }
+    C3D_TexBind(0, &gradeTex);
+    C3D_BufInfo* bi = C3D_GetBufInfo();
+    BufInfo_Init(bi);
+    BufInfo_Add(bi, gradeVbo, sizeof(Vtx3), 3, 0x210);
+    C3D_DrawArrays(GPU_TRIANGLE_STRIP, h == 400 ? 0 : 4, 4);
+
+    C3D_TexEnvBufUpdate(C3D_RGB, 0);
+    for (int i = 0; i < 6; i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
+    gfx3dRestore2D();
 }
 
 void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
@@ -395,10 +617,13 @@ void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
     drawBatch(TEX_SKYLINE);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
     for (int t = 0; t < NUM_TEX3; t++)
-        if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t);
+        if (t != TEX_SKYLINE && t != TEX_WATER && t != TEX_GLOW) drawBatch(t);
+    drawLayers(cam);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &bview);
     if (meshStaticOn()) {
         C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &view);
-        drawStatic(cam);
+        drawStatic();
+        bindWorld(&proj, &bview, cam, false);
     }
 
     if (hook) { hook(0, &proj, &view); bindWorld(&proj, &view, cam, false); }
@@ -406,6 +631,11 @@ void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
         bindWorld(&proj, &bview, cam, true);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
         drawBatch(TEX_WATER);
+    }
+    if (vcount[TEX_GLOW] > 0) {
+        bindWorld(&proj, &bview, cam, false);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
+        drawGlow();
     }
     if (hook) hook(1, &proj, &view);
     gfx3dRestore2D();

@@ -19,7 +19,6 @@
 #include "sound.h"
 #include "font.h"
 #include "scenery.h"
-#include "cavefx.h"
 #include "blockart.h"
 #include "riverside.h"
 #include "title.h"
@@ -32,12 +31,14 @@
 #if defined(__has_include)
 #if __has_include("settings.h")
 #include "settings.h"
+#include "controls.h"
 #include "battery.h"
 #define HAVE_SETTINGS 1
 #endif
 #endif
 #include "fish3d.h"
 #include "itemart.h"
+#include "keyart.h"
 #include "trophy3d.h"        // the Trophy Walk's pedestals
 #include "cave3d.h"
 #include "actors3d.h"       // 3D miner, partner and pets (voxel models)
@@ -153,7 +154,6 @@
 static int floorRows(void);                             // rows this floor uses: 4 x its length (6-8, chase #63); the rest is rock
 #define STD_ROWS 16                                     // a 4-long floor: the yardstick for prices, quest goals and rewards
 #define FIELD_X (((320 / BLOCK) - COLS) / 2 * BLOCK)   // = 48 pixels
-#define FIELD_SY (240.0f / (floorRows() * BLOCK))     // the Floor page squeezes the floor's 24-32 rows into the 240 px screen
 
 // ===================================================================
 //  Block / ore types. To add a new ore: add it to the enum (before
@@ -539,13 +539,14 @@ static float roomX = 160.0f, roomY = 220.0f;
 static int   roomPrompt = PROMPT_NONE;
 static bool  promptCooldown;
 static int   fxTimer;                  // rebirth explosion timeline (0 = not running)
-// The rebirth blast timeline (chase #41): flash, ~1.3 s of the blast tearing through the
-// Rebirth Room (room3d.c buildBlast), fade to white, white to black, reborn, fade back in
-#define FX_WHITE    78                   // start fading to white
-#define FX_BLACK   104                   // fully white: start fading to black
-#define FX_REBIRTH 128                   // fully black: the rebirth happens here
-#define FX_FADEIN  152
-#define FX_END     212
+// The rebirth blast timeline (chase #41): flash, the blast tearing through the Rebirth Room
+// (room3d.c buildBlast), a star swelling out of the dying fire, all white at 2.2 s (chase: 2.5 s at most), white to black, reborn, fade back in.
+// Its sound (renderRebirthBlast) runs 5 s, so the last rumble dies as you come back.
+#define FX_WHITE   106                   // start fading to white
+#define FX_BLACK   132                   // fully white: start fading to black (room3d.c BLAST_LAST)
+#define FX_REBIRTH 156                   // fully black: the rebirth happens here
+#define FX_FADEIN  180
+#define FX_END     240
 
 static int  holdTimer;
 static int  frameCount;
@@ -561,6 +562,8 @@ static int   statTrades;               // co-op trades completed (V1.4.0)
 static float comboMeter;               // combo meter (each hit adds 1, fades over COMBO_TAU frames)
 static int   comboIdle = 999;          // frames since your last hit
 static bool  cartOn = true;            // Mine Cart auto-sell switch (Select)
+enum { CART_AUTO, CART_SELL, CART_KEEP };  // an ore's own cart switch: never touched, sold, not sold
+static u8    cartRule[NUM_TYPES];          // saved as cartOre.<ore>
 static bool  cartWarned;               // told you the cart left your pickaxe ores alone
 static int   cartTimer;                // frames into the cart's trip on the top screen (0 = parked)
 static int   cartTrips;                // auto-sells so far (the 3D cart rolls up to town on each one; co-op tells the partner)
@@ -573,6 +576,7 @@ static int  saveTimer;
 static bool saveDirty;
 static char toastText[64];
 static int  toastTimer;
+static int  comboFlash;     // "Max combo!" shows by the combo meter (bottom screen) while this runs
 static int  critFlash;      // "CRITICAL HIT!" shows in the Home tab's BOOSTS panel, not on the top screen
 static int  critCount;      // crits landed while the notice is up (shown as x2, x3...)
 static int  noticeTimer;
@@ -1104,8 +1108,11 @@ static u32  accSeen;                       // bit per accessory kind: already an
 
 static const CaveInfo* cave(void) { return &CAVES[curCave]; }
 static int maxFloor(void)      { return cave()->maxFloor; }
-static int backpackCap(void)   { return packCapAt(upgradeLevel[UP_PACK]) + FURPACK_PER * worldUp(UP_FURPACK)      // + Fur-Lined Pack (Frost)
-                                       + NEBULA_PER * worldUp(UP_NEBULA); }                                  // + Nebula Pouch (Celestial)
+static int backpackCapIn(int w) {                  // in world w: two upgrades only work in theirs
+    return packCapAt(upgradeLevel[UP_PACK]) + (w == 2 ? FURPACK_PER * upgradeLevel[UP_FURPACK] : 0)          // + Fur-Lined Pack (Frost)
+         + (w == 4 ? NEBULA_PER * upgradeLevel[UP_NEBULA] : 0);                                              // + Nebula Pouch (Celestial)
+}
+static int backpackCap(void)   { return backpackCapIn(curCave); }
 // ===================================================================
 //  Town weather events: Gold Rush and Meteor Shower can come to any world, and
 //  since V1.7.0 every world has a signature event of its own. A signature event
@@ -2021,6 +2028,7 @@ static bool buildSave(void) {
     }
     for (int t = STONE; t < NUM_TYPES; t++) {
         if (inventory[t]) putNamed("inv", BLOCKS[t].name, inventory[t]);
+        if (cartRule[t])  putNamed("cartOre", BLOCKS[t].name, cartRule[t]);
         if (oreMined[t])  putNamed("mined", BLOCKS[t].name, oreMined[t]);
     }
     for (int u = 0; u < NUM_UPGRADES; u++) putNamed("up", UPGRADES[u].name, upgradeLevel[u]);
@@ -2418,6 +2426,7 @@ static void applySave(void) {
 
     for (int t = 0; t < NUM_TYPES; t++) {
         inventory[t] = t == EMPTY ? 0 : (int)clampLL(getNamed("inv", BLOCKS[t].name, 0), 0, 1000000);
+        cartRule[t]  = t == EMPTY ? CART_AUTO : (u8)clampLL(getNamed("cartOre", BLOCKS[t].name, CART_AUTO), CART_AUTO, CART_KEEP);
         oreMined[t]  = t == EMPTY ? 0 : (int)clampLL(getNamed("mined", BLOCKS[t].name, 0), 0, 2000000000);
     }
     for (int u = 0; u < NUM_UPGRADES; u++) {
@@ -2918,7 +2927,9 @@ static void runCheat(int id) {
 
 static void worldMoveToPlaza(void);   // co-op world switch: everyone to the plaza (below the fishing code)
 
+static void cartLeaveWorld(int c);
 static void switchCaveNow(int c) {
+    cartLeaveWorld(c);
     caveFloor[curCave] = floorNum;
     curCave = c;
     floorNum = caveFloor[c];
@@ -3714,8 +3725,7 @@ static void comboHit(int cx, int cy, int weightPct) {
     comboMeter += weightPct * (100 + RHYTHM_PCT * worldUp(UP_RHYTHM)) / 10000.0f;   // + Rhythm Gloves (Haven)
     if (comboMeter > COMBO_MAX) comboMeter = COMBO_MAX;
     comboIdle = 0;
-    if (comboTier() == NUM_COMBO_TIERS - 1 && before < NUM_COMBO_TIERS - 1 && toastTimer < 60)
-        setToast("MAX COMBO! Tap damage x%d.%d", COMBO_PCT[NUM_COMBO_TIERS - 1] / 100, COMBO_PCT[NUM_COMBO_TIERS - 1] % 100 / 10);
+    if (comboTier() == NUM_COMBO_TIERS - 1 && before < NUM_COMBO_TIERS - 1) comboFlash = 120;
 }
 static void comboTick(void) {
     if (floorCleared || fxTimer > 0) return;         // the "Next Floor" screen doesn't break your combo
@@ -3965,6 +3975,7 @@ void mhcSfx(int which) {
 }
 void mhcSaveSoon(void) { saveDirty = true; }
 void mhcTradeDone(void) { statTrades++; saveDirty = true; }      // achievements: Fair Trade / Trading Post
+void mhcLeaveWorld(int c) { if (c >= 0 && c < NUM_CAVES) cartLeaveWorld(c); }
 u8 mhcCartState(void) {                          // the one shared 3D Mine Cart (cart3d.c): your side of it
     if (upgradeLevel[UP_CART] <= 0) return 0;
     int cap = backpackCap(), fill = cap > 0 ? backpackCount() * 7 / cap : 0;
@@ -4019,14 +4030,6 @@ static void holdTapBlock(int cx, int cy) {
     shockwave(cx, cy, d);
 }
 
-// Convert a touch on the bottom screen into a cell on the playfield
-static bool touchCell(touchPosition t, int* cx, int* cy) {
-    if (t.px < FIELD_X) return false;
-    *cx = (t.px - FIELD_X) / BLOCK;
-    *cy = (int)(t.py / (BLOCK * FIELD_SY));
-    return *cy >= 0 && *cy < floorRows();
-}
-
 // ===================================================================
 //  Marketplace, Shop, Alchemist, Rebirth
 // ===================================================================
@@ -4048,43 +4051,40 @@ static void sellAll(void) {
 
 // Mine Cart (Shop upgrade): when the backpack fills up, the cart hauls the
 // ore to the surface and sells it for CART_BASE_PCT + 5% per level of its
-// price. It leaves the ores your next pickaxe needs, plus enough of each
-// potion ingredient for a brew (if that still leaves something to sell).
-// Select = on/off.
+// price. Every ore has its own switch in the Bag tab. One you never touched
+// follows the default: the ores your next tool in this world needs stay, as many
+// as it takes, the rest goes. Keep more than that by default (potions, other
+// worlds' tools) and the cart hauls off half a bag at a time.
+// Select = the whole cart on/off.
 static int cartPct(void) { return CART_BASE_PCT + 5 * upgradeLevel[UP_CART]; }
-static int cartKeep(int t, bool potionsToo) {
-    int keep = 0, tier = nextPickIn(curCave);        // this world's next tool
+static int cartToolNeed(int t) {                   // how many of an ore your next tool here takes
+    int tier = nextPickIn(curCave), keep = 0;
     if (tier >= 0)
-        for (int j = 0; j < 3; j++)
-            if (PICKS[tier].ing[j][1] > 0 && PICKS[tier].ing[j][0] == t) keep = PICKS[tier].ing[j][1];
-    if (potionsToo)
-        for (int r = 0; r < NUM_CRAFTABLE; r++)
-            for (int j = 0; j < 4; j++)
-                if (RECIPES[r].ing[j][1] > keep && RECIPES[r].ing[j][0] == t) keep = RECIPES[r].ing[j][1];
+        for (int j = 0; j < 3; j++) if (PICKS[tier].ing[j][0] == t && PICKS[tier].ing[j][1] > keep) keep = PICKS[tier].ing[j][1];
     return keep;
 }
-static void cartTick(void) {
-    if (cartTimer > 0 && ++cartTimer >= DEPTH_CART_TRIP) cartTimer = 0;
-    if (upgradeLevel[UP_CART] <= 0 || !cartOn) return;
-    if (backpackCount() < backpackCap()) { cartWarned = false; return; }
-    double sum = 0;
+static int cartKeep(int t) {                       // what the cart leaves of an ore
+    return cartRule[t] == CART_SELL ? 0 : cartRule[t] == CART_KEEP ? inventory[t] : cartToolNeed(t);
+}
+static bool cartSells(int t) { return cartRule[t] == CART_AUTO ? cartToolNeed(t) == 0 : cartRule[t] == CART_SELL; }   // its switch
+static void cartOreToggle(int t) {                 // an ore's own switch (Bag page)
+    cartRule[t] = cartSells(t) ? CART_KEEP : CART_SELL;
+    cartWarned = false;
+    playSfx(SFX_TAB);
+    saveDirty = true;
+}
+// One trip: sells all it doesn't leave you. False: there was nothing to sell
+static bool cartSell(void) {
     int n = 0;
-    bool potionsToo = true;
-    for (int pass = 0; pass < 2 && n == 0; pass++) {
-        potionsToo = pass == 0;                     // 2nd try: only keep the pickaxe ores
-        for (int t = STONE; t < NUM_TYPES; t++) {
-            int sell = invFree(t) - cartKeep(t, potionsToo);
-            if (sell > 0) { sum += (double)sell * orePriceX100(t) / 100.0; n += sell; }
-        }
-    }
-    if (n == 0) {                                   // nothing but pickaxe ores: leave them
-        if (!cartWarned) { setToast("Cart kept your pickaxe ores. Sell or craft!"); cartWarned = true; }
-        return;
-    }
+    double sum = 0;
     for (int t = STONE; t < NUM_TYPES; t++) {
-        int sell = invFree(t) - cartKeep(t, potionsToo);
-        if (sell > 0) inventory[t] -= sell;
+        int sell = invFree(t) - cartKeep(t);
+        if (sell <= 0) continue;
+        sum += (double)sell * orePriceX100(t) / 100.0;
+        n += sell;
+        inventory[t] -= sell;
     }
+    if (n == 0) return false;
     double v = sum * (double)valuePermille() / 1000.0 * cartPct() / 100.0;
     long long total = v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
     addMoney(total);
@@ -4096,6 +4096,32 @@ static void cartTick(void) {
     cartTrips++;                                  // the 3D cart makes its trip (cart3d.c)
     setToast("Mine cart sold %d ore for $%s", n, moneyStr(total));
     saveDirty = true;
+    return true;
+}
+// Off to world c: the cart sells first if ore pays less there or the bag won't fit (the Fur-Lined
+// Pack and Nebula Pouch only work in their world), so what you dug here gets this world's price
+static void cartLeaveWorld(int c) {
+    if (upgradeLevel[UP_CART] <= 0 || !cartOn || c == curCave) return;
+    if (CAVES[c].valuePct < cave()->valuePct || backpackCount() >= backpackCapIn(c)) cartSell();
+}
+static void cartToggle(void) {                      // the auto-sell switch (Select, Home page)
+    if (upgradeLevel[UP_CART] <= 0) { setToast("Buy the Mine Cart upgrade in the Shop to auto-sell"); playSfx(SFX_DENY); return; }
+    cartOn = !cartOn;
+    setToast(cartOn ? "Mine cart ON: auto-sells a full backpack" : "Mine cart OFF: your ore stays for crafting");
+    playSfx(SFX_TAB);
+    saveDirty = true;
+}
+static void cartTick(void) {
+    if (cartTimer > 0 && ++cartTimer >= DEPTH_CART_TRIP) cartTimer = 0;
+    if (upgradeLevel[UP_CART] <= 0 || !cartOn) return;
+    if (backpackCount() < backpackCap()) { cartWarned = false; return; }
+    if (!cartSell() && !cartWarned) {  // nothing it may sell: leave it all
+        bool yours = false;
+        for (int t = STONE; t < NUM_TYPES; t++) if (inventory[t] > 0 && cartRule[t] == CART_KEEP) yours = true;
+        if (yours) setToast("Bag full! You told the cart to keep these ores");
+        else setToast("Cart kept your %s ores. Sell or craft!", nextPickIn(curCave) >= 0 && PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
+        cartWarned = true;
+    }
 }
 
 // Marketplace sell menu (Y): pick an ore and how many of it to sell
@@ -4874,7 +4900,7 @@ static const char* wxTag(int kind, u32* col) {
     case TOWNWX_AURORA:   *col = C2D_Color32(130, 240, 190, 255); return "Drip fish up";
     case TOWNWX_SPORE:    *col = C2D_Color32(150, 230, 130, 255); return "Pet XP x2";
     case TOWNWX_STARFALL: *col = C2D_Color32(170, 190, 255, 255); return "More chests";
-    default:              *col = C2D_Color32(255, 180, 220, 255); return "Merchant -25%";
+    default:              *col = C2D_Color32(255, 180, 220, 255); return "25% off";
     }
 }
 static int wxPickKind(void) {                 // half the time your world's own event, otherwise one that sells ore
@@ -5708,7 +5734,6 @@ static float aim3Dist;
 static int   prev3Grid[ROWS][COLS], prev3Hp[ROWS][COLS];
 static long long prev3Boss, prev3Crits;
 static int   prev3Key = -1;                // cave/floor the copies above belong to
-static int   deny3Timer;                   // "too far" toasts: not every frame
 static int   floor3Shown = -1;             // floor banner when you walk into a new floor
 static int   banner3Timer, banner3Floor;
 static bool  fishView3;                    // the fishing camera is on
@@ -5905,12 +5930,6 @@ static void look3d(void) {
     actors3dSetLook(lk.look, lk.partnerLook);           // the 3D voxel miner + partner (actors3d.c)
 }
 
-// A block you can hit from where you stand (bottom-screen taps)
-static bool reach3(int cx, int cy) {
-    if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS || grid[cy][cx] == EMPTY) return false;
-    if (inBoss(cx, cy)) return c3CellDist(&g3, cx, cy) < 7.0f;      // the boss is one giant block
-    return c3CellExposed(&g3, cx, cy) && c3CellDist(&g3, cx, cy) < 4.8f;
-}
 static bool atDigFace3(void) {             // standing in (or right in front of) the current floor
     return c3PlayerFloor(&g3) == floorNum || (floorNum == cave()->minFloor && c3InCave());
 }
@@ -6225,7 +6244,7 @@ static void wardCam3d(void) {
 }
 
 // Bottom screen pages (drawn with drawBottom): which one, and the tab rail on the right
-enum { TAB_HOME, TAB_BAG, TAB_FLOOR, TAB_QUESTS, TAB_PETS, TAB_COOP, NUM_TABS };   // Co-op only shows in co-op
+enum { TAB_HOME, TAB_BAG, TAB_MAP, TAB_QUESTS, TAB_PETS, TAB_COOP, NUM_TABS };   // Co-op only shows in co-op
 static int infoTab = TAB_HOME;
 static int petStyle = -1;               // Pets page: this pet's tricks + outfits are open (-1 = the list)
 static int petStyleSel;                 // the outfit last tapped there (its name / how to get it)
@@ -6245,34 +6264,10 @@ static bool infoRailTouch(touchPosition t) {
 }
 
 static bool petsPageTouch(touchPosition t);
-// Home page teleport buttons (where the floor map used to be; the only teleport now)
-static bool teleportOk(void);
-static void doTeleport(void);
-#define TP_BTN_X 143
-#define TP_BTN_W 122
-#define TP_BTN_H 28
-#define TP_PLAZA_Y 44
-#define TP_FLOOR_Y 74
-static bool tpPlazaOk(void) { return teleportOk() && c3InCave(); }
-// Already at the floor: on it, or anywhere near the spot the teleport puts you (just in front of it;
-// atDigFace3 misses that spot because it counts as the floor before, e.g. after a boss knock-back)
+static bool bagTouch(touchPosition t);
+// Already at the floor: on it, or just in front of it (atDigFace3 misses that spot because it counts
+// as the floor before, e.g. after a boss knock-back)
 static bool atFloorSpot3(void) { return atDigFace3() || (c3InCave() && c3p.z < c3FloorFrontZ(&g3) + 3.0f); }
-static bool tpFloorOk(void) { return teleportOk() && !atFloorSpot3(); }   // greyed out once you're at that floor
-// true if the touch was on a teleport button
-static bool homeTeleportTouch(touchPosition t) {
-    bool plaza = inRect(t, TP_BTN_X, TP_PLAZA_Y, TP_BTN_W, TP_BTN_H);
-    bool toFloor = inRect(t, TP_BTN_X, TP_FLOOR_Y, TP_BTN_W, TP_BTN_H);
-    if (!plaza && !toFloor) return false;
-    if (plaza ? !tpPlazaOk() : !tpFloorOk()) { playSfx(SFX_DENY); return true; }
-    if (plaza) doTeleport();                           // in the cave: doTeleport goes to the plaza
-    else {
-        menu = MENU_NONE; invOpen = false;
-        c3PlaceAtFace(&g3); setToast("Teleported to floor %d", floorNum);
-        saveDirty = true;
-    }
-    playSfx(SFX_PORTAL);
-    return true;
-}
 
 // ---- The Shop is a room you walk into (places3d.c builds it) ----
 static const char* const SHOP_INTRO[] = {
@@ -6363,7 +6358,7 @@ static void forgeTouch(touchPosition t) {
 }
 static void enterShop3(void) {
     places3dEnterShop();
-    roomFade = 16;
+    roomFade = 17;                                     // black, until the room is ready
     invOpen = false;
     playSfx(SFX_SHOP_OPEN);
     places3dSay(NPC_BARNABY, keeperIntroSeen() ? KEEPER_HELLO[curCave][rand() % 4] : "Come in, come in!");
@@ -6482,16 +6477,16 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
 
     // ---- X: the rail cart ----
     if ((kDown & KEY_X) && !lHeld) {
-        if (c3CanRide(&g3)) {                     // Mine Cart upgrade: ride the rails
+        if (c3CanRide(&g3)) {                     // the Mine Cart: ride the rails
             c3p.riding = true;
             float face = -c3FloorFrontZ(&g3);   // blocks from the mouth to the dig
             c3p.rideDir = c3DistToTown() > face * 0.5f ? 1.0f : -1.0f;               // deep half: up, else down
             setToast(c3p.rideDir > 0 ? "All aboard! Riding up to town" : "All aboard! Riding down to the dig");
             playSfx(SFX_TAB);
-        } else if (upgradeLevel[UP_CART] > 0 && g3.partnerRiding) {
+        } else if (g3.partnerRiding) {
             setToast("%s is riding the cart right now", coopNames(COOP_NAMES_RIDER));   // one cart in co-op
-        } else if (c3InCave() && upgradeLevel[UP_CART] == 0 && c3DistToTown() > 20.0f) {
-            setToast("Buy the Mine Cart in the Shop to ride the rails");
+        } else if (c3InCave()) {
+            setToast("Stand by the rails to call the cart");
         }
     }
 
@@ -6507,29 +6502,8 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
                  inRect(touch, RETRY_BTN_X, RETRY_BTN_Y, RETRY_BTN_W, RETRY_BTN_H)) ringGong();   // = ringing the Boss Gong
         return;
     }
-    if (infoTab == TAB_HOME && (kDown & KEY_TOUCH) && homeTeleportTouch(touch)) return;   // Home page teleport buttons
-    if (infoTab != TAB_FLOOR) return;                  // mining taps only on the Floor page
-    if (kDown & KEY_TOUCH) {
-        if (touchCell(touch, &cx, &cy) && cx < COLS && cy < ROWS) {
-            if (reach3(cx, cy)) { singleTapBlock(cx, cy); c3p.swing = 8; }
-            else if (grid[cy][cx] != EMPTY && deny3Timer == 0) {
-                if (!atDigFace3()) setToast("Walk into the cave to dig floor %d", floorNum);
-                else if (!inBoss(cx, cy) && !c3CellExposed(&g3, cx, cy)) setToast("Dig your way to that block first");
-                else setToast("Too far away: walk closer");
-                playSfx(SFX_DENY);
-                deny3Timer = 45;
-            }
-        }
-        holdTimer = 0;
-    } else if (kHeld & KEY_TOUCH) {
-        int iv = holdInterval();
-        holdTimer += 4;
-        if (iv > 0 && holdTimer >= iv) {
-            if (touchCell(touch, &cx, &cy) && reach3(cx, cy)) { holdTapBlock(cx, cy); if (c3p.swing <= 0) c3p.swing = 8; }
-            holdTimer -= iv;
-            if (holdTimer >= iv) holdTimer = 0;
-        } else if (iv <= 0) holdTimer = 0;
-    }
+    if (infoTab == TAB_HOME && (kDown & KEY_TOUCH) && inRect(touch, 138, 83, 131, 22)) cartToggle();   // Home: the cart's auto-sell switch
+    if (infoTab == TAB_BAG && (kDown & KEY_TOUCH)) bagTouch(touch);     // Bag page: pick an ore, next page, Mine Cart switch
 }
 
 // The Stats Board and Quest Board show their writing in 3D (boards3d.c paints
@@ -6565,7 +6539,7 @@ static void boards3dFeed(void) {
         for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
         wn[k] = 0;
         int y0, y1;
-        if (boardsSetCaveSign(wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+        if (boardsSetCaveSign(curCave, wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
     }
     static bool first = true;
     if (c3Room() || (!first && frameCount % 30 != 7)) return;
@@ -6629,7 +6603,6 @@ static void boards3dFeed(void) {
 // Runs every frame in town (menus open or not): the world keeps moving
 #define AMB_STEREO_KEEP 0.35f
 static void update3dWorld(void) {
-    if (deny3Timer > 0) deny3Timer--;
     fill3d();
     if (c3p.riding && g3.partnerRiding && !cart3dAboard()) {   // co-op: you both jumped for the one cart at once
         c3p.riding = false;
@@ -6648,7 +6621,7 @@ static void update3dWorld(void) {
     int pf = c3PlayerFloor(&g3);                       // walked into a brand-new floor: show its name
     // Once and only once per floor: only the floor you're digging (floorNum) can pop it, and only
     // the first time you reach it. Walking back through old floors, leaving town, switching worlds,
-    // teleporting or redigging after a boss never shows it again.
+    // walking off or redigging after a boss never shows it again.
     if (pf != floor3Shown) {
         if (pf > 0 && pf == floorNum && pf > floorBannered[curCave]) {
             floorBannered[curCave] = pf;
@@ -6669,6 +6642,7 @@ static void update3dWorld(void) {
     } else autoNext3 = 0;
 
     c3ShakeScale = gSettings.shake ? 1.0f : 0.0f;     // Settings: screen shake
+    c3HeadBob = gSettings.headBob;                    // Settings: head bobbing
     fx3d();
     c3Tick(&g3);
     c3Camera(&g3, &cam3);
@@ -6679,10 +6653,10 @@ static void update3dWorld(void) {
     look3d();
     places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
     boards3dFeed();                                    // the Stats + Quest Boards' writing
-    if (roomFade > 0) roomFade--;
+    if (roomFade > 0 && places3dShopReady()) roomFade--;
     c3Detail = gSettings.detail;        // Settings > Graphics detail (chase #48)
     amb3dKeep = osGet3DSliderState() > 0.01f ? AMB_STEREO_KEEP : 1.0f;   // 3D slider up: everything is drawn twice, so fewer particles in town
-    meshSetOriginZ(cam3.eye[2] < -32.0f ? floorf(cam3.eye[2]) : 0.0f);   // down in the mine: keep the GPU's numbers small
+    meshSetOriginZ(cam3.eye[2] < -32.0f || cam3.eye[2] > 128.0f ? floorf(cam3.eye[2]) : 0.0f);   // down in the mine, or in the Shop: keep the GPU's numbers small
     c3Build(&g3, &cam3, gfx3dFacRects());
 
     // co-op: where you are and what you aim at
@@ -6788,6 +6762,12 @@ static int roomTalkState(void) {
     return R3_TALK_NONE;
 }
 
+// The buttons drive your miner (walk, look, mine), not a menu. Then they go through Settings > Controls
+// (controlsMap) and the button hints show your own buttons; in menus A stays select and B stays back.
+static bool worldControls(void) {
+    return menu == MENU_NONE && fxTimer == 0 && !coopLobbyOpen() && !(scene == SCENE_ROOM && roomPrompt != PROMPT_NONE);
+}
+
 static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp) {
     if (roomPrompt == PROMPT_ASK) {
         bool yes = (kDown & KEY_A) || ((kDown & KEY_TOUCH) && inRect(touch, YES_X, PBTN_Y, PBTN_W, PBTN_H));
@@ -6849,7 +6829,7 @@ static bool depthWanted(void) {
 static void cameraTick(u32 kDown, u32 kHeld, circlePosition cp) {
     if (townInputAge < 100000) townInputAge++;
     if (mineTapAge < 100000) mineTapAge++;
-    if ((kDown & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT | KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL))
+    if ((kDown & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT | KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_SELECT))   // (any button: players can move them)
         || (kHeld & (KEY_DLEFT | KEY_DRIGHT)) || cp.dx < -30 || cp.dx > 30)
         townInputAge = 0;
     if (kHeld & KEY_TOUCH) mineTapAge = 0;
@@ -6887,6 +6867,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (toastTimer > 0) toastTimer--;
     hudTick(money, toastTimer);
     if (critFlash > 0) critFlash--;
+    if (comboFlash > 0) comboFlash--;
     if (noticeTimer > 0) noticeTimer--;
     if (keyBanner > 0) keyBanner--;
     {   // potion timers; Mushroom Stew (Fungal) skips STEW_PCT% of the ticks per level
@@ -6902,7 +6883,12 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     // Rebirth explosion: nothing else happens until it finishes
     if (fxTimer > 0) {
         fxTimer++;
-        if (fxTimer < FX_WHITE) c3Shake(fxTimer < 12 ? 0.45f : 0.45f * (FX_WHITE - fxTimer) / (FX_WHITE - 12.0f) + 0.05f);   // the ground heaves
+        if (fxTimer < FX_BLACK) {                // the ground heaves, kicks again as the shock comes back off the walls, and never quite settles
+            float s = 0.5f * expf(-fxTimer / 22.0f) + 0.045f;
+            if (fxTimer >= 25) s += 0.16f * expf(-(fxTimer - 25) / 9.0f);        // (in step with the echoes in its sound)
+            if (fxTimer >= 63) s += 0.10f * expf(-(fxTimer - 63) / 9.0f);
+            c3Shake(s);
+        }
         if (fxTimer == FX_REBIRTH) doRebirth();  // the screen is fully black here
         if (fxTimer >= FX_END) fxTimer = 0;
         return;
@@ -6933,12 +6919,9 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     }
 #endif
 
-    if ((kDown & KEY_SELECT) && upgradeLevel[UP_CART] > 0) {   // Mine Cart on/off, from anywhere
-        cartOn = !cartOn;
-        setToast(cartOn ? "Mine cart ON: auto-sells a full backpack" : "Mine cart OFF: your ore stays for crafting");
-        playSfx(SFX_TAB);
-        saveDirty = true;
-    }
+    if (worldControls()) { kDown = controlsMap(kDown); kHeld = controlsMap(kHeld); }   // Settings > Controls: from here on, KEY_A = "mine / use"...
+
+    if ((kDown & KEY_SELECT) && upgradeLevel[UP_CART] > 0) cartToggle();   // Mine Cart auto-sell on/off, from anywhere
 
     if (scene == SCENE_ROOM) { updateRoom(kDown, kHeld, touch, cp); goto done; }
 
@@ -7090,45 +7073,12 @@ static u32 green(void)  { return C2D_Color32(130, 238, 130, 255); }
 static u32 red(void)    { return C2D_Color32(255, 125, 120, 255); }
 static u32 gold(void)   { return C2D_Color32(255, 200, 70, 255); }
 
-// A world key (#42), 16 x 9 pixels of size s, top-left at (x, y). Each world's key has its own
-// bow (ring, ruby diamond, snowflake, spotted mushroom cap, star), colors and teeth.
-// dim = a used key (greyed out)
+// A world key (keyart.c), in the middle of a box of 16 x 9 pixels of size s, top-left at (x, y):
+// the picture painted for that size is used. dim = a key you don't have (dark)
 static void drawWorldKey(float x, float y, float s, int world, bool dim) {
-    static const char* const BOW[5][9] = {
-        { "..XXX..", ".XhhhX.", "Xh...dX", "Xh...dX", "Xh...dX", "Xh...dX", "Xh...dX", ".XdddX.", "..XXX.." },   // Haven: gold ring
-        { "...X...", "..XhX..", ".XhgdX.", "XhgggdX", "XhgggdX", "XhgggdX", ".XhgdX.", "..XdX..", "...X..." },   // Crimson: ruby diamond
-        { "X..X..X", ".XhXdX.", "..XhX..", "XhXgXdX", "XXgggXX", "XhXgXdX", "..XdX..", ".XhXdX.", "X..X..X" },   // Frost: snowflake
-        { "..XX...", ".XgXX..", "XXXXgX.", "XgXXXXg", "XXXgXXg", "XgXXXXg", "XXXXgX.", ".XgXX..", "..XX..." },   // Fungal: spotted mushroom cap
-        { "...X...", "...X...", "..XhX..", "XXhgdXX", ".XgggXX", "..XgX..", ".XX.XX.", ".X...X.", "......." },   // Celestial: star
-    };
-    static const u8 COL[5][4][3] = {   // X, h (light), d (dark), g (gem)
-        { { 228, 176,  58 }, { 255, 236, 140 }, { 146,  98,  30 }, { 255, 250, 210 } },
-        { { 196,  58,  48 }, { 255, 128, 110 }, { 104,  16,  22 }, { 255,  60, 110 } },
-        { { 136, 206, 255 }, { 232, 250, 255 }, {  58, 118, 188 }, { 255, 255, 255 } },
-        { { 118, 198,  70 }, { 200, 255, 140 }, {  48, 108,  40 }, { 244, 232, 170 } },
-        { { 186, 138, 255 }, { 246, 226, 255 }, {  98,  58, 168 }, { 255, 236, 140 } },
-    };
-    static const u16 TEETH[5] = { 0x1A, 0x15, 0x1B, 0x0D, 0x17 };   // which of the 5 tooth spots (shaft x 10-14) hang down
-    if (world < 0 || world > 4) return;
-    for (int pass = 0; pass < 2; pass++) {             // a soft shadow, then the key
-        float ox = pass ? 0 : s * 0.6f, oy = pass ? 0 : s * 0.6f;
-        for (int r = 0; r < 9; r++)
-            for (int c = 0; c < 16; c++) {
-                char k = '.';
-                if (c < 7) k = BOW[world][r][c];
-                else if (r == 3) k = 'X';
-                else if (r == 4) k = c == 15 ? 'X' : 'h';
-                else if (r == 5) k = 'd';
-                else if ((r == 6 || r == 7) && c >= 10 && c <= 14 && (TEETH[world] >> (c - 10) & 1)) k = r == 7 ? 'd' : 'X';
-                if (k == '.') continue;
-                int ci = k == 'h' ? 1 : k == 'd' ? 2 : k == 'g' ? 3 : 0;
-                const u8* q = COL[world][ci];
-                int R = q[0], G = q[1], B = q[2];
-                if (dim) { int g = (R + G + B) / 3; R = G = B = g * 6 / 10; }
-                if (!pass) C2D_DrawRectSolid(x + c * s + ox, y + r * s + oy, 0, s, s, C2D_Color32(0, 0, 0, 120));
-                else C2D_DrawRectSolid(x + c * s, y + r * s, 0, s, s, C2D_Color32(R, G, B, 255));
-            }
-    }
+    int w, h, size = s >= 5 ? KEYPIC_HERO : s >= 3 ? KEYPIC_LARGE : s >= 2 ? KEYPIC_MED : s >= 1.5f ? KEYPIC_SMALL : KEYPIC_TINY;
+    keyPicSize(size, &w, &h);
+    drawKeyPic(world, size, floorf(x + (16 * s - w) / 2), floorf(y + (9 * s - h) / 2), dim);
 }
 static u32 purple(void) { return C2D_Color32(225, 175, 255, 255); }
 
@@ -7746,18 +7696,6 @@ static void drawPetTop(void) {
 }
 
 // The active pets mining in the cave
-static void drawPetBottomOne(int id, float bx, float by, int ptx, int pty, int timer, bool faceL, int k) {
-    float bob = 1.5f * sinf(frameCount * 0.12f + k * 2.0f);
-    const PetInfo* p = &PETS[id];
-    if (ptx >= 0 && !floorCleared && timer > p->interval - 8)   // little swing flash right before a hit
-        rect(FIELD_X + ptx * BLOCK + 4, pty * BLOCK + 4, 7, 7, 255, 240, 180, 200);
-    drawPetEx(bx, by + bob, id, true, faceL, false);
-}
-static void drawPetBottom(void) {
-    if (petActive >= 0)  drawPetBottomOne(petActive, petBX, petBY, petTX, petTY, petTimer, petFaceL, 0);
-    if (petActive2 >= 0) drawPetBottomOne(petActive2, pet2BX, pet2BY, pet2TX, pet2TY, pet2Timer, pet2FaceL, 1);
-}
-
 // ===================================================================
 //  Hall of Fame: the part of town left of the Marketplace (art in scenery.c).
 //  Holds the Stats Board and the Trophy Hall, plus an empty plot that's
@@ -9126,20 +9064,44 @@ static const signed char WX_ICON[] = {
     [TOWNWX_NONE] = UI_IC_NONE, [TOWNWX_GOLDRUSH] = UI_IC_COIN, [TOWNWX_METEORS] = UI_IC_METEOR, [TOWNWX_EMBER] = UI_IC_FLAME, [TOWNWX_AURORA] = UI_IC_AURORA,
     [TOWNWX_SPORE] = UI_IC_SPORE, [TOWNWX_STARFALL] = UI_IC_STARFALL, [TOWNWX_MARKET] = UI_IC_TENT,
 };
-static void drawKeyBanner(void) {            // a world key: drops in, bobs, lifts out
-    int age = 360 - keyBanner;
-    float in = age < 20 ? uiEase(age, 20) : keyBanner < 16 ? uiEase(keyBanner, 16) : 1.0f, y = floorf(88 - (1 - in) * 180);
-    uiGlow(200, y + 38, 170, uiCol(UIC_GOLD), 0.35f * in);
-    uiPanel(58, y, 284, 78);
-    uiGlow(100, y + 39, 34, uiCol(UIC_GOLD), 0.7f);
-    drawWorldKey(76, y + 26 + sinf(age * 0.12f) * 2, 3, keyBannerWorld, false);
-    for (int i = 0; i < 3; i++) {            // glints
-        float t = age * 0.05f + i * 2.1f;
-        rect(100 + cosf(t) * 30, y + 40 + sinf(t * 1.3f) * 16, 2, 2, 255, 250, 200, 220);
+// What drifts round a key you just won, by world: glints of gold, embers, snow, spores, stars
+static const u8 KEY_GLOW[NUM_CAVES][3] = { { 255, 196, 70 }, { 255, 96, 40 }, { 120, 214, 255 }, { 130, 240, 150 }, { 176, 140, 255 } };
+static void drawKeyMotes(int world, float cx, float cy, int age, float a) {
+    const u8* q = KEY_GLOW[world];
+    for (int i = 0; i < 12; i++) {
+        float t = fmodf(age + i * 23.7f, 90) / 90, side = (i * 37 % 100 - 50) * 1.0f, x = cx + side, y;
+        switch (world) {
+        case 1:  x += sinf(t * 6 + i) * 3; y = cy + 28 - t * 58; break;                    // up
+        case 2:  x += sinf(t * 4 + i) * 6; y = cy - 32 + t * 60; break;                    // down
+        case 3:  x += sinf(t * 5 + i * 2) * 7; y = cy + 20 - t * 40; break;
+        default: y = cy + (i * 53 % 60 - 30); break;                                       // twinkle where they are
+        }
+        float k = sinf(t * 3.1416f) * a;
+        u8 al = (u8)(230 * k);
+        x = floorf(x); y = floorf(y);
+        if (world == 0 || world == 4) {                                                    // a four-pointed glint
+            int r = k > 0.7f ? 2 : k > 0.35f ? 1 : 0;
+            rect(x - r, y, 2 * r + 1, 1, q[0], q[1], q[2], al); rect(x, y - r, 1, 2 * r + 1, q[0], q[1], q[2], al);
+            rect(x, y, 1, 1, 255, 255, 255, al);
+        } else {
+            rect(x, y, 2, 2, q[0], q[1], q[2], al);
+            rect(x, y, 1, 1, 255, 255, 240, al);
+        }
     }
-    uiTitle(UI_LEFT, 136, y + 9, 0, KEY_NAMES[keyBannerWorld]);
-    uiText(UI_LEFT, 136, y + 35, 0.42f, uiCol(UIC_TEXT), "Bring it to the Rebirth Room:");
-    uiText(UI_LEFT, 136, y + 50, 0.42f, uiCol(UIC_TEXT), "it opens the way to a rebirth.");
+}
+static void drawKeyBanner(void) {            // a world key: drops in, bobs, lifts out
+    int age = 360 - keyBanner, w = keyBannerWorld;
+    if (w < 0 || w >= NUM_CAVES) return;
+    float in = age < 20 ? uiEase(age, 20) : keyBanner < 16 ? uiEase(keyBanner, 16) : 1.0f, y = floorf(82 - (1 - in) * 180);
+    u32 glow = C2D_Color32(KEY_GLOW[w][0], KEY_GLOW[w][1], KEY_GLOW[w][2], 255);
+    uiGlow(200, y + 42, 190, glow, 0.35f * in);
+    uiPanel(38, y, 324, 84);
+    uiGlow(103, y + 42, 52, glow, 0.6f + 0.12f * sinf(age * 0.07f));
+    drawKeyMotes(w, 103, y + 42, age, in);
+    drawKeyPic(w, KEYPIC_HERO, 58, y + 15 + floorf(sinf(age * 0.08f) * 2 + 0.5f), false);
+    uiTitle(UI_LEFT, 160, y + 12, 0, KEY_NAMES[w]);
+    uiText(UI_LEFT, 160, y + 39, 0.42f, uiCol(UIC_TEXT), "Bring it to the Rebirth Room:");
+    uiText(UI_LEFT, 160, y + 54, 0.42f, uiCol(UIC_TEXT), "it opens the way to a rebirth.");
 }
 static void drawTownHud(void) {
     if (drawProgressTop()) return;                     // a whole screen of its own
@@ -9175,7 +9137,7 @@ static void drawTownHud(void) {
         if (playing) {
             if (gSettings.showPops) hudDrawGot(396, 50);
             hudDrawNotes(200, mid, 3);
-            if (noticeTimer > 0) hudDrawAlert(190, UI_IC_STAR, purple(), "Rebirth is unlocked! Walk right and press A");
+            if (noticeTimer > 0) hudDrawAlert(190, UI_IC_STAR, purple(), "Rebirth is unlocked! Visit the Rebirth portal");
         }
         if (keyBanner > 0) drawKeyBanner();
     }
@@ -9269,7 +9231,7 @@ static void hint3d(char* out, size_t n) {
         else if (floorCleared && bossRetryReady()) snprintf(out, n, "{A}Dig floor %d again    Ready? Ring the Boss Gong", floorNum);
         else if (floorCleared)   snprintf(out, n, "Floor cleared! Digging down...");
         else if (bossActive && !bossClockOn && !atDigFace3()) snprintf(out, n, "BOSS FLOOR! The clock starts when you reach the boss");
-        else if (aim3Cx >= 0)    snprintf(out, n, holdInterval() > 0 ? "{A}/ ZR  Mine (hold to mine fast)    %d m deep" : "{A}/ ZR  Mine    %d m deep", deep);
+        else if (aim3Cx >= 0)    snprintf(out, n, holdInterval() > 0 ? "{A}{ZR}Mine (hold to mine fast)    %d m deep" : "{A}{ZR}Mine    %d m deep", deep);
         else if (!atDigFace3())  snprintf(out, n, "Floor %d is %d m further in%s", floorNum, (int)(face - c3DistToTown()), c3CanRide(&g3) ? "   {X}Ride the cart" : "");
         else                     snprintf(out, n, "Aim at a block to mine it    %d m deep%s", deep, c3CanRide(&g3) ? "   {X}Cart" : "");
     }
@@ -9413,6 +9375,17 @@ static void drawWorldOverlay3(float iod) {
             drawTextf(AL_CENTER, sx, sy - 10, 0.6f, col, kind == PING_HELP ? "!" : "v");
             drawTextf(AL_CENTER, sx, sy - 24, 0.32f, col, "%s", mine ? "you" : coopPingFrom(i));
         }
+    if (coopActive())                                      // Tandem Strike: a gold x2 on the block you both hit
+        for (int y = 0; y < floorRows(); y++)
+            for (int x = 0; x < COLS; x++) {
+                int f = coopTandemFlash(x, y);
+                float p[3], sx, sy;
+                if (f <= 0) continue;
+                c3CellCenter(&g3, x, y, p);
+                p[1] += 0.4f + (24 - f) * 0.02f;
+                if (!gfx3dProjectEye(&cam3, p, iod, &sx, &sy)) continue;
+                drawTextf(AL_CENTER, sx, sy - 10, 0.5f, C2D_Color32(255, 230, 120, f * 16 > 255 ? 255 : f * 16), "x2");
+            }
 
     // the Boss Gong: its name floats over it while it waits to be rung
     if (g3.bossGong && !fishView3 && !g3.hideYou && gSettings.showNames && menu == MENU_NONE) {
@@ -9424,7 +9397,7 @@ static void drawWorldOverlay3(float iod) {
                 bool here = nearGong3();
                 drawTextf(AL_CENTER, sx, sy - 10, here ? 0.5f : 0.42f, C2D_Color32(255, 170, 90, 255), "BOSS GONG");
                 if (here && coopBossVoteLocal()) drawTextf(AL_CENTER, sx, sy + 6, 0.38f, white(), "Waiting for %s", coopNames(COOP_NAMES_NOT_GONG));
-                else if (here) drawTextf(AL_CENTER, sx, sy + 6, 0.4f, white(), "A: Ring it");
+                else if (here) uiHint(sx, sy + 6, UI_CENTER, "{A}Ring it");
             }
         }
     }
@@ -9476,7 +9449,7 @@ static void drawRoomHud3(float iod) {
             bool here = sp == k && roomPrompt == PROMPT_NONE;
             const char* name = k == R3_SPOT_GUIDE ? "THE GUIDE" : k == R3_SPOT_ALTAR ? "STAR ALTAR" : "EXIT";
             drawTextf(AL_CENTER, sx, sy - 8, here ? 0.5f : 0.42f, here ? gold() : purple(), "%s", name);
-            if (here) drawTextf(AL_CENTER, sx, sy + 8, 0.4f, white(), k == R3_SPOT_GUIDE ? "A: Speak" : k == R3_SPOT_ALTAR ? "A: Upgrade modifiers" : "A: Leave");
+            if (here) uiHint(sx, sy + 8, UI_CENTER, k == R3_SPOT_GUIDE ? "{A}Speak" : k == R3_SPOT_ALTAR ? "{A}Upgrade modifiers" : "{A}Leave");
         }
     if (roomPrompt == PROMPT_ALTAR) {                       // the Star Altar
         drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
@@ -9538,49 +9511,6 @@ static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
 #endif
     drawFx(200, 120);
     titleDrawFadeIn(400);
-}
-
-// Bottom screen extras: the grid is a map of the floor's 3D chunk
-static void drawMap3d(void) {
-    C2D_ViewScale(1.0f, FIELD_SY);                     // the grid's 16 rows fit the screen (FIELD_SY)
-    for (int r = CHUNK_H; r < floorRows(); r += CHUNK_H)   // every 4 rows: one step deeper into the rock
-        rect(FIELD_X, r * BLOCK - 1, COLS * BLOCK, 2, 0, 0, 0, 170);
-    bool here = atDigFace3();
-    if (floorCleared) { C2D_ViewReset(); return; }
-    if (here)                                          // blocks you can't reach yet are shaded
-        for (int y = 0; y < floorRows(); y++)
-            for (int x = 0; x < COLS; x++)
-                if (grid[y][x] != EMPTY && !inBoss(x, y) && !reach3(x, y))
-                    rect(FIELD_X + x * BLOCK, y * BLOCK, BLOCK, BLOCK, 0, 0, 0, 100);
-    if (aim3Cx >= 0) {
-        int p = 170 + (int)(85 * sinf(frameCount * 0.2f));
-        outline(FIELD_X + aim3Cx * BLOCK - 1, aim3Cy * BLOCK - 1, BLOCK + 2, BLOCK + 2, 255, p, 80, 255);
-    }
-    if (coopActive()) {
-        if (g3.partnerCx >= 0) outline(FIELD_X + g3.partnerCx * BLOCK, g3.partnerCy * BLOCK, BLOCK, BLOCK, 120, 220, 255, 255);
-        for (int y = 0; y < floorRows(); y++)
-            for (int x = 0; x < COLS; x++) {
-                int f = coopTandemFlash(x, y);
-                if (f > 0) rect(FIELD_X + x * BLOCK, y * BLOCK, BLOCK, BLOCK, 255, 230, 120, f * 8 > 200 ? 200 : f * 8);
-            }
-        for (int i = 0; i < COOP_PING_MAX; i++) {
-            int cx, cy, kind, age; bool mine;
-            if (!coopPingGet(i, &cx, &cy, &kind, &age, &mine) || cx < 0) continue;
-            u8 r = kind == PING_HELP ? 255 : 120, g = kind == PING_HELP ? 120 : 230, b = kind == PING_HELP ? 100 : 255;
-            outline(FIELD_X + cx * BLOCK - 2, cy * BLOCK - 2, BLOCK + 4, BLOCK + 4, r, g, b, 255);
-        }
-    }
-    C2D_ViewReset();
-    if (!here) {
-        float face = -c3FloorFrontZ(&g3);
-        int left = (int)(c3InCave() ? face - c3DistToTown() : face + c3p.z);
-        if (left < 1) left = 1;
-        int step = (uiFrame() / 14) % 3;
-        uiPlate(FIELD_X + 12, 92, COLS * BLOCK - 24, 54, 1);
-        uiIcon(c3InCave() ? UI_IC_STAIRS : UI_IC_DOOR, FIELD_X + 22, 103 + (step == 2), 2.0f, 1.0f);
-        uiText(UI_LEFT, FIELD_X + 62, 98, 0.48f, uiCol(UIC_TITLE), c3InCave() ? "Keep walking in" : "Walk into the cave");
-        uiText(UI_LEFT, FIELD_X + 62, 119, 0.40f, uiCol(UIC_TEXT), "Floor %d is %d m %s", floorNum, left, c3InCave() ? "ahead" : "in");
-    }
 }
 
 // Top screen. In town the 3D world (both eyes when the 3D slider is up);
@@ -10165,96 +10095,9 @@ static void drawAltar(void) {
 }
 
 
-// Treasure chest block: wooden box with gold bands and a lock, and a twinkle.
-// f = damage shading in % (100 = untouched, 45 = almost broken)
-static void drawChest(float x, float y, int f, int rarity) {
-    const ChestRarity* cr = &CHEST_RARITY[rarity];
-#define CH_SH(c) (u8)((c) * f / 100)
-    const u8 *w = cr->wood, *t = cr->trim;
-    if (rarity >= CR_ELITE) {                                                     // glow behind rare chests
-        int a = 70 + (int)(50 * sinf(frameCount * 0.08f));
-        rect(x - 1, y - 1, BLOCK + 1, BLOCK + 1, t[0], t[1], t[2], (u8)a);
-    }
-    rect(x, y, BLOCK - 1, BLOCK - 1, CH_SH(w[0] / 3), CH_SH(w[1] / 3), CH_SH(w[2] / 3), 255);   // dark backing
-    rect(x + 1, y + 6, 13, 8, CH_SH(w[0]), CH_SH(w[1]), CH_SH(w[2]), 255);                     // box
-    rect(x + 1, y + 2, 13, 4, CH_SH(w[0] * 4 / 5), CH_SH(w[1] * 4 / 5), CH_SH(w[2] * 4 / 5), 255);   // lid
-    rect(x + 2, y + 1, 11, 1, CH_SH(w[0] * 4 / 5), CH_SH(w[1] * 4 / 5), CH_SH(w[2] * 4 / 5), 255);
-    rect(x + 1, y + 6, 13, 1, CH_SH(t[0]), CH_SH(t[1]), CH_SH(t[2]), 255);        // band
-    rect(x + 1, y + 2, 1, 12, CH_SH(t[0]), CH_SH(t[1]), CH_SH(t[2]), 255);        // corners
-    rect(x + 13, y + 2, 1, 12, CH_SH(t[0]), CH_SH(t[1]), CH_SH(t[2]), 255);
-    rect(x + 6, y + 5, 3, 4, CH_SH(255), CH_SH(225), CH_SH(110), 255);            // lock
-    rect(x + 7, y + 7, 1, 1, CH_SH(50), CH_SH(30), CH_SH(15), 255);
-#undef CH_SH
-    int every = rarity >= CR_GOLD ? 4 : 10;                                       // rarer chests twinkle more
-    if ((frameCount / 8) % every == 0) {
-        rect(x + 10, y + 3, 3, 1, 255, 255, 230, 230);
-        rect(x + 11, y + 2, 1, 3, 255, 255, 230, 230);
-    }
-    if (rarity == CR_GODLY && (frameCount / 8) % 4 == 2) {
-        rect(x + 2, y + 10, 3, 1, 255, 140, 255, 230);
-        rect(x + 3, y + 9, 1, 3, 255, 140, 255, 230);
-    }
-}
-
-// Small stat plates on the cave walls left and right of the mine (bottom screen)
-// Combo meter on the left wall of the mine
-static void drawCombo(void) {
-    int tier = comboTier();
-    static const u8 col[NUM_COMBO_TIERS][3] = { { 150, 150, 170 }, { 110, 220, 120 }, { 255, 215, 80 }, { 255, 120, 60 } };
-    u32 c = C2D_Color32(col[tier][0], col[tier][1], col[tier][2], 255);
-    bool top = tier == NUM_COMBO_TIERS - 1;
-    float y = wxNow() != TOWNWX_NONE ? 78 : 41, bh = 196 - (y + 22), by = y + 22;       // the weather plate sits above it
-    uiPlate(2, y, FIELD_X - 4, 236 - y, 1);
-    uiText(UI_CENTER, FIELD_X / 2, y + 3, 0.33f, uiCol(UIC_DIM), "Combo");
-    uiWell(13, by - 3, 22, bh + 6);
-    float fill = floorf(bh * comboMeter / COMBO_MAX);
-    if (fill > 0) {
-        rect(16, by + bh - fill, 16, fill, col[tier][0] * 3 / 4, col[tier][1] * 3 / 4, col[tier][2] * 3 / 4, 255);
-        rect(18, by + bh - fill, 5, fill, col[tier][0], col[tier][1], col[tier][2], 255);
-        rect(16, by + bh - fill, 16, 2, 255, 250, 220, 220);
-        float g = fmodf(uiFrame() * 0.7f, bh);          // a light climbs the tube
-        if (g < fill) rect(16, floorf(by + bh - g) - 2, 16, 2, 255, 255, 255, 70);
-    }
-    for (int i = 1; i < NUM_COMBO_TIERS; i++) {         // tier marks, lit once reached
-        float ty = floorf(by + bh - bh * COMBO_NEED[i] / COMBO_MAX);
-        int k = tier >= i ? 255 : 130;
-        rect(9, ty, 4, 2, col[i][0] * k / 255, col[i][1] * k / 255, col[i][2] * k / 255, 255);
-        rect(35, ty, 4, 2, col[i][0] * k / 255, col[i][1] * k / 255, col[i][2] * k / 255, 255);
-        rect(16, ty, 16, 1, 0, 0, 0, 120);
-    }
-    if (tier) uiGlow(FIELD_X / 2, 214, 26, c, top ? 0.55f + 0.25f * sinf(uiFrame() * 0.25f) : 0.35f);
-    if (top) uiIcon(UI_IC_FLAME, 16, floorf(by - 4 + sinf(uiFrame() * 0.2f)), 1.0f, 1.0f);
-    uiText(UI_CENTER, FIELD_X / 2, 205, 0.52f, tier ? c : uiCol(UIC_DIM), "x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
-}
-
-static void drawMineStats(void) {
-    drawCombo();
-    uiPlate(2, 2, FIELD_X - 4, 37, 1);
-    if (bossActive) {
-        int secs = (bossClock + 59) / 60;                  // the boss clock, once it runs
-        if (bossClockOn) uiText(UI_CENTER, FIELD_X / 2, 4, 0.36f, secs <= BOSS_WARN_SECS ? uiCol(UIC_BAD) : uiCol(UIC_GLOW), "%d:%02d", secs / 60, secs % 60);
-        else uiText(UI_CENTER, FIELD_X / 2, 4, 0.36f, uiCol(UIC_GLOW), "Boss");
-        uiText(UI_CENTER, FIELD_X / 2, 16, 0.52f, uiCol(UIC_TEXT), "%d%%",
-               (int)((bossHp * 100 + bossMaxHp - 1) / (bossMaxHp > 0 ? bossMaxHp : 1)));
-    } else {
-        uiText(UI_CENTER, FIELD_X / 2, 4, 0.36f, goldenFloor ? uiCol(UIC_GOLD) : uiCol(UIC_DIM), goldenFloor ? "Golden" : "Blocks");
-        uiText(UI_CENTER, FIELD_X / 2, 16, 0.52f, uiCol(UIC_TEXT), "%d", targetsLeft);
-    }
-    if (wxNow() != TOWNWX_NONE) {          // town weather event: what it does, and how long it lasts
-        int secs = wxFrames / 60;
-        u32 col;
-        const char* tag = wxTag(wxNow(), &col);
-        uiPlate(2, 41, FIELD_X - 4, 35, 1);
-        uiTextFit(UI_CENTER, FIELD_X / 2, 44, 0.33f, FIELD_X - 8, col, "%s", tag);
-        uiText(UI_CENTER, FIELD_X / 2, 56, 0.40f, uiCol(UIC_TEXT), "%d:%02d", secs / 60, secs % 60);
-    }
-}
-
 // ===================================================================
 //  Bottom screen in the 3D beta: info pages with a tab rail on the right.
-//  Home = the dashboard, then Bag, Floor (the touch-to-mine grid),
-//  Quests and Pets. The rail sits where the mine's right wall was, so
-//  the Floor page keeps the full 14 x 15 grid.
+//  Home = the dashboard, then Bag, the Cave Map, Quests and Pets.
 // ===================================================================
 static void infoBar(float x, float y, float w, float frac, u32 color) {   // a slim tube, 6 high (uiBar is 14)
     if (frac < 0) frac = 0;
@@ -10282,8 +10125,8 @@ static void drawPet2x(float cx, float cy, int id, bool moving) {          // a p
 
 
 static void drawInfoRail(void) {
-    static const char* const NAMES[NUM_TABS] = { "Home", "Bag", "Floor", "Quests", "Pets", "Co-op" };
-    static const signed char ICONS[NUM_TABS] = { UI_IC_HOUSE, UI_IC_BAG, UI_IC_PICK, UI_IC_SCROLL, UI_IC_PAW, UI_IC_COOP };
+    static const char* const NAMES[NUM_TABS] = { "Home", "Bag", "Map", "Quests", "Pets", "Co-op" };
+    static const signed char ICONS[NUM_TABS] = { UI_IC_HOUSE, UI_IC_BAG, UI_IC_STAIRS, UI_IC_SCROLL, UI_IC_PAW, UI_IC_COOP };
     int th = railTabH();
     uiRock(RAIL_X, 0, RAIL_W, 240);
     for (int i = 0; i < railTabs(); i++) {
@@ -10311,6 +10154,15 @@ static int heldOres(int* out, int max) {
             int k = out[j]; out[j] = out[j - 1]; out[j - 1] = k;
         }
     return n;
+}
+
+// The Mine Cart's spot in words (Home and Map pages)
+static void cartWhere(char* out, size_t n) {
+    int f = (int)c3FloorAt(&g3, cart3dZ());
+    if (c3p.riding)             snprintf(out, n, "You're riding");
+    else if (g3.partnerRiding)  snprintf(out, n, "%s rides", coopNames(COOP_NAMES_RIDER));
+    else if (f > 0)             snprintf(out, n, "At floor %d", f >= floorNum - 1 ? floorNum : f);   // (it waits just in front of the floor you dig)
+    else                        snprintf(out, n, floorNum == cave()->minFloor ? "At floor %d" : "In town", floorNum);
 }
 
 static void drawHomePage(void) {
@@ -10345,19 +10197,25 @@ static void drawHomePage(void) {
     if (n == 0) { uiIcon(UI_IC_PICK, 60, 66, 1.0f, 0.6f); uiText(UI_CENTER, 68, 86, 0.40f, uiCol(UIC_DIM), "Empty. Go dig!"); }
     if (n) uiText(UI_LEFT, 8, 113, 0.36f, uiCol(UIC_GOOD), "Worth $%s", moneyStr(sellTotal()));
 
-    // teleport: to the plaza / to the floor you're digging
-    uiCard(138, 25, 131, 104, "Teleport", UI_IC_DOOR, false);
-    for (int i = 0; i < 2; i++) {
-        bool ok = i == 0 ? tpPlazaOk() : tpFloorOk();
-        char l[32];
-        if (ok && i)                             snprintf(l, sizeof l, "To Floor %d", floorNum);
-        else if (ok)                             snprintf(l, sizeof l, "To the Plaza");
-        else if (!teleportOk())                  snprintf(l, sizeof l, "Not from here");
-        else if (i == 0)                         snprintf(l, sizeof l, "You're in town");
-        else                                     snprintf(l, sizeof l, "You're at floor %d", floorNum);
-        uiButton(TP_BTN_X, i == 0 ? TP_PLAZA_Y : TP_FLOOR_Y, TP_BTN_W, TP_BTN_H, l, i ? UI_IC_STAIRS : UI_IC_HOUSE, ok ? UIB_IDLE : UIB_OFF);
-    }
-    // one line about this floor under the buttons
+    // the Mine Cart: where it is on its rails, how long the ride takes, auto-sell
+    uiCard(138, 25, 131, 104, "Mine Cart", UI_IC_CART, false);
+    char at[40];
+    cartWhere(at, sizeof at);
+    float sw = uiText(UI_RIGHT, 263, 46, 0.36f, uiCol(UIC_GOLD), "%d s ride", cart3dRideSecs(&g3));
+    uiTextFit(UI_LEFT, 145, 45, 0.40f, 114 - sw, uiCol(UIC_TEXT), "%s", at);
+    uiWell(143, 60, 121, 22);
+    rect(166, 74, 74, 2, 130, 120, 110, 255);
+    for (int i = 0; i < 10; i++) rect(168 + i * 7, 76, 3, 2, 90, 64, 40, 255);
+    uiIcon(UI_IC_HOUSE, 146, 63, 1.0f, 1.0f);
+    uiIcon(UI_IC_PICK, 246, 63, 1.0f, 1.0f);
+    float along = (cart3dZ() - CART3D_TOWN_Z) / (cart3dHomeZ(&g3) - CART3D_TOWN_Z);
+    along = along < 0 ? 0 : along > 1 ? 1 : along;
+    uiIcon(UI_IC_CART, floorf(165 + 60 * along), 60, 1.0f, 1.0f);
+    if (upgradeLevel[UP_CART] > 0) {
+        uiText(UI_LEFT, 145, 87, 0.38f, uiCol(UIC_TEXT), "Auto-sell");
+        uiSwitch(229, 85, cartOn);
+    } else uiTextFit(UI_LEFT, 145, 87, 0.36f, 118, uiCol(UIC_DIM), "Auto-sell: in the Shop");
+    // one line about this floor under it
     float lx = 144;
     if (bossActive) {
         int secs = (bossClock + 59) / 60;
@@ -10365,7 +10223,8 @@ static void drawHomePage(void) {
         if (bossClockOn) uiText(UI_LEFT, lx, 107, 0.36f, secs <= BOSS_WARN_SECS ? uiCol(UIC_BAD) : uiCol(UIC_TEXT), "%d:%02d", secs / 60, secs % 60);
     } else if (goldenFloor && !floorCleared) uiText(UI_LEFT, lx, 107, 0.36f, uiCol(UIC_GOLD), "Golden! %d left", targetsLeft);
     else if (chestX >= 0)                    uiText(UI_LEFT, lx, 107, 0.36f, uiCol(UIC_GOLD), "Chest! %d left", targetsLeft);
-    else                                     uiText(UI_LEFT, lx, 107, 0.36f, uiCol(UIC_DIM), "%d blocks left", targetsLeft);
+    else if ((floorNum / 25 + 1) * 25 <= maxFloor()) uiTextFit(UI_LEFT, lx, 107, 0.36f, 84, uiCol(UIC_DIM), "Faster at floor %d", (floorNum / 25 + 1) * 25);
+    else                                     uiText(UI_LEFT, lx, 107, 0.36f, uiCol(UIC_DIM), "At top speed");
     if (rebirths > 0) {
         float w = uiText(UI_RIGHT, 264, 107, 0.36f, purple(), "%d", rebirths);
         uiIcon(UI_IC_RESET, 246 - w, 105, 1.0f, 1.0f);
@@ -10390,7 +10249,7 @@ static void drawHomePage(void) {
         uiTextWrap(12, Y + 68, 70, 0.36f, 12, uiCol(UIC_DIM), 2, "No pet out");
     }
 
-    uiCard(92, Y, 86, H, "Boosts", UI_IC_POTION, critFlash > 0);
+    uiCard(92, Y, 86, H, "Boosts", UI_IC_POTION, critFlash > 0 || comboFlash > 0);
     float ly = Y + 20;
     int act = 0;
     if (critFlash > 0) {                                // crit notice lives here now (was a top-screen toast)
@@ -10424,8 +10283,14 @@ static void drawHomePage(void) {
     }
     if (act == 0) uiText(UI_LEFT, 97, Y + 21, 0.36f, uiCol(UIC_DIM), "No potions");
     int tier = comboTier();
-    uiText(UI_LEFT, 97, Y + 74, 0.36f, uiCol(UIC_DIM), "Combo");
-    uiText(UI_RIGHT, 173, Y + 73, 0.40f, tier ? uiCol(UIC_GOLD) : uiCol(UIC_DIM), "x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
+    if (comboFlash > 0) {                               // just filled up: said here, not on the top screen
+        float a = comboFlash > 20 ? 1.0f : comboFlash / 20.0f;
+        uiGlow(135, Y + 84, 46, C2D_Color32(255, 150, 60, 255), 0.6f * a);
+        uiTextFit(UI_CENTER, 135, Y + 72, 0.44f, 78, (comboFlash / 6) % 2 ? uiCol(UIC_GOLD) : C2D_Color32(255, 250, 200, 255), "Max combo!");
+    } else {
+        uiText(UI_LEFT, 97, Y + 74, 0.36f, uiCol(UIC_DIM), "Combo");
+        uiText(UI_RIGHT, 173, Y + 73, 0.40f, tier ? uiCol(UIC_GOLD) : uiCol(UIC_DIM), "x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
+    }
     uiBar(97, Y + 87, 76, comboMeter / COMBO_MAX, tier == NUM_COMBO_TIERS - 1 ? C2D_Color32(255, 120, 60, 255) : C2D_Color32(255, 215, 80, 255));
 
     int qi = -1;                                        // one to claim, else the first open daily, else the Big Job
@@ -10447,42 +10312,263 @@ static void drawHomePage(void) {
     }
 }
 
+// The cave from top to bottom: you, your teammates, the cart, the bosses. On the right this
+// floor's ores, the next boss and the cart.
+#define MAP_X 40
+#define MAP_Y 28
+#define MAP_W 64
+#define MAP_H 206
+static float mapY(float f) {                            // floor (0 = in town) -> y on the map
+    float k = (f - cave()->minFloor) / (maxFloor() - cave()->minFloor);
+    return floorf(MAP_Y + 8 + (MAP_H - 16) * (k < 0 ? 0 : k > 1 ? 1 : k));     // (room for half an icon at both ends)
+}
+static void drawMapPage(void) {
+    char t[40];
+    infoHead("Cave Map", UI_IC_STAIRS);
+    uiText(UI_RIGHT, RAIL_X - 7, 3, 0.42f, uiCol(UIC_GOLD), "%s", cave()->name);
+
+    // ---- the shaft, in the walls of the caves it goes through ----
+    int first = cave()->minFloor, last = maxFloor();
+    rect(MAP_X - 3, MAP_Y - 2, MAP_W + 6, MAP_H + 4, 10, 8, 14, 255);
+    for (int r = 0; r * 16 < MAP_H; r++) {
+        int f = first + r * 16 * (last - first) / (MAP_H - 16);
+        if (f > last) f = last;
+        float y = r * 16 + 16 > MAP_H ? MAP_Y + MAP_H - 16 : MAP_Y + r * 16;
+        for (int c = 0; c < 4; c++) drawBackWall(curCave, f, MAP_X + c * 16, y, c, r, 7);
+    }
+    float dig = mapY(floorNum);
+    rect(MAP_X, dig, MAP_W, MAP_Y + MAP_H - dig, 0, 0, 0, 130);                 // not dug yet
+    rect(MAP_X + 22, MAP_Y, 20, dig - MAP_Y, 14, 10, 16, 235);
+    for (float y = MAP_Y + 3; y + 2 <= dig; y += 6) rect(MAP_X + 24, y, 16, 2, 100, 72, 46, 255);
+    rect(MAP_X + 26, MAP_Y, 2, dig - MAP_Y, 140, 140, 150, 255);
+    rect(MAP_X + 36, MAP_Y, 2, dig - MAP_Y, 140, 140, 150, 255);
+    uiGlow(MAP_X + 32, dig, 22, uiCol(UIC_GOLD), 0.5f + 0.2f * sinf(uiFrame() * 0.08f));
+    rect(MAP_X, dig - 1, MAP_W, 2, 255, 215, 90, 255);
+    uiText(UI_RIGHT, MAP_X - 6, MAP_Y - 3, 0.36f, uiCol(UIC_DIM), "Top");
+    for (int f = BOSS_EVERY; f <= last; f += BOSS_EVERY) {
+        bool beaten = f < floorNum || (f == floorNum && !bossActive);
+        float y = mapY(f) - 8;
+        uiText(UI_RIGHT, MAP_X - 6, y + 1, 0.36f, beaten ? uiCol(UIC_GOOD) : uiCol(UIC_DIM), "%d", f);
+        uiIcon(beaten ? UI_IC_CHECK : UI_IC_SKULL, MAP_X + 46, y, 1.0f, 1.0f);
+    }
+    uiIcon(UI_IC_CART, MAP_X + 24, mapY(c3FloorAt(&g3, cart3dZ())) - 8, 1.0f, 1.0f);
+    for (int i = 0; i < C3_MATES; i++) {                 // teammates: a pointer in their color
+        if (!g3.mate[i].on) continue;
+        float y = mapY(c3FloorAt(&g3, g3.mate[i].z)), x = MAP_X + MAP_W + 1 + i * 6;
+        u32 c = coopMateColor(i);
+        for (int k = 0; k < 5; k++) C2D_DrawRectSolid(x + k, y - k, 0, 1, k * 2 + 1, c);
+    }
+    uiIcon(UI_IC_MINER, MAP_X + 4, mapY(c3FloorAt(&g3, c3p.z)) - 8 + (uiFrame() / 20) % 2, 1.0f, 1.0f);   // you
+
+    // ---- the floor you're digging: the blocks left of each ore, priciest first ----
+    int left[NUM_TYPES] = { 0 }, ore[NUM_TYPES], n = 0;
+    snprintf(t, sizeof t, goldenFloor ? "Golden floor %d" : "Floor %d", floorNum);
+    uiCard(124, 26, 145, 92, t, UI_IC_PICK, goldenFloor && !floorCleared);
+    for (int y = 0; y < floorRows(); y++)
+        for (int x = 0; x < COLS; x++)
+            if (grid[y][x] != EMPTY && !inBoss(x, y) && !(x == chestX && y == chestY)) left[grid[y][x]]++;
+    for (int k = 0; k < NUM_TYPES; k++) if (left[k] > 0) ore[n++] = k;
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && BLOCKS[ore[j]].value > BLOCKS[ore[j - 1]].value; j--) { int k = ore[j]; ore[j] = ore[j - 1]; ore[j - 1] = k; }
+    int slot = 0;
+    if (chestX >= 0) { uiIcon(UI_IC_CHEST, 129, 47, 1.0f, 1.0f); uiTextFit(UI_LEFT, 147, 50, 0.36f, 27, uiCol(UIC_GOLD), "Chest"); slot = 1; }
+    for (int i = 0; i < n && slot < 6; i++, slot++) {
+        float x = 130 + (slot % 3) * 46, y = 48 + (slot / 3) * 21;
+        if (slot == 5 && i < n - 1) { uiText(UI_LEFT, x + 2, y + 2, 0.36f, uiCol(UIC_DIM), "+%d", n - i); break; }
+        rect(x - 1, y - 1, 17, 17, 0, 0, 0, 150);
+        drawOreBlock(ore[i], x, y, 100, 0);
+        uiText(UI_LEFT, x + 18, y + 2, 0.36f, uiCol(UIC_TEXT), "%d", left[ore[i]]);
+    }
+    if (n == 0 && chestX < 0) uiText(UI_CENTER, 196, 58, 0.40f, uiCol(UIC_DIM), bossActive ? "Only the boss" : "Floor cleared");
+    int tier = comboTier();
+    if (comboFlash > 0) uiText(UI_LEFT, 130, 92, 0.36f, (comboFlash / 6) % 2 ? uiCol(UIC_GOLD) : C2D_Color32(255, 250, 200, 255), "Max combo!");
+    else {
+        float cw = uiText(UI_LEFT, 130, 92, 0.36f, uiCol(UIC_DIM), "Combo");
+        uiText(UI_LEFT, 134 + cw, 92, 0.36f, tier ? uiCol(UIC_GOLD) : uiCol(UIC_DIM), "x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
+    }
+    uiText(UI_RIGHT, 263, 92, 0.36f, uiCol(UIC_DIM), "%d left", targetsLeft);
+    infoBar(130, 107, 133, comboMeter / COMBO_MAX, tier == NUM_COMBO_TIERS - 1 ? C2D_Color32(255, 120, 60, 255) : C2D_Color32(255, 215, 80, 255));
+
+    // ---- the boss: the fight, the rematch, or the next one ----
+    int next = (floorNum / BOSS_EVERY + 1) * BOSS_EVERY;
+    if (bossActive) {
+        int secs = (bossClock + 59) / 60;
+        uiCard(124, 121, 145, 54, "Boss fight", UI_IC_SKULL, true);
+        if (bossClockOn) uiText(UI_RIGHT, 264, 122, 0.36f, secs <= BOSS_WARN_SECS ? uiCol(UIC_BAD) : uiCol(UIC_TEXT), "%d:%02d", secs / 60, secs % 60);
+        float bw = uiText(UI_RIGHT, 263, 141, 0.36f, uiCol(UIC_GLOW), "%d%%", (int)((bossHp * 100 + bossMaxHp - 1) / (bossMaxHp > 0 ? bossMaxHp : 1)));
+        uiTextFit(UI_LEFT, 130, 141, 0.40f, 128 - bw, uiCol(UIC_TEXT), "Giant %s", BLOCKS[bossType].name);
+        infoBar(130, 160, 133, bossMaxHp > 0 ? (float)bossHp / (float)bossMaxHp : 0, uiCol(UIC_BAD));
+    } else if (bossRetryReady()) {
+        uiCard(124, 121, 145, 54, "Rematch", UI_IC_SKULL, true);
+        uiText(UI_LEFT, 130, 141, 0.40f, uiCol(UIC_TEXT), "Floor %d boss", bossBackFloor);
+        uiTextFit(UI_LEFT, 130, 157, 0.36f, 133, uiCol(UIC_GOLD), "Ring the Boss Gong");
+    } else if (next > last) {
+        uiCard(124, 121, 145, 54, "Bosses", UI_IC_SKULL, false);
+        uiTextFit(UI_LEFT, 130, 147, 0.40f, 133, uiCol(UIC_GOOD), "All beaten here!");
+    } else {
+        uiCard(124, 121, 145, 54, "Next boss", UI_IC_SKULL, false);
+        uiText(UI_LEFT, 130, 141, 0.40f, uiCol(UIC_TEXT), "Floor %d", next);
+        uiText(UI_RIGHT, 263, 141, 0.36f, uiCol(UIC_DIM), "%d to go", next - floorNum);
+        infoBar(130, 160, 133, (float)(floorNum % BOSS_EVERY) / BOSS_EVERY, uiCol(UIC_BAD));
+    }
+
+    uiCard(124, 178, 145, 58, "Mine Cart", UI_IC_CART, false);
+    cartWhere(t, sizeof t);
+    uiTextFit(UI_LEFT, 130, 198, 0.40f, 133, uiCol(UIC_TEXT), "%s", t);
+    uiTextFit(UI_LEFT, 130, 215, 0.36f, 133, uiCol(UIC_DIM), "Town to floor %d: %d s", floorNum, cart3dRideSecs(&g3));
+}
+
+// Bag page layout: the fill bar, a grid of ore slots (icon + how many), a card about the picked ore, the Mine Cart switch.
+// Names and prices only show on the card, where there's room for them: a slot is too small.
+#define BAG_COLS     6
+#define BAG_SLOTS    18              // 3 rows; more kinds go on a next page
+#define BAG_X        4
+#define BAG_Y        42
+#define BAG_DX       44
+#define BAG_DY       41
+#define BAG_W        43
+#define BAG_H        40
+#define BAG_PAGE_X   222             // the page button, next to the bar (only with more than BAG_SLOTS kinds)
+#define BAG_PAGE_W   46
+#define BAG_CARD_Y   166
+#define BAG_SELL_Y   199             // the picked ore's own cart switch, at the bottom of its card
+#define BAG_CART_Y   221
+static int bagSel;                   // the picked ore (an ore type; when it's gone: your most valuable stack)
+static int bagPage;
+static int bagPages(int n) { return n > BAG_SLOTS ? (n + BAG_SLOTS - 1) / BAG_SLOTS : 1; }
+static const char* countStr(int n) { // how many, never more than 4 characters
+    static char b[16];
+    if (n < 10000)        snprintf(b, sizeof b, "%d", n);
+    else if (n < 1000000) snprintf(b, sizeof b, "%dK", n / 1000);
+    else                  snprintf(b, sizeof b, "%dM", n / 1000000);
+    return b;
+}
+static void drawOre2x(int ore, float x, float y) {                       // an ore at double size (30 x 30)
+    C2D_ViewScale(2, 2);
+    drawOreBlock(ore, x / 2, y / 2, 100, 0);
+    C2D_ViewReset();
+}
+static int bagPicked(const int* held, int n) {                           // the slot the card is about, -1: empty bag
+    for (int i = 0; i < n; i++) if (held[i] == bagSel) return i;
+    return n > 0 ? (bagPage < bagPages(n) ? bagPage : bagPages(n) - 1) * BAG_SLOTS : -1;
+}
+static bool bagTouch(touchPosition t) {
+    int held[NUM_TYPES], n = heldOres(held, NUM_TYPES);
+    if (upgradeLevel[UP_CART] > 0 && inRect(t, 0, BAG_CART_Y - 2, RAIL_X, 240 - BAG_CART_Y + 2)) { cartToggle(); return true; }
+    if (upgradeLevel[UP_CART] > 0 && n > 0 && inRect(t, 0, BAG_SELL_Y - 4, RAIL_X, BAG_CART_Y - 2 - BAG_SELL_Y + 4)) {
+        bagSel = held[bagPicked(held, n)];               // it stays the picked one, whatever the cart sells next
+        cartOreToggle(bagSel);
+        return true;
+    }
+    if (bagPages(n) > 1 && inRect(t, BAG_PAGE_X - 4, 22, BAG_PAGE_W + 8, BAG_Y - 22)) {
+        bagPage = (bagPage + 1) % bagPages(n);
+        bagSel = held[bagPage * BAG_SLOTS];              // the card follows to the new page
+        playSfx(SFX_TAB);
+        return true;
+    }
+    if (t.px < BAG_X || t.py < BAG_Y) return false;
+    int cx = (t.px - BAG_X) / BAG_DX, cy = (t.py - BAG_Y) / BAG_DY, i = bagPage * BAG_SLOTS + cy * BAG_COLS + cx;
+    if (cx >= BAG_COLS || cy >= BAG_SLOTS / BAG_COLS || i >= n) return false;
+    if (held[i] != bagSel) { bagSel = held[i]; playSfx(SFX_CURSOR); }
+    return true;
+}
+
 static void drawBagPage(void) {
-    bool full = backpackCount() >= backpackCap();
+    int used = backpackCount(), cap = backpackCap();
+    bool full = used >= cap;
+    int held[NUM_TYPES], n = heldOres(held, NUM_TYPES), pages = bagPages(n);
+    if (bagPage >= pages) bagPage = pages - 1;
+    const bool cart = upgradeLevel[UP_CART] > 0;
+    int sel = bagPicked(held, n);
+    double sum = 0;
+    for (int i = 0; i < n; i++) sum += (double)worthOf(held[i], inventory[held[i]]);
+
+    // what the bag is worth, how full it is
     infoHead("Bag", UI_IC_BAG);
-    float w = uiText(UI_RIGHT, RAIL_X - 7, 3, 0.44f, uiCol(UIC_GOOD), "$%s", moneyStr(sellTotal()));
+    float w = uiTextFit(UI_RIGHT, RAIL_X - 7, 3, 0.44f, 130, uiCol(UIC_GOOD), "$%s", moneyStr(sellTotal()));
     uiIcon(UI_IC_COIN, floorf(RAIL_X - 7 - w - 19), 2, 1.0f, 1.0f);
-    uiBar(4, 26, RAIL_X - 8, backpackCap() > 0 ? (float)backpackCount() / backpackCap() : 0, full ? C2D_Color32(255, 150, 60, 255) : uiCol(UIC_GLOW));
-    uiText(UI_CENTER, RAIL_X / 2, 25, 0.40f, uiCol(UIC_TEXT), full ? "%d / %d  -  Full!" : "%d / %d", backpackCount(), backpackCap());
-    int held[NUM_TYPES];
-    int n = heldOres(held, NUM_TYPES);
-    const int shown = 20;                               // 5 x 4 slots, your most valuable stack first
-    for (int i = 0; i < shown; i++) {
-        float x = 3 + (i % 5) * 53, y = 43 + (i / 5) * 44, cx = x + 26;
-        if (i >= n) { uiWell(x, y, 52, 42); continue; }
-        uiRow(x, y, 52, 42, i == 0);
-        if (i == shown - 1 && n > shown) {
-            uiText(UI_CENTER, cx, y + 7, 0.48f, uiCol(UIC_TITLE), "+%d", n - shown + 1);
-            uiText(UI_CENTER, cx, y + 23, 0.33f, uiCol(UIC_DIM), "more");
-            break;
+    float bw = pages > 1 ? BAG_PAGE_X - 8 : RAIL_X - 8;
+    uiBar(4, 25, bw, cap > 0 ? (float)used / cap : 0, full ? C2D_Color32(255, 150, 60, 255) : uiCol(UIC_GLOW));
+    uiTextFit(UI_CENTER, 4 + bw / 2, 24, 0.40f, bw - 16, uiCol(UIC_TEXT), full ? "%d / %d  -  Full! Time to sell" : "%d / %d", used, cap);
+    if (pages > 1) {
+        char l[16];
+        snprintf(l, sizeof l, "%d/%d >", bagPage + 1, pages);
+        uiMini(BAG_PAGE_X, 24, BAG_PAGE_W, 16, l, -1, UIB_IDLE);
+    }
+
+    // the ore, your most valuable stack first: all the slots, then the ore, then the numbers (fewer texture switches)
+    const int first = bagPage * BAG_SLOTS;
+    for (int i = 0; i < BAG_SLOTS; i++) {
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        if (first + i >= n) { uiWell(x, y, BAG_W, BAG_H); continue; }
+        const BlockInfo* b = &BLOCKS[held[first + i]];
+        bool on = first + i == sel;
+        uiRow(x, y, BAG_W, BAG_H, on);
+        uiGlow(x + 21, y + 18, 22, C2D_Color32((b->r + 255) / 2, (b->g + 255) / 2, (b->b + 255) / 2, 255), on ? 0.75f : 0.35f);
+    }
+    for (int i = 0; i < BAG_SLOTS && first + i < n; i++) {
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        rect(x + 5, y + 2, 32, 32, 0, 0, 0, 170);
+        drawOre2x(held[first + i], x + 6, y + 3);
+    }
+    for (int i = 0; i < BAG_SLOTS && first + i < n; i++) {
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        const char* c = countStr(inventory[held[first + i]]);
+        float cw = fontWidthC(c, 0.44f, uiCol(UIC_TEXT));
+        rect(floorf(x + BAG_W - 6 - cw), y + 23, cw + 4, 14, 8, 6, 12, 190);
+        uiText(UI_RIGHT, x + BAG_W - 4, y + 21, 0.44f, uiCol(UIC_TEXT), "%s", c);
+        if (coopTradeLocked(held[first + i]) > 0) uiIcon(UI_IC_LOCK, x + 1, y, 1.0f, 1.0f);
+        if (cart && !cartSells(held[first + i])) {        // the cart leaves this one in your bag
+            rect(x + BAG_W - 18, y + 2, 16, 16, 8, 6, 12, 190);
+            uiIcon(UI_IC_BAG, x + BAG_W - 18, y + 2, 1.0f, cartOn ? 1.0f : 0.5f);
         }
-        rect(x + 4, y + 3, 18, 18, 0, 0, 0, 150);
-        drawOreBlock(held[i], x + 5, y + 4, 100, 0);
-        uiTextFit(UI_RIGHT, x + 48, y + 4, 0.44f, 25, uiCol(UIC_TEXT), "%d", inventory[held[i]]);
-        uiTextFit(UI_CENTER, cx, y + 20, 0.33f, 48, uiCol(UIC_DIM), "%s", BLOCKS[held[i]].name);
-        uiTextFit(UI_CENTER, cx, y + 29, 0.33f, 48, uiCol(UIC_GOOD), "$%s", moneyStr(worthOf(held[i], inventory[held[i]])));
     }
-    if (n == 0) {
-        uiPlate(46, 96, 180, 58, 1);
-        uiIcon(UI_IC_PICK, 58, 109, 2.0f, 1.0f);
-        uiText(UI_LEFT, 98, 106, 0.48f, uiCol(UIC_TITLE), "Nothing yet");
-        uiText(UI_LEFT, 98, 125, 0.40f, uiCol(UIC_DIM), "Go dig up some ore!");
+
+    // the picked ore
+    uiRow(3, BAG_CARD_Y, RAIL_X - 7, 53, false);
+    if (sel >= 0) {
+        int t = held[sel], locked = coopTradeLocked(t);
+        long long worth = worthOf(t, inventory[t]);
+        const BlockInfo* b = &BLOCKS[t];
+        uiSocket(7, BAG_CARD_Y + 5, 43);
+        uiGlow(28, BAG_CARD_Y + 26, 26, C2D_Color32((b->r + 255) / 2, (b->g + 255) / 2, (b->b + 255) / 2, 255), 0.55f + 0.1f * sinf(uiFrame() * 0.06f));
+        drawOre2x(t, 14, BAG_CARD_Y + 11);
+        float r = RAIL_X - 11, y = BAG_CARD_Y + 2;
+        w = uiText(UI_RIGHT, r, y, 0.50f, uiCol(UIC_GOLD), "x%s", countStr(inventory[t]));
+        uiTextFit(UI_LEFT, 56, y, 0.50f, r - w - 62, uiCol(UIC_TITLE), "%s", b->name);
+        float y2 = y + (cart ? 15 : 18);
+        w = uiText(UI_RIGHT, r, y2, 0.44f, uiCol(UIC_GOOD), "$%s", moneyStr(worth));
+        if (cart && locked > 0) uiTextFit(UI_LEFT, 56, y2, 0.40f, r - w - 62, uiCol(UIC_GOLD), "%s held for trade", countStr(locked));
+        else uiTextFit(UI_LEFT, 56, y2, 0.40f, r - w - 62, uiCol(UIC_DIM), "$%s each", moneyStr(worthOf(t, 1)));
+        float share = sum > 0 ? (float)((double)worth / sum) : 0;
+        if (cart) {                                       // does the cart sell this one? Tap to change it
+            bool sells = cartSells(t);
+            float a = cartOn ? 1.0f : 0.5f, tw = RAIL_X - 39 - 6 - 74;
+            uiIcon(sells ? UI_IC_CART : UI_IC_BAG, 55, BAG_SELL_Y + 1, 1.0f, a);
+            u32 c = !cartOn ? uiCol(UIC_DIM) : sells ? uiCol(UIC_GOOD) : uiCol(UIC_GOLD);
+            if (!sells && cartRule[t] == CART_AUTO)
+                uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, "Cart keeps %d for your %s", cartToolNeed(t), PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
+            else uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, sells ? "Cart sells this ore" : "Cart keeps this ore");
+            uiSwitch(RAIL_X - 39, BAG_SELL_Y, sells);
+        }
+        else if (locked > 0) uiTextFit(UI_LEFT, 56, y + 34, 0.36f, r - 56, uiCol(UIC_GOLD), "%s held for your trade", countStr(locked));
+        else {
+            w = uiText(UI_RIGHT, r, y + 34, 0.36f, uiCol(UIC_DIM), share < 0.01f ? "under 1%% of the value" : "%d%% of the value", (int)(share * 100 + 0.5f));
+            infoBar(56, y + 39, floorf(r - w - 62), share, uiCol(UIC_GOOD));
+        }
+    } else {
+        uiIcon(UI_IC_PICK, 14, BAG_CARD_Y + 10 + floorf(sinf(uiFrame() * 0.06f) * 2), 2.0f, 1.0f);
+        uiText(UI_LEFT, 56, BAG_CARD_Y + 8, 0.50f, uiCol(UIC_TITLE), "Nothing in here yet");
+        uiText(UI_LEFT, 56, BAG_CARD_Y + 27, 0.40f, uiCol(UIC_DIM), "Go dig up some ore!");
     }
+
+    // the Mine Cart: tap or SELECT
     if (upgradeLevel[UP_CART] > 0) {
-        uiIcon(UI_IC_CART, 6, 221, 1.0f, cartOn ? 1.0f : 0.5f);
-        uiText(UI_LEFT, 26, 222, 0.36f, cartOn ? uiCol(UIC_GOOD) : uiCol(UIC_OFF), cartOn ? "Mine Cart on: sells when full" : "Mine Cart off");
-        uiHint(RAIL_X - 6, 222, UI_RIGHT, cartOn ? "{SELECT}Off" : "{SELECT}On");
-    } else uiHint(RAIL_X / 2, 222, UI_CENTER, "{R}Look inside on the top screen");
+        uiIcon(UI_IC_CART, 6, BAG_CART_Y + 1, 1.0f, cartOn ? 1.0f : 0.5f);
+        uiTextFit(UI_LEFT, 26, BAG_CART_Y + 1, 0.40f, 150, cartOn ? uiCol(UIC_GOOD) : uiCol(UIC_DIM), cartOn ? "Cart sells when full" : "Mine Cart is off");
+        uiHint(RAIL_X - 42, BAG_CART_Y + 2, UI_RIGHT, "{SELECT}");
+        uiSwitch(RAIL_X - 39, BAG_CART_Y, cartOn);
+    } else uiHint(RAIL_X / 2, BAG_CART_Y + 1, UI_CENTER, "{R}Look inside on the top screen");
 }
 
 static void drawQuestsPage(void) {
@@ -10790,6 +10876,7 @@ static void drawInfoPage(void) {
     if (infoTab >= railTabs()) infoTab = TAB_HOME;        // co-op ended while on the Co-op tab
     if (infoTab == TAB_HOME)        drawHomePage();
     else if (infoTab == TAB_BAG)    drawBagPage();
+    else if (infoTab == TAB_MAP)    drawMapPage();
     else if (infoTab == TAB_QUESTS) drawQuestsPage();
     else if (infoTab == TAB_PETS)   drawPetsPage();
     else if (infoTab == TAB_COOP)   coopDrawPage();
@@ -10813,99 +10900,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     if (menu == MENU_TROPHY)  { drawTrophyMenu(); return; } // the Trophy Walk: pedestals, trophies
     if (drawProgressBottom()) return;                      // Worlds, Stats Board, Trophy Hall, Wardrobe
 
-    // Cave walls on both sides; the look changes with the cave and the depth
-    int theme = mineTheme(curCave, floorNum);
-    if (infoTab != TAB_FLOOR) {                            // info pages (Home, Bag, Quests, Pets)
-        drawInfoPage();
-        if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
-        drawInfoRail();
-        return;
-    }
-    drawMineSides(theme, FIELD_X, COLS * BLOCK, frameCount);
-    drawMineFrame(theme, FIELD_X, COLS * BLOCK);
-    if (goldenFloor && !floorCleared) {                    // golden floor: a shimmering gold frame
-        int p = 170 + (int)(60 * sinf(frameCount * 0.08f));
-        rect(FIELD_X - 3, 0, COLS * BLOCK + 6, 240, 255, 200, 60, 255);
-        rect(FIELD_X - 2, 0, COLS * BLOCK + 4, 240, p, p * 4 / 5, 40, 255);
-    }
-
-    C2D_ViewScale(1.0f, FIELD_SY);                         // 16 rows x 16 px squeezed into 240 px
-    for (int y = 0; y < floorRows(); y++)
-        for (int x = 0; x < COLS; x++) {
-            int t = grid[y][x];
-            if (t == EMPTY || inBoss(x, y)) {                // dug out (or under the boss): the section's back wall
-                drawBackWall(curCave, floorNum, FIELD_X + x * BLOCK, y * BLOCK, x, y, (unsigned)(curCave * 1000 + floorNum));
-                continue;
-            }
-            if (x == chestX && y == chestY) {                // treasure chest
-                drawChest(FIELD_X + x * BLOCK, y * BLOCK,
-                          maxHp[y][x] > 0 ? (int)(45 + 55LL * hp[y][x] / maxHp[y][x]) : 100, chestRarity);
-                continue;
-            }
-            int f = 100, crack = 0;                          // damaged blocks get darker and crack
-            if (maxHp[y][x] > 0 && hp[y][x] < maxHp[y][x]) {
-                int left = (int)(100LL * hp[y][x] / maxHp[y][x]);
-                f = 55 + 45 * left / 100;
-                crack = blockCrackStage(hp[y][x], maxHp[y][x]);
-            }
-            drawOreBlock(t, FIELD_X + x * BLOCK, y * BLOCK, f, crack);   // pixel-art texture (blockart.c)
-        }
-
-    // Golden floor sparkles
-    if (goldenFloor && !floorCleared)
-        for (int i = 0; i < 10; i++) {
-            u32 h = (u32)(i * 2654435761u) ^ (u32)(frameCount / 10) * 40503u;
-            h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
-            int x = h % COLS, y = (h >> 8) % floorRows();
-            if (grid[y][x] == EMPTY) continue;
-            float sx = FIELD_X + x * BLOCK + (h >> 16) % 12 + 2, sy = y * BLOCK + (h >> 20) % 12 + 2;
-            rect(sx - 1, sy, 3, 1, 255, 250, 210, 230);
-            rect(sx, sy - 1, 1, 3, 255, 250, 210, 230);
-        }
-
-    // Boss: one giant ore with a health bar
-    if (bossActive) {
-        int r = BLOCKS[bossType].r, g = BLOCKS[bossType].g, b = BLOCKS[bossType].b;
-        caveTint(&r, &g, &b);
-        float frac = bossMaxHp > 0 ? (float)bossHp / (float)bossMaxHp : 0;
-        drawBossOre(FIELD_X + (BOSS_X0 + BOSS_CELLS / 2.0f) * BLOCK, (BOSS_Y0 + BOSS_CELLS / 2.0f) * BLOCK,
-                    BOSS_CELLS * BLOCK, r, g, b, frac, frameCount, bossFlash);
-        {   // the world's signature mechanic on the 2D boss too (bossmech.c)
-            BossMechVis v;
-            bmVisual(&v);
-            float bx = FIELD_X + BOSS_X0 * BLOCK, by = BOSS_Y0 * BLOCK, bs = BOSS_CELLS * BLOCK;
-            if (v.weakCol >= 0) {
-                int a = 150 + (int)(90 * sinf(frameCount * 0.16f));
-                rect(bx + v.weakCol * BLOCK + 3, by + 2, BLOCK - 6, bs - 4, 255, 225, 110, (u8)a);
-                rect(bx + v.weakCol * BLOCK + 6, by + 2, BLOCK - 12, bs - 4, 255, 255, 220, (u8)a);
-            }
-            if (v.heat > 0.05f) rect(bx, by, bs, bs, 255, 90, 20, (u8)(v.heat * 110));
-            if (v.ice > 0.02f)  rect(bx, by, bs, bs, 180, 225, 255, (u8)(v.ice * 150));
-            if (v.dark > 0.02f) rect(bx, by, bs, bs, 12, 4, 30, (u8)(v.dark * 190));
-            if (v.star > 0.02f) rect(bx, by, bs, bs, 255, 220, 110, (u8)(v.star * 70));
-            for (int i = 0; i < (int)(v.spores * 12 + 0.5f); i++) {
-                u32 h = (u32)(i * 2654435761u) ^ 0x9e37u;
-                h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
-                float sx = bx + 6 + h % (u32)(bs - 12), sy = by + 6 + (h >> 12) % (u32)(bs - 12);
-                rect(sx - 3, sy - 2, 7, 3, (h & 1) ? 160 : 90, (h & 1) ? 80 : 220, (h & 1) ? 220 : 110, 255);   // cap
-                rect(sx - 1, sy + 1, 2, 3, 230, 220, 190, 255);                                                 // stem
-            }
-        }
-        C2D_ViewReset();
-        uiPlate(FIELD_X + 12, 6, COLS * BLOCK - 24, 42, 1);
-        uiIcon(UI_IC_SKULL, FIELD_X + 20, 11, 2.0f, 1.0f);
-        uiTextFit(UI_LEFT, FIELD_X + 57, 8, 0.46f, COLS * BLOCK - 78, uiCol(UIC_TITLE), "Giant %s", BLOCKS[bossType].name);
-        uiBar(FIELD_X + 56, 26, COLS * BLOCK - 76, frac, C2D_Color32(236, 66, 50, 255));
-        uiText(UI_CENTER, FIELD_X + 56 + (COLS * BLOCK - 76) / 2, 25, 0.40f, uiCol(UIC_TEXT), "%d%%", (int)(frac * 100 + 0.99f));
-    }
-
-    C2D_ViewReset();
-    C2D_ViewScale(1.0f, FIELD_SY);
-    drawPetBottom();                                       // pets fly to row * BLOCK: same squeeze
-    C2D_ViewReset();
-    drawMap3d();                                           // 3D: reach, aim, depth slices, co-op marks
-    drawMineStats();
-
+    drawInfoPage();                                        // Home, Bag, Map, Quests, Pets, Co-op
     if (floorCleared && bossRetryReady()) drawClearedOverlay();   // only the boss-retry choice: other floors start by themselves
     drawInfoRail();                                        // page tabs on the right (in co-op: + the Co-op tab)
 }
@@ -10934,22 +10929,11 @@ static void drawFx(float cx, float cy) {
 //  playing and your side of the world keeps running, you just can't act.
 // ===================================================================
 static bool paused;
+bool mhcWorldControls(void) { return worldControls() && !paused; }   // for coop.c
 static int  pauseSel;
 static int  pauseAsk;                    // PA_TITLE / PA_QUIT while "Are you sure?" is up, else PA_NONE
 static bool pauseYes;                    // the highlighted answer (starts on No)
 enum { PA_NONE, PA_RESUME, PA_SETTINGS, PA_TITLE, PA_QUIT, NUM_PAUSE };
-// Teleport (Home tab buttons): in the cave -> the plaza; in town -> in front of the floor you're digging.
-// Not from a room (Shop, Rebirth Room), the Mine Cart, or while fishing.
-static bool teleportOk(void) {
-    return scene == SCENE_TOWN && gfx3dReady() && c3Room() == ROOM_NONE && !c3p.riding && !fishView3
-        && fishState != FS_WAIT && fishState != FS_BITE && fishState != FS_REEL;
-}
-static void doTeleport(void) {
-    menu = MENU_NONE; invOpen = false;
-    if (c3InCave()) { c3ResetPlayer(); setToast("Teleported to the plaza"); }
-    else            { c3PlaceAtFace(&g3); setToast("Teleported to floor %d", floorNum); }
-    saveDirty = true;
-}
 static const char* pauseLabel(int item) {
     switch (item) {
     case PA_RESUME:   return "Resume";
@@ -11100,9 +11084,20 @@ static void drawDebugBadge(void) {
 #endif
 }
 
+// The end of every frame: Settings > Brightness and Color over everything that was drawn (gfx3d.c; does nothing at 100%)
+static void frameEnd(C3D_RenderTarget* top, C3D_RenderTarget* topR, C3D_RenderTarget* bot) {
+    gfx3dGrade(top, gSettings.bright, gSettings.color);
+    if (topR && gfxIs3D()) gfx3dGrade(topR, gSettings.bright, gSettings.color);
+    gfx3dGrade(bot, gSettings.bright, gSettings.color);
+    C3D_FrameEnd(0);
+}
+
 // ===================================================================
 //  Main
 // ===================================================================
+// libctru shares the memory out at launch: 16 MB for malloc (peak about 11), all the rest for the graphics. Its own
+// split (24 MB) leaves an Old 3DS about 26 MB for the graphics, and changing worlds needs about 29 for a moment
+u32 __ctru_heap_size = 16 * 1024 * 1024;
 int main(void) {
     gfxInitDefault();
     osSetSpeedupEnable(true);           // New 3DS: 804 MHz + extra cache (does nothing on old models)
@@ -11115,6 +11110,7 @@ int main(void) {
     hudInit(moneyStr);                  // the top screen while you play (hud.c)
     blockArtInit();                     // ore textures + mine back walls (blockart.c)
     itemArtInit();                      // fish, potion and goods pictures (itemart.c)
+    keyArtInit();                       // the world keys (keyart.c)
     gfx3dInit();                        // 3D world: shader, textures, vertex buffers (gfx3d.c)
     places3dInit();                     // the Shop room, NPCs, board writing (places3d.c, boards3d.c)
     fish3dInit();                       // 3D fishing scene (fish3d.c)
@@ -11171,7 +11167,7 @@ int main(void) {
                 C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
                 C2D_SceneBegin(bot);
                 settingsDrawBottom();
-                C3D_FrameEnd(0);
+                frameEnd(top, NULL, bot);
                 continue;
             }
 #endif
@@ -11246,7 +11242,7 @@ int main(void) {
             if (coopLobbyOpen()) coopDrawLobby();   // co-op lobby (title menu > Co-op)
             else if (updateActive()) updateDrawBottom();
             else { titleDrawBottom(); updateDrawBanner(titleSpot()); }
-            C3D_FrameEnd(0);
+            frameEnd(top, topR, bot);
             continue;
         }
 
@@ -11323,14 +11319,17 @@ int main(void) {
         C2D_TextBufClear(textBuf);
         if (scene == SCENE_TOWN || (scene == SCENE_ROOM && gfx3dReady())) gfx3dUpload();
         if (scene == SCENE_ROOM) room3dGpuUpload();
+        uiHintMap(worldControls() ? controlsHintIcons : NULL);   // hints in the world show the buttons you picked
         drawTop(top, topR, stereo);
-        if (paused) {                   // pause menu (or Settings) over the world
+        if (paused) {
+            uiHintMap(NULL);                   // pause menu (or Settings) over the world
             C2D_SceneBegin(top);
             drawPauseTop();
             C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
             C2D_SceneBegin(bot);
             drawPauseBottom();
         } else drawBottom(bot);
+        uiHintMap(NULL);
         C2D_SceneBegin(bot);
         drawFx(160, 120);
         titleDrawFadeIn(320);
@@ -11347,7 +11346,7 @@ int main(void) {
 #if DEBUG_CHEATS
         perfDrawEnd();
 #endif
-        C3D_FrameEnd(0);
+        frameEnd(top, topR, bot);
     }
 
     updateExit();
@@ -11361,6 +11360,7 @@ int main(void) {
     room3dGpuExit();
     gfx3dExit();
     itemArtExit();
+    keyArtExit();
     blockArtExit();
     uiExit();
     townArtExit();

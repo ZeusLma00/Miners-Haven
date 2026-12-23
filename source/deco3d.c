@@ -10,9 +10,11 @@
 // with a half-resolution copy for far away (LOD), and drawn through vox3d into
 // their own TEX_VOXW batch. The plaza medallion stays a painted ground decal (TEX_DECO).
 #include "deco3d.h"
+#include "tex3d.h"
 #include "celdeco3d.h"
 #include "mesh3d.h"
 #include "places3d.h"
+#include "shroomcaps.h"
 #include "vox3d.h"
 #include <math.h>
 #include <string.h>
@@ -54,6 +56,25 @@ static int colDN(int r, int g, int b, int nr, int ng, int nb) {
     VoxCol d = { (unsigned char)r, (unsigned char)g, (unsigned char)b, 0 }, n = { (unsigned char)nr, (unsigned char)ng, (unsigned char)nb, 1 };
     palDay[nPal] = d; palNight[nPal] = n;
     return nPal++;
+}
+
+// Fungal: the giant mushrooms are one set of models, recolored when drawn. capRole says which
+// colors change; capDay / capNight hold the palette once per cap color (shroomcaps.h).
+enum { CAP_NONE, CAP_TOP, CAP_LIT, CAP_GILL, CAP_SPOT };
+static unsigned char capRole[MAX_PAL];
+static VoxCol capDay[SHROOM_CAPS][MAX_PAL], capNight[SHROOM_CAPS][MAX_PAL];
+static void setRgb(VoxCol* c, const unsigned char rgb[3]) { c->r = rgb[0]; c->g = rgb[1]; c->b = rgb[2]; }
+static void buildCapPalettes(void) {
+    for (int k = 0; k < SHROOM_CAPS; k++) {
+        const ShroomCap* sc = &SHROOM_CAP[k];
+        memcpy(capDay[k], palDay, sizeof palDay);
+        memcpy(capNight[k], palNight, sizeof palNight);
+        for (int i = 1; i < nPal; i++) {
+            const unsigned char* rgb = capRole[i] == CAP_TOP ? sc->cap : capRole[i] == CAP_LIT ? sc->lit : capRole[i] == CAP_GILL ? sc->gill : NULL;
+            if (rgb) { setRgb(&capDay[k][i], rgb); setRgb(&capNight[k][i], rgb); }
+            else if (capRole[i] == CAP_SPOT) setRgb(&capNight[k][i], sc->spotNight);
+        }
+    }
 }
 
 // ===================================================================
@@ -200,6 +221,7 @@ static void giantShroom(const TreeLook* t, int H, float stemR, float capR) {
     int stem = colA(t->trunk, G_NONE), stemLit = col(190, 178, 150, G_NONE);
     int cap = colA(t->leaf, G_NONE), capLit = colA(t->leafLit, G_NONE), gill = col(110, 36, 84, G_NONE);
     int spot = colDN(250, 240, 230, 255, 236, 250);
+    capRole[cap] = CAP_TOP; capRole[capLit] = CAP_LIT; capRole[gill] = CAP_GILL; capRole[spot] = CAP_SPOT;
     int capH = (int)(capR * 0.75f) + 2, capY0 = H - capH;
     cyl(c, c, stemR + 1.0f, 0, 2, stem);
     cyl(c, c, stemR, 0, capY0 + 1, stem);
@@ -471,6 +493,7 @@ static void fungalProps(void) {
 
 static void buildModels(int world) {
     MESH.n = 0; nPal = 1;
+    memset(capRole, 0, sizeof capRole);
     bakedWorld = world;
     if (world == 4) { celDecoBake(); return; }                 // (celdeco3d.c)
     const TreeLook* t = &TL[world < 0 || world > 4 ? 0 : world];
@@ -499,6 +522,7 @@ static void buildModels(int world) {
     }
     begin(12, 5, 10, 0.18f); bush(t, world * 13 + 1); finish(M_BUSH);
     begin(8, 34, 8, 0.12f); lamp(); finish(M_LAMP);
+    if (world == 3) buildCapPalettes();
 }
 // ---------------- plaza medallion ----------------
 static void medallion(int world) {
@@ -531,25 +555,27 @@ static void medallion(int world) {
 }
 
 
-static void decoCacheClear(void);
+static unsigned bakeId;             // goes up with every deco3dBake
 void deco3dBake(int world, uint32_t* pix) {
     A = pix;
     memset(pix, 0, sizeof(uint32_t) * DECO_ATLAS * DECO_ATLAS);
     if (world == 4) celDecoMedallion(pix, DECO_ATLAS); else medallion(world);
     buildModels(world);
-    decoCacheClear();
+    bakeId++;
 }
 
 // ---------------- placement ----------------
 typedef struct { float x, z; int slot; float scale; } Deco;
 static const Deco SPOTS[] = {
-    { -6.5f, 1.1f, 0, 1.1f }, { -4.3f, 0.9f, 2, 0.9f }, { 5.2f, 1.0f, 1, 1.0f }, { 7.6f, 1.2f, 0, 0.95f },
+    { -9.6f, 1.1f, 0, 1.1f }, { -11.5f, 1.3f, 2, 0.9f }, { 9.6f, 1.1f, 1, 1.0f }, { 11.4f, 1.3f, 0, 0.95f },
     { -13.5f, 1.4f, 2, 1.1f }, { 15.5f, 1.6f, 1, 1.0f }, { -11.4f, 4.4f, 0, 1.0f }, { 11.6f, 4.3f, 2, 0.95f },
     { -10.3f, 12.4f, 1, 0.9f }, { -10.3f, 21.9f, 2, 0.9f }, { 10.7f, 11.6f, 0, 0.9f }, { 10.7f, 21.0f, 2, 0.9f },
     { -5.5f, 37.6f, 2, 1.0f }, { 5.0f, 37.8f, 1, 0.95f }, { 18.0f, 11.3f, 0, 1.0f }, { 17.6f, 17.4f, 2, 1.0f },
 };
 #define NUM_SPOTS_D ((int)(sizeof SPOTS / sizeof SPOTS[0]))
-static const float LAMP[8][2] = { { -9.5f, 4 }, { 9.5f, 4 }, { -9.5f, 32 }, { 9.5f, 32 }, { -3, 1.5f }, { 3, 1.5f }, { -9.5f, 19.05f }, { 9.5f, 12.2f } };
+#define NUM_LAMPS 8
+#define LAMP_LIGHT_Y 3.5f           // the glass
+static const float LAMP[NUM_LAMPS][2] = { { -9.5f, 4 }, { 9.5f, 4 }, { -9.5f, 32 }, { 9.5f, 32 }, { -5.6f, 4.6f }, { 5.6f, 4.6f }, { -9.5f, 19.05f }, { 9.5f, 12.2f } };
 
 static void spotAt(int world, int i, float* x, float* z) {      // Celestial's are wider: two stand a little further from the buildings
     *x = SPOTS[i].x; *z = SPOTS[i].z;
@@ -568,108 +594,104 @@ static void quad(const float o[3], const float U[3], const float V[3], int px, i
     meshQuadC(TEX_DECO, p, uv, c);
 }
 
-// per-frame state
+// Everything here stands still, so it's baked once per world into mesh3d's placed models (GPU memory)
+// and only the parts of the Celestial World's that move are built every frame
 static float EYE[3], LIT[3];
-static const VoxCol* PAL;
-static bool frameOn;
-static int  forceLod = -1;          // static bake: every model at this detail level (-1 = by distance)
+static bool  baking;
+static int   forceLod = -1;         // -1 = by Graphics detail
+unsigned deco3dVersion(void) { return bakeId; }
 void deco3dForceLod(int lv) { forceLod = lv; }
+#define MAX_MOVING 96
+static struct { int model, lod; float x, y, z, scale, yaw; } moving[MAX_MOVING];
+static int nMoving;
+static VoxWQ* wq;                   // scratch while baking
+static int    wqCap;
 
-void deco3dBegin(const C3State* s, const float eye[3]) {
-    EYE[0] = eye[0]; EYE[1] = eye[1]; EYE[2] = eye[2];
-    LIT[0] = s->outside[0]; LIT[1] = s->outside[1]; LIT[2] = s->outside[2];
-    PAL = s->night ? palNight : palDay;
-    frameOn = bakedWorld >= 0;
-    voxFrame(eye);
-    if (bakedWorld == 4) celDecoBegin(eye, LIT, s->night, s->frame);
-}
+void deco3dBakeBegin(void) { baking = bakedWorld >= 0; nMoving = 0; }
+void deco3dBakeEnd(void)   { baking = false; free(wq); wq = NULL; wqCap = 0; }
 
-// Placed models that never move are kept in world space (perf, V1.3.1): the first time a model is
-// placed at a spot its 3 detail levels are transformed once, after that it's only drawn
-#define DC_MAX 128
-typedef struct { int model; float x, y, z, scale, yaw; int q[3], n[3]; } DInst;
-static DInst  dinst[DC_MAX];
-static int    nDinst;
-static VoxWQ* dq;
-static int    dqN, dqCap;
-static void decoCacheClear(void) {
-    nDinst = 0; dqN = 0;
-    if (bakedWorld == 4) { free(dq); dq = NULL; dqCap = 0; }     // (the Celestial models keep their own)
-    else celDecoForget();
-}
-static const DInst* decoCached(int model, float x, float y, float z, float scale, float yaw) {
-    for (int i = 0; i < nDinst; i++) {
-        const DInst* d = &dinst[i];
-        if (d->model == model && d->x == x && d->z == z && d->y == y && d->scale == scale && d->yaw == yaw) return d;
-    }
-    if (nDinst >= DC_MAX) return NULL;
-    const Model* m = &MOD[model];
-    int need = m->n[0] + m->n[1] + m->n[2];
-    if (dqN + need > dqCap) {
-        int cap = dqCap ? dqCap : 8192;
-        while (cap < dqN + need) cap *= 2;
-        VoxWQ* nq = (VoxWQ*)realloc(dq, sizeof(VoxWQ) * cap);
-        if (!nq) return NULL;
-        dq = nq; dqCap = cap;
-    }
-    DInst* d = &dinst[nDinst++];
-    d->model = model; d->x = x; d->y = y; d->z = z; d->scale = scale; d->yaw = yaw;
-    VoxXf xf; voxXfIdent(&xf);
-    voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, scale);
-    for (int lv = 0; lv < 3; lv++) {
-        d->q[lv] = dqN;
-        d->n[lv] = voxBakeWorld(&MESH, m->q[lv], m->q[lv] + m->n[lv], &xf, dq + dqN);
-        dqN += d->n[lv];
-    }
-    return d;
+// The palette for a model standing at x, z: each giant mushroom's spot picks its cap color
+static const VoxCol* palAt(int model, float x, float z, bool night) {
+    if (bakedWorld != 3 || model < M_TREE_BIG || model > M_TREE_SMALL) return night ? palNight : palDay;
+    int k = (int)(h3((int)floorf(x * 4), 7, (int)floorf(z * 4)) % SHROOM_CAPS);
+    return night ? capNight[k] : capDay[k];
 }
 void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
-    if (!frameOn || model < 0 || model >= NUM_MODELS) return;
-    const Model* m = &MOD[model];
-    Model cel;
-    if (bakedWorld == 4) { memset(&cel, 0, sizeof cel); celDecoSize(model, &cel.half, &cel.height); m = &cel; }
-    float r = m->half * scale, h = m->height * scale;
-    int vis = meshBoxView(x - r, y - 0.1f, z - r, x + r, y + h, z + r);
-    if (!vis) return;
+    if (!baking || model < 0 || model >= NUM_MODELS) return;
     // Medium and High: always the full model, however far away (chase: the simpler copies were an eyesore)
-    int lv = 0;
-    if (c3Detail == C3_DETAIL_LOW) {                       // Settings > Graphics detail Low: the half copy, further off the quarter one
-        float dx = x - EYE[0], dz = z - EYE[2], d2 = dx * dx + dz * dz;
-        float lod = DECO_LOD_DIST * (0.6f + 0.4f * scale * m->height / 2.4f);   // (bigger models a little further)
-        lv = d2 > 4.0f * lod * lod ? 2 : 1;
-    }
-    if (forceLod >= 0) lv = forceLod;
+    int lv = forceLod >= 0 ? forceLod : c3Detail == C3_DETAIL_LOW && model != M_LAMP ? 1 : 0;   // (a lamp's thin post vanishes in the simpler copy)
+    float half = MOD[model].half, height = MOD[model].height;
+    if (bakedWorld == 4) celDecoSize(model, &half, &height);
+    float r = half * scale, h = height * scale;
+    const float box[6] = { x - r, y - 0.1f, z - r, x + r, y + h, z + r };
+    if (!meshModel(box, 17.0f * scale)) return;            // (that far off the Celestial models' tiles are smaller than a pixel)
     if (bakedWorld == 4) {
-        if (vis == 1) meshViewSkip(true);
-        celDecoDraw(TEX_VOXW, model, x, y, z, scale, yaw, lv);
-        if (vis == 1) meshViewSkip(false);
+        if (celDecoStatic(model, x, y, z, scale, yaw, lv) && nMoving < MAX_MOVING) {
+            moving[nMoving].model = model; moving[nMoving].lod = lv; moving[nMoving].scale = scale; moving[nMoving].yaw = yaw;
+            moving[nMoving].x = x; moving[nMoving].y = y; moving[nMoving++].z = z;
+        }
         return;
     }
-    voxSetBatch(TEX_VOXW);
-    if (vis == 1) meshViewSkip(true);
-    while (lv > 0 && m->n[lv] < 8) lv--;                   // thin models lose everything at quarter size: keep the half one
-    const DInst* ci = decoCached(model, x, y, z, scale, yaw);
-    if (ci) voxDrawWorld(dq + ci->q[lv], ci->n[lv], PAL, LIT);
-    else {
-        VoxXf xf; voxXfIdent(&xf);
-        voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, scale);
-        voxDraw(&MESH, m->q[lv], m->q[lv] + m->n[lv], &xf, PAL, LIT);
+    const Model* m = &MOD[model];
+    while (lv > 0 && m->n[lv] < 8) lv--;                   // thin models lose everything when halved
+    if (m->n[lv] > wqCap) {
+        VoxWQ* n = (VoxWQ*)realloc(wq, sizeof(VoxWQ) * m->n[lv]);
+        if (!n) return;
+        wq = n; wqCap = m->n[lv];
     }
-    if (vis == 1) meshViewSkip(false);
-    voxSetBatch(TEX_MISC);
+    VoxXf xf; voxXfIdent(&xf);
+    voxXfTrans(&xf, x, y, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, scale);
+    int n = voxBakeWorld(&MESH, m->q[lv], m->q[lv] + m->n[lv], &xf, wq);
+    float u0, v0, u1, v1, uv[4][2], c[4][3];
+    tex3dMiscUV(MT_WHITE, &u0, &v0, &u1, &v1);
+    for (int i = 0; i < 4; i++) { uv[i][0] = (u0 + u1) * 0.5f; uv[i][1] = (v0 + v1) * 0.5f; }
+    const VoxCol *day = palAt(model, x, z, false), *night = palAt(model, x, z, true);
+    for (int i = 0; i < n; i++) {
+        const VoxCol* pc[2] = { &day[wq[i].col], &night[wq[i].col] };
+        bool same = !memcmp(pc[0], pc[1], sizeof(VoxCol));
+        for (int k = 0; k < (same ? 1 : 2); k++) {
+            bool glow = pc[k]->glow == 1;
+            float s = (glow ? 1.12f : wq[i].shade) / 255.0f;
+            for (int j = 0; j < 4; j++) { c[j][0] = pc[k]->r * s; c[j][1] = pc[k]->g * s; c[j][2] = pc[k]->b * s; }
+            meshModelQuad(glow ? MESH_MK_GLOW : MESH_MK_LIT, same ? MESH_MW_ALWAYS : k ? MESH_MW_NIGHT : MESH_MW_DAY, wq[i].p, uv, c, wq[i].n);
+        }
+    }
 }
 
-void deco3dBuild(const C3State* s, const float eye[3]) { deco3dBuildPart(s, eye, 0); }
-void deco3dBuildPart(const C3State* s, const float eye[3], int part) {
-    bool stat = part != 2, dyn = part != 1;
-    // the medallion in the middle of the plaza (a painted ground decal)
-    if (stat) {
-        float lit[3] = { s->outside[0], s->outside[1], s->outside[2] };
-        float o[3] = { -3.0f, 0.035f, 15.0f }, U[3] = { 6.0f, 0, 0 }, V[3] = { 0, 0, 6.0f };
-        if (bakedWorld == 4) quad(o, U, V, 0, 0, DECO_ATLAS, DECO_ATLAS, lit);     // (sharper: it has the whole atlas)
-        else quad(o, U, V, 0, 64, 64, 64, lit);
+// What moves, every frame
+void deco3dBuild(const C3State* s, const float eye[3]) {
+    for (int i = 0; i < 3; i++) { EYE[i] = eye[i]; LIT[i] = s->outside[i]; }
+    if (bakedWorld < 0) return;
+    voxFrame(eye);
+    if (bakedWorld == 4) {
+        celDecoBegin(EYE, LIT, s->night, s->frame);
+        for (int i = 0; i < nMoving; i++) {
+            float half, height, sc = moving[i].scale, x = moving[i].x, y = moving[i].y, z = moving[i].z;
+            celDecoSize(moving[i].model, &half, &height);
+            if (meshBoxView(x - half * sc, y - 0.1f, z - half * sc, x + half * sc, y + height * sc, z + half * sc))
+                celDecoDraw(TEX_VOXW, moving[i].model, x, y, z, sc, moving[i].yaw, moving[i].lod);
+        }
+        return;
     }
-    deco3dBegin(s, eye);
+    static const float one[3] = { 1, 1, 1 };
+    meshModelsLight(MESH_MK_LIT, LIT);
+    meshModelsLight(MESH_MK_GLOW, one);
+    if (s->cave != 1) return;
+    voxSetBatch(TEX_VOXW);
+    for (int i = 0; i < NUM_SPOTS_D; i++) {                        // Crimson: embers rising off the braziers
+        const Deco* d = &SPOTS[i];
+        if (d->slot != 1 || !spotUsable(i)) continue;
+        for (int k = 0; k < 3; k++) {
+            int t = (s->frame + k * 23 + i * 7) % 70;
+            float c[3] = { d->x + 0.25f * sinf(t * 0.11f + k * 2.1f), 1.6f * d->scale + t * 0.022f, d->z + 0.25f * cosf(t * 0.09f + k) };
+            float f = 1.0f - t / 70.0f, rgb[3] = { 1.1f, 0.45f + 0.4f * f, 0.12f };
+            if (meshBoxView(c[0] - 0.1f, c[1] - 0.1f, c[2] - 0.1f, c[0] + 0.1f, c[1] + 0.1f, c[2] + 0.1f)) voxGlowCube(c, 0.035f * (0.4f + f), rgb);
+        }
+    }
+    voxSetBatch(TEX_MISC);
+}
+// The props and lamp posts (between deco3dBakeBegin and deco3dBakeEnd)
+void deco3dPlaceAll(void) {
     for (int i = 0; i < NUM_SPOTS_D; i++) {
         const Deco* d = &SPOTS[i];
         if (!spotUsable(i)) continue;
@@ -678,18 +700,21 @@ void deco3dBuildPart(const C3State* s, const float eye[3], int part) {
         float yaw = (float)(hh(i * 31 + 5) % 628) / 100.0f;
         if (bakedWorld == 4)                                       // these have a front (+x; the moon lantern +z): turned to the plaza
             yaw = atan2f(dz - 18.0f, -dx) + (d->slot == 1 ? -1.5708f : 0.0f) + (yaw - 3.14f) * 0.12f;
-        if (stat) deco3dPlace(M_PROP0 + d->slot, dx, 0, dz, d->scale, yaw);
-        if (dyn && s->cave == 1 && d->slot == 1 && frameOn) {      // embers rising off the brazier
-            for (int k = 0; k < 3; k++) {
-                int t = (s->frame + k * 23 + i * 7) % 70;
-                float c[3] = { dx + 0.25f * sinf(t * 0.11f + k * 2.1f), 1.6f * d->scale + t * 0.022f, dz + 0.25f * cosf(t * 0.09f + k) };
-                float f = 1.0f - t / 70.0f, rgb[3] = { 1.1f, 0.45f + 0.4f * f, 0.12f };
-                if (meshBoxView(c[0] - 0.1f, c[1] - 0.1f, c[2] - 0.1f, c[0] + 0.1f, c[1] + 0.1f, c[2] + 0.1f)) voxGlowCube(c, 0.035f * (0.4f + f), rgb);
-            }
-        }
+        deco3dPlace(M_PROP0 + d->slot, dx, 0, dz, d->scale, yaw);
     }
-    // voxel lamp posts (the glass lights up at night)
-    if (stat) for (int i = 0; i < 8; i++) deco3dPlace(M_LAMP, LAMP[i][0], 0, LAMP[i][1], 1.0f, i * 1.5708f);
+    // voxel lamp posts (the glass lights up at night, and lights what's round it: mesh3d.h meshLamps*)
+    for (int i = 0; i < NUM_LAMPS; i++) deco3dPlace(M_LAMP, LAMP[i][0], 0, LAMP[i][1], 1.0f, i * 1.5708f);
+}
+// The medallion in the middle of the plaza (a painted ground decal), part of the static town
+void deco3dMedallion(const C3State* s) {
+    float o[3] = { -3.0f, 0.035f, 15.0f }, U[3] = { 6.0f, 0, 0 }, V[3] = { 0, 0, 6.0f };
+    if (bakedWorld == 4) quad(o, U, V, 0, 0, DECO_ATLAS, DECO_ATLAS, s->outside);     // (sharper: it has the whole atlas)
+    else quad(o, U, V, 0, 64, 64, 64, s->outside);
+}
+int deco3dLamps(float at[][3], int cap) {
+    int n = 0;
+    for (; n < NUM_LAMPS && n < cap; n++) { at[n][0] = LAMP[n][0]; at[n][1] = LAMP_LIGHT_Y; at[n][2] = LAMP[n][1]; }
+    return n;
 }
 
 bool deco3dSolid(int world, float x, float z) {
@@ -699,7 +724,7 @@ bool deco3dSolid(int world, float x, float z) {
         float r = (world == 4 ? 0.62f : 0.5f) * SPOTS[i].scale, dx = x - sx, dz = z - sz;
         if (dx * dx + dz * dz < r * r && spotUsable(i)) return true;
     }
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < NUM_LAMPS; i++) {
         float dx = x - LAMP[i][0], dz = z - LAMP[i][1];
         if (dx * dx + dz * dz < 0.25f * 0.25f) return true;
     }
