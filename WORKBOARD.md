@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.8.2: rebirth portal redesign, worlds portal refresh, realistic rebirth explosion | claude | `claude/project-thread-aj05yk` | `portals3d.c/.h`, `room3d*.c/.h`, `cave3d.c` (portal hook), `main.c` (explosion timing + shake), `tools/blast3d_preview.c` | Dec 23 |
 
 ## Up next (unclaimed)
 

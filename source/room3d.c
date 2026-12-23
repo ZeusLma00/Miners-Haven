@@ -1070,7 +1070,7 @@ static void buildDust(void) {
 }
 
 // ===================================================================
-//  The rebirth blast (chase #41, redone for V1.9.0: "make it more realistic").
+//  The rebirth blast (chase #41, redone for V1.8.2: "make it more realistic").
 //  fxT counts frames from the moment you say yes (main.c FX_*, in step with its sound).
 //  Everything is worked out from fxT alone, so both eyes and any frame rate agree:
 //    0      a white flash; a fireball bursts out of the rune circle, faster than you can follow
