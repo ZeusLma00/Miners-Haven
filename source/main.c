@@ -562,6 +562,8 @@ static int   statTrades;               // co-op trades completed (V1.4.0)
 static float comboMeter;               // combo meter (each hit adds 1, fades over COMBO_TAU frames)
 static int   comboIdle = 999;          // frames since your last hit
 static bool  cartOn = true;            // Mine Cart auto-sell switch (Select)
+enum { CART_AUTO, CART_SELL, CART_KEEP };  // an ore's own cart switch: never touched, sold, not sold
+static u8    cartRule[NUM_TYPES];          // saved as cartOre.<ore>
 static bool  cartWarned;               // told you the cart left your pickaxe ores alone
 static int   cartTimer;                // frames into the cart's trip on the top screen (0 = parked)
 static int   cartTrips;                // auto-sells so far (the 3D cart rolls up to town on each one; co-op tells the partner)
@@ -2026,6 +2028,7 @@ static bool buildSave(void) {
     }
     for (int t = STONE; t < NUM_TYPES; t++) {
         if (inventory[t]) putNamed("inv", BLOCKS[t].name, inventory[t]);
+        if (cartRule[t])  putNamed("cartOre", BLOCKS[t].name, cartRule[t]);
         if (oreMined[t])  putNamed("mined", BLOCKS[t].name, oreMined[t]);
     }
     for (int u = 0; u < NUM_UPGRADES; u++) putNamed("up", UPGRADES[u].name, upgradeLevel[u]);
@@ -2423,6 +2426,7 @@ static void applySave(void) {
 
     for (int t = 0; t < NUM_TYPES; t++) {
         inventory[t] = t == EMPTY ? 0 : (int)clampLL(getNamed("inv", BLOCKS[t].name, 0), 0, 1000000);
+        cartRule[t]  = t == EMPTY ? CART_AUTO : (u8)clampLL(getNamed("cartOre", BLOCKS[t].name, CART_AUTO), CART_AUTO, CART_KEEP);
         oreMined[t]  = t == EMPTY ? 0 : (int)clampLL(getNamed("mined", BLOCKS[t].name, 0), 0, 2000000000);
     }
     for (int u = 0; u < NUM_UPGRADES; u++) {
@@ -4047,42 +4051,34 @@ static void sellAll(void) {
 
 // Mine Cart (Shop upgrade): when the backpack fills up, the cart hauls the
 // ore to the surface and sells it for CART_BASE_PCT + 5% per level of its
-// price. It leaves the ores your next tool here needs. Up to half the bag it
-// also leaves the ores for the other worlds' next tools and one brew of each
-// potion: more than that and ores saved in one world would fill the bag in the
-// next, with the cart running for a block or two at a time.
-// Select = on/off.
+// price. Every ore has its own switch in the Bag tab. One you never touched
+// follows the default: the ores your next tool in this world needs stay, as many
+// as it takes, the rest goes. Keep more than that by default (potions, other
+// worlds' tools) and the cart hauls off half a bag at a time.
+// Select = the whole cart on/off.
 static int cartPct(void) { return CART_BASE_PCT + 5 * upgradeLevel[UP_CART]; }
-static void cartKeepSome(int* keep, int* room, const int (*ing)[2], int n) {   // these ingredients too, as far as there's room
-    for (int j = 0; j < n; j++) {
-        int t = ing[j][0], want = ing[j][1], have = want > 0 ? invFree(t) : 0;
-        int more = (want < have ? want : have) - keep[t];
-        if (more > *room) more = *room;
-        if (want > 0 && more > 0) { keep[t] += more; *room -= more; }
-    }
+static int cartToolNeed(int t) {                   // how many of an ore your next tool here takes
+    int tier = nextPickIn(curCave), keep = 0;
+    if (tier >= 0)
+        for (int j = 0; j < 3; j++) if (PICKS[tier].ing[j][0] == t && PICKS[tier].ing[j][1] > keep) keep = PICKS[tier].ing[j][1];
+    return keep;
 }
-static void cartKeeps(int* keep, int cap) {        // what the cart leaves of every ore, for a bag of this size
-    int all = cap, room = cap / 2, tier = nextPickIn(curCave);
-    memset(keep, 0, NUM_TYPES * sizeof keep[0]);
-    if (tier >= 0) cartKeepSome(keep, &all, PICKS[tier].ing, 3);
-    room -= cap - all;
-    for (int w = 0; w < NUM_CAVES; w++) {
-        tier = nextPickIn(w);
-        if (w != curCave && tier >= 0) cartKeepSome(keep, &room, PICKS[tier].ing, 3);
-    }
-    for (int pass = 0; pass < 2; pass++)           // potions: the ones brewed from this world's ores first
-        for (int r = 0; r < NUM_CRAFTABLE; r++) {
-            bool here = curCave == 0 ? r < NUM_CLASSICS : r == NUM_CLASSICS + curCave - 1;
-            if (here == (pass == 0)) cartKeepSome(keep, &room, RECIPES[r].ing, 4);
-        }
+static int cartKeep(int t) {                       // what the cart leaves of an ore
+    return cartRule[t] == CART_SELL ? 0 : cartRule[t] == CART_KEEP ? inventory[t] : cartToolNeed(t);
+}
+static bool cartSells(int t) { return cartRule[t] == CART_AUTO ? cartToolNeed(t) == 0 : cartRule[t] == CART_SELL; }   // its switch
+static void cartOreToggle(int t) {                 // an ore's own switch (Bag page)
+    cartRule[t] = cartSells(t) ? CART_KEEP : CART_SELL;
+    cartWarned = false;
+    playSfx(SFX_TAB);
+    saveDirty = true;
 }
 // One trip: sells all it doesn't leave you. False: there was nothing to sell
-static bool cartSell(int cap) {
-    int keep[NUM_TYPES], n = 0;
+static bool cartSell(void) {
+    int n = 0;
     double sum = 0;
-    cartKeeps(keep, cap);
     for (int t = STONE; t < NUM_TYPES; t++) {
-        int sell = invFree(t) - keep[t];
+        int sell = invFree(t) - cartKeep(t);
         if (sell <= 0) continue;
         sum += (double)sell * orePriceX100(t) / 100.0;
         n += sell;
@@ -4106,8 +4102,7 @@ static bool cartSell(int cap) {
 // Pack and Nebula Pouch only work in their world), so what you dug here gets this world's price
 static void cartLeaveWorld(int c) {
     if (upgradeLevel[UP_CART] <= 0 || !cartOn || c == curCave) return;
-    int cap = backpackCapIn(c);
-    if (CAVES[c].valuePct < cave()->valuePct || backpackCount() >= cap) cartSell(cap);
+    if (CAVES[c].valuePct < cave()->valuePct || backpackCount() >= backpackCapIn(c)) cartSell();
 }
 static void cartToggle(void) {                      // the auto-sell switch (Select, Home page)
     if (upgradeLevel[UP_CART] <= 0) { setToast("Buy the Mine Cart upgrade in the Shop to auto-sell"); playSfx(SFX_DENY); return; }
@@ -4120,8 +4115,11 @@ static void cartTick(void) {
     if (cartTimer > 0 && ++cartTimer >= DEPTH_CART_TRIP) cartTimer = 0;
     if (upgradeLevel[UP_CART] <= 0 || !cartOn) return;
     if (backpackCount() < backpackCap()) { cartWarned = false; return; }
-    if (!cartSell(backpackCap()) && !cartWarned) {  // nothing but tool ores: leave them
-        setToast("Cart kept your %s ores. Sell or craft!", nextPickIn(curCave) >= 0 && PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
+    if (!cartSell() && !cartWarned) {  // nothing it may sell: leave it all
+        bool yours = false;
+        for (int t = STONE; t < NUM_TYPES; t++) if (inventory[t] > 0 && cartRule[t] == CART_KEEP) yours = true;
+        if (yours) setToast("Bag full! You told the cart to keep these ores");
+        else setToast("Cart kept your %s ores. Sell or craft!", nextPickIn(curCave) >= 0 && PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
         cartWarned = true;
     }
 }
@@ -10433,6 +10431,7 @@ static void drawMapPage(void) {
 #define BAG_PAGE_X   222             // the page button, next to the bar (only with more than BAG_SLOTS kinds)
 #define BAG_PAGE_W   46
 #define BAG_CARD_Y   166
+#define BAG_SELL_Y   199             // the picked ore's own cart switch, at the bottom of its card
 #define BAG_CART_Y   221
 static int bagSel;                   // the picked ore (an ore type; when it's gone: your most valuable stack)
 static int bagPage;
@@ -10449,9 +10448,18 @@ static void drawOre2x(int ore, float x, float y) {                       // an o
     drawOreBlock(ore, x / 2, y / 2, 100, 0);
     C2D_ViewReset();
 }
+static int bagPicked(const int* held, int n) {                           // the slot the card is about, -1: empty bag
+    for (int i = 0; i < n; i++) if (held[i] == bagSel) return i;
+    return n > 0 ? (bagPage < bagPages(n) ? bagPage : bagPages(n) - 1) * BAG_SLOTS : -1;
+}
 static bool bagTouch(touchPosition t) {
     int held[NUM_TYPES], n = heldOres(held, NUM_TYPES);
     if (upgradeLevel[UP_CART] > 0 && inRect(t, 0, BAG_CART_Y - 2, RAIL_X, 240 - BAG_CART_Y + 2)) { cartToggle(); return true; }
+    if (upgradeLevel[UP_CART] > 0 && n > 0 && inRect(t, 0, BAG_SELL_Y - 4, RAIL_X, BAG_CART_Y - 2 - BAG_SELL_Y + 4)) {
+        bagSel = held[bagPicked(held, n)];               // it stays the picked one, whatever the cart sells next
+        cartOreToggle(bagSel);
+        return true;
+    }
     if (bagPages(n) > 1 && inRect(t, BAG_PAGE_X - 4, 22, BAG_PAGE_W + 8, BAG_Y - 22)) {
         bagPage = (bagPage + 1) % bagPages(n);
         bagSel = held[bagPage * BAG_SLOTS];              // the card follows to the new page
@@ -10470,13 +10478,10 @@ static void drawBagPage(void) {
     bool full = used >= cap;
     int held[NUM_TYPES], n = heldOres(held, NUM_TYPES), pages = bagPages(n);
     if (bagPage >= pages) bagPage = pages - 1;
-    int sel = -1;
+    const bool cart = upgradeLevel[UP_CART] > 0;
+    int sel = bagPicked(held, n);
     double sum = 0;
-    for (int i = 0; i < n; i++) {
-        sum += (double)worthOf(held[i], inventory[held[i]]);
-        if (held[i] == bagSel) sel = i;
-    }
-    if (sel < 0 && n > 0) sel = bagPage * BAG_SLOTS;
+    for (int i = 0; i < n; i++) sum += (double)worthOf(held[i], inventory[held[i]]);
 
     // what the bag is worth, how full it is
     infoHead("Bag", UI_IC_BAG);
@@ -10513,6 +10518,10 @@ static void drawBagPage(void) {
         rect(floorf(x + BAG_W - 6 - cw), y + 23, cw + 4, 14, 8, 6, 12, 190);
         uiText(UI_RIGHT, x + BAG_W - 4, y + 21, 0.44f, uiCol(UIC_TEXT), "%s", c);
         if (coopTradeLocked(held[first + i]) > 0) uiIcon(UI_IC_LOCK, x + 1, y, 1.0f, 1.0f);
+        if (cart && !cartSells(held[first + i])) {        // the cart leaves this one in your bag
+            rect(x + BAG_W - 18, y + 2, 16, 16, 8, 6, 12, 190);
+            uiIcon(UI_IC_BAG, x + BAG_W - 18, y + 2, 1.0f, cartOn ? 1.0f : 0.5f);
+        }
     }
 
     // the picked ore
@@ -10527,10 +10536,22 @@ static void drawBagPage(void) {
         float r = RAIL_X - 11, y = BAG_CARD_Y + 2;
         w = uiText(UI_RIGHT, r, y, 0.50f, uiCol(UIC_GOLD), "x%s", countStr(inventory[t]));
         uiTextFit(UI_LEFT, 56, y, 0.50f, r - w - 62, uiCol(UIC_TITLE), "%s", b->name);
-        w = uiText(UI_RIGHT, r, y + 18, 0.44f, uiCol(UIC_GOOD), "$%s", moneyStr(worth));
-        uiTextFit(UI_LEFT, 56, y + 18, 0.40f, r - w - 62, uiCol(UIC_DIM), "$%s each", moneyStr(worthOf(t, 1)));
+        float y2 = y + (cart ? 15 : 18);
+        w = uiText(UI_RIGHT, r, y2, 0.44f, uiCol(UIC_GOOD), "$%s", moneyStr(worth));
+        if (cart && locked > 0) uiTextFit(UI_LEFT, 56, y2, 0.40f, r - w - 62, uiCol(UIC_GOLD), "%s held for trade", countStr(locked));
+        else uiTextFit(UI_LEFT, 56, y2, 0.40f, r - w - 62, uiCol(UIC_DIM), "$%s each", moneyStr(worthOf(t, 1)));
         float share = sum > 0 ? (float)((double)worth / sum) : 0;
-        if (locked > 0) uiTextFit(UI_LEFT, 56, y + 34, 0.36f, r - 56, uiCol(UIC_GOLD), "%s held for your trade", countStr(locked));
+        if (cart) {                                       // does the cart sell this one? Tap to change it
+            bool sells = cartSells(t);
+            float a = cartOn ? 1.0f : 0.5f, tw = RAIL_X - 39 - 6 - 74;
+            uiIcon(sells ? UI_IC_CART : UI_IC_BAG, 55, BAG_SELL_Y + 1, 1.0f, a);
+            u32 c = !cartOn ? uiCol(UIC_DIM) : sells ? uiCol(UIC_GOOD) : uiCol(UIC_GOLD);
+            if (!sells && cartRule[t] == CART_AUTO)
+                uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, "Cart keeps %d for your %s", cartToolNeed(t), PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
+            else uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, sells ? "Cart sells this ore" : "Cart keeps this ore");
+            uiSwitch(RAIL_X - 39, BAG_SELL_Y, sells);
+        }
+        else if (locked > 0) uiTextFit(UI_LEFT, 56, y + 34, 0.36f, r - 56, uiCol(UIC_GOLD), "%s held for your trade", countStr(locked));
         else {
             w = uiText(UI_RIGHT, r, y + 34, 0.36f, uiCol(UIC_DIM), share < 0.01f ? "under 1%% of the value" : "%d%% of the value", (int)(share * 100 + 0.5f));
             infoBar(56, y + 39, floorf(r - w - 62), share, uiCol(UIC_GOOD));
