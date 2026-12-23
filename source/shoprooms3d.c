@@ -821,6 +821,61 @@ static void coalBin(float x, float z) {
     skBox(0, 5, 27, 30, 7, 28, i);
     skPut(x, 0, z, P2, 1);
 }
+// A flat ring or gear, exact to the voxel: from r0 out to r1, with teeth sticking out `tooth` more
+static void gear(float cx, float cy, float r0, float r1, int teeth, float tooth, float turn, int z0, int z1, int ink) {
+    float R = r1 + tooth;
+    for (int y = (int)(cy - R); y <= (int)(cy + R); y++) for (int x = (int)(cx - R), from = -1; x <= (int)(cx + R) + 1; x++) {
+        float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
+        bool in = d >= r0 && (d <= r1 || (teeth && d <= R && cosf((atan2f(dy, dx) - turn) * teeth) > 0.1f));
+        if (in && from < 0) from = x;
+        if (!in && from >= 0) { skBox(from, y, z0, x, y + 1, z1, ink); from = -1; }
+    }
+}
+// The counter's five panels: a riveted iron frame round a plate, a different piece of the trade raised on each
+static void forgePanel(int k, float x) {
+    skBegin(40, 28, 5);
+    int fr = skTint(0x8a7e8c, SK_IRON), rv = skTint(0xe0a040, SK_BRASS), bk = k & 1 ? skInk(0x5c1c1c, 0x8a2c24, SK_GRIT) : skInk(0x2c262e, 0x443a46, SK_IRON);
+    int st = skInk(0x8c8894, 0xd8d4dc, SK_IRON), br = skInk(0xb87020, 0xffc850, SK_BRASS), cu = skInk(0xa04420, 0xf08848, SK_BRASS), wd = skInk(0x6a3c22, 0x9a5c34, SK_WOOD);
+    int hot = skInk(0xff8020, 0xffd860, SK_FLAT | SK_GLOWS), red = skInk(0xe84418, 0xc82c14, SK_FLAT | SK_GLOWS), pale = skInk(0xfff0a0, 0xffe070, SK_FLAT | SK_GLOWS);
+    skBox(0, 0, 0, 40, 28, 2, bk);
+    skBox(0, 0, 0, 40, 2, 3, fr); skBox(0, 26, 0, 40, 28, 3, fr); skBox(0, 0, 0, 2, 28, 3, fr); skBox(38, 0, 0, 40, 28, 3, fr);
+    for (int i = 0; i < 4; i++) { int a = i & 1 ? 36 : 0, b = i & 2 ? 24 : 0; skBox(a, b, 0, a + 4, b + 4, 3, fr); skBox(a + 1, b + 1, 3, a + 3, b + 3, 4, rv); }
+    if (k == 0) {                                                       // crossed hammers
+        for (int m = 0; m < 2; m++) {
+            float d = m ? -1 : 1;
+            skLine(20 - d * 11, 5, 2 + m, 20 + d * 9, 22.5f, 2 + m, 1.1f, wd);
+            skLine(20 + d * 4, 22, 2 + m, 20 + d * 11, 15.5f, 2 + m, 1.9f, st);
+            skBox(20 - (int)(d * 11) - 1, 4, 2, 20 - (int)(d * 11) + 2, 7, 4 + m, br);
+        }
+        skBox(18, 11, 3, 22, 15, 5, br);
+    } else if (k == 1) {                                                // an anvil, sparks flying off it
+        skBox(11, 4, 2, 29, 7, 4, st); skBox(14, 7, 2, 26, 9, 4, st); skBox(16, 9, 2, 24, 12, 4, st);
+        skBox(12, 12, 2, 30, 17, 5, st); skBox(9, 13, 2, 12, 17, 4, st); skBox(6, 14, 2, 9, 17, 4, st); skBox(4, 15, 2, 6, 17, 3, st); skBox(30, 14, 2, 33, 17, 4, st);
+        skBox(16, 17, 2, 25, 19, 4, hot);
+        static const signed char SP[9][2] = { { 20, 21 }, { 14, 20 }, { 27, 20 }, { 17, 23 }, { 24, 23 }, { 10, 22 }, { 31, 22 }, { 7, 19 }, { 34, 19 } };
+        for (int i = 0; i < 9; i++) skBox(SP[i][0], SP[i][1], 2, SP[i][0] + 1 + (i < 3), SP[i][1] + 1 + (i < 3), 3, i & 1 ? hot : pale);
+    } else if (k == 2) {                                                // the forge's flame in a brass ring
+        gear(20, 14, 10.2f, 11.6f, 0, 0, 0, 2, 3, br);
+        static const unsigned char FL[3][17][2] = {                     // each row from the bottom: first and last voxel
+            { { 16, 24 }, { 14, 26 }, { 13, 27 }, { 13, 28 }, { 12, 28 }, { 12, 28 }, { 13, 28 }, { 13, 27 }, { 14, 27 }, { 14, 26 }, { 15, 25 }, { 16, 25 }, { 17, 24 }, { 18, 23 }, { 19, 22 }, { 20, 22 }, { 21, 22 } },
+            { { 17, 23 }, { 16, 24 }, { 15, 25 }, { 15, 26 }, { 15, 26 }, { 15, 25 }, { 16, 25 }, { 16, 24 }, { 17, 24 }, { 18, 23 }, { 19, 22 }, { 20, 22 } },
+            { { 18, 22 }, { 18, 23 }, { 17, 23 }, { 17, 23 }, { 18, 23 }, { 19, 22 }, { 20, 21 } } };
+        static const unsigned char ROWS[3] = { 17, 12, 7 };
+        for (int l = 0; l < 3; l++) for (int i = 0; i < ROWS[l]; i++) skBox(FL[l][i][0], 5 + i, 2 + l, FL[l][i][1], 6 + i, 3 + l, l == 0 ? red : l == 1 ? hot : pale);
+        skBox(13, 15, 2, 15, 19, 3, red); skBox(26, 14, 2, 28, 17, 3, red);
+    } else if (k == 3) {                                                // a stack of ingots, one still hot
+        for (int r = 0; r < 3; r++) for (int i = 0; i < 3 - r; i++) {
+            int a = 5 + r * 5 + i * 10, b = 4 + r * 6, m = r == 2 ? hot : (r + i) & 1 ? cu : br;
+            skBox(a, b, 2, a + 9, b + 3, 5, m); skBox(a + 1, b + 3, 2, a + 8, b + 5, 4, m);
+        }
+        for (int i = 0; i < 2; i++) { skBox(8 + i * 22, 19, 2, 10 + i * 22, 23, 3, br); skBox(7 + i * 22, 20, 2, 11 + i * 22, 22, 3, br); }   // a glint either side
+    } else {                                                            // gears
+        gear(13.5f, 13.5f, 4.6f, 7.4f, 10, 2.2f, 0, 2, 4, br); gear(13.5f, 13.5f, 0, 2.4f, 0, 0, 0, 2, 5, st);
+        gear(28.0f, 17.5f, 2.6f, 4.8f, 8, 1.9f, 0.2f, 2, 4, cu); gear(28.0f, 17.5f, 0, 1.5f, 0, 0, 0, 2, 5, st);
+        skBox(26, 5, 2, 34, 7, 4, st); skBox(24, 4, 2, 26, 8, 5, st);    // a bolt under the small one
+    }
+    skPut(x, 0.24f, COUNTER_Z1 + 0.05f, 0, 0.6f);
+}
 static void roomCrimson(void) {
     static const Stuff LAVA = { SK_COALS | SK_GLOWS, 0xffffff, 0xffffff };
     floorShades();
@@ -847,11 +902,7 @@ static void roomCrimson(void) {
     for (int k = 0; k < 24; k++) BEAM(-3.62f + k * 0.32f, 0, 300.03f, -3.54f + k * 0.32f, 0.018f, 300.33f, DIRON, 0.5f);
     doorway(IRON, CPLANK, 0x988a96, 0xd89c3c);
     counter(BASALT, CBRICK, CPLANK, IRON, 0.02f);
-    for (int k = 0; k < 5; k++) {
-        BEAM(-2.62f + k * 1.2f, 0.42f, COUNTER_Z1 + 0.02f, -2.18f + k * 1.2f, 0.66f, COUNTER_Z1 + 0.035f, LAVA, 0.6f);
-        BEAM(-2.7f + k * 1.2f, 0.66f, COUNTER_Z1, -2.1f + k * 1.2f, 0.7f, COUNTER_Z1 + 0.05f, IRON, 0.5f);
-        BEAM(-2.7f + k * 1.2f, 0.38f, COUNTER_Z1, -2.1f + k * 1.2f, 0.42f, COUNTER_Z1 + 0.05f, IRON, 0.5f);
-    }
+    for (int k = 0; k < 5; k++) forgePanel(k, -2.4f + k * 1.2f);
     BEAM(-3.13f, 0.99f, COUNTER_Z1 + 0.07f, 3.13f, 1.11f, COUNTER_Z1 + 0.12f, IRON, 0.6f);                          // an iron edge on the top
     shelves(CPLANK, IRON, CBRICK, 0x988a96);
 
