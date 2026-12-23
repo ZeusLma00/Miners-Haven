@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.8.2: plaza lag, post lights, market day time, max combo note | claude | `claude/project-thread-gljy23` | mesh3d, deco3d, celdeco3d, cave3d, gfx3d, hud, main | Dec 23 |
 
 ## Up next (unclaimed)
 

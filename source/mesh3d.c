@@ -12,7 +12,8 @@ const int MESH_CAP[NUM_TEX3] = {
     64,     // TEX_BOARD: board writing, shop signs
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
     8,      // TEX_DECO: the medallion
-    10240,  // TEX_VOXW: voxel town models (deco3d.c)
+    3072,   // TEX_VOXW: town models that move, weather props, the Trophy Walk (what stands still is baked: meshModel)
+    24,     // TEX_GLOW
 };
 static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];
@@ -256,12 +257,12 @@ void meshRecFree(MeshRec* r) {
 // ===================================================================
 //  Static layer (town geometry that never moves), see mesh3d.h
 // ===================================================================
-typedef struct { Vtx3 v[4]; unsigned char tex, lod; unsigned short cell; } StQ;
+typedef struct { Vtx3 v[4]; float reach[4]; unsigned char tex, lod; unsigned short cell; } StQ;
 static StQ*  stA;   static int stAN, stACap;      // pass A: built with full outdoor light
 static float* stB;  static int stBN, stBCap;      // pass B: colors only, built with half light
 static int   stLod;                               // MESH_ST_ALL / NEAR / FAR for what's built now
-static Vtx3* stBuf;  static int stQuads;          // the baked layer (sorted by bucket, then cell)
-static Vtx3* stOld;  static int stOldAge;         // the one before (the GPU may still read it for a frame)
+static VtxS* stBuf;  static int stQuads;          // the baked layer (sorted by bucket, then cell)
+static VtxS* stOld;  static int stOldAge;         // the one before (the GPU may still read it for a frame)
 static void* (*stAlloc)(unsigned) ;
 static void  (*stFree)(void*);
 static unsigned stVersion;
@@ -271,6 +272,54 @@ static int   stStart[ST_BUCKETS][MESH_ST_CELLS + 1];
 static float stBox[MESH_ST_CELLS][6];
 static unsigned char stVis[MESH_ST_CELLS];        // bit 0 seen, bit 1 near (full-detail models)
 static bool  stOn;
+
+// ---- lamps ----
+#define LAMP_R 8.5f                               // how far a lamp's light reaches
+static float lampAt[MESH_LAMPS][3], lampRgb[3];
+static int   nLamp;
+static bool  lampsLit;
+void meshLampsSet(const float (*at)[3], int n) {
+    nLamp = n > MESH_LAMPS ? MESH_LAMPS : n;
+    memcpy(lampAt, at, sizeof(float) * 3 * nLamp);
+}
+void meshLampsLight(const float rgb[3]) { memcpy(lampRgb, rgb, sizeof lampRgb); lampsLit = rgb[0] + rgb[1] + rgb[2] > 0.004f; }
+bool meshLampsOn(void) { return lampsLit; }
+const float* meshLampsColor(void) { return lampRgb; }
+float meshLampReach(const float p[3], const float n[3]) {
+    float sum = 0;
+    for (int i = 0; i < nLamp; i++) {
+        float dx = lampAt[i][0] - p[0], dz = lampAt[i][2] - p[2], d2 = dx * dx + dz * dz;
+        if (d2 >= LAMP_R * LAMP_R) continue;
+        float dy = lampAt[i][1] - p[1];
+        d2 += dy * dy;
+        if (d2 >= LAMP_R * LAMP_R) continue;
+        float a = 1.0f - d2 / (LAMP_R * LAMP_R), f = 0.7f;
+        if (n) {                                      // faces turned to the lamp get the most, the others still a little
+            f = (dx * n[0] + dy * n[1] + dz * n[2]) / sqrtf(d2 + 0.01f);
+            f = f > 0 ? 0.3f + 0.7f * f : 0.3f;
+        }
+        sum += a * a * f * 1.25f;
+    }
+    return sum > 1 ? 1 : sum;
+}
+void meshLampAdd(const float p[3], float light[3]) {
+    if (!lampsLit || stPass) return;
+    float k = meshLampReach(p, NULL);
+    for (int i = 0; i < 3; i++) light[i] += lampRgb[i] * k;
+}
+static bool lampNear(const float p[4][3]) {       // does any lamp reach this face (its box)?
+    float lo[3], hi[3];
+    for (int k = 0; k < 3; k++) {
+        lo[k] = fminf(fminf(p[0][k], p[1][k]), fminf(p[2][k], p[3][k])); hi[k] = fmaxf(fmaxf(p[0][k], p[1][k]), fmaxf(p[2][k], p[3][k]));
+    }
+    for (int i = 0; i < nLamp; i++) {
+        float d2 = 0;
+        for (int k = 0; k < 3; k++) { float e = lampAt[i][k] < lo[k] ? lo[k] - lampAt[i][k] : lampAt[i][k] > hi[k] ? lampAt[i][k] - hi[k] : 0; d2 += e * e; }
+        if (d2 < LAMP_R * LAMP_R) return true;
+    }
+    return false;
+}
+static unsigned char byteOf(float v, float one) { v = v * one + 0.5f; return v < 0 ? 0 : v > 255 ? 255 : (unsigned char)v; }
 
 static void* defAlloc(unsigned n) { return malloc(n); }
 static void  defFree(void* p) { free(p); }
@@ -290,9 +339,10 @@ void meshStaticBegin(int pass) {
     if (pass == 1) stAN = 0;
     if (pass == 2) stBN = 0;
 }
+void meshStaticEnd(void) { stPass = 0; }
 void meshStaticLod(int lod) { stLod = lod; }
 bool meshStaticCapturing(void) { return stPass != 0; }
-static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
+static bool stStore(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
     if (stPass == 2) {
         if (stBN >= stBCap) {
             stBCap = stBCap ? stBCap * 2 : 4096;
@@ -318,6 +368,45 @@ static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const 
     }
     q->tex = (unsigned char)tex; q->lod = (unsigned char)stLod;
     q->cell = (unsigned short)meshStaticCellOf((p[0][0] + p[2][0]) * 0.5f, (p[0][2] + p[2][2]) * 0.5f);
+    // only the few faces near a lamp need the light worked out
+    float mx = (p[0][0] + p[2][0]) * 0.5f, mz = (p[0][2] + p[2][2]) * 0.5f, far = LAMP_R + fabsf(p[2][0] - p[0][0]) + fabsf(p[2][2] - p[0][2]);
+    bool near = false;
+    for (int i = 0; i < nLamp && !near; i++) {
+        float dx = lampAt[i][0] - mx, dz = lampAt[i][2] - mz;
+        near = dx * dx + dz * dz < far * far;
+    }
+    if (!near) { for (int i = 0; i < 4; i++) q->reach[i] = 0; return true; }
+    float n[3], l = 0;                                // (faces are built with V x U pointing out)
+    for (int k = 0; k < 3; k++) {
+        int a = (k + 1) % 3, b = (k + 2) % 3;
+        n[k] = (p[3][a] - p[0][a]) * (p[1][b] - p[0][b]) - (p[3][b] - p[0][b]) * (p[1][a] - p[0][a]);
+        l += n[k] * n[k];
+    }
+    l = l > 0 ? 1.0f / sqrtf(l) : 0;
+    for (int k = 0; k < 3; k++) n[k] *= l;
+    for (int i = 0; i < 4; i++) q->reach[i] = meshLampReach(p[i], n);
+    return true;
+}
+// Lamp light is worked out at the corners, so big faces near a lamp are cut up: its pool of light is round
+#define LAMP_TILE 1.4f
+static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
+    float lu = 0, lv = 0;
+    for (int k = 0; k < 3; k++) { lu += (p[1][k] - p[0][k]) * (p[1][k] - p[0][k]); lv += (p[3][k] - p[0][k]) * (p[3][k] - p[0][k]); }
+    if ((lu <= LAMP_TILE * LAMP_TILE && lv <= LAMP_TILE * LAMP_TILE) || lu > 400 || lv > 400 || !lampNear(p)) return stStore(tex, p, uv, c);
+    int nu = (int)ceilf(sqrtf(lu) / LAMP_TILE), nv = (int)ceilf(sqrtf(lv) / LAMP_TILE);
+    for (int j = 0; j < nv; j++) for (int i = 0; i < nu; i++) {
+        float pp[4][3], tt[4][2], cc[4][3];
+        for (int e = 0; e < 4; e++) {
+            float a = (float)(i + (e == 1 || e == 2)) / nu, b = (float)(j + (e >= 2)) / nv;
+            float w[4] = { (1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b };
+            for (int k = 0; k < 3; k++) {
+                pp[e][k] = p[0][k] * w[0] + p[1][k] * w[1] + p[2][k] * w[2] + p[3][k] * w[3];
+                cc[e][k] = c[0][k] * w[0] + c[1][k] * w[1] + c[2][k] * w[2] + c[3][k] * w[3];
+            }
+            for (int k = 0; k < 2; k++) tt[e][k] = uv[0][k] * w[0] + uv[1][k] * w[1] + uv[2][k] * w[2] + uv[3][k] * w[3];
+        }
+        stStore(tex, pp, tt, cc);
+    }
     return true;
 }
 static int bucketOf(int tex, int cls, int lod) { return (tex * 2 + cls) * 3 + lod; }
@@ -341,7 +430,7 @@ bool meshStaticFinish(void) {
         cls[k] = d < m * 0.05f ? 1 : 0;
         count[bucketOf(q->tex, cls[k], q->lod)][q->cell]++;
     }
-    Vtx3* buf = (Vtx3*)stAlloc(sizeof(Vtx3) * 4 * (unsigned)stAN);
+    VtxS* buf = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN);
     if (!buf) { free(cls); return false; }
     int at = 0;
     for (int bk = 0; bk < ST_BUCKETS; bk++) {
@@ -355,7 +444,10 @@ bool meshStaticFinish(void) {
         const StQ* q = &stA[k];
         int bk = bucketOf(q->tex, cls[k], q->lod);
         int dst = stStart[bk][q->cell] + fill[bk][q->cell]++;
-        memcpy(&buf[dst * 4], q->v, sizeof q->v);
+        for (int i = 0; i < 4; i++) {
+            const Vtx3* v = &q->v[i];
+            buf[dst * 4 + i] = (VtxS){ v->x, v->y, v->z, v->u, v->v, { byteOf(v->r, 128), byteOf(v->g, 128), byteOf(v->b, 128), cls[k] ? 0 : byteOf(q->reach[i], 255) } };
+        }
         float* bx = stBox[q->cell];
         for (int i = 0; i < 4; i++) {
             const float* p = &q->v[i].x;
@@ -404,7 +496,7 @@ void meshStaticFrame(bool on, const float eye[3], float nearDist, const float ou
     }
 }
 bool meshStaticOn(void) { return stOn; }
-void meshStaticBuffer(Vtx3** v, int* quads, unsigned* version) { *v = stBuf; *quads = stQuads; *version = stVersion; }
+void meshStaticBuffer(VtxS** v, int* quads, unsigned* version) { *v = stBuf; *quads = stQuads; *version = stVersion; }
 int meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns) {
     if (!stOn) return 0;
     int n = 0;
@@ -430,6 +522,103 @@ int meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns) {
                 if (runA >= 0 && runB > runA && n < maxRuns) { first[n] = runA; count[n] = runB - runA; n++; }
                 runA = runB = -1;
             }
+        }
+    }
+    return n;
+}
+
+// ===================================================================
+//  Placed models (what stands still in town), see mesh3d.h
+// ===================================================================
+typedef struct { VtxS v[4]; unsigned char bucket, model; } MdQ;
+typedef struct { float box[6], farDist; } MdBox;
+static MdQ*   mdQ; static int mdN, mdCap;             // being collected
+static bool   mdFull;                                 // ran out of memory while collecting
+static bool   mdLamp;                                 // the model being collected stands near a lamp
+static MdBox  md[MESH_MODELS];
+static int    nMd;
+static VtxS*  mdBuf; static int mdQuads, mdOff;       // mdOff: frames since they were last drawn
+static unsigned mdVersion;
+#define MD_BUCKETS (MESH_MK_KINDS * MESH_MW_NUM)
+static int    mdStart[MD_BUCKETS][MESH_MODELS + 1];
+static unsigned char mdVis[MESH_MODELS];              // bit 0 seen, bit 1 close by
+static float  mdLight[MESH_MK_KINDS][3];
+static bool   mdOn, mdNight;
+
+void meshModelsBegin(void) { mdN = nMd = 0; mdFull = false; }
+bool meshModel(const float box[6], float farDist) {
+    if (nMd >= MESH_MODELS) { mdFull = true; return false; }
+    memcpy(md[nMd].box, box, sizeof md[nMd].box);
+    md[nMd++].farDist = farDist;
+    const float q[4][3] = { { box[0], box[1], box[2] }, { box[3], box[4], box[5] }, { box[0], box[1], box[2] }, { box[3], box[4], box[5] } };
+    mdLamp = lampNear(q);
+    return true;
+}
+void meshModelQuad(int kind, int when, const float p[4][3], const float uv[4][2], const float c[4][3], const float n[3]) {
+    if (!nMd || mdFull) return;
+    if (mdN >= mdCap) {
+        int cap = mdCap ? mdCap + mdCap / 2 : 8192;
+        MdQ* q = (MdQ*)realloc(mdQ, sizeof(MdQ) * cap);
+        if (!q) { mdFull = true; return; }
+        mdQ = q; mdCap = cap;
+    }
+    MdQ* q = &mdQ[mdN++];
+    q->bucket = (unsigned char)(kind * MESH_MW_NUM + when); q->model = (unsigned char)(nMd - 1);
+    for (int i = 0; i < 4; i++)
+        q->v[i] = (VtxS){ p[i][0], p[i][1], p[i][2], uv[i][0], uv[i][1],
+                          { byteOf(c[i][0], 128), byteOf(c[i][1], 128), byteOf(c[i][2], 128), kind == MESH_MK_LIT && mdLamp ? byteOf(meshLampReach(p[i], n), 255) : 0 } };
+}
+bool meshModelsEnd(void) {
+    if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
+    bool ok = !mdFull && mdN > 0;
+    VtxS* buf = ok ? (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)mdN) : NULL;
+    if (buf) {
+        static int at[MD_BUCKETS][MESH_MODELS];
+        memset(at, 0, sizeof at);
+        for (int i = 0; i < mdN; i++) at[mdQ[i].bucket][mdQ[i].model]++;
+        int n = 0;
+        for (int b = 0; b < MD_BUCKETS; b++) {
+            for (int k = 0; k < MESH_MODELS; k++) { int c = at[b][k]; mdStart[b][k] = at[b][k] = n; n += c; }
+            mdStart[b][MESH_MODELS] = n;
+        }
+        for (int i = 0; i < mdN; i++) memcpy(&buf[at[mdQ[i].bucket][mdQ[i].model]++ * 4], mdQ[i].v, sizeof mdQ[i].v);
+        if (mdBuf) stFree(mdBuf);                     // (the caller dropped the old ones first)
+        mdBuf = buf; mdQuads = mdN; mdVersion++;
+    }
+    free(mdQ); mdQ = NULL; mdCap = mdN = 0;            // a couple of MB: not worth keeping for the next world
+    return buf != NULL;
+}
+bool meshModelsDrop(void) {
+    if (!mdBuf) return true;
+    mdOn = false;
+    if (stAlloc != defAlloc && ++mdOff < 4) return false;     // the GPU may still be reading them
+    stFree(mdBuf);
+    mdBuf = NULL; mdQuads = 0; mdOff = 0; mdVersion++;
+    return true;
+}
+void meshModelsLight(int kind, const float rgb[3]) { memcpy(mdLight[kind], rgb, sizeof mdLight[kind]); }
+const float* meshModelsLightOf(int kind) { return mdLight[kind]; }
+void meshModelsFrame(bool on, const float eye[3], bool night) {
+    mdOn = on && mdBuf;
+    mdNight = night;
+    if (!mdOn) return;
+    for (int i = 0; i < nMd; i++) {
+        const float* b = md[i].box;
+        float dx = (b[0] + b[3]) * 0.5f - eye[0], dy = (b[1] + b[4]) * 0.5f - eye[1], dz = (b[2] + b[5]) * 0.5f - eye[2];
+        mdVis[i] = !meshBoxView(b[0], b[1], b[2], b[3], b[4], b[5]) ? 0 : dx * dx + dy * dy + dz * dz < md[i].farDist * md[i].farDist ? 3 : 1;
+    }
+}
+void meshModelsBuffer(VtxS** v, int* quads, unsigned* version) { *v = mdBuf; *quads = mdOn ? mdQuads : 0; *version = mdVersion; }
+int meshModelsRuns(int kind, int* first, int* count, int maxRuns) {
+    int n = 0;
+    if (!mdOn) return 0;
+    for (int w = 0; w < MESH_MW_NUM; w++) {
+        if (w == (mdNight ? MESH_MW_DAY : MESH_MW_NIGHT)) continue;
+        const int* st = mdStart[kind * MESH_MW_NUM + w];
+        for (int i = 0; i < nMd; i++) {
+            if (st[i + 1] == st[i] || !(mdVis[i] & 1) || (w == MESH_MW_NEAR && !(mdVis[i] & 2)) || (w == MESH_MW_FAR && (mdVis[i] & 2))) continue;
+            if (n && first[n - 1] + count[n - 1] == st[i]) count[n - 1] += st[i + 1] - st[i];
+            else if (n < maxRuns) { first[n] = st[i]; count[n++] = st[i + 1] - st[i]; }
         }
     }
     return n;

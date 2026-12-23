@@ -18,6 +18,7 @@ enum {
     TEX_WALL, TEX_STONE, TEX_ROOF,   // tex3d.c, repeating: building outsides (plaster + timber, dressed stone, slates)
     TEX_DECO,        // deco3d.c atlas: the plaza medallion
     TEX_VOXW,        // deco3d.c voxel town models (props, trees, lamps): drawn with the TEX_MISC texture
+    TEX_GLOW,        // soft round halos (the lamp posts at night): drawn last, added on top, never into the depth
     NUM_TEX3
 };
 
@@ -78,6 +79,21 @@ void meshRecPlay(const MeshRec* r);
 void meshRecFree(MeshRec* r);
 bool meshAllSides(void);   // recording or baking: keep faces turned away from the eye too
 
+// ---- Lamps: the town's lamp posts light what's round them at night ----
+// A lamp's color x how strongly it reaches a point (0..1) is added to the outdoor light there. The static
+// town and the placed models carry the reach with each vertex (VtxS.c[3]), so the GPU lights them and
+// the lamps can come on slowly without building anything again. What moves asks meshLampAdd.
+#define MESH_LAMPS 16
+void  meshLampsSet(const float (*at)[3], int n);          // where the lights are (only what's baked after this sees them)
+void  meshLampsLight(const float rgb[3]);                  // this frame's color x strength (all 0 = off, by day)
+bool  meshLampsOn(void);
+const float* meshLampsColor(void);
+float meshLampReach(const float p[3], const float n[3]);   // n: the way the face looks, NULL = none
+void  meshLampAdd(const float p[3], float light[3]);       // adds the lamps' light at p (nothing while baking)
+
+// One vertex of what's baked: colors in bytes (128 = 1.0), c[3] = how much lamp light gets there (255 = all)
+typedef struct { float x, y, z, u, v; unsigned char c[4]; } VtxS;
+
 // ---- Static layer: town geometry that never moves, baked once and drawn every frame ----
 // The town is cut into MESH_ST_CELL x MESH_ST_CELL cells; each frame only the cells in view are
 // drawn (no per-quad work on the CPU). The bake builds everything twice (meshStaticBegin(1) with
@@ -93,6 +109,7 @@ bool meshAllSides(void);   // recording or baking: keep faces turned away from t
 enum { MESH_ST_ALL, MESH_ST_NEAR, MESH_ST_FAR };   // always / only close by (full-detail models) / only far
 void meshStaticSetAlloc(void* (*alloc)(unsigned bytes), void (*fr)(void* p));   // GPU memory (default malloc)
 void meshStaticBegin(int pass);      // 1 = full light, 2 = half light: meshQuad* now go to the bake
+void meshStaticEnd(void);            // end of a pass (the passes may be in different frames)
 void meshStaticLod(int lod);         // which MESH_ST_* the next quads are
 bool meshStaticCapturing(void);
 bool meshStaticFinish(void);         // sort + store the bake (false: passes differed, nothing changed)
@@ -103,6 +120,26 @@ int  meshStaticCellOf(float x, float z);
 void meshStaticFrame(bool on, const float eye[3], float nearDist, const float outside[3]);
 void meshStaticLight(float out[3]);  // the outdoor light class-0 quads are multiplied by (this frame)
 bool meshStaticOn(void);
-void meshStaticBuffer(Vtx3** v, int* quads, unsigned* version);
+void meshStaticBuffer(VtxS** v, int* quads, unsigned* version);
 // Runs of quads to draw for (tex, class): first/count in quads into the static buffer
 int  meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns);
+
+// ---- Placed models: the town's trees, props and lamp posts (deco3d.c, celdeco3d.c) ----
+// Baked once per world into GPU memory; each frame only says which are in view. Faces are kept by how
+// they take the light (kind: the light of each is set per frame, so night and pulsing cost nothing) and
+// by when they show. Kind 0 is lit by the outdoors and the lamps.
+#define MESH_MK_LIT   0
+#define MESH_MK_GLOW  3
+#define MESH_MK_KINDS 8
+enum { MESH_MW_ALWAYS, MESH_MW_DAY, MESH_MW_NIGHT, MESH_MW_NEAR, MESH_MW_FAR, MESH_MW_NUM };
+#define MESH_MODELS   96
+void meshModelsBegin(void);
+bool meshModel(const float box[6], float farDist);         // the next faces are this model's (false: no room)
+void meshModelQuad(int kind, int when, const float p[4][3], const float uv[4][2], const float c[4][3], const float n[3]);
+bool meshModelsEnd(void);                                  // false: no GPU memory for them
+bool meshModelsDrop(void);                                 // stop drawing them; true once their memory is free again (ask each frame)
+void meshModelsFrame(bool on, const float eye[3], bool night);     // after meshSetView
+void meshModelsLight(int kind, const float rgb[3]);
+const float* meshModelsLightOf(int kind);
+void meshModelsBuffer(VtxS** v, int* quads, unsigned* version);
+int  meshModelsRuns(int kind, int* first, int* count, int maxRuns);

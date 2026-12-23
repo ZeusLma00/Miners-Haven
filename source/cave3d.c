@@ -780,7 +780,9 @@ static void lightAt(float x, float y, float z, float shade, float out[3]) {
     const C3Room* rm = roomOf(S);
     if (rm && rm->light) { rm->light(x, y, z, shade, out); return; }
     float c = caveAmountAt(z);
-    float o[3] = { S->outside[0] * shade, S->outside[1] * shade, S->outside[2] * shade };
+    float o[3] = { S->outside[0], S->outside[1], S->outside[2] };
+    if (c < 1.0f) meshLampAdd((const float[3]){ x, y, z }, o);     // the lamp posts, at night
+    for (int i = 0; i < 3; i++) o[i] *= shade;
     if (c <= 0.001f) { out[0] = o[0]; out[1] = o[1]; out[2] = o[2]; return; }
     const LightSlot* e = lightSlot(x, y, z, c);
     for (int i = 0; i < 3; i++) {
@@ -1212,16 +1214,24 @@ static void wallGrid(int sec, int slot, const float base[3], const float U[3], c
     int room = meshRun(TEX_ORES, &run), used = 0;
     if (!run) return;
     const float oz = meshOriginZ();
+    const int a0all = a0, a1all = a1;
     for (int b = b0; b <= b1; b++) {
         if (b == b0 || (b & 1) == 0) {                             // a strip of 2 rows all off screen (or hidden
             int s0 = b, s1 = b == b0 && (b & 1) ? b : b + 1;       // by the tunnel's hole from town): skip it whole
             if (s1 > b1) s1 = b1;
             float lo[3], hi[3];
             for (int i = 0; i < 3; i++) {
-                float p0 = base[i] + a0 * U[i] + s0 * V[i], p1 = base[i] + (a1 + 1) * U[i] + (s1 + 1) * V[i];
+                float p0 = base[i] + a0all * U[i] + s0 * V[i], p1 = base[i] + (a1all + 1) * U[i] + (s1 + 1) * V[i];
                 lo[i] = fminf(p0, p1) - 0.01f; hi[i] = fmaxf(p0, p1) + 0.01f;
             }
             if (!meshBoxView(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])) { b = s1; continue; }
+            float n0, n1, f0, f1, ny0, ny1;                        // floors and ceilings seen from town: only the columns that
+            a0 = a0all; a1 = a1all;                                // show through the tunnel's hole (whole 2 x 2 blocks)
+            if (U[0] == 1.0f && meshPortalRange(hi[2], &n0, &n1, &ny0, &ny1) && meshPortalRange(lo[2], &f0, &f1, &ny0, &ny1)) {
+                int l = (int)floorf(fminf(n0, f0) - 0.1f) & ~1, r = (int)floorf(fmaxf(n1, f1) + 0.1f) | 1;
+                if (l > a0) a0 = l;
+                if (r < a1) a1 = r;
+            }
         }
         int bb = b & ~1;
         for (int a = a0; a <= a1; a++) {
@@ -1235,13 +1245,13 @@ static void wallGrid(int sec, int slot, const float base[3], const float U[3], c
                     n = 2;
                 }
             }
-            int ia = a - a0, ib = b - b0;
+            int ia = a - a0all, ib = b - b0;
             const int ca[4] = { ia, ia + n, ia + n, ia }, cb[4] = { ib, ib, ib + n, ib + n };   // corners, in wallFace's order
             int code = ~0;
             for (int k = 0; k < 4; k++) {
                 int x = ca[k], y = cb[k];
                 if (!have[y][x]) {
-                    for (int i = 0; i < 3; i++) vp[y][x][i] = base[i] + (a0 + x) * U[i] + (b0 + y) * V[i];
+                    for (int i = 0; i < 3; i++) vp[y][x][i] = base[i] + (a0all + x) * U[i] + (b0 + y) * V[i];
                     vk[y][x] = (short)meshPointCode(vp[y][x]);
                     have[y][x] = 1;
                 }
@@ -1483,7 +1493,8 @@ static void buildEntrance(void) {
             voxFace(F_NX, 2.0f, (float)y, wz, 1, o, U, V);  wallFace(sec, blockArtWallSlot(sec), o, U, V, 0.75f);
         }
     }
-    // the first floor chunk's front wall around the opening
+    // the first floor chunk's front wall around the opening (only seen from in there: the tunnel is as wide as the opening)
+    if (camZ < -ENTRY_LEN + 0.5f)
     for (int y = 0; y < CHUNK_H; y++)
         for (int x = -7; x < 7; x++) {
             if (x >= -2 && x < 2 && y < (int)ENTRY_H) continue;      // the opening (the floors are taller: wall over it)
@@ -1681,6 +1692,7 @@ static void buildTownStatic(void) {
     buildPlaced(1);
     places3dBuildTownPart(s, 1);                                  // the Wardrobe
     trophy3dBuildStatic();                                       // the Trophy Walk's pedestals (trophy3d.c)
+    deco3dMedallion(s);
 }
 static void buildTrees(void) {
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
@@ -1710,10 +1722,9 @@ static void buildTownDynamic(void) {
     }
     buildPlaced(2);                                               // the portals
     places3dBuildTownPart(s, 2);                                  // board writing, Pet Corner, Merchant wagon (places3d.c)
-    {   // voxel props, lamp posts + plaza medallion (deco3d.c: placed models are cached in world space)
+    {
         float eye[3] = { camX, camY, camZ };
-        deco3dBuild(s, eye);
-        buildTrees();                                             // (before the next two: those can spill into another batch when this one is full)
+        deco3dBuild(s, eye);                                      // the decorations' moving parts (the rest is baked: townModelsBake)
         wx3dBuild(s, eye, c3p.x, c3p.z);                          // the weather event's props (wx3d.c)
         trophy3dBuild(s, eye);                                    // what stands on the Trophy Walk (trophy3d.c)
     }
@@ -1830,33 +1841,81 @@ static void buildEntities(void) {
 // Bake the static town layer again when what it shows changed (world, night palette, the
 // co-op dock, Quest Board / Merchant state, the facade atlas): two passes, see mesh3d.h
 #define TOWN_NEAR_DIST 14.0f            // town cells closer than this show the voxel models at full detail
-static unsigned townKey(const C3State* s) {
+static unsigned townKey(const C3State* s, bool all) {   // all = also what can change while you look at it
     unsigned h = 2166136261u;
 #define MIX(v) (h = (h ^ (unsigned)(v)) * 16777619u)
-    MIX(s->cave); MIX(s->night); MIX(s->bigDock); MIX(s->questReady); MIX(s->merchantHere);
-    MIX(s->portalOpen); MIX(s->templeOpen); MIX(c3Detail);
+    MIX(s->cave); MIX(c3Detail);
+    if (all) { MIX(s->night); MIX(s->bigDock); MIX(s->questReady); MIX(s->merchantHere); MIX(s->portalOpen); MIX(s->templeOpen); }
     for (int i = 0; i < NUM_FACADES; i++) { MIX(FR[i].x); MIX(FR[i].y); MIX(FR[i].w); MIX(FR[i].h); }
 #undef MIX
     return h;
 }
-static void townStaticBake(const C3State* s) {
-    static unsigned key;
+// The trees, props and lamp posts: placed once per world and detail setting
+static void townModelsBake(void) {
+    static unsigned version;
+    static int detail = -1;
     static bool have;
-    unsigned k = townKey(s);
-    if (have && k == key && meshStaticQuads() > 0) return;
+    if (have && version == deco3dVersion() && detail == c3Detail) return;
+    have = false;
+    if (!meshModelsDrop()) return;                                // the last frames still show the old ones
+    for (int lod = -1; lod <= 1 && !have; lod += 2) {              // not enough GPU memory: the simpler copies
+        deco3dForceLod(lod);
+        meshModelsBegin();
+        deco3dBakeBegin();
+        deco3dPlaceAll();
+        buildTrees();
+        deco3dBakeEnd();
+        have = meshModelsEnd();
+    }
+    deco3dForceLod(-1);
+    have = true; version = deco3dVersion(); detail = c3Detail;
+}
+// The lamp posts come on as it gets dark (the glass lights up at nightfall)
+static void lampsFrame(const C3State* s, bool town) {
+    static const float WARM[3] = { 1.80f, 1.24f, 0.60f };
+    float k = 0;
+    if (town && s->night) k = clampf(1.65f - 3.0f * (s->outside[1] * 256.0f - 105.0f) / 151.0f, 0.15f, 1.0f);
+    float rgb[3] = { WARM[0] * k, WARM[1] * k, WARM[2] * k };
+    meshLampsLight(rgb);
+    if (k <= 0) return;
+    float at[MESH_LAMPS][3], c[3] = { 0.62f * k, 0.44f * k, 0.20f * k };
+    int n = deco3dLamps(at, MESH_LAMPS);
+    for (int i = 0; i < n; i++) {                                  // a soft halo round each light, turned to the camera
+        float dx = camX - at[i][0], dz = camZ - at[i][2], l = sqrtf(dx * dx + dz * dz) + 0.01f, x = at[i][0] + dx / l * 0.45f, z = at[i][2] + dz / l * 0.45f, h = 1.7f;
+        float p[4][3] = { { x - camRX * h, at[i][1] + h, z - camRZ * h }, { x + camRX * h, at[i][1] + h, z + camRZ * h },
+                          { x + camRX * h, at[i][1] - h, z + camRZ * h }, { x - camRX * h, at[i][1] - h, z - camRZ * h } };
+        static const float uv[4][2] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
+        meshQuad(TEX_GLOW, p, uv, c);
+    }
+}
+static void townStaticPass(const C3State* s, int pass) {
     C3State* ws = (C3State*)s;                  // the caller's state: outside light swapped for the bake only
     float keep[3] = { s->outside[0], s->outside[1], s->outside[2] };
+    ws->outside[0] = ws->outside[1] = ws->outside[2] = pass == 1 ? 1.0f : 0.5f;
     meshNoView();
-    for (int pass = 1; pass <= 2; pass++) {
-        float l = pass == 1 ? 1.0f : 0.5f;
-        ws->outside[0] = ws->outside[1] = ws->outside[2] = l;
-        if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }
-        meshStaticBegin(pass);
-        buildTownStatic();
-    }
+    if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }
+    meshStaticBegin(pass);
+    buildTownStatic();
+    meshStaticEnd();
     ws->outside[0] = keep[0]; ws->outside[1] = keep[1]; ws->outside[2] = keep[2];
-    have = meshStaticFinish();
-    key = k;
+}
+static void townStaticBake(const C3State* s) {
+    static unsigned key, place, next;           // what the layer shows, and what the one being made will show
+    static bool have;
+    static int step;                            // how much of the next one is done (0 = none)
+    unsigned k = townKey(s, true), pl = townKey(s, false);
+    bool old = have && pl == place && meshStaticQuads() > 0;
+    if (old && k == key) { step = 0; return; }
+    if (!old) {                                 // another world: right now
+        townStaticPass(s, 1); townStaticPass(s, 2);
+        have = meshStaticFinish();
+        key = k; place = pl; step = 0;
+        return;
+    }
+    // nightfall, a quest ready to hand in...: a step per frame while the old one still shows, so nothing hitches
+    if (step == 0 || next != k) { next = k; step = 1; townStaticPass(s, 1); }
+    else if (step == 1) { step = 2; townStaticPass(s, 2); }
+    else { step = 0; if (meshStaticFinish()) key = k; else have = false; }
 }
 
 void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
@@ -1870,12 +1929,19 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     // the town only while you're not inside the mine yet (chase: past the entrance the outside world
     // must be gone, black like the deep floors; it used to show until floor 7)
     bool town = !rm && !cam->inCave;
-    if (town) townStaticBake(s);                           // (only when something it shows changed)
+    if (town) {                                            // (only when something they show changed)
+        float at[MESH_LAMPS][3];
+        meshLampsSet(at, deco3dLamps(at, MESH_LAMPS));
+        townStaticBake(s);
+        townModelsBake();
+    }
     meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
     // Inside the mine the fog ends at fogFar and the backdrop is its color, so nothing past it can be told apart
     if (!rm && cam->caveAmount >= 1.0f) meshSetFar(cam->fogFar + 0.1f);
     if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }          // forget last frame's lighting
     meshStaticFrame(town, cam->eye, TOWN_NEAR_DIST, s->outside);
+    meshModelsFrame(town, cam->eye, s->night);
+    lampsFrame(s, town);
 
     if (rm) {                                              // inside a room: just the room, then the people
         if (rm->build) rm->build(s, cam);
