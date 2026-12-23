@@ -1102,8 +1102,11 @@ static u32  accSeen;                       // bit per accessory kind: already an
 
 static const CaveInfo* cave(void) { return &CAVES[curCave]; }
 static int maxFloor(void)      { return cave()->maxFloor; }
-static int backpackCap(void)   { return packCapAt(upgradeLevel[UP_PACK]) + FURPACK_PER * worldUp(UP_FURPACK)      // + Fur-Lined Pack (Frost)
-                                       + NEBULA_PER * worldUp(UP_NEBULA); }                                  // + Nebula Pouch (Celestial)
+static int backpackCapIn(int w) {                  // in world w: two upgrades only work in theirs
+    return packCapAt(upgradeLevel[UP_PACK]) + (w == 2 ? FURPACK_PER * upgradeLevel[UP_FURPACK] : 0)          // + Fur-Lined Pack (Frost)
+         + (w == 4 ? NEBULA_PER * upgradeLevel[UP_NEBULA] : 0);                                              // + Nebula Pouch (Celestial)
+}
+static int backpackCap(void)   { return backpackCapIn(curCave); }
 // ===================================================================
 //  Town weather events: Gold Rush and Meteor Shower can come to any world, and
 //  since V1.7.0 every world has a signature event of its own. A signature event
@@ -2916,7 +2919,9 @@ static void runCheat(int id) {
 
 static void worldMoveToPlaza(void);   // co-op world switch: everyone to the plaza (below the fishing code)
 
+static void cartLeaveWorld(int c);
 static void switchCaveNow(int c) {
+    cartLeaveWorld(c);
     caveFloor[curCave] = floorNum;
     curCave = c;
     floorNum = caveFloor[c];
@@ -3963,6 +3968,7 @@ void mhcSfx(int which) {
 }
 void mhcSaveSoon(void) { saveDirty = true; }
 void mhcTradeDone(void) { statTrades++; saveDirty = true; }      // achievements: Fair Trade / Trading Post
+void mhcLeaveWorld(int c) { if (c >= 0 && c < NUM_CAVES) cartLeaveWorld(c); }
 u8 mhcCartState(void) {                          // the one shared 3D Mine Cart (cart3d.c): your side of it
     if (upgradeLevel[UP_CART] <= 0) return 0;
     int cap = backpackCap(), fill = cap > 0 ? backpackCount() * 7 / cap : 0;
@@ -4038,20 +4044,67 @@ static void sellAll(void) {
 
 // Mine Cart (Shop upgrade): when the backpack fills up, the cart hauls the
 // ore to the surface and sells it for CART_BASE_PCT + 5% per level of its
-// price. It leaves the ores your next pickaxe needs, plus enough of each
-// potion ingredient for a brew (if that still leaves something to sell).
+// price. It leaves the ores your next tool here needs. Up to half the bag it
+// also leaves the ores for the other worlds' next tools and one brew of each
+// potion: more than that and ores saved in one world would fill the bag in the
+// next, with the cart running for a block or two at a time.
 // Select = on/off.
 static int cartPct(void) { return CART_BASE_PCT + 5 * upgradeLevel[UP_CART]; }
-static int cartKeep(int t, bool potionsToo) {
-    int keep = 0, tier = nextPickIn(curCave);        // this world's next tool
-    if (tier >= 0)
-        for (int j = 0; j < 3; j++)
-            if (PICKS[tier].ing[j][1] > 0 && PICKS[tier].ing[j][0] == t) keep = PICKS[tier].ing[j][1];
-    if (potionsToo)
-        for (int r = 0; r < NUM_CRAFTABLE; r++)
-            for (int j = 0; j < 4; j++)
-                if (RECIPES[r].ing[j][1] > keep && RECIPES[r].ing[j][0] == t) keep = RECIPES[r].ing[j][1];
-    return keep;
+static void cartKeepSome(int* keep, int* room, const int (*ing)[2], int n) {   // these ingredients too, as far as there's room
+    for (int j = 0; j < n; j++) {
+        int t = ing[j][0], want = ing[j][1], have = want > 0 ? invFree(t) : 0;
+        int more = (want < have ? want : have) - keep[t];
+        if (more > *room) more = *room;
+        if (want > 0 && more > 0) { keep[t] += more; *room -= more; }
+    }
+}
+static void cartKeeps(int* keep, int cap) {        // what the cart leaves of every ore, for a bag of this size
+    int all = cap, room = cap / 2, tier = nextPickIn(curCave);
+    memset(keep, 0, NUM_TYPES * sizeof keep[0]);
+    if (tier >= 0) cartKeepSome(keep, &all, PICKS[tier].ing, 3);
+    room -= cap - all;
+    for (int w = 0; w < NUM_CAVES; w++) {
+        tier = nextPickIn(w);
+        if (w != curCave && tier >= 0) cartKeepSome(keep, &room, PICKS[tier].ing, 3);
+    }
+    for (int pass = 0; pass < 2; pass++)           // potions: the ones brewed from this world's ores first
+        for (int r = 0; r < NUM_CRAFTABLE; r++) {
+            bool here = curCave == 0 ? r < NUM_CLASSICS : r == NUM_CLASSICS + curCave - 1;
+            if (here == (pass == 0)) cartKeepSome(keep, &room, RECIPES[r].ing, 4);
+        }
+}
+// One trip: sells all it doesn't leave you. False: there was nothing to sell
+static bool cartSell(int cap) {
+    int keep[NUM_TYPES], n = 0;
+    double sum = 0;
+    cartKeeps(keep, cap);
+    for (int t = STONE; t < NUM_TYPES; t++) {
+        int sell = invFree(t) - keep[t];
+        if (sell <= 0) continue;
+        sum += (double)sell * orePriceX100(t) / 100.0;
+        n += sell;
+        inventory[t] -= sell;
+    }
+    if (n == 0) return false;
+    double v = sum * (double)valuePermille() / 1000.0 * cartPct() / 100.0;
+    long long total = v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
+    addMoney(total);
+    statEarned += total;
+    noteSale(total);
+    questEvent(Q_EARN, -1, total);
+    playSfx(SFX_SELL);
+    cartTimer = 1;
+    cartTrips++;                                  // the 3D cart makes its trip (cart3d.c)
+    setToast("Mine cart sold %d ore for $%s", n, moneyStr(total));
+    saveDirty = true;
+    return true;
+}
+// Off to world c: the cart sells first if ore pays less there or the bag won't fit (the Fur-Lined
+// Pack and Nebula Pouch only work in their world), so what you dug here gets this world's price
+static void cartLeaveWorld(int c) {
+    if (upgradeLevel[UP_CART] <= 0 || !cartOn || c == curCave) return;
+    int cap = backpackCapIn(c);
+    if (CAVES[c].valuePct < cave()->valuePct || backpackCount() >= cap) cartSell(cap);
 }
 static void cartToggle(void) {                      // the auto-sell switch (Select, Home page)
     if (upgradeLevel[UP_CART] <= 0) { setToast("Buy the Mine Cart upgrade in the Shop to auto-sell"); playSfx(SFX_DENY); return; }
@@ -4064,35 +4117,10 @@ static void cartTick(void) {
     if (cartTimer > 0 && ++cartTimer >= DEPTH_CART_TRIP) cartTimer = 0;
     if (upgradeLevel[UP_CART] <= 0 || !cartOn) return;
     if (backpackCount() < backpackCap()) { cartWarned = false; return; }
-    double sum = 0;
-    int n = 0;
-    bool potionsToo = true;
-    for (int pass = 0; pass < 2 && n == 0; pass++) {
-        potionsToo = pass == 0;                     // 2nd try: only keep the pickaxe ores
-        for (int t = STONE; t < NUM_TYPES; t++) {
-            int sell = invFree(t) - cartKeep(t, potionsToo);
-            if (sell > 0) { sum += (double)sell * orePriceX100(t) / 100.0; n += sell; }
-        }
+    if (!cartSell(backpackCap()) && !cartWarned) {  // nothing but tool ores: leave them
+        setToast("Cart kept your %s ores. Sell or craft!", nextPickIn(curCave) >= 0 && PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
+        cartWarned = true;
     }
-    if (n == 0) {                                   // nothing but pickaxe ores: leave them
-        if (!cartWarned) { setToast("Cart kept your pickaxe ores. Sell or craft!"); cartWarned = true; }
-        return;
-    }
-    for (int t = STONE; t < NUM_TYPES; t++) {
-        int sell = invFree(t) - cartKeep(t, potionsToo);
-        if (sell > 0) inventory[t] -= sell;
-    }
-    double v = sum * (double)valuePermille() / 1000.0 * cartPct() / 100.0;
-    long long total = v > (double)MONEY_CAP ? MONEY_CAP : (long long)v;
-    addMoney(total);
-    statEarned += total;
-    noteSale(total);
-    questEvent(Q_EARN, -1, total);
-    playSfx(SFX_SELL);
-    cartTimer = 1;
-    cartTrips++;                                  // the 3D cart makes its trip (cart3d.c)
-    setToast("Mine cart sold %d ore for $%s", n, moneyStr(total));
-    saveDirty = true;
 }
 
 // Marketplace sell menu (Y): pick an ore and how many of it to sell

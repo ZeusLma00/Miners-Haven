@@ -909,6 +909,7 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         for (int y = 0; y < COOP_ROWS; y++)
             for (int x = 0; x < COOP_COLS; x++) frac[y][x] = coopFracUnpack(f->frac[y][x]);
         bossFrac = f->bossFrac;
+        if (floorValid) mhcLeaveWorld(f->cave);        // (not the first floor after joining)
         loadingFloor = true;
         mhcLoadFloor(f);
         loadingFloor = false;

@@ -12,7 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
-| Faster Mine Cart, teleport buttons out, Cave Map tab instead of the Floor tab (V1.9.0) | claude | claude/project-thread-jvjdpd | cart3d.c, cave3d.c, main.c (Home + Map pages), blockart.c | Dec 23 |
+| Faster Mine Cart, teleport buttons out, Cave Map tab instead of the Floor tab + auto-sell across worlds (V1.8.2) | claude | claude/project-thread-jvjdpd | cart3d.c, cave3d.c, main.c (Home + Map pages), blockart.c | Dec 23 |
 
 ## Up next (unclaimed)
 

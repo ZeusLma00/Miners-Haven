@@ -260,6 +260,7 @@ void      mhcToast(const char* text);
 void      mhcSfx(int which);                     // 0 cursor, 1 tab, 2 buy, 3 deny, 4 portal, 5 sell
 void      mhcSaveSoon(void);
 void      mhcTradeDone(void);                    // a trade went through (stats / achievements)
+void      mhcLeaveWorld(int c);                  // a guest's host is moving everyone to world c: the Mine Cart sells first if it should
 u8        mhcCartState(void);                    // your Mine Cart for the status message (COOP_CART_*)
 // boss clock + rematch
 void      mhcBossClockGet(u8* on, u16* left, u16* backFloor);   // host: for the floor message
