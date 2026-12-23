@@ -1,6 +1,8 @@
-// Facades: the original 2D pixel art (buildings, boards, trees, pets, the
-// miner, the mountain skyline) painted on the CPU into one RGBA texture
-// atlas, so the 3D town shows exactly the same art as the 2D game.
+// Facades: the original 2D pixel art painted on the CPU into an RGBA texture
+// atlas. Only the mountain skyline is still shown this way: the buildings,
+// boards, trees, pets and miners are all 3D models now (bldg3d.c, deco3d.c,
+// actors3d.c...), so the atlas is just big enough for the skyline. The other
+// FAC_* ids still name the things placed in town (c3pPlaced).
 //
 // How: scenery.c and riverside.c are compiled a second time (facades_scn.c,
 // facades_riv.c) with C2D_DrawRectSolid swapped for a tiny CPU rasterizer
@@ -32,22 +34,20 @@ typedef struct {
 } FacRect;
 
 #define FACADE_ATLAS_W 512
-#define FACADE_ATLAS_H 512
+#define FACADE_ATLAS_H 128
 
 typedef struct {
     int  world;             // 0..4 (= curCave)
-    int  look[4];           // character, hat, outfit, pickaxe code (the baked sprites don't use it)
-    int  partnerLook[4];    // co-op partner's look (FAC_PARTNER frames)
-    const bool* trophies;   // achievements done (Trophy Hall art)
+    int  look[4];           // character, hat, outfit, pickaxe code (the skyline doesn't use the rest)
+    int  partnerLook[4];
+    const bool* trophies;
     int  nTrophies;
 } FacadeInput;
 
-// Paints every facade into pix (FACADE_ATLAS_W x FACADE_ATLAS_H, 0xRRGGBBAA,
-// row 0 = top) and fills out[NUM_FACADES]. Takes a few ms; call it when the
-// world, the look or the trophies change.
+// Paints the skyline into pix (FACADE_ATLAS_W x FACADE_ATLAS_H, 0xRRGGBBAA,
+// row 0 = top) and fills out[NUM_FACADES] (the other pieces get w = 0). Takes
+// a few ms; call it when the world changes.
 void facadesBake(const FacadeInput* in, uint32_t* pix, FacRect* out);
-// One piece again, over its old place (the Hall of Fame's trophies). false = it no longer fits there: bake them all
-bool facadesRebake(int id, const FacadeInput* in, uint32_t* pix, FacRect* rects);
 
 // ---- internal (shared by facades.c, facades_scn.c, facades_riv.c) ----
 void facBakeScenery(int id, int frame);          // facades_scn.c: draws facade id at its x0 (ground y = 190)

@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.8.2: outside buildings redesigned per world (Market, Shop, Alchemist, Hall of Fame, Quest and Stats Boards, Wardrobe) | claude | claude/project-thread-9ekqbu | bldg3d*.c, cave3d.c, facades.c, gfx3d.c, places3d.c, shops3d.c | Dec 23 |
 
 ## Up next (unclaimed)
 

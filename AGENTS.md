@@ -53,7 +53,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `coop.c/.h`, `net.c/.h` | Co-op: lobby, floor sync, trading, chat, boss votes (`coop.c`); UDS wireless transport with reliable queue (`net.c`). `coop.h` lists the `mhc*` bridge functions main.c exposes to coop.c |
 | `cave3d.c`, `wall3d.c`, `cavefx.c`, `blockart*.c` | Cave floors, living walls, block textures |
 | `world3d` (`gfx3d.c`, `mesh3d.c`, `tex3d.c`, `vox3d.c`, `*.v.pica`) | 3D renderer, meshes, textures, voxel models, GPU shaders |
-| `places3d.c`, `shops3d.c`, `shopkeep3d.c`, `facades*.c`, `deco3d.c`, `celdeco3d.c` (Celestial), `amb3d.c` | Town buildings, per-world Shops and keepers, decorations, ambient particles |
+| `places3d.c`, `shops3d.c`, `shopkeep3d.c`, `bldg3d.c` + `bldg3d_tex.c` (the outside buildings + their per-world texture sheet), `facades*.c` (the skyline), `deco3d.c`, `celdeco3d.c` (Celestial), `amb3d.c` | Town buildings, per-world Shops and keepers, decorations, ambient particles |
 | `actors3d.c`, `wardrobe3d.c`, `pets3d.c` | Player model, Wardrobe outfits, tool models, pets |
 | `boss3d.c`, `bossmech.c`, `rebmods.c`, `room3d*.c` | Bosses, boss mechanics, rebirth modifiers, Rebirth Room |
 | `cart3d.c`, `fish3d*.c`, `riverside.c`, `portals3d.c`, `boards3d.c` | Mine Cart, fishing, Riverside, portals, signs/boards |

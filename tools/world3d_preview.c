@@ -4,11 +4,12 @@
 // screenshots without a 3DS.
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/world3d_preview.c (continued)
-//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
+//     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c \
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c -lm -o world3d_preview
 //   ./world3d_preview outdir       (writes .ppm files)
 #include "cave3d.h"
 #include "facades.h"
+#include "bldg3d.h"
 #include "tex3d.h"
 #include "blockart.h"
 #include "riverside.h"
@@ -22,14 +23,17 @@
 
 static uint64_t fakeMs;
 uint64_t osGetTime(void) { return fakeMs; }
+#ifndef W                         // -DW=800 -DH=480: twice as sharp as the 3DS, for looking at detail
 #define W 400
 #define H 240
+#endif
 static unsigned char fb[W * H * 3];
 // the real scenery.c draws the 3D skybox (drawSky3D) through this: blend into the frame
 static int skyRects;                // 2D rects drawn this frame (sky cost check)
 bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, uint32_t c) {
     (void)z;
     skyRects++;
+    x *= W / 400.0f; w *= W / 400.0f; y *= H / 240.0f; h *= H / 240.0f;
     int x0 = (int)floorf(x), y0 = (int)floorf(y), x1 = (int)floorf(x + w), y1 = (int)floorf(y + h);
     int r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = (int)(c >> 24);
     for (int yy = y0 < 0 ? 0 : y0; yy < y1 && yy < H; yy++)
@@ -209,6 +213,7 @@ static void setCamera(const C3Camera* cam) {
     memcpy(P, Pm, sizeof P);
 }
 
+static bool noCrosshair;
 static void render(const C3State* s, const char* dir, const char* name) {
     C3Camera cam;
     for (int i = 0; i < 40; i++) c3Camera(s, &cam);      // let the third-person camera settle
@@ -218,7 +223,8 @@ static void render(const C3State* s, const char* dir, const char* name) {
     if (cam.inCave) memset(fb, 6, sizeof fb);
     else drawSky3D(cam.yaw, cam.pitch, 0.0f, s->frame);
     for (int i = 0; i < W * H; i++) zbuf[i] = 1e30f;
-    c3Build(s, &cam, rects);
+    for (int i = 0; i < 3; i++)                          // (a new day/night bake of the town takes three frames)
+        c3Build(s, &cam, rects);
     fogNear = cam.fogNear; fogFar = cam.fogFar;
     memcpy(fogC, cam.fogColor, sizeof fogC);
     fogOn = false; drawBatch(TEX_SKYLINE, false);
@@ -227,7 +233,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     drawStatic(s);
     drawBatch(TEX_WATER, true);
     // crosshair
-    for (int i = -4; i <= 4; i++) { unsigned char* o = &fb[(120 * W + 200 + i) * 3]; o[0] = o[1] = o[2] = 255; o = &fb[((120 + i) * W + 200) * 3]; o[0] = o[1] = o[2] = 255; }
+    if (!noCrosshair) for (int i = -4; i <= 4; i++) { unsigned char* o = &fb[(H / 2 * W + W / 2 + i) * 3]; o[0] = o[1] = o[2] = 255; o = &fb[((H / 2 + i) * W + W / 2) * 3]; o[0] = o[1] = o[2] = 255; }
     char path[512];
     snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
     FILE* f = fopen(path, "wb");
@@ -272,6 +278,10 @@ static void setupWorld(int world, C3State* s) {
     tex[TEX_DECO].pix = decoPix; tex[TEX_DECO].w = tex[TEX_DECO].h = DECO_ATLAS;
     tex[TEX_FACADE].pix = tex[TEX_SKYLINE].pix = facPix;
     tex[TEX_FACADE].w = tex[TEX_SKYLINE].w = FACADE_ATLAS_W; tex[TEX_FACADE].h = tex[TEX_SKYLINE].h = FACADE_ATLAS_H;
+    static uint32_t bldgPix[BLDG_ATLAS * BLDG_ATLAS];
+    bldg3dPaint(world, bldgPix);
+    bldg3dSetTrophies(tr, 34);
+    tex[TEX_BLDG].pix = bldgPix; tex[TEX_BLDG].w = tex[TEX_BLDG].h = BLDG_ATLAS;
     static const int TINT[5][4] = { {0,0,0,0},{45,150,8,8},{30,120,200,255},{30,110,230,60},{25,235,200,255} };
     blockArtBake(world, ORE_RGB, TINT[world][0], TINT[world][1], TINT[world][2], TINT[world][3]);
     tex[TEX_ORES].pix = (const uint32_t*)blockArtPixels(); tex[TEX_ORES].w = BLOCKART_W; tex[TEX_ORES].h = BLOCKART_H;

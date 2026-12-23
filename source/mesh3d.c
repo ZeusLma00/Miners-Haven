@@ -13,6 +13,7 @@ const int MESH_CAP[NUM_TEX3] = {
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
     8,      // TEX_DECO: the medallion
     10240,  // TEX_VOXW: voxel town models (deco3d.c)
+    16,     // TEX_BLDG: the buildings are all in the static town layer, nothing per frame
 };
 static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];

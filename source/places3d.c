@@ -6,6 +6,7 @@
 #include "tex3d.h"
 #include "vox3d.h"
 #include "wares3d.h"
+#include "bldg3d.h"
 #include "bigjob3d.h"
 #include "actors3d.h"       // voxel pets in the pen
 #include "pets3d.h"         // pet speeds / hover heights (a newly adopted pet walks out of the pen)
@@ -66,6 +67,9 @@ static const Rect2 TOWN_SOLID[] = {
     { WARD_X + 0.6f, WARD_Z - 0.9f, WARD_X + 1.7f, WARD_Z + 0.9f },     // wardrobe cabinet
     { WARD_X - 0.65f, WARD_Z + 1.2f, WARD_X - 0.05f, WARD_Z + 1.8f },   // coat stand
     { WARD_X - 0.3f, WARD_Z - 2.0f, WARD_X + 0.15f, WARD_Z - 1.0f },    // mirror
+    { WARD_X - 2.1f, WARD_Z - 2.3f, WARD_X - 1.75f, WARD_Z - 1.95f },   // the pavilion's front posts
+    { WARD_X - 2.1f, WARD_Z + 1.95f, WARD_X - 1.75f, WARD_Z + 2.3f },
+    { WARD_X + 1.6f, WARD_Z - 2.3f, WARD_X + 2.1f, WARD_Z + 2.3f },     // its back curtain
     { -20.0f, ALLEY_Z - 0.85f, -17.9f, ALLEY_Z + 0.85f },               // Willow, her crate and the table
     { PEN_X0 - 0.2f, PEN_Z0 - 0.2f, PEN_X1 + 0.2f, PEN_Z1 + 0.2f },     // the pen
     { -19.95f, ALLEY_Z - 1.5f, -19.65f, ALLEY_Z - 1.2f },               // sign posts
@@ -87,6 +91,11 @@ bool places3dTownSolid(const C3State* s, float x, float z) {
     if (s && shops3dOutsideSolid(s->cave, x, z)) return true;     // the props around a rebirth world's Shop
     for (unsigned i = 0; i < sizeof TOWN_SOLID / sizeof TOWN_SOLID[0]; i++) if (inR(&TOWN_SOLID[i], x, z)) return true;
     return bigJob3dSolid(x, z);
+}
+
+bool places3dCamSolid(float x, float y, float z) {
+    if (y > 4.4f || fabsf(z - WARD_Z) > 2.4f || x < WARD_X - 2.2f || x > WARD_X + 2.2f) return false;
+    return y > 2.9f || (x > WARD_X + 0.4f && fabsf(z - WARD_Z) < 1.1f && y < 2.8f) || x > WARD_X + 1.65f;
 }
 
 // ---- spots ----
@@ -130,7 +139,7 @@ int places3dRoomSpot(const C3State* s) {
 }
 void places3dSpotLabel(int spot, float out[3]) {
     switch (spot) {
-    case SPOT_WARDROBE: out[0] = WARD_X + 1.1f; out[1] = 3.75f; out[2] = WARD_Z; return;
+    case SPOT_WARDROBE: out[0] = WARD_X - 1.0f; out[1] = 4.7f; out[2] = WARD_Z; return;
     case SPOT_PETS:     out[0] = WILLOW_X;      out[1] = 3.0f;  out[2] = ALLEY_Z; return;
     case SPOT_SHOPKEEP: out[0] = 0.0f;          out[1] = 2.45f; out[2] = BARNABY_Z; return;
     case SPOT_SHOPDOOR: out[0] = 0.0f;          out[1] = 2.7f;  out[2] = SHOP_Z1 - 0.1f; return;
@@ -720,17 +729,14 @@ const char* places3dNpcName(int who) {
 // ===================================================================
 static const float DX[4] = { 0, 1, 0, -1 }, DZ[4] = { 1, 0, -1, 0 };
 
-// The part of a facade's 2D art between (ax0, ay0) and (ax1, ay1) (pixels from the art's x0, 190 = ground)
-static void boardOnFacade(int fac, int placedFac, int area, float ax0, float ay0, float ax1, float ay1) {
-    float px, pz; int dir;
+// The writing, in the frame bldg3d.c built for it
+static void boardWriting(int placedFac, int bldg, int area) {
+    float px, pz, r[4], out; int dir;
     if (!c3pPlaced(placedFac, &px, &pz, &dir)) return;
-    const FacRect* r = c3pFacRect(fac);
-    if (!r || r->w <= 0) return;
-    float nx = DX[dir & 3], nz = DZ[dir & 3], rx = nz, rz = -nx, sc = VS * c3pPlacedScale(placedFac);
-    float l = (ax0 + r->cx - r->w * 0.5f) * sc, rr = (ax1 + r->cx - r->w * 0.5f) * sc;
-    float top = (190 - ay0) * sc, bot = (190 - ay1) * sc;
-    float o[3] = { px + rx * l + nx * 0.025f, top, pz + rz * l + nz * 0.025f };
-    float U[3] = { rx * (rr - l), 0, rz * (rr - l) }, V[3] = { 0, bot - top, 0 };
+    bldg3dBoardRect(bldg, r, &out);
+    float nx = DX[dir & 3], nz = DZ[dir & 3], rx = nz, rz = -nx;
+    float o[3] = { px + rx * r[0] + nx * out, r[3], pz + rz * r[0] + nz * out };
+    float U[3] = { rx * (r[1] - r[0]), 0, rz * (r[1] - r[0]) }, V[3] = { 0, r[2] - r[3], 0 };
     boardFace(area, o, U, V, 0.5f, false);
 }
 
@@ -739,6 +745,7 @@ static void boardOnFacade(int fac, int placedFac, int area, float ax0, float ay0
 // ===================================================================
 static void buildWardrobe(const C3State* s) {
     const float x = WARD_X, z = WARD_Z;
+    bldg3dBuild(BLDG_WARDROBE, s, x, z, 3);                         // the pavilion over it, in the world's style (bldg3d.c)
     // wooden deck
     tbox(TEX_PLANK, x - 1.9f, 0, z - 2.1f, x + 1.9f, 0.05f, z + 2.1f, 0.6f);
     // round-ish rug
@@ -1247,9 +1254,8 @@ void places3dBuildTownPart(const C3State* s, int part) {
     if (!modelsBuilt) buildModels();
     if (part != 2) bigJob3dBuildStatic(s);
     if (part == 1) { buildWardrobe(s); shops3dBuildOutside(s, 1); return; }
-    // Stats Board: the chalkboard (art x 4..96, y 118..162); Quest Board: the cork (x 10..100, y 120..164)
-    boardOnFacade(FAC_STATS, FAC_STATS, BOARD_STATS, 4, 118, 96, 162);
-    boardOnFacade(s->questReady ? FAC_QUEST_READY : FAC_QUEST, FAC_QUEST, BOARD_QUEST, 10, 120, 100, 164);
+    boardWriting(FAC_STATS, BLDG_STATS, BOARD_STATS);
+    boardWriting(FAC_QUEST, BLDG_QUEST, BOARD_QUEST);
     bigJob3dBuildDynamic(s);                                        // the Big Job's contract and its crystal
     float dw = (eye[0] - WARD_X) * (eye[0] - WARD_X) + (eye[2] - WARD_Z) * (eye[2] - WARD_Z);
     if (part == 0 && dw < 60.0f * 60.0f) buildWardrobe(s);

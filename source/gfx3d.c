@@ -5,6 +5,7 @@
 #include "scenery.h"
 #include "riverside.h"
 #include "deco3d.h"
+#include "bldg3d.h"
 #include "world3d_shbin.h"
 #include <math.h>
 #include <string.h>
@@ -15,6 +16,7 @@ static shaderProgram_s prog;
 static int            uProj, uView, uFog;
 static C3D_AttrInfo   attr;
 static bool           ready;
+_Static_assert(BLDG_ATLAS * BLDG_ATLAS >= FACADE_ATLAS_W * FACADE_ATLAS_H, "facPix holds either atlas");
 
 static C3D_Tex  facTex, txTex[NUM_TX];
 static C3D_Tex  boardTex;                // TEX_BOARD: board writing (boards3d.c), see gfx3dSetBoardTex
@@ -22,9 +24,10 @@ static bool     boardTexReady;
 static const uint32_t* boardPix;         // waiting to be uploaded (NULL = nothing new)
 static int      boardW, boardH, boardY0, boardY1;   // rows [y0, y1) changed
 static C3D_Tex* texFor[NUM_TEX3];
-static uint32_t* facPix;                 // CPU copy of the facade atlas (baked by facades.c)
+static uint32_t* facPix;                 // scratch for facades.c and bldg3d_tex.c
 static uint32_t* txPix;                  // scratch for tex3d.c
 static C3D_Tex  decoTex;                 // TEX_DECO: deco3d.c's per-world decorations
+static C3D_Tex  bldgTex;                 // TEX_BLDG: the town's buildings (bldg3d_tex.c)
 static FacRect  rects[NUM_FACADES];
 
 static u16*  ibo;
@@ -33,8 +36,8 @@ static int   vcount[NUM_TEX3];
 static Vtx3* vdraw[NUM_TEX3];            // the set drawn this frame
 static unsigned flushedId;               // last mesh build pushed out of the CPU cache
 
-static Gfx3dLook lastLook;
-static bool      haveLook;
+static int   lastWorld;
+static bool  haveLook;
 
 // ---- textures ----
 static void uploadPart(C3D_Tex* t, int w, const uint32_t* pix, int x0, int y0, int x1, int y1) {
@@ -86,7 +89,7 @@ void gfx3dInit(void) {
         if (t == TX_MISC) C3D_TexSetWrap(&txTex[t], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         else              C3D_TexSetWrap(&txTex[t], GPU_REPEAT, GPU_REPEAT);
     }
-    facPix = (uint32_t*)malloc(sizeof(uint32_t) * FACADE_ATLAS_W * FACADE_ATLAS_H);
+    facPix = (uint32_t*)malloc(sizeof(uint32_t) * BLDG_ATLAS * BLDG_ATLAS);
     txPix  = (uint32_t*)malloc(sizeof(uint32_t) * TX_MISC_SIZE * TX_MISC_SIZE);
 
     texFor[TEX_ORES] = blockArtTexture();
@@ -101,6 +104,10 @@ void gfx3dInit(void) {
     C3D_TexSetFilter(&decoTex, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetWrap(&decoTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     texFor[TEX_DECO] = &decoTex;
+    C3D_TexInit(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, GPU_RGBA8);
+    C3D_TexSetFilter(&bldgTex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(&bldgTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    texFor[TEX_BLDG] = &bldgTex;
     ready = dvlb && ibo && facPix && txPix;
 }
 
@@ -112,6 +119,7 @@ void gfx3dExit(void) {
     dvlb = NULL;
     C3D_TexDelete(&facTex);
     C3D_TexDelete(&decoTex);
+    C3D_TexDelete(&bldgTex);
     if (boardTexReady) C3D_TexDelete(&boardTex);
     boardTexReady = false;
     for (int t = 0; t < NUM_TX; t++) C3D_TexDelete(&txTex[t]);
@@ -123,37 +131,21 @@ void gfx3dExit(void) {
 
 const FacRect* gfx3dFacRects(void) { return rects; }
 
-#define MAX_TROPHIES 128
 void gfx3dSetLook(const Gfx3dLook* lk) {
     if (!ready) return;
-    int n = lk->nTrophies > MAX_TROPHIES ? MAX_TROPHIES : lk->nTrophies;     // (a count over the cap would never match and re-bake every frame)
-    bool newWorld = !haveLook || lk->world != lastLook.world;
-    bool newTrophies = !haveLook || n != lastLook.nTrophies;
-    if (!newTrophies && lk->trophies && lastLook.trophies)
-        for (int i = 0; i < n; i++) newTrophies |= lk->trophies[i] != ((const bool*)lastLook.trophies)[i];
-    if (!newWorld && !newTrophies && !memcmp(lk->look, lastLook.look, sizeof lk->look)
-        && !memcmp(lk->partnerLook, lastLook.partnerLook, sizeof lk->partnerLook)) return;
-    static bool trophyCopy[MAX_TROPHIES];
-    for (int i = 0; i < n; i++) trophyCopy[i] = lk->trophies ? lk->trophies[i] : false;
-    lastLook = *lk;
-    lastLook.trophies = trophyCopy;
-    lastLook.nTrophies = n;
+    bldg3dSetTrophies(lk->trophies, lk->nTrophies);     // the Hall of Fame's cups (the town bakes again if they changed)
+    if (haveLook && lk->world == lastWorld) return;     // same world: nothing to paint (the miners are voxel models: actors3d.c)
+    lastWorld = lk->world;
     haveLook = true;
 
+    bldg3dPaint(lk->world, facPix);
+    uploadPix(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, facPix);
     FacadeInput in;
     in.world = lk->world;
     memcpy(in.look, lk->look, sizeof in.look);
     memcpy(in.partnerLook, lk->partnerLook, sizeof in.partnerLook);
-    in.trophies = trophyCopy;
-    in.nTrophies = n;
-    if (!newWorld) {                            // same world: painting everything again froze the game for a moment
-        if (!newTrophies) return;               // (the miners are voxel models now: their look isn't in the atlas's drawn art)
-        if (facadesRebake(FAC_TROPHY, &in, facPix, rects)) {   // an achievement: just the Hall of Fame's shelves
-            const FacRect* r = &rects[FAC_TROPHY];
-            uploadPart(&facTex, FACADE_ATLAS_W, facPix, r->x, r->y, r->x + r->w, r->y + r->h);
-            return;
-        }
-    }
+    in.trophies = lk->trophies;
+    in.nTrophies = lk->nTrophies;
     facadesBake(&in, facPix, rects);
     uploadPix(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, facPix);
 

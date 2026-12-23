@@ -18,6 +18,7 @@ enum {
     TEX_WALL, TEX_STONE, TEX_ROOF,   // tex3d.c, repeating: building outsides (plaster + timber, dressed stone, slates)
     TEX_DECO,        // deco3d.c atlas: the plaza medallion
     TEX_VOXW,        // deco3d.c voxel town models (props, trees, lamps): drawn with the TEX_MISC texture
+    TEX_BLDG,        // bldg3d.c: the town's buildings (their own 256 x 256 atlas, one per world)
     NUM_TEX3
 };
 

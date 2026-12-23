@@ -12,6 +12,7 @@ enum { NPC_BARNABY, NPC_WILLOW, NUM_NPCS };
 
 // ---- hooks called by cave3d.c ----
 bool  places3dTownSolid(const C3State* s, float x, float z);   // Wardrobe + Pet Corner collision
+bool  places3dCamSolid(float x, float y, float z);             // the third-person camera stays out of the Wardrobe's curtain and roof
 void places3dWardrobeStand(float* x, float* z);       // where you stand to try on looks (feet)
 int   places3dTownSpot(const C3State* s, int best, float bestD2);  // a nearer SPOT_WARDROBE / SPOT_PETS wins
 int   places3dRoomSpot(const C3State* s);                       // in the Shop: SPOT_SHOPKEEP / SPOT_SHOPDOOR

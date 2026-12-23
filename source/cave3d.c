@@ -1,6 +1,7 @@
 // The 3D town + cave of the beta. See cave3d.h for the layout.
 #include "cave3d.h"
 #include "facades.h"
+#include "bldg3d.h"
 #include "tex3d.h"
 #include "places3d.h"
 #include "bigjob3d.h"
@@ -97,32 +98,34 @@ static bool vox(const C3State* s, int x, int y, int z) {
 //  Town layout
 // ===================================================================
 typedef struct {
-    int   fac;           // FAC_*
-    float x, z;          // center of the front (facade) plane
+    int   fac;           // FAC_*: its name for c3pPlaced
+    float x, z;          // center of the front plane
     int   dir;           // which way it faces: 0 = +z (south), 1 = +x (east), 2 = -z (north), 3 = -x (west)
-    float bodyW, bodyH, bodyD;   // the box behind the art: fraction of art width/height, depth in units
-    int   bodyTex;
+    float depth;         // the solid part behind the front (bldg3dSize has the width)
     int   spot;
-    float scale;         // drawn at this fraction of the 2D art's size (0 = full size)
+    int   bldg;          // BLDG_* (bldg3d.h), -1 = drawn by another file
 } Placed;
 
 enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL_TROPHY, PL_WAGON, NUM_PLACED };
 static const Placed PLACED[NUM_PLACED] = {
-    { FAC_MARKET, -12.0f,  8.0f, 1, 0.90f, 0.55f, 4.0f, TEX_WALL,     SPOT_MARKET },
-    { FAC_SHOP,   -12.0f, 17.0f, 1, 0.90f, 0.62f, 4.5f, TEX_WALL,     SPOT_SHOP },
-    { FAC_ALCH,   -12.0f, 26.0f, 1, 0.85f, 0.55f, 4.0f, TEX_WALL,     SPOT_ALCH },
-    { FAC_PORTAL,  12.0f,  8.0f, 3, 0.90f, 0.75f, 1.4f, TEX_STONE,    SPOT_PORTAL },
-    { FAC_TEMPLE,  12.0f, 17.0f, 3, 0.95f, 0.95f, 1.2f, TEX_STONE,    SPOT_TEMPLE },
-    // the boards and the hall are smaller than their art, to suit a 1.6 tall player. The Quest Board's
-    // x keeps its right edge next to the Big Job's post (bigjob3d.h): -6.93 - 4.07 * scale
-    { FAC_QUEST,  -9.78f, 37.0f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_QUEST,  0.70f },
-    { FAC_STATS,    0.0f, 37.5f, 2, 0.95f, 0.70f, 0.3f, TEX_PLANK,    SPOT_STATS,  0.70f },
-    { FAC_TROPHY,  10.5f, 37.0f, 2, 0.92f, 0.62f, 3.0f, TEX_STONE,    SPOT_TROPHY, 0.75f },
-    { FAC_WAGON,   17.0f, 30.0f, 3, 0.80f, 0.45f, 2.5f, TEX_PLANK,    SPOT_MERCHANT },
+    { FAC_MARKET, -12.0f,  8.0f, 1, 4.0f, SPOT_MARKET,   BLDG_MARKET },
+    { FAC_SHOP,   -12.0f, 17.0f, 1, 4.5f, SPOT_SHOP,     BLDG_SHOP },
+    { FAC_ALCH,   -12.0f, 26.0f, 1, 4.0f, SPOT_ALCH,     BLDG_ALCH },
+    { FAC_PORTAL,  12.0f,  8.0f, 3, 1.4f, SPOT_PORTAL,   -1 },
+    { FAC_TEMPLE,  12.0f, 17.0f, 3, 1.2f, SPOT_TEMPLE,   -1 },
+    // the Quest Board's x keeps its right edge next to the Big Job's post (bigjob3d.h)
+    { FAC_QUEST,  -9.78f, 37.0f, 2, 0.6f, SPOT_QUEST,    BLDG_QUEST },
+    { FAC_STATS,    0.0f, 37.5f, 2, 0.6f, SPOT_STATS,    BLDG_STATS },
+    { FAC_TROPHY,  10.5f, 37.0f, 2, 3.0f, SPOT_TROPHY,   BLDG_HALL },
+    { FAC_WAGON,   17.0f, 30.0f, 3, 2.5f, SPOT_MERCHANT, -1 },
 };
-// Facade sizes in world units (from the baked art; set by c3Build, used by collision)
-static float facW[NUM_FACADES] = { 6.2f, 6.4f, 5.7f, 5.3f, 3.8f, 5.7f, 5.7f, 5.2f, 6.8f, 8.7f, 5.0f };
-static float facH[NUM_FACADES];
+// How wide the solid part is, how high it blocks the camera, how high its name floats (world units)
+static void placedSize(int i, float* w, float* bodyH, float* labelY) {
+    if (PLACED[i].bldg >= 0) { bldg3dSize(PLACED[i].bldg, w, bodyH, labelY); return; }
+    *w = i == PL_PORTAL ? 4.76f : i == PL_TEMPLE ? 3.6f : 6.97f;
+    *bodyH = i == PL_PORTAL ? 3.7f : i == PL_TEMPLE ? 5.0f : 1.24f;
+    *labelY = i == PL_PORTAL ? 5.33f : i == PL_TEMPLE ? 5.69f : 3.15f;
+}
 
 #define COOP_X  12.0f
 #define COOP_Z  25.5f
@@ -145,7 +148,6 @@ static float facH[NUM_FACADES];
 #define TOWN_Z1  41.0f
 #define CLIFF_H  10.0f
 
-static float placedScale(const Placed* p) { return p->scale > 0 ? p->scale : 1.0f; }
 static void dirVec(int dir, float* nx, float* nz) {
     static const float X[4] = { 0, 1, 0, -1 }, Z[4] = { 1, 0, -1, 0 };
     *nx = X[dir & 3]; *nz = Z[dir & 3];
@@ -155,16 +157,17 @@ static bool placedShown(const C3State* s, int i) {
     if (i == PL_TEMPLE) return s->templeOpen;
     return true;
 }
-// Axis-aligned footprint of a placed thing (facade plane + body), for collision
+// Axis-aligned footprint of a placed thing, for collision
 static void placedBox(int i, float* x0, float* z0, float* x1, float* z1) {
     const Placed* p = &PLACED[i];
     float nx, nz;
     dirVec(p->dir, &nx, &nz);
-    float hw = facW[p->fac] * 0.5f * (p->bodyD < 1.0f ? 1.0f : p->bodyW);
-    float d = p->bodyD < 0.6f ? 0.6f : p->bodyD;
-    float ax = p->x + 0.25f * nx, az = p->z + 0.25f * nz;          // a little in front of the art
+    float w, bodyH, labelY, d = p->depth;
+    placedSize(i, &w, &bodyH, &labelY);
+    float hw = w * 0.5f;
+    float ax = p->x + 0.25f * nx, az = p->z + 0.25f * nz;          // a little in front
     float bx = p->x - d * nx,     bz = p->z - d * nz;               // back of the body
-    float rx = fabsf(nz) * hw, rz = fabsf(nx) * hw;                 // half width along the facade
+    float rx = fabsf(nz) * hw, rz = fabsf(nx) * hw;                 // half width along the front
     *x0 = fminf(ax, bx) - rx; *x1 = fmaxf(ax, bx) + rx;
     *z0 = fminf(az, bz) - rz; *z1 = fmaxf(az, bz) + rz;
 }
@@ -308,11 +311,12 @@ static bool camSolid(const C3State* s, float x, float y, float z) {
         if (z < 0.25f && y > 2.85f && y < CLIFF_H) return true;
         for (int i = 0; i < NUM_PLACED; i++) {
             if (!placedShown(s, i)) continue;
-            float x0, z0, x1, z1;
+            float x0, z0, x1, z1, w, bodyH, labelY;
             placedBox(i, &x0, &z0, &x1, &z1);
-            if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && y < facH[PLACED[i].fac] * PLACED[i].bodyH + 0.5f) return true;
+            placedSize(i, &w, &bodyH, &labelY);
+            if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && y < bodyH + 0.5f) return true;
         }
-        return false;
+        return places3dCamSolid(x, y, z);
     }
     if (y < 0.15f || y > roofAt(z) - 0.15f) return true;
     if (z >= -ENTRY_LEN) return fabsf(x) > ENTRY_HALF_W - 0.25f;
@@ -629,20 +633,14 @@ int c3Spot(const C3State* s) {
     }
     return places3dTownSpot(s, best, bestD);             // Wardrobe, Pet Corner when they're nearer
 }
-// The size of a town building's facade art (world units), found by its spot (shops3d.c dresses the Shop's roof)
-bool c3PlacedSize(int spot, float* w, float* h) {
-    for (int i = 0; i < NUM_PLACED; i++)
-        if (PLACED[i].spot == spot) { *w = facW[PLACED[i].fac]; *h = facH[PLACED[i].fac]; return *h > 0; }
-    return false;
-}
 void c3SpotLabel(int spot, float out[3]) {
     if (spot >= NUM_SPOTS) { places3dSpotLabel(spot, out); return; }
     for (int i = 0; i < NUM_PLACED; i++)
         if (PLACED[i].spot == spot) {
-            float nx, nz;
+            float nx, nz, w, bodyH;
             dirVec(PLACED[i].dir, &nx, &nz);
             out[0] = PLACED[i].x + nx * 0.5f; out[2] = PLACED[i].z + nz * 0.5f;
-            out[1] = (facH[PLACED[i].fac] > 0 ? facH[PLACED[i].fac] : 5.0f) + 0.4f;
+            placedSize(i, &w, &bodyH, &out[1]);
             return;
         }
     if (spot == SPOT_COOP) { out[0] = COOP_X; out[1] = 3.4f; out[2] = COOP_Z; return; }
@@ -1512,86 +1510,15 @@ static void buildEntrance(void) {
     }
 }
 
-// A pitched roof on a house body (x0..x1, z0..z1, walls bh high). The ridge runs
-// front to back (away from the facade art) and never rises above the art's top.
-// alongX: the facade faces +-x, so the ridge runs along x.
-static void gableRoof(float x0, float z0, float x1, float z1, float bh, float maxTop, bool alongX) {
-    const float eave = 0.3f;
-    float w0 = alongX ? z0 : x0, w1 = alongX ? z1 : x1, d0 = alongX ? x0 : z0, d1 = alongX ? x1 : z1;
-    float half = (w1 - w0) * 0.5f + eave, wm = (w0 + w1) * 0.5f;
-    float top = bh + half * 0.75f;
-    if (top > maxTop) top = maxTop;
-    if (top < bh + 0.4f) top = bh + 0.4f;
-    float ey = bh - 0.12f;                                         // eaves hang a little below the wall top
-#define RP(o, d, w, y) do { if (alongX) { (o)[0] = (d); (o)[2] = (w); } else { (o)[0] = (w); (o)[2] = (d); } (o)[1] = (y); } while (0)
-    for (int side = 0; side < 2; side++) {                         // the two slopes
-        float we = side ? wm + half : wm - half;
-        float o[3], a[3], b[3], U[3], V[3];
-        RP(o, d0 - eave, wm, top);
-        RP(a, d1 + eave, wm, top);
-        RP(b, d0 - eave, we, ey);
-        for (int k = 0; k < 3; k++) { U[k] = a[k] - o[k]; V[k] = b[k] - o[k]; }
-        float lu = (d1 - d0) + 2 * eave, lv = sqrtf(half * half + (top - ey) * (top - ey));
-        face(TEX_ROOF, o, U, V, 0, lv * 0.5f, lu * 0.5f, 0, side ? 0.72f : 0.95f, 0);
-    }
-    for (int end = 0; end < 2; end++) {                            // gable ends: plaster triangles
-        float d = end ? d1 : d0;
-        float p[4][3], uv[4][2] = { { 0.5f, 1 }, { 0.5f, 1 }, { 1, 0.6f }, { 0, 0.6f } }, c[4][3];
-        RP(p[0], d, wm, top); RP(p[1], d, wm, top);
-        RP(p[2], d, w1, bh); RP(p[3], d, w0, bh);
-        if (meshHidden(p)) continue;
-        for (int k = 0; k < 4; k++) lightAt(p[k][0], p[k][1], p[k][2], 0.8f, c[k]);
-        meshQuadSeen(TEX_WALL, p, uv, c);
-    }
-#undef RP
-}
-
-// part 1: the buildings, boards and signs (static town layer); part 2: only the animated portals
+// part 1: the buildings and the boards' frames (bldg3d.c, static town layer); part 2: the animated portals
 static void buildPlaced(int part) {
-    const C3State* s = S;
     for (int i = 0; i < NUM_PLACED; i++) {
-        if (!placedShown(s, i)) continue;
-        bool portal = i == PL_PORTAL || i == PL_TEMPLE;
-        if (part == 2 && !portal) continue;
         const Placed* p = &PLACED[i];
-        int fac = p->fac;
-        if (i == PL_QUEST && s->questReady) fac = FAC_QUEST_READY;
-        if (i == PL_WAGON && !s->merchantHere) fac = FAC_CAMP;
-        const FacRect* r = &FR[fac];
-        if (r->w <= 0) continue;
-        float sc = placedScale(p), px = PX_TO_UNIT * sc;
-        float w = r->w * px, h = r->h * px, below = (r->h - r->foot) * px;
-        facW[p->fac] = w; facH[p->fac] = h - below;
-        if (i == PL_WAGON) { facH[p->fac] = 2.75f; continue; }   // a real 3D wagon now (places3d.c buildWagon), label over its roof
-        if (portal) {                                              // animated 3D portals (portals3d.c)
-            if (part == 1) continue;
-            if (portals3dBuild(i == PL_PORTAL ? 0 : 1, p->x, p->z, p->dir, S)) continue;
-        } else if (part == 2) continue;
-        float nx, nz;
-        dirVec(p->dir, &nx, &nz);
-        float rx = nz, rz = -nx;                                   // "right" as seen by someone facing the art
-        float o[3] = { p->x - rx * w * 0.5f, h - below, p->z - rz * w * 0.5f };
-        float U[3] = { rx * w, 0, rz * w }, V[3] = { 0, -h, 0 };
-        float u0 = (r->x + 0.02f) / FACADE_ATLAS_W, u1 = (r->x + r->w - 0.02f) / FACADE_ATLAS_W;
-        float v0 = 1.0f - (r->y + 0.02f) / FACADE_ATLAS_H, v1 = 1.0f - (r->y + r->h - 0.02f) / FACADE_ATLAS_H;
-        face(TEX_FACADE, o, U, V, u0, v0, u1, v1, 1.0f, 0);
-        // the body behind the art
-        float bw = w * (p->bodyD < 1.0f ? 0.9f : p->bodyW), bh = (h - below) * p->bodyH, bd = p->bodyD;
-        float ax = p->x - nx * 0.06f, az = p->z - nz * 0.06f;
-        float bx = p->x - nx * bd, bz = p->z - nz * bd;
-        float x0 = fminf(ax, bx) - fabsf(rx) * bw * 0.5f, x1 = fmaxf(ax, bx) + fabsf(rx) * bw * 0.5f;
-        float z0 = fminf(az, bz) - fabsf(rz) * bw * 0.5f, z1 = fmaxf(az, bz) + fabsf(rz) * bw * 0.5f;
-        box(p->bodyTex, x0, 0.0f, z0, x1, bh, z1, 0.5f, 0);
-        if (p->bodyD >= 1.0f && p->bodyTex == TEX_WALL)            // a slate gable roof on the houses
-            gableRoof(x0, z0, x1, z1, bh, h - below - 0.05f, fabsf(nx) > 0.5f);
-        if (p->bodyD < 1.0f) {                                     // boards: two posts holding them up
-            float px0 = p->x - rx * w * 0.42f, pz0 = p->z - rz * w * 0.42f;
-            float px1 = p->x + rx * w * 0.42f, pz1 = p->z + rz * w * 0.42f;
-            box(TEX_DARKWOOD, px0 - 0.12f - nx * 0.4f, 0, pz0 - 0.12f - nz * 0.4f, px0 + 0.12f - nx * 0.15f, h - below - 0.5f * sc, pz0 + 0.12f - nz * 0.15f, 0.5f, 0);
-            box(TEX_DARKWOOD, px1 - 0.12f - nx * 0.4f, 0, pz1 - 0.12f - nz * 0.4f, px1 + 0.12f - nx * 0.15f, h - below - 0.5f * sc, pz1 + 0.12f - nz * 0.15f, 0.5f, 0);
-        }
+        if (!placedShown(S, i) || i == PL_WAGON) continue;         // the wagon: places3d.c buildWagon
+        if (i == PL_PORTAL || i == PL_TEMPLE) {                    // portals3d.c
+            if (part == 2) portals3dBuild(i == PL_PORTAL ? 0 : 1, p->x, p->z, p->dir, S);
+        } else if (part == 1) bldg3dBuild(p->bldg, S, p->x, p->z, p->dir);
     }
-    // (the co-op camp tent is gone: co-op is started from the title menu)
 }
 
 // The town is split in two (perf, V1.3.1): everything that never moves is baked once into
@@ -1709,6 +1636,7 @@ static void buildTownDynamic(void) {
         face(TEX_WATER, wo, wU, wV, 0, flow, (RIVER_X1 - RIVER_X0) / 4, 15 + flow, 1.0f, 0);
     }
     buildPlaced(2);                                               // the portals
+    { float e[3] = { camX, camY, camZ }; bldg3dBuildDynamic(s, e); }   // chimney smoke and the like
     places3dBuildTownPart(s, 2);                                  // board writing, Pet Corner, Merchant wagon (places3d.c)
     {   // voxel props, lamp posts + plaza medallion (deco3d.c: placed models are cached in world space)
         float eye[3] = { camX, camY, camZ };
@@ -1828,35 +1756,45 @@ static void buildEntities(void) {
 }
 
 // Bake the static town layer again when what it shows changed (world, night palette, the
-// co-op dock, Quest Board / Merchant state, the facade atlas): two passes, see mesh3d.h
+// co-op dock, the Hall of Fame's cups): two passes, see mesh3d.h
 #define TOWN_NEAR_DIST 14.0f            // town cells closer than this show the voxel models at full detail
 static unsigned townKey(const C3State* s) {
     unsigned h = 2166136261u;
 #define MIX(v) (h = (h ^ (unsigned)(v)) * 16777619u)
-    MIX(s->cave); MIX(s->night); MIX(s->bigDock); MIX(s->questReady); MIX(s->merchantHere);
+    MIX(s->cave); MIX(s->night); MIX(s->bigDock);
     MIX(s->portalOpen); MIX(s->templeOpen); MIX(c3Detail);
-    for (int i = 0; i < NUM_FACADES; i++) { MIX(FR[i].x); MIX(FR[i].y); MIX(FR[i].w); MIX(FR[i].h); }
+    MIX(bldg3dVersion());                                 // the Hall of Fame's cups
 #undef MIX
     return h;
 }
+// One pass of the bake, with the light outside at l
+static void townBakePass(C3State* ws, int pass, float l) {
+    float keep[3] = { ws->outside[0], ws->outside[1], ws->outside[2] };     // the caller's state: swapped for the bake only
+    ws->outside[0] = ws->outside[1] = ws->outside[2] = l;
+    if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }
+    meshNoView();
+    meshStaticBegin(pass);
+    buildTownStatic();
+    meshStaticBegin(0);                         // this frame's own quads aren't part of it
+    ws->outside[0] = keep[0]; ws->outside[1] = keep[1]; ws->outside[2] = keep[2];
+}
 static void townStaticBake(const C3State* s) {
-    static unsigned key;
+    static unsigned key, todoKey;               // what's on show, what's being baked
+    static int cave = -1, step;                 // step: passes done so far
     static bool have;
     unsigned k = townKey(s);
-    if (have && k == key && meshStaticQuads() > 0) return;
-    C3State* ws = (C3State*)s;                  // the caller's state: outside light swapped for the bake only
-    float keep[3] = { s->outside[0], s->outside[1], s->outside[2] };
-    meshNoView();
-    for (int pass = 1; pass <= 2; pass++) {
-        float l = pass == 1 ? 1.0f : 0.5f;
-        ws->outside[0] = ws->outside[1] = ws->outside[2] = l;
-        if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }
-        meshStaticBegin(pass);
-        buildTownStatic();
-    }
-    ws->outside[0] = keep[0]; ws->outside[1] = keep[1]; ws->outside[2] = keep[2];
-    have = meshStaticFinish();
-    key = k;
+    if (have && k == key && meshStaticQuads() > 0) { step = 0; return; }
+    bool atOnce = !have || s->cave != cave || meshStaticQuads() <= 0;      // another world: nothing fits until it's done
+    if (k != todoKey || atOnce) step = 0;
+    todoKey = k;
+    do {                                        // else (dusk, dawn, a new cup) a step a frame, so the game doesn't stop for it
+        if (step < 2) { townBakePass((C3State*)s, step + 1, step == 0 ? 1.0f : 0.5f); step++; }
+        else {                                  // (no memory for the new one: go on showing the old)
+            have = meshStaticFinish() || meshStaticQuads() > 0;
+            key = k; cave = s->cave; step = 0;
+            return;
+        }
+    } while (atOnce);
 }
 
 void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
@@ -1973,10 +1911,6 @@ void c3pCamera(float eye[3], float* rightX, float* rightZ) {
     if (eye) { eye[0] = camX; eye[1] = camY; eye[2] = camZ; }
     if (rightX) *rightX = camRX;
     if (rightZ) *rightZ = camRZ;
-}
-float c3pPlacedScale(int fac) {                        // its size next to the 2D art's (1 = full size)
-    for (int i = 0; i < NUM_PLACED; i++) if (PLACED[i].fac == fac) return placedScale(&PLACED[i]);
-    return 1.0f;
 }
 // Where a PLACED facade stands: center of its front at ground level, facing dir (0 +z, 1 +x, 2 -z, 3 -x)
 bool c3pPlaced(int fac, float* x, float* z, int* dir) {
