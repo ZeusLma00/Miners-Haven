@@ -22,6 +22,7 @@ typedef struct { VoxQuad* q; int n, cap; } VoxMesh;
 void voxBegin(int w, int h, int d);                       // empty grid
 void voxSet(int x, int y, int z, int col);                // col 0 = empty; outside the grid is ignored
 int  voxGet(int x, int y, int z);                         // 0 outside the grid
+const unsigned char* voxRow(int y, int z);                // the cells of one row (x = 0 ..), for reading the whole grid quickly
 void voxBox(int x0, int y0, int z0, int x1, int y1, int z1, int col);     // half-open box
 // Halves the grid (w, h, d in/out), for a far-away copy: each 2x2x2 block becomes its most common
 // color (empty unless at least 3 of the 8 are filled). Mesh it with twice the scale.

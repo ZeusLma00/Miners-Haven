@@ -463,25 +463,9 @@ static void paintSigns(void) {
     textC(A->x + A->w / 2, A->y + 7, SZ22, 252, 214, 96, 0, "THE SHOP");
     textC(A->x + A->w / 2, A->y + 38, SZ12, 236, 220, 190, 0, "Upgrades  -  Pickaxes  -  Est. Floor 1");
 
-    A = &AREA[SIGN_PETS]; clip = *A;
-    woodSign(A, 14);
-    textC(A->x + A->w / 2, A->y + 10, SZ22, 255, 236, 200, 0, "PET CORNER");
-    textC(A->x + A->w / 2, A->y + 40, SZ11, 250, 220, 170, 0, "Adopt a digging buddy!");
-    paw(A->x + 22, A->y + 30, 250, 220, 170);
-    paw(A->x + A->w - 22, A->y + 30, 250, 220, 170);
-
     A = &AREA[SIGN_WARD]; clip = *A;
     woodSign(A, -10);
     textC(A->x + A->w / 2, A->y + 10, SZ15, 252, 214, 96, 0, "WARDROBE");
-
-    A = &AREA[SIGN_PETARROW]; clip = *A;
-    woodSign(A, 6);
-    text(A->x + 62, A->y + 10, SZ16, 255, 240, 210, 0, "PETS");
-    {   // arrow on the left, pointing left: west, down the alley behind the Shop
-        int ax = A->x + 24, ay = A->y + 20;
-        fill(ax, ay - 3, 26, 6, 250, 220, 170);
-        for (int k = 0; k < 10; k++) fill(ax - 1 - k, ay - 10 + k, 1, 21 - 2 * k, 250, 220, 170);
-    }
 
     A = &AREA[SIGN_UPGRADES]; clip = *A;
     woodSign(A, -4);
@@ -673,6 +657,23 @@ static void paintShopSigns(void) {
     shopBg(A, w, -20);
     textC(A->x + A->w / 2, A->y + 6, SZ15, ink[2][0], ink[2][1], ink[2][2], 0, "EXIT");
 
+    // Willow's Pet Corner: over the arch (with the pen's own name, as in her menu), and the signpost on the plaza
+    static const char* const PEN[5] = { "The Meadow Pen", "The Ember Den", "The Frost Kennel", "The Mushroom Burrow", "The Star Nursery" };
+    A = &AREA[SIGN_PETS]; clip = *A;
+    shopBg(A, w, 6);
+    textC(A->x + A->w / 2, A->y + 9, SZ22, ink[0][0], ink[0][1], ink[0][2], 0, "PET CORNER");
+    textC(A->x + A->w / 2, A->y + 38, SZ14, ink[1][0], ink[1][1], ink[1][2], 0, PEN[w]);
+    paw(A->x + 24, A->y + 31, ink[2][0], ink[2][1], ink[2][2]);
+    paw(A->x + A->w - 24, A->y + 31, ink[2][0], ink[2][1], ink[2][2]);
+    A = &AREA[SIGN_PETARROW]; clip = *A;
+    shopBg(A, w, 0);
+    text(A->x + 62, A->y + 10, SZ16, ink[0][0], ink[0][1], ink[0][2], 0, "PETS");
+    {   // arrow on the left, pointing left: west, down the alley behind the Shop
+        int ax = A->x + 26, ay = A->y + 20;
+        fill(ax, ay - 3, 24, 6, ink[1][0], ink[1][1], ink[1][2]);
+        for (int k = 0; k < 10; k++) fill(ax - 1 - k, ay - 10 + k, 1, 21 - 2 * k, ink[1][0], ink[1][1], ink[1][2]);
+    }
+
     // the board over the door in town: the name on two lines
     A = &AREA[SIGN_SHOPFRONT]; clip = *A;
     shopBg(A, w, 0);
@@ -697,8 +698,8 @@ bool boardsSetShopWorld(int world, const char* name, const char* motto, int* y0,
     copyStr(shopSignName, sizeof shopSignName, name);
     copyStr(shopSignMotto, sizeof shopSignMotto, motto);
     paintShopSigns();
-    if (y0) *y0 = AREA[SIGN_UPGRADES].y;                              // rows 80..440 hold all of them
-    if (y1) *y1 = AREA[SIGN_SHOP].y + AREA[SIGN_SHOP].h;
+    if (y0) *y0 = AREA[SIGN_PETARROW].y;                              // rows 40..508 hold all of them
+    if (y1) *y1 = AREA[SIGN_PETS].y + AREA[SIGN_PETS].h;
     return true;
 }
 

@@ -304,6 +304,7 @@ static bool camSolid(const C3State* s, float x, float y, float z) {
     if (s->room) { const C3Room* rm = roomOf(s); return rm && rm->camSolid ? rm->camSolid(s, x, y, z) : y < 0.1f; }
     if (z >= 0.0f) {
         if (y < 0.1f) return true;
+        if (x < TOWN_X0 && z > 6.0f && z < 19.0f) return true;       // not in (or behind) the pets' house
         if (z < 0.25f && y < CLIFF_H && fabsf(x) > ENTRY_HALF_W - 0.25f) return true;
         if (z < 0.25f && y > 2.85f && y < CLIFF_H) return true;
         for (int i = 0; i < NUM_PLACED; i++) {
@@ -1668,9 +1669,10 @@ static void buildTownStatic(void) {
     }
     // fence around the west and south edge
     for (int i = 0; i < 15; i++) {
-        float z = i * 3.0f;
-        box(TEX_PLANK, TOWN_X0 - 0.15f, 0, z - 0.15f, TOWN_X0 + 0.15f, 1.1f, z + 0.15f, 0.5f, 0);
-        if (i < 14) box(TEX_PLANK, TOWN_X0 - 0.07f, 0.65f, z, TOWN_X0 + 0.07f, 0.85f, z + 3, 0.5f, 0);
+        float z = i * 3.0f, z0 = i == 5 ? 15.9f : z, z1 = i == 2 ? 8.4f : z + 3;
+        if (i == 3 || i == 4) continue;                          // (the Pet Corner's house and pen are there)
+        if (i != 5) box(TEX_PLANK, TOWN_X0 - 0.15f, 0, z - 0.15f, TOWN_X0 + 0.15f, 1.1f, z + 0.15f, 0.5f, 0);
+        if (i < 14) box(TEX_PLANK, TOWN_X0 - 0.07f, 0.65f, z0, TOWN_X0 + 0.07f, 0.85f, z1, 0.5f, 0);
     }
     for (int i = 0; i < 16; i++) {
         float x = TOWN_X0 + i * 3.0f;

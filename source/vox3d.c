@@ -34,6 +34,7 @@ int voxGet(int x, int y, int z) {
     if (x < 0 || y < 0 || z < 0 || x >= GW || y >= GH || z >= GD) return 0;
     return G[(y * GD + z) * GW + x];
 }
+const unsigned char* voxRow(int y, int z) { return &G[(y * GD + z) * GW]; }
 void voxBox(int x0, int y0, int z0, int x1, int y1, int z1, int col) {
     for (int y = y0; y < y1; y++)
         for (int z = z0; z < z1; z++)

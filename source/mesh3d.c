@@ -342,6 +342,11 @@ bool meshStaticFinish(void) {
         count[bucketOf(q->tex, cls[k], q->lod)][q->cell]++;
     }
     Vtx3* buf = (Vtx3*)stAlloc(sizeof(Vtx3) * 4 * (unsigned)stAN);
+    if (!buf && stOld) { stFree(stOld); stOld = NULL; buf = (Vtx3*)stAlloc(sizeof(Vtx3) * 4 * (unsigned)stAN); }
+    if (!buf && stBuf) {                              // GPU memory is tight: give up the town on screen first (one frame may flicker)
+        meshStaticDrop();
+        buf = (Vtx3*)stAlloc(sizeof(Vtx3) * 4 * (unsigned)stAN);
+    }
     if (!buf) { free(cls); return false; }
     int at = 0;
     for (int bk = 0; bk < ST_BUCKETS; bk++) {

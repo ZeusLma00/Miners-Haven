@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Pet Corner redesign, one per world (V1.9.0 batch) | claude | `claude/project-thread-nkyhz5` | `petcorner3d.c/.h` (new), `places3d.c`, `boards3d.c`, `cave3d.c`, `mesh3d.c` | Dec 23 |
 
 ## Up next (unclaimed)
 
