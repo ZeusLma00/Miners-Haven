@@ -245,9 +245,9 @@ static void render(C3State* s, const char* dir, const char* name) {
 static void overlay(int t) {            // = main.c drawFx (FX_* timeline)
     int r = 255, g = 255, b = 255, a = 0;
     if (t < 12)       { a = 235 - t * 18; g = 250; b = 230; }
-    else if (t < 150) { a = 0; }
-    else if (t < 176) { a = 255 * (t - 150) / 26; g = 240; b = 215; }
-    else if (t < 200) { r = g = b = 255 * (200 - t) / 24; a = 255; }
+    else if (t < 139) { a = 0; }
+    else if (t < 150) { a = 255 * (t - 139) / 11; g = 240; b = 215; }
+    else if (t < 174) { r = g = b = 255 * (174 - t) / 24; a = 255; }
     else              { r = g = b = 0; a = 255; }
     for (int i = 0; i < W * H; i++) {
         fb[i * 3]     = (unsigned char)((fb[i * 3] * (255 - a) + r * a) / 255);
@@ -295,7 +295,7 @@ int main(int argc, char** argv) {
     // where you say yes: in front of the guide, looking at him (the circle is behind you)
     c3p.thirdPerson = true;
     c3p.z = R3_ORIGIN_Z - 18.4f; c3p.yaw = 3.14159f; c3p.pitch = 0.22f;   // (main.c startRebirth turns you round)
-    static const int T[] = { 2, 5, 9, 14, 20, 28, 38, 50, 64, 80, 98, 118, 134, 148, 160 };
+    static const int T[] = { 2, 5, 9, 14, 20, 28, 38, 50, 64, 80, 98, 116, 130, 136, 141, 146 };
     for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) shot(&s, dir, T[i], "guide");
     // the same blast seen from the door end of the hall
     c3p.z = R3_ORIGIN_Z - 6.0f; c3p.x = R3_ORIGIN_X; c3p.yaw = 0; c3p.pitch = 0.25f;
