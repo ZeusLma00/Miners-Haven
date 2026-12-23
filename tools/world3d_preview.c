@@ -7,6 +7,7 @@
 //     $S/cave3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c \
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c -lm -o world3d_preview
 //   ./world3d_preview outdir       (writes .ppm files)
+#include "shopkit3d.h"
 #include "cave3d.h"
 #include "facades.h"
 #include "tex3d.h"
@@ -191,6 +192,27 @@ static void drawStatic(const C3State* s) {
     }
 }
 
+// mesh3d's room layers (a Shop's still insides, with shopkit3d.c's texture)
+static int layerQuadsDrawn;
+static void drawLayers(void) {
+    const MeshLayerRun* r;
+    int n = meshLayerRuns(&r);
+    layerQuadsDrawn = 0;
+    if (skTexPixels()) { tex[TEX_SHOP].pix = skTexPixels(); tex[TEX_SHOP].w = tex[TEX_SHOP].h = SK_TEX; }
+    for (int i = 0; i < n; i++) {
+        if (!tex[r[i].tex].pix) continue;
+        for (int q = r[i].first; q < r[i].first + r[i].count; q++) {
+            Vtx3 w[4];
+            for (int k = 0; k < 4; k++) meshLayerVertex(&r[i].v[q * 4 + k], r[i].oz, &w[k]);
+            const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
+            const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
+            drawTri(t0, &tex[r[i].tex], false);
+            drawTri(t1, &tex[r[i].tex], false);
+            layerQuadsDrawn++;
+        }
+    }
+}
+
 static void setCamera(const C3Camera* cam) {
     // view = Rx(-pitch) * Ry(-yaw) * T(-eye)   (same as gfx3d.c with citro3d)
     float cy = cosf(-cam->yaw), sy = sinf(-cam->yaw), cp = cosf(-cam->pitch), sp = sinf(-cam->pitch);
@@ -224,6 +246,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     fogOn = false; drawBatch(TEX_SKYLINE, false);
     fogOn = true;
     for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t, false);
+    drawLayers();
     drawStatic(s);
     drawBatch(TEX_WATER, true);
     // crosshair
@@ -236,7 +259,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     fclose(f);
     int q = 0;
     for (int t = 0; t < NUM_TEX3; t++) q += meshQuadCount(t);
-    printf("%-28s static %d/%d, sky rects %d, quads %d (ores %d, misc %d, facade %d, voxw %d)\n", name, staticQuadsDrawn, meshStaticQuads(), skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE), meshQuadCount(TEX_VOXW));
+    printf("%-28s layer %d, static %d/%d, sky rects %d, quads %d (ores %d, misc %d, facade %d, voxw %d)\n", name, layerQuadsDrawn, staticQuadsDrawn, meshStaticQuads(), skyRects, q, meshQuadCount(TEX_ORES), meshQuadCount(TEX_MISC), meshQuadCount(TEX_FACADE), meshQuadCount(TEX_VOXW));
     for (int t = 0; t < NUM_TEX3; t++) if (meshQuadCount(t) >= MESH_CAP[t]) printf("   !! batch %d full (%d)\n", t, MESH_CAP[t]);
 }
 

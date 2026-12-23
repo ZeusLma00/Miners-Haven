@@ -2,6 +2,7 @@
 // (or by the PC preview's software rasterizer). Plain C, no 3DS headers.
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 // One vertex = what the vertex shader (world3d.v.pica) reads:
 // v0 = position, v1 = texcoord, v2 = color (r, g, b) lighting multiplier.
@@ -18,6 +19,7 @@ enum {
     TEX_WALL, TEX_STONE, TEX_ROOF,   // tex3d.c, repeating: building outsides (plaster + timber, dressed stone, slates)
     TEX_DECO,        // deco3d.c atlas: the plaza medallion
     TEX_VOXW,        // deco3d.c voxel town models (props, trees, lamps): drawn with the TEX_MISC texture
+    TEX_SHOP,        // shopkit3d.c atlas: the Shop rooms' materials, rugs and pictures (only drawn from a MeshLayer)
     NUM_TEX3
 };
 
@@ -77,6 +79,28 @@ void meshRecEnd(MeshRec* r);
 void meshRecPlay(const MeshRec* r);
 void meshRecFree(MeshRec* r);
 bool meshAllSides(void);   // recording or baking: keep faces turned away from the eye too
+
+// ---- Room layers: a room's still geometry, kept in GPU memory ----
+// meshLayerBegin captures every quad built from then on (no limit per batch, nothing culled);
+// meshLayerEnd sorts them by texture and place into L and hands them to the GPU. meshLayerShow(L) then
+// draws what's in view this frame without the CPU touching a single vertex, however much there is.
+typedef struct { int16_t x, y, z, u, v; uint8_t r, g, b, pad[3]; } VtxS;   // half a Vtx3: whole steps of...
+#define VTXS_POS (1.0f / 1024.0f)            // ...a unit (reaches 32 units from oz)
+#define VTXS_UV  (1.0f / 16384.0f)           // ...a texture
+#define VTXS_RGB (2.0f / 255.0f)             // ...the light
+typedef struct {
+    VtxS* v; int quads, cap;                 // z is stored from oz on (see meshSetOriginZ)
+    MeshRecChunk* ch; int nCh, capCh;
+    float oz;
+    bool  slow;                              // no GPU memory left: copied into the batches every frame instead
+} MeshLayer;
+typedef struct { const VtxS* v; int tex, first, count; float oz; } MeshLayerRun;    // quads [first, first + count) of v
+void meshLayerBegin(void);
+bool meshLayerEnd(MeshLayer* L, float oz);
+void meshLayerShow(const MeshLayer* L);      // while building a frame
+int  meshLayerRuns(const MeshLayerRun** r);  // what the last built frame shows
+void meshLayerVertex(const VtxS* s, float oz, Vtx3* out);
+void meshLayerFlushed(void (*flush)(const void* p, unsigned bytes));   // calls flush for layers baked since the last call
 
 // ---- Static layer: town geometry that never moves, baked once and drawn every frame ----
 // The town is cut into MESH_ST_CELL x MESH_ST_CELL cells; each frame only the cells in view are

@@ -5,6 +5,7 @@
 #include "scenery.h"
 #include "riverside.h"
 #include "deco3d.h"
+#include "shopkit3d.h"           // the Shop rooms' texture (TEX_SHOP)
 #include "world3d_shbin.h"
 #include <math.h>
 #include <string.h>
@@ -12,8 +13,8 @@
 
 static DVLB_s*        dvlb;
 static shaderProgram_s prog;
-static int            uProj, uView, uFog;
-static C3D_AttrInfo   attr;
+static int            uProj, uView, uFog, uScale;
+static C3D_AttrInfo   attr, attrS;       // of a Vtx3, of a VtxS (room layers)
 static bool           ready;
 
 static C3D_Tex  facTex, txTex[NUM_TX];
@@ -25,6 +26,8 @@ static C3D_Tex* texFor[NUM_TEX3];
 static uint32_t* facPix;                 // CPU copy of the facade atlas (baked by facades.c)
 static uint32_t* txPix;                  // scratch for tex3d.c
 static C3D_Tex  decoTex;                 // TEX_DECO: deco3d.c's per-world decorations
+static C3D_Tex  shopTex;                 // TEX_SHOP: shopkit3d.c, made when you first walk into a Shop
+static bool     shopTexReady;
 static FacRect  rects[NUM_FACADES];
 
 static u16*  ibo;
@@ -59,11 +62,16 @@ void gfx3dInit(void) {
     uProj = shaderInstanceGetUniformLocation(prog.vertexShader, "projection");
     uView = shaderInstanceGetUniformLocation(prog.vertexShader, "modelView");
     uFog  = shaderInstanceGetUniformLocation(prog.vertexShader, "fogParam");
+    uScale = shaderInstanceGetUniformLocation(prog.vertexShader, "attrScale");
 
     AttrInfo_Init(&attr);
     AttrInfo_AddLoader(&attr, 0, GPU_FLOAT, 3);   // v0 = position
     AttrInfo_AddLoader(&attr, 1, GPU_FLOAT, 2);   // v1 = texcoord
     AttrInfo_AddLoader(&attr, 2, GPU_FLOAT, 3);   // v2 = light color
+    AttrInfo_Init(&attrS);
+    AttrInfo_AddLoader(&attrS, 0, GPU_SHORT, 3);
+    AttrInfo_AddLoader(&attrS, 1, GPU_SHORT, 2);
+    AttrInfo_AddLoader(&attrS, 2, GPU_UNSIGNED_BYTE, 3);
 
     ibo = (u16*)linearAlloc(sizeof(u16) * 6 * MESH_MAX_QUADS);
     for (int q = 0; q < MESH_MAX_QUADS; q++) {
@@ -114,6 +122,8 @@ void gfx3dExit(void) {
     C3D_TexDelete(&decoTex);
     if (boardTexReady) C3D_TexDelete(&boardTex);
     boardTexReady = false;
+    if (shopTexReady) C3D_TexDelete(&shopTex);
+    shopTexReady = false;
     for (int t = 0; t < NUM_TX; t++) C3D_TexDelete(&txTex[t]);
     for (int s = 0; s < 2; s++) for (int t = 0; t < NUM_TEX3; t++) linearFree(vbo[s][t]);
     linearFree(ibo);
@@ -178,6 +188,29 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
 }
 
 // ---- per frame ----
+static void flushRange(const void* p, unsigned bytes) { GSPGPU_FlushDataCache(p, bytes); }
+static void shopTexUpload(void) {               // a Shop's materials were painted (once per world you visit)
+    const uint32_t* pix = skTexFresh();
+    if (!pix) return;
+    if (!shopTexReady && C3D_TexInit(&shopTex, SK_TEX, SK_TEX, GPU_RGBA5551)) {
+        C3D_TexSetFilter(&shopTex, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(&shopTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        shopTexReady = true;
+        texFor[TEX_SHOP] = &shopTex;
+    }
+    if (shopTexReady) {
+        u16* dst = (u16*)shopTex.data;
+        for (int y = 0; y < SK_TEX; y++)
+            for (int x = 0; x < SK_TEX; x++) {
+                u32 p = pix[y * SK_TEX + x];
+                u32 tile = ((y >> 3) * (SK_TEX >> 3) + (x >> 3)) << 6;
+                u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+                dst[tile + m] = (u16)((p >> 27) << 11 | (p >> 19 & 31) << 6 | (p >> 11 & 31) << 1 | (p >> 7 & 1));
+            }
+        C3D_TexFlush(&shopTex);
+    }
+    skTexDone();
+}
 void gfx3dUpload(void) {
     if (!ready) return;
     bool fresh = meshBuildId() != flushedId;
@@ -189,6 +222,8 @@ void gfx3dUpload(void) {
         if (ver != stSeen && stDraw && stDrawQuads > 0) GSPGPU_FlushDataCache(stDraw, sizeof(Vtx3) * 4 * stDrawQuads);
         stSeen = ver;
     }
+    meshLayerFlushed(flushRange);                    // room layers baked since the last frame
+    shopTexUpload();
     for (int t = 0; t < NUM_TEX3; t++) {
         Batch3* b = meshBatch(t);
         vcount[t] = b->v ? b->n : 0;
@@ -331,6 +366,7 @@ static void bindWorld(const C3D_Mtx* proj, const C3D_Mtx* view, const C3Camera* 
     C3D_DepthTest(true, GPU_GREATER, water ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uProj, proj);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, view);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, 1.0f, 1.0f, 1.0f, 0.0f);
 
     setWorldEnv(cam, water, NULL);
 }
@@ -374,6 +410,36 @@ static void drawStatic(const C3Camera* cam) {
     setWorldEnv(cam, false, NULL);
 }
 
+// The room layers (mesh3d.h): a run of quads for every stretch in view
+static void drawLayers(const C3Camera* cam) {
+    const MeshLayerRun* r;
+    int n = meshLayerRuns(&r), tex = -1;
+    float oz = 1e9f;
+    if (n <= 0) return;
+    C3D_SetAttrInfo(&attrS);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, VTXS_POS, VTXS_UV, VTXS_RGB, 0.0f);
+    for (int i = 0; i < n; i++) {
+        if (!texFor[r[i].tex]) continue;
+        if (r[i].oz != oz) {
+            C3D_Mtx v;
+            oz = r[i].oz;
+            viewMtx(cam, oz, &v);
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &v);
+        }
+        if (r[i].tex != tex) { tex = r[i].tex; C3D_TexBind(0, texFor[tex]); }
+        for (int q = r[i].first, left = r[i].count; left > 0;) {
+            int k = left > MESH_MAX_QUADS ? MESH_MAX_QUADS : left;
+            C3D_BufInfo* bi = C3D_GetBufInfo();
+            BufInfo_Init(bi);
+            BufInfo_Add(bi, r[i].v + q * 4, sizeof(VtxS), 3, 0x210);
+            C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
+            q += k; left -= k;
+        }
+    }
+    C3D_SetAttrInfo(&attr);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, 1.0f, 1.0f, 1.0f, 0.0f);
+}
+
 void gfx3dRestore2D(void) {
     C2D_Prepare();
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
@@ -396,6 +462,8 @@ void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
     for (int t = 0; t < NUM_TEX3; t++)
         if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t);
+    drawLayers(cam);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &bview);
     if (meshStaticOn()) {
         C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &view);
         drawStatic(cam);

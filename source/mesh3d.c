@@ -13,6 +13,7 @@ const int MESH_CAP[NUM_TEX3] = {
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
     8,      // TEX_DECO: the medallion
     10240,  // TEX_VOXW: voxel town models (deco3d.c)
+    1,      // TEX_SHOP: only ever drawn from a room layer
 };
 static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];
@@ -35,7 +36,9 @@ void meshSetBuffers(Vtx3* const a[NUM_TEX3], Vtx3* const b[NUM_TEX3]) {
     for (int t = 0; t < NUM_TEX3; t++) { sets[0][t] = a[t]; sets[1][t] = b[t]; }
     nSets = 2;
 }
+static void layerFrame(void);
 void meshReset(void) {
+    layerFrame();
     if (nSets == 2) curSet ^= 1;
     for (int t = 0; t < NUM_TEX3; t++) { arr[t] = sets[curSet][t]; cnt[t] = 0; }
     originZ = nextOriginZ;
@@ -434,3 +437,127 @@ int meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns) {
     }
     return n;
 }
+
+// ===================================================================
+//  Room layers (see mesh3d.h)
+// ===================================================================
+#define LAYER_CELL 2.0f                   // a layer is cut into 2 x 2 x 2 unit cells, each a chunk that's drawn or not
+#define MAX_RUNS   160
+static MeshLayerRun run[MAX_RUNS];
+static int nRun;
+static struct { void* p; int age; } grave[6];   // replaced buffers: the GPU may still be reading them for a frame or two
+static struct { const void* p; unsigned bytes; } fresh[4];
+static int nFresh;
+static void bury(void* p) {
+    if (!p) return;
+    for (int i = 0; i < 6; i++) if (!grave[i].p) { grave[i].p = p; grave[i].age = 0; return; }
+    // (no slot: six layers replaced within three frames never happens; keeping it is safer than freeing it under the GPU)
+}
+static void layerFrame(void) {
+    nRun = 0;
+    for (int i = 0; i < 6; i++) if (grave[i].p && ++grave[i].age > 3) { stFree(grave[i].p); grave[i].p = NULL; }
+}
+void meshLayerFlushed(void (*flush)(const void* p, unsigned bytes)) {
+    for (int i = 0; i < nFresh; i++) flush(fresh[i].p, fresh[i].bytes);
+    nFresh = 0;
+}
+void meshLayerVertex(const VtxS* s, float oz, Vtx3* o) {
+    o->x = s->x * VTXS_POS; o->y = s->y * VTXS_POS; o->z = s->z * VTXS_POS + oz;
+    o->u = s->u * VTXS_UV; o->v = s->v * VTXS_UV;
+    o->r = s->r * VTXS_RGB; o->g = s->g * VTXS_RGB; o->b = s->b * VTXS_RGB;
+}
+static int16_t packS(float v, float step) { v = floorf(v / step + 0.5f); return (int16_t)(v < -32767 ? -32767 : v > 32767 ? 32767 : v); }
+static uint8_t packC(float v) { v = v / VTXS_RGB + 0.5f; return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+static void packQuad(const Vtx3 q[4], float oz, VtxS* o) {
+    float u0 = q[0].u, v0 = q[0].v;
+    for (int i = 1; i < 4; i++) { if (q[i].u < u0) u0 = q[i].u; if (q[i].v < v0) v0 = q[i].v; }
+    u0 = floorf(u0); v0 = floorf(v0);                     // (a repeating texture: start from its first copy)
+    for (int i = 0; i < 4; i++) {
+        o[i].x = packS(q[i].x, VTXS_POS); o[i].y = packS(q[i].y, VTXS_POS); o[i].z = packS(q[i].z - oz, VTXS_POS);
+        o[i].u = packS(q[i].u - u0, VTXS_UV); o[i].v = packS(q[i].v - v0, VTXS_UV);
+        o[i].r = packC(q[i].r); o[i].g = packC(q[i].g); o[i].b = packC(q[i].b);
+        memset(o[i].pad, 0, sizeof o[i].pad);
+    }
+}
+void meshLayerBegin(void) {
+    recViewWas = vOn; vOn = false;
+    stPass = 1; stLod = MESH_ST_ALL; stAN = 0;            // the town bake's capture, minus its second pass
+}
+bool meshLayerEnd(MeshLayer* L, float oz) {
+    stPass = 0; vOn = recViewWas;
+    if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
+    if (stAN <= 0) { L->quads = L->nCh = 0; return false; }
+    // the box round it all, cut into cells
+    float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+    for (int k = 0; k < stAN; k++) for (int i = 0; i < 4; i++) {
+        const float* p = &stA[k].v[i].x;
+        for (int a = 0; a < 3; a++) { if (p[a] < lo[a]) lo[a] = p[a]; if (p[a] > hi[a]) hi[a] = p[a]; }
+    }
+    int n[3];
+    for (int a = 0; a < 3; a++) { n[a] = (int)((hi[a] - lo[a]) / LAYER_CELL) + 1; if (n[a] > 12) n[a] = 12; }
+    int cells = n[0] * n[1] * n[2], buckets = cells * NUM_TEX3;
+    int* at = (int*)calloc((size_t)buckets + 1, sizeof(int));
+    if (!at) { L->quads = L->nCh = 0; return false; }
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) {                                  // the counts become where each bucket starts
+            int sum = 0, used = 0;
+            for (int b = 0; b < buckets; b++) { int c = at[b]; at[b] = sum; sum += c; used += c > 0; }
+            at[buckets] = sum;
+            if (used > L->capCh) { free(L->ch); L->ch = (MeshRecChunk*)malloc(sizeof(MeshRecChunk) * used); L->capCh = L->ch ? used : 0; }
+            if (stAN > L->cap || stAN < L->cap * 3 / 4 || !L->v) {
+                if (L->slow) free(L->v); else bury(L->v);
+                L->slow = false;
+                L->v = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN);
+                if (!L->v) { L->slow = true; L->v = (VtxS*)malloc(sizeof(VtxS) * 4 * (unsigned)stAN); }
+                L->cap = L->v ? stAN : 0;
+            }
+            if (!L->v || !L->ch) { free(at); L->quads = L->nCh = 0; return false; }
+            L->nCh = 0;
+            for (int b = 0; b < buckets; b++) if (at[b + 1] > at[b]) {
+                MeshRecChunk* c = &L->ch[L->nCh++];
+                c->tex = b / cells; c->first = at[b]; c->quads = 0;      // (filled up below)
+                for (int a = 0; a < 3; a++) { c->box[a] = 1e9f; c->box[a + 3] = -1e9f; }
+            }
+            int next = 0;                                 // from now on at[b] = the bucket's chunk
+            for (int b = 0; b < buckets; b++) at[b] = next < L->nCh && at[b + 1] > at[b] ? next++ : -1;
+        }
+        for (int k = 0; k < stAN; k++) {
+            const StQ* q = &stA[k];
+            int c[3];
+            for (int a = 0; a < 3; a++) {
+                c[a] = (int)(((&q->v[0].x)[a] + (&q->v[2].x)[a]) * 0.5f / LAYER_CELL - lo[a] / LAYER_CELL);
+                c[a] = c[a] < 0 ? 0 : c[a] >= n[a] ? n[a] - 1 : c[a];
+            }
+            int b = q->tex * cells + (c[1] * n[2] + c[2]) * n[0] + (c[2] & 1 ? n[0] - 1 - c[0] : c[0]);
+            if (pass == 0) { at[b]++; continue; }
+            MeshRecChunk* ch = &L->ch[at[b]];
+            packQuad(q->v, oz, &L->v[(ch->first + ch->quads++) * 4]);
+            for (int i = 0; i < 4; i++) {
+                const float* p = &q->v[i].x;
+                for (int a = 0; a < 3; a++) { if (p[a] < ch->box[a]) ch->box[a] = p[a]; if (p[a] > ch->box[a + 3]) ch->box[a + 3] = p[a]; }
+            }
+        }
+    }
+    free(at);
+    L->quads = stAN; L->oz = oz;
+    if (!L->slow && nFresh < 4) { fresh[nFresh].p = L->v; fresh[nFresh++].bytes = (unsigned)(sizeof(VtxS) * 4 * stAN); }
+    return true;
+}
+void meshLayerShow(const MeshLayer* L) {
+    if (!L || !L->v || stPass) return;
+    for (int i = 0; i < L->nCh; i++) {
+        const MeshRecChunk* c = &L->ch[i];
+        if (!meshBoxView(c->box[0], c->box[1], c->box[2], c->box[3], c->box[4], c->box[5])) continue;
+        if (L->slow) {
+            int t = c->tex;
+            if (!arr[t] || cnt[t] + 4 * c->quads > 4 * MESH_CAP[t]) continue;
+            for (int k = 0; k < 4 * c->quads; k++) meshLayerVertex(&L->v[c->first * 4 + k], L->oz - originZ, &arr[t][cnt[t] + k]);
+            cnt[t] += 4 * c->quads;
+            continue;
+        }
+        MeshLayerRun* r = nRun ? &run[nRun - 1] : NULL;
+        if (r && r->v == L->v && r->tex == c->tex && r->first + r->count == c->first) r->count += c->quads;
+        else if (nRun < MAX_RUNS) { run[nRun].v = L->v; run[nRun].tex = c->tex; run[nRun].first = c->first; run[nRun].count = c->quads; run[nRun++].oz = L->oz; }
+    }
+}
+int meshLayerRuns(const MeshLayerRun** r) { *r = run; return nRun; }

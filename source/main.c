@@ -6682,7 +6682,7 @@ static void update3dWorld(void) {
     if (roomFade > 0) roomFade--;
     c3Detail = gSettings.detail;        // Settings > Graphics detail (chase #48)
     amb3dKeep = osGet3DSliderState() > 0.01f ? AMB_STEREO_KEEP : 1.0f;   // 3D slider up: everything is drawn twice, so fewer particles in town
-    meshSetOriginZ(cam3.eye[2] < -32.0f ? floorf(cam3.eye[2]) : 0.0f);   // down in the mine: keep the GPU's numbers small
+    meshSetOriginZ(cam3.eye[2] < -32.0f || cam3.eye[2] > 128.0f ? floorf(cam3.eye[2]) : 0.0f);   // down in the mine, or in the Shop: keep the GPU's numbers small
     c3Build(&g3, &cam3, gfx3dFacRects());
 
     // co-op: where you are and what you aim at

@@ -10,6 +10,7 @@
 #include "actors3d.h"       // voxel pets in the pen
 #include "pets3d.h"         // pet speeds / hover heights (a newly adopted pet walks out of the pen)
 #include "shopkeep3d.h"      // the rebirth worlds' shopkeepers
+#include "shoprooms3d.h"     // the inside of the Shops
 #include "shops3d.h"         // the rebirth worlds' Shop rooms and shop fronts
 #include "wardrobe3d.h"       // the tools on the Shop's wall rack: their real models
 #include <stdlib.h>
@@ -1288,7 +1289,7 @@ void places3dSetShopInfo(int numPicks, const unsigned char (*rgb)[3], int ownedM
 
 static const float LANT[3][3] = { { -2.6f, 2.75f, 298.6f }, { 2.6f, 2.75f, 298.6f }, { 0.0f, 2.75f, 299.7f } };   // the middle one hangs by the door, clear of the big sign
 static void shopLight(float x, float y, float z, float shade, float out[3]) {
-    if (shopWorld > 0) { shops3dLight(shopWorld, RS, x, y, z, shade, out); return; }
+    shopRoomLight(shopWorld, RS, x, y, z, shade, out); return;
     float day = RS ? (RS->outside[0] + RS->outside[1] + RS->outside[2]) / 3.0f : 1.0f;
     float l[3] = { 0.26f + 0.14f * day, 0.22f + 0.12f * day, 0.19f + 0.1f * day };
     for (int i = 0; i < 3; i++) {
@@ -1307,17 +1308,18 @@ static bool shopSolid(const C3State* s, float x, float z) {
     (void)s;
     if (x < -SHOP_HX + 0.02f || x > SHOP_HX - 0.02f || z < SHOP_Z0 + 0.02f || z > SHOP_Z1 - 0.02f) return true;
     if (fabsf(x) < COUNTER_HX + 0.12f && z < COUNTER_Z1 + 0.1f) return true;      // the counter (and behind it)
+    if (fabsf(x) > SHOP_HX - 0.45f) return true;                                  // up against the side walls
     if (x < -SHOP_HX + 0.95f && z < 296.5f) return true;                          // barrels
     if (x < -SHOP_HX + 1.15f && z > 297.6f && z < 299.4f) return true;            // mine cart
     if (x < -SHOP_HX + 1.0f && z > 300.4f) return true;                           // crates
-    if (x > SHOP_HX - 0.35f && z > 295.8f && z < 300.2f) return true;             // pickaxe rack
     if (x > SHOP_HX - 1.0f && z < 295.4f) return true;                            // tall shelf
+    if (x > SHOP_HX - 1.0f && z > 300.7f) return true;                            // the corner by the door
     return false;
 }
 static bool shopCamSolid(const C3State* s, float x, float y, float z) {
     (void)s;
     if (y < 0.1f || y > SHOP_H - 0.15f) return true;
-    if (fabsf(x) > SHOP_HX - 0.15f || z < SHOP_Z0 + 0.15f || z > SHOP_Z1 - 0.15f) return true;
+    if (fabsf(x) > SHOP_HX - 0.5f || z < SHOP_Z0 + 0.15f || z > SHOP_Z1 - 0.15f) return true;
     if (fabsf(x) < COUNTER_HX + 0.1f && z < COUNTER_Z1 + 0.05f && y < 1.15f) return true;
     return false;
 }
@@ -1652,8 +1654,7 @@ static void shopBuild(const C3State* s, const C3Camera* cam) {
     else { SHOP_ROOM.fogColor[0] = 0.08f; SHOP_ROOM.fogColor[1] = 0.06f; SHOP_ROOM.fogColor[2] = 0.05f; }
     voxFrame(cam->eye);
     if (!modelsBuilt) buildModels();
-    if (shopWorld == 0) havenRoom(s);
-    else                shops3dBuildRoom(shopWorld, s, cam);
+    shopRoomBuild(shopWorld, s);
     drawKeeper();
     shopRack();
 }
@@ -1666,6 +1667,7 @@ void places3dInit(void) {
     if (!modelsBuilt) buildModels();
 }
 void places3dEnterShop(void) {
+    shopRoomEnter();
     c3EnterRoom(ROOM_SHOP, 0.0f, 300.6f, 0.0f);     // just past the door, facing the counter
     npc[NPC_BARNABY].wave = 70;
 }
