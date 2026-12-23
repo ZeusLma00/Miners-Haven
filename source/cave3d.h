@@ -211,6 +211,7 @@ float c3CellDist(const C3State* s, int cx, int cy);      // miner's eyes -> bloc
 bool  c3CanRide(const C3State* s);              // standing on the Mine Cart's rails
 void  c3CellCenter(const C3State* s, int cx, int cy, float out[3]);
 void  c3Camera(const C3State* s, C3Camera* cam);
+float c3FloorAt(const C3State* s, float z);     // the floor at z, with how far through it (47.5 = halfway); 0 = town, the entrance
 float c3FloorFrontZ(const C3State* s);          // z of the current floor's front (where its chunk starts)
 // A boss knocked you back a floor: if you stand in (or past) the current floor's chunk,
 // step back out in front of it, facing it. Nothing happens in town or in a room.

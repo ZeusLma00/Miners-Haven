@@ -436,6 +436,13 @@ int c3PlayerFloor(const C3State* s) {
     if (k > floorIdx(s)) k = floorIdx(s);
     return s->minFloor + k;
 }
+float c3FloorAt(const C3State* s, float z) {
+    if (z >= -ENTRY_LEN) return 0.0f;
+    float d = 0;
+    int k = chunkAt(s, z, &d);
+    if (k > floorIdx(s)) return (float)s->floor;
+    return (float)(s->minFloor + k) + clampf(d / (float)lenAt(s, k), 0.0f, 0.99f);
+}
 float c3DistToTown(void) { return c3p.z < 0 ? -c3p.z : 0.0f; }
 // The Mine Cart (cart3d.c): stand on its rails, or next to where it waits at
 // the dig face. One cart, so not while your co-op partner

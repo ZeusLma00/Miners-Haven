@@ -160,6 +160,9 @@ float cart3dTopSpeed(const C3State* s) { return 0.36f + 0.30f * (float)(s->floor
 float cart3dHomeZ(const C3State* s) {
     return c3FloorFrontZ(s) + 1.0f;                     // the last stretch of rails before the floor you dig
 }
+int cart3dRideSecs(const C3State* s) {                  // the stretch at top speed + getting going and braking (measured)
+    return (int)((CART3D_TOWN_Z - cart3dHomeZ(s)) / (cart3dTopSpeed(s) * 60.0f) + 1.6f);
+}
 bool  cart3dAboard(void) { return C.state == CS_RIDE && C.rider == 0; }
 // The cart is solid: its box is 13 x 18 voxels (about 0.93 x 1.29 blocks) on the rails.
 // r = the walker's half size. Not while you ride it (you're inside it then).
