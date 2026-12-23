@@ -84,23 +84,23 @@ bool meshAllSides(void);   // recording or baking: keep faces turned away from t
 // meshLayerBegin captures every quad built from then on (no limit per batch, nothing culled);
 // meshLayerEnd sorts them by texture and place into L and hands them to the GPU. meshLayerShow(L) then
 // draws what's in view this frame without the CPU touching a single vertex, however much there is.
-typedef struct { int16_t x, y, z, u, v; uint8_t r, g, b, pad[3]; } VtxS;   // half a Vtx3: whole steps of...
-#define VTXS_POS (1.0f / 1024.0f)            // ...a unit (reaches 32 units from oz)
-#define VTXS_UV  (1.0f / 16384.0f)           // ...a texture
-#define VTXS_RGB (2.0f / 255.0f)             // ...the light
+typedef struct { int16_t x, y, z, u, v; uint8_t r, g, b, pad[3]; } RoomVtx;   // half a Vtx3: whole steps of...
+#define ROOMV_POS (1.0f / 1024.0f)            // ...a unit (reaches 32 units from oz)
+#define ROOMV_UV  (1.0f / 16384.0f)           // ...a texture
+#define ROOMV_RGB (2.0f / 255.0f)             // ...the light
 typedef struct {
-    VtxS* v; int quads, cap, reserved;                 // z is stored from oz on (see meshSetOriginZ)
+    RoomVtx* v; int quads, cap, reserved;                 // z is stored from oz on (see meshSetOriginZ)
     MeshRecChunk* ch; int nCh, capCh;
     float oz;
 } MeshLayer;
-typedef struct { const VtxS* v; int tex, first, count; float oz; } MeshLayerRun;    // quads [first, first + count) of v
+typedef struct { const RoomVtx* v; int tex, first, count; float oz; } MeshLayerRun;    // quads [first, first + count) of v
 void meshLayerBegin(float oz, bool more);    // z is kept from oz on (the room's middle); more: go on after a meshLayerPause
 void meshLayerPause(void);                   // half done: back to building the frame
 bool meshLayerEnd(MeshLayer* L);             // false: no GPU memory left
 void meshLayerReserve(MeshLayer* L, int quads);   // at the start of the game: its memory, so there's always some
 void meshLayerShow(const MeshLayer* L);      // while building a frame
 int  meshLayerRuns(const MeshLayerRun** r);  // what the last built frame shows
-void meshLayerVertex(const VtxS* s, float oz, Vtx3* out);
+void meshLayerVertex(const RoomVtx* s, float oz, Vtx3* out);
 void meshLayerFlushed(void (*flush)(const void* p, unsigned bytes));   // calls flush for layers baked since the last call
 
 // ---- Static layer: town geometry that never moves, baked once and drawn every frame ----

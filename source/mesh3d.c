@@ -443,7 +443,7 @@ int meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns) {
 // ===================================================================
 //  Room layers (see mesh3d.h)
 // ===================================================================
-#define LAYER_CELL 2048                   // (VTXS_POS steps) a layer is cut into 2 x 2 x 2 unit cells, each a chunk that's drawn or not
+#define LAYER_CELL 2048                   // (ROOMV_POS steps) a layer is cut into 2 x 2 x 2 unit cells, each a chunk that's drawn or not
 #define MAX_RUNS   160
 static MeshLayerRun run[MAX_RUNS];
 static int nRun;
@@ -463,19 +463,19 @@ void meshLayerFlushed(void (*flush)(const void* p, unsigned bytes)) {
     for (int i = 0; i < nFresh; i++) flush(fresh[i].p, fresh[i].bytes);
     nFresh = 0;
 }
-void meshLayerVertex(const VtxS* s, float oz, Vtx3* o) {
-    o->x = s->x * VTXS_POS; o->y = s->y * VTXS_POS; o->z = s->z * VTXS_POS + oz;
-    o->u = s->u * VTXS_UV; o->v = s->v * VTXS_UV;
-    o->r = s->r * VTXS_RGB; o->g = s->g * VTXS_RGB; o->b = s->b * VTXS_RGB;
+void meshLayerVertex(const RoomVtx* s, float oz, Vtx3* o) {
+    o->x = s->x * ROOMV_POS; o->y = s->y * ROOMV_POS; o->z = s->z * ROOMV_POS + oz;
+    o->u = s->u * ROOMV_UV; o->v = s->v * ROOMV_UV;
+    o->r = s->r * ROOMV_RGB; o->g = s->g * ROOMV_RGB; o->b = s->b * ROOMV_RGB;
 }
 // (stored rounded down from + 0.5; the + 32768 keeps it off floorf, which is slow on the 3DS)
 static int16_t packS(float v, float perUnit) {
     v = v * perUnit + 32768.5f;
     return (int16_t)((int)(v < 1.0f ? 1.0f : v > 65535.0f ? 65535.0f : v) - 32768);
 }
-static uint8_t packC(float v) { v = v * (1.0f / VTXS_RGB) + 0.5f; return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+static uint8_t packC(float v) { v = v * (1.0f / ROOMV_RGB) + 0.5f; return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 // What's captured since meshLayerBegin, packed right away
-typedef struct { VtxS v[4]; int tex; } LayQ;
+typedef struct { RoomVtx v[4]; int tex; } LayQ;
 static LayQ* lay;
 static int   layN, layCap;
 static float layOz;
@@ -492,9 +492,9 @@ static void layCapture(int tex, const float p[4][3], const float uv[4][2], const
     if (u0 < 0 || u0 >= 1) u0 = floorf(u0); else u0 = 0;  // (a repeating texture: start from its first copy)
     if (v0 < 0 || v0 >= 1) v0 = floorf(v0); else v0 = 0;
     for (int i = 0; i < 4; i++) {
-        VtxS* o = &q->v[i];
-        o->x = packS(p[i][0], 1.0f / VTXS_POS); o->y = packS(p[i][1], 1.0f / VTXS_POS); o->z = packS(p[i][2] - layOz, 1.0f / VTXS_POS);
-        o->u = packS(uv[i][0] - u0, 1.0f / VTXS_UV); o->v = packS(uv[i][1] - v0, 1.0f / VTXS_UV);
+        RoomVtx* o = &q->v[i];
+        o->x = packS(p[i][0], 1.0f / ROOMV_POS); o->y = packS(p[i][1], 1.0f / ROOMV_POS); o->z = packS(p[i][2] - layOz, 1.0f / ROOMV_POS);
+        o->u = packS(uv[i][0] - u0, 1.0f / ROOMV_UV); o->v = packS(uv[i][1] - v0, 1.0f / ROOMV_UV);
         o->r = packC(c[i][0]); o->g = packC(c[i][1]); o->b = packC(c[i][2]);
         memset(o->pad, 0, sizeof o->pad);
     }
@@ -509,7 +509,7 @@ void meshLayerBegin(float oz, bool more) {
 void meshLayerPause(void) { stPass = 0; vOn = recViewWas; }
 void meshLayerReserve(MeshLayer* L, int quads) {
     if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
-    L->v = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)quads);
+    L->v = (RoomVtx*)stAlloc(sizeof(RoomVtx) * 4 * (unsigned)quads);
     L->cap = L->reserved = L->v ? quads : 0;
 }
 bool meshLayerEnd(MeshLayer* L) {
@@ -518,7 +518,7 @@ bool meshLayerEnd(MeshLayer* L) {
     L->quads = L->nCh = 0;
     if (layN <= 0) return false;
     if (layN > L->reserved) {                             // a new buffer, the GPU may still be reading the old one
-        VtxS* v = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)layN);
+        RoomVtx* v = (RoomVtx*)stAlloc(sizeof(RoomVtx) * 4 * (unsigned)layN);
         if (v) { bury(L->v); L->v = v; L->cap = layN; L->reserved = 0; }
         else if (!L->reserved) return false;
         else layN = L->reserved;                          // (no memory left: what fits the reserved one)
@@ -561,7 +561,7 @@ bool meshLayerEnd(MeshLayer* L) {
             for (int i = 0; i < 4; i++) {
                 const int16_t* p = &q->v[i].x;
                 for (int a = 0; a < 3; a++) {
-                    float f = p[a] * VTXS_POS + (a == 2 ? layOz : 0);
+                    float f = p[a] * ROOMV_POS + (a == 2 ? layOz : 0);
                     if (f < ch->box[a]) ch->box[a] = f;
                     if (f > ch->box[a + 3]) ch->box[a + 3] = f;
                 }
@@ -570,7 +570,7 @@ bool meshLayerEnd(MeshLayer* L) {
     }
     free(at);
     L->quads = layN; L->oz = layOz;
-    if (nFresh < 4) { fresh[nFresh].p = L->v; fresh[nFresh++].bytes = (unsigned)(sizeof(VtxS) * 4 * (unsigned)layN); }
+    if (nFresh < 4) { fresh[nFresh].p = L->v; fresh[nFresh++].bytes = (unsigned)(sizeof(RoomVtx) * 4 * (unsigned)layN); }
     layN = 0;
     if (layCap > 4096) { free(lay); lay = NULL; layCap = 0; }
     return true;

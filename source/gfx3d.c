@@ -13,8 +13,8 @@
 
 static DVLB_s*        dvlb;
 static shaderProgram_s prog;
-static int            uProj, uView, uFog, uScale;
-static C3D_AttrInfo   attr, attrS;       // of a Vtx3, of a VtxS (room layers)
+static int            uProj, uView, uFog, uAttrScale;
+static C3D_AttrInfo   attr, attrRoom;       // of a Vtx3, of a RoomVtx (room layers)
 static bool           ready;
 
 static C3D_Tex  facTex, txTex[NUM_TX];
@@ -62,16 +62,16 @@ void gfx3dInit(void) {
     uProj = shaderInstanceGetUniformLocation(prog.vertexShader, "projection");
     uView = shaderInstanceGetUniformLocation(prog.vertexShader, "modelView");
     uFog  = shaderInstanceGetUniformLocation(prog.vertexShader, "fogParam");
-    uScale = shaderInstanceGetUniformLocation(prog.vertexShader, "attrScale");
+    uAttrScale = shaderInstanceGetUniformLocation(prog.vertexShader, "attrScale");
 
     AttrInfo_Init(&attr);
     AttrInfo_AddLoader(&attr, 0, GPU_FLOAT, 3);   // v0 = position
     AttrInfo_AddLoader(&attr, 1, GPU_FLOAT, 2);   // v1 = texcoord
     AttrInfo_AddLoader(&attr, 2, GPU_FLOAT, 3);   // v2 = light color
-    AttrInfo_Init(&attrS);
-    AttrInfo_AddLoader(&attrS, 0, GPU_SHORT, 3);
-    AttrInfo_AddLoader(&attrS, 1, GPU_SHORT, 2);
-    AttrInfo_AddLoader(&attrS, 2, GPU_UNSIGNED_BYTE, 3);
+    AttrInfo_Init(&attrRoom);
+    AttrInfo_AddLoader(&attrRoom, 0, GPU_SHORT, 3);
+    AttrInfo_AddLoader(&attrRoom, 1, GPU_SHORT, 2);
+    AttrInfo_AddLoader(&attrRoom, 2, GPU_UNSIGNED_BYTE, 3);
 
     ibo = (u16*)linearAlloc(sizeof(u16) * 6 * MESH_MAX_QUADS);
     for (int q = 0; q < MESH_MAX_QUADS; q++) {
@@ -366,7 +366,7 @@ static void bindWorld(const C3D_Mtx* proj, const C3D_Mtx* view, const C3Camera* 
     C3D_DepthTest(true, GPU_GREATER, water ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uProj, proj);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, view);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, 1.0f, 1.0f, 1.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uAttrScale, 1.0f, 1.0f, 1.0f, 0.0f);
 
     setWorldEnv(cam, water, NULL);
 }
@@ -416,8 +416,8 @@ static void drawLayers(const C3Camera* cam) {
     int n = meshLayerRuns(&r), tex = -1;
     float oz = 1e9f;
     if (n <= 0) return;
-    C3D_SetAttrInfo(&attrS);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, VTXS_POS, VTXS_UV, VTXS_RGB, 0.0f);
+    C3D_SetAttrInfo(&attrRoom);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uAttrScale, ROOMV_POS, ROOMV_UV, ROOMV_RGB, 0.0f);
     for (int i = 0; i < n; i++) {
         if (!texFor[r[i].tex]) continue;
         if (r[i].oz != oz) {
@@ -431,13 +431,13 @@ static void drawLayers(const C3Camera* cam) {
             int k = left > MESH_MAX_QUADS ? MESH_MAX_QUADS : left;
             C3D_BufInfo* bi = C3D_GetBufInfo();
             BufInfo_Init(bi);
-            BufInfo_Add(bi, r[i].v + q * 4, sizeof(VtxS), 3, 0x210);
+            BufInfo_Add(bi, r[i].v + q * 4, sizeof(RoomVtx), 3, 0x210);
             C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
             q += k; left -= k;
         }
     }
     C3D_SetAttrInfo(&attr);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, uScale, 1.0f, 1.0f, 1.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uAttrScale, 1.0f, 1.0f, 1.0f, 0.0f);
 }
 
 void gfx3dRestore2D(void) {
