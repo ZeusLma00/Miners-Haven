@@ -540,13 +540,13 @@ static int   roomPrompt = PROMPT_NONE;
 static bool  promptCooldown;
 static int   fxTimer;                  // rebirth explosion timeline (0 = not running)
 // The rebirth blast timeline (chase #41): flash, the blast tearing through the Rebirth Room
-// (room3d.c buildBlast), all white at 2.5 s (chase: no longer than that), white to black, reborn, fade back in.
+// (room3d.c buildBlast), a star swelling out of the dying fire, all white at 2.2 s (chase: 2.5 s at most), white to black, reborn, fade back in.
 // Its sound (renderRebirthBlast) runs 5 s, so the last rumble dies as you come back.
-#define FX_WHITE   139                   // the starlight bursts: white in a fifth of a second
-#define FX_BLACK   150                   // fully white: start fading to black (room3d.c BLAST_LAST)
-#define FX_REBIRTH 174                   // fully black: the rebirth happens here
-#define FX_FADEIN  198
-#define FX_END     258
+#define FX_WHITE   106                   // start fading to white
+#define FX_BLACK   132                   // fully white: start fading to black (room3d.c BLAST_LAST)
+#define FX_REBIRTH 156                   // fully black: the rebirth happens here
+#define FX_FADEIN  180
+#define FX_END     240
 
 static int  holdTimer;
 static int  frameCount;

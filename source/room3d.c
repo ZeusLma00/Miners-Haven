@@ -1075,13 +1075,14 @@ static void buildDust(void) {
 //  Everything is worked out from fxT alone, so both eyes and any frame rate agree:
 //    0      a white flash; a fireball bursts out of the rune circle, faster than you can follow
 //    0-25   the shock front crosses the floor, shatters the crystals, blows out the torches
-//    5-90   the fireball climbs, cools from white to orange to soot, hits the roof and rolls
+//    5-70   the fireball climbs, cools from white to orange to soot, hits the roof and rolls
 //           along it both ways down the hall; rubble with smoke trails, sparks that bounce
-//    40-128 black smoke rolls over the camera, roof stones fall, embers drift, cracks glow
-//    128-   starlight bursts out of the smoke and swallows the screen in a third of a second (main.c's white)
+//    40-100 black smoke rolls over the camera, roof stones fall, embers drift, cracks glow
+//    64-    as the fire dies a star lights up inside it and swells until it swallows the screen (main.c's white).
+//           (chase: no standing around waiting for it)
 //  The fire really lights the hall: r3BlastLight below.
 // ===================================================================
-#define BLAST_LAST  150                                         // main.c's screen is solid white from here on
+#define BLAST_LAST  132                                         // main.c's screen is solid white from here on
 #define BLAST_Y     2.6f                                        // where the light sits
 static const Tile T_SPARK = { R3T_SPARK_X, R3T_SPARK_Y, 8, 32 };
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
@@ -1095,11 +1096,11 @@ static bool blownOut(float x, float z) {                       // torches: out o
 }
 // The fire's brightness (0..1) and color right now
 static float fireNow(float t, float col[3]) {
-    float k = t < 6 ? 1 : 0.16f + 0.84f * expf(-(t - 6) / 44.0f);
+    float k = t < 6 ? 1 : 0.16f + 0.84f * expf(-(t - 6) / 34.0f);
     k *= 0.93f + 0.07f * sinf(t * 0.9f) * sinf(t * 0.37f + 1.0f);
-    float w = expf(-t / 12.0f), s = smooth(128, 147, t);         // white at first; starlight at the end
+    float w = expf(-t / 12.0f), s = smooth(68, 106, t);         // white at first; starlight at the end
     col[0] = 1.0f;
-    col[1] = 0.46f + 0.46f * w - 0.10f * clamp01(t / 120.0f);
+    col[1] = 0.46f + 0.46f * w - 0.10f * clamp01(t / 110.0f);
     col[2] = 0.13f + 0.72f * w;
     k += (1 - k) * s;
     col[0] += (0.86f - col[0]) * s; col[1] += (0.74f - col[1]) * s; col[2] += (1.0f - col[2]) * s;
@@ -1359,7 +1360,7 @@ static void buildBlast(void) {
             z += cz;
             if (z > -0.8f) z = -0.8f;
             if (y < size * 0.30f) y = size * 0.30f;
-            float age = t / (72.0f + 76.0f * h2) + 0.10f * (hr > 2.2f), turn = (h3 - 0.5f) * 0.02f * t;
+            float age = t / (58.0f + 58.0f * h2) + 0.10f * (hr > 2.2f), turn = (h3 - 0.5f) * 0.02f * t;
             float fl = 1 + 0.10f * sinf(t * 0.5f + i * 1.7f);
             if (age < 0.17f)      addPuff(PF_HOT, x, y, z, size, (unsigned)i, turn, 1.45f * fl, 1.40f * fl, 1.25f * fl, 0);
             else if (age < 0.42f) addPuff(PF_FIRE, x, y, z, size, (unsigned)i, turn, 1.45f * fl, 1.28f * fl, 1.1f * fl, 0);
@@ -1514,7 +1515,7 @@ static void buildBlast(void) {
         k = 0.34f * fk;
         float c[3] = { k * fc[0], k * fc[1], k * fc[2] };
         glare(T_GLOW, firey, 10.0f, c);
-        float s = smooth(127, 149, t);
+        float s = smooth(64, 112, t);
         if (s > 0) {
             float a[3] = { 1.5f * s, 1.25f * s, 1.9f * s }, b[3] = { 1.9f * s, 1.8f * s, 1.9f * s };
             glare(T_GLOW, 2.4f, 2.0f + 15.0f * s, a);
