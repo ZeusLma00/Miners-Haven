@@ -573,6 +573,7 @@ static int  saveTimer;
 static bool saveDirty;
 static char toastText[64];
 static int  toastTimer;
+static int  comboFlash;     // "Max combo!" shows by the combo meter (bottom screen) while this runs
 static int  critFlash;      // "CRITICAL HIT!" shows in the Home tab's BOOSTS panel, not on the top screen
 static int  critCount;      // crits landed while the notice is up (shown as x2, x3...)
 static int  noticeTimer;
@@ -3714,8 +3715,7 @@ static void comboHit(int cx, int cy, int weightPct) {
     comboMeter += weightPct * (100 + RHYTHM_PCT * worldUp(UP_RHYTHM)) / 10000.0f;   // + Rhythm Gloves (Haven)
     if (comboMeter > COMBO_MAX) comboMeter = COMBO_MAX;
     comboIdle = 0;
-    if (comboTier() == NUM_COMBO_TIERS - 1 && before < NUM_COMBO_TIERS - 1 && toastTimer < 60)
-        setToast("MAX COMBO! Tap damage x%d.%d", COMBO_PCT[NUM_COMBO_TIERS - 1] / 100, COMBO_PCT[NUM_COMBO_TIERS - 1] % 100 / 10);
+    if (comboTier() == NUM_COMBO_TIERS - 1 && before < NUM_COMBO_TIERS - 1) comboFlash = 120;
 }
 static void comboTick(void) {
     if (floorCleared || fxTimer > 0) return;         // the "Next Floor" screen doesn't break your combo
@@ -4874,7 +4874,7 @@ static const char* wxTag(int kind, u32* col) {
     case TOWNWX_AURORA:   *col = C2D_Color32(130, 240, 190, 255); return "Drip fish up";
     case TOWNWX_SPORE:    *col = C2D_Color32(150, 230, 130, 255); return "Pet XP x2";
     case TOWNWX_STARFALL: *col = C2D_Color32(170, 190, 255, 255); return "More chests";
-    default:              *col = C2D_Color32(255, 180, 220, 255); return "Merchant -25%";
+    default:              *col = C2D_Color32(255, 180, 220, 255); return "25% off";
     }
 }
 static int wxPickKind(void) {                 // half the time your world's own event, otherwise one that sells ore
@@ -6887,6 +6887,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (toastTimer > 0) toastTimer--;
     hudTick(money, toastTimer);
     if (critFlash > 0) critFlash--;
+    if (comboFlash > 0) comboFlash--;
     if (noticeTimer > 0) noticeTimer--;
     if (keyBanner > 0) keyBanner--;
     {   // potion timers; Mushroom Stew (Fungal) skips STEW_PCT% of the ticks per level
@@ -10390,7 +10391,7 @@ static void drawHomePage(void) {
         uiTextWrap(12, Y + 68, 70, 0.36f, 12, uiCol(UIC_DIM), 2, "No pet out");
     }
 
-    uiCard(92, Y, 86, H, "Boosts", UI_IC_POTION, critFlash > 0);
+    uiCard(92, Y, 86, H, "Boosts", UI_IC_POTION, critFlash > 0 || comboFlash > 0);
     float ly = Y + 20;
     int act = 0;
     if (critFlash > 0) {                                // crit notice lives here now (was a top-screen toast)
@@ -10424,8 +10425,14 @@ static void drawHomePage(void) {
     }
     if (act == 0) uiText(UI_LEFT, 97, Y + 21, 0.36f, uiCol(UIC_DIM), "No potions");
     int tier = comboTier();
-    uiText(UI_LEFT, 97, Y + 74, 0.36f, uiCol(UIC_DIM), "Combo");
-    uiText(UI_RIGHT, 173, Y + 73, 0.40f, tier ? uiCol(UIC_GOLD) : uiCol(UIC_DIM), "x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
+    if (comboFlash > 0) {                               // just filled up: said here, not on the top screen
+        float a = comboFlash > 20 ? 1.0f : comboFlash / 20.0f;
+        uiGlow(135, Y + 84, 46, C2D_Color32(255, 150, 60, 255), 0.6f * a);
+        uiTextFit(UI_CENTER, 135, Y + 72, 0.44f, 78, (comboFlash / 6) % 2 ? uiCol(UIC_GOLD) : C2D_Color32(255, 250, 200, 255), "Max combo!");
+    } else {
+        uiText(UI_LEFT, 97, Y + 74, 0.36f, uiCol(UIC_DIM), "Combo");
+        uiText(UI_RIGHT, 173, Y + 73, 0.40f, tier ? uiCol(UIC_GOLD) : uiCol(UIC_DIM), "x%d.%d", COMBO_PCT[tier] / 100, COMBO_PCT[tier] % 100 / 10);
+    }
     uiBar(97, Y + 87, 76, comboMeter / COMBO_MAX, tier == NUM_COMBO_TIERS - 1 ? C2D_Color32(255, 120, 60, 255) : C2D_Color32(255, 215, 80, 255));
 
     int qi = -1;                                        // one to claim, else the first open daily, else the Big Job

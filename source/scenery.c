@@ -80,11 +80,14 @@ static void E(float x, float y, float w, float h, int r, int g, int b, int a) {
 }
 // a pixel-art disc (circle made of 2px rows)
 static void discE(float cx, float cy, int rad, int r, int g, int b, int a) {
-    for (int dy = -rad; dy < rad; dy += 2) {
+    for (int dy = -rad, hw, end; dy < rad; dy = end) {
         float yy = dy + 1.0f;
-        int hw = (int)sqrtf((float)(rad * rad) - yy * yy);
-        hw &= ~1;
-        if (hw > 0) E(cx - hw, cy + dy, hw * 2, 2, r, g, b, a);
+        hw = (int)sqrtf((float)(rad * rad) - yy * yy) & ~1;
+        for (end = dy + 2; end < rad; end += 2) {        // rows of the same width are one rectangle (the sky draws a lot of these)
+            float y2 = end + 1.0f;
+            if (((int)sqrtf((float)(rad * rad) - y2 * y2) & ~1) != hw) break;
+        }
+        if (hw > 0) E(cx - hw, cy + dy, hw * 2, end - dy, r, g, b, a);
     }
 }
 // soft glow: a few stacked translucent squares

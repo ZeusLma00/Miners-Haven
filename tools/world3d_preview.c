@@ -165,32 +165,62 @@ static void drawBatch(int texId, bool blend) {
     }
 }
 
-// mesh3d's static town layer: the cells in view, class 0 times the outdoor light (like the GPU's TexEnv)
+// What's baked: mesh3d's static town layer (the cells in view) and the placed models, lit like the vertex shader does it
 static int staticQuadsDrawn;
-static void drawStatic(const C3State* s) {
-    Vtx3* v; int nq; unsigned ver;
-    meshStaticBuffer(&v, &nq, &ver);
-    staticQuadsDrawn = 0;
-    if (!meshStaticOn() || !v) return;
+static void drawRuns(const VtxS* v, const int* first, const int* count, int n, const float sky[3], const float lamp[3], const Tex* t) {
+    for (int r = 0; r < n; r++)
+        for (int q = first[r]; q < first[r] + count[r]; q++) {
+            Vtx3 w[4];
+            for (int i = 0; i < 4; i++) {
+                const VtxS* s = &v[q * 4 + i];
+                float k = s->c[3] / 255.0f;
+                w[i] = (Vtx3){ s->x, s->y, s->z, s->u, s->v, s->c[0] / 128.0f * (sky[0] + lamp[0] * k), s->c[1] / 128.0f * (sky[1] + lamp[1] * k), s->c[2] / 128.0f * (sky[2] + lamp[2] * k) };
+            }
+            const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
+            const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
+            drawTri(t0, t, false);
+            drawTri(t1, t, false);
+            staticQuadsDrawn++;
+        }
+}
+static void drawStatic(void) {
+    VtxS* v; int nq; unsigned ver;
     static int first[512], count[512];
+    static const float one[3] = { 1, 1, 1 }, none[3] = { 0, 0, 0 };
+    float lit[3];
+    staticQuadsDrawn = 0;
+    if (!meshStaticOn()) return;
+    meshStaticBuffer(&v, &nq, &ver);
+    meshStaticLight(lit);
     for (int t = 0; t < NUM_TEX3; t++) {
         if (t == TEX_SKYLINE || t == TEX_WATER || !tex[t].pix) continue;
-        for (int cls = 0; cls < 2; cls++) {
-            int n = meshStaticRuns(t, cls, first, count, 512);
-            if (getenv("STDBG")) { int c = 0; for (int r = 0; r < n; r++) c += count[r]; if (c) fprintf(stderr, "static tex %d cls %d: %d quads, %d runs\n", t, cls, c, n); }
-            for (int r = 0; r < n; r++)
-                for (int q = first[r]; q < first[r] + count[r]; q++) {
-                    Vtx3 w[4];
-                    for (int i = 0; i < 4; i++) {
-                        w[i] = v[q * 4 + i];
-                        if (cls == 0) { w[i].r *= s->outside[0]; w[i].g *= s->outside[1]; w[i].b *= s->outside[2]; }
-                    }
-                    const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
-                    const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
-                    drawTri(t0, &tex[t], false);
-                    drawTri(t1, &tex[t], false);
-                    staticQuadsDrawn++;
-                }
+        for (int cls = 0; cls < 2; cls++)
+            drawRuns(v, first, count, meshStaticRuns(t, cls, first, count, 512), cls ? one : lit, cls ? none : meshLampsColor(), &tex[t]);
+    }
+    meshModelsBuffer(&v, &nq, &ver);
+    for (int k = 0; k < MESH_MK_KINDS; k++)
+        drawRuns(v, first, count, meshModelsRuns(k, first, count, 512), meshModelsLightOf(k), k == MESH_MK_LIT ? meshLampsColor() : none, &tex[TEX_VOXW]);
+}
+// The lamps' halos, added on top (gfx3d.c drawGlow): flat on the screen, so one depth and size each will do
+static void drawGlow(void) {
+    Batch3* b = meshBatch(TEX_GLOW);
+    for (int q = 0; q + 3 < b->n; q += 4) {
+        float c[4], v4[4], sx[2], sy[2], w = 1, d = 0;
+        for (int i = 0; i < 2; i++) {
+            const Vtx3* s = &b->v[q + i * 2];
+            float p[4] = { s->x, s->y, s->z, 1 };
+            mul4(V, p, v4); mul4(P, v4, c);
+            w = c[3]; d = c[2];
+            sx[i] = (c[0] / w * 0.5f + 0.5f) * W; sy[i] = (1 - (c[1] / w * 0.5f + 0.5f)) * H;
+        }
+        if (w < 0.1f) continue;
+        float cx = (sx[0] + sx[1]) / 2, cy = (sy[0] + sy[1]) / 2, r = fabsf(sy[1] - sy[0]) / 2, f = 1 - (w - fogNear) / (fogFar - fogNear);
+        f = f < 0 ? 0 : f > 1 ? 1 : f;
+        for (int y = (int)fmaxf(0, cy - r); y < H && y < cy + r; y++) for (int x = (int)fmaxf(0, cx - r); x < W && x < cx + r; x++) {
+            float k = 1 - sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy)) / r;
+            if (k <= 0 || zbuf[y * W + x] < d) continue;
+            const float* rgb = &b->v[q].r;
+            for (int i = 0; i < 3; i++) { float o = fb[(y * W + x) * 3 + i] + 255 * rgb[i] * k * k * f; fb[(y * W + x) * 3 + i] = o > 255 ? 255 : (unsigned char)o; }
         }
     }
 }
@@ -229,9 +259,10 @@ static void render(const C3State* s, const char* dir, const char* name) {
     memcpy(fogC, cam.fogColor, sizeof fogC);
     fogOn = false; drawBatch(TEX_SKYLINE, false);
     fogOn = true;
-    for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER) drawBatch(t, false);
-    drawStatic(s);
+    for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER && t != TEX_GLOW) drawBatch(t, false);
+    drawStatic();
     drawBatch(TEX_WATER, true);
+    drawGlow();
     // crosshair
     if (!noCrosshair) for (int i = -4; i <= 4; i++) { unsigned char* o = &fb[(H / 2 * W + W / 2 + i) * 3]; o[0] = o[1] = o[2] = 255; o = &fb[((H / 2 + i) * W + W / 2) * 3]; o[0] = o[1] = o[2] = 255; }
     char path[512];

@@ -13,6 +13,7 @@ with a local model, branches `hermes/*`).
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
 | V1.8.2: outside buildings redesigned per world (Market, Shop, Alchemist, Hall of Fame, Quest and Stats Boards, Wardrobe) | claude | claude/project-thread-9ekqbu | bldg3d*.c, cave3d.c, facades.c, gfx3d.c, places3d.c, shops3d.c | Dec 23 |
+| V1.8.2: plaza lag, post lights, market day time, max combo note | claude | `claude/project-thread-gljy23` | mesh3d, deco3d, celdeco3d, cave3d, gfx3d, hud, main | Dec 23 |
 
 ## Up next (unclaimed)
 
