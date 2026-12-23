@@ -1564,7 +1564,7 @@ static void buildPlaced(int part) {
         facW[p->fac] = w; facH[p->fac] = h - below;
         if (i == PL_WAGON) { facH[p->fac] = 2.75f; continue; }   // a real 3D wagon now (places3d.c buildWagon), label over its roof
         if (portal) {                                              // animated 3D portals (portals3d.c)
-            if (part == 1) continue;
+            if (part == 1) { portals3dBuildStatic(i == PL_PORTAL ? 0 : 1, p->x, p->z, p->dir); continue; }
             if (portals3dBuild(i == PL_PORTAL ? 0 : 1, p->x, p->z, p->dir, S)) continue;
         } else if (part == 2) continue;
         float nx, nz;
