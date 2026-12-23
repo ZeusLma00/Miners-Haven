@@ -243,7 +243,7 @@ static bool blockedAt(const C3State* s, float x, float z, float y) {
 // Co-op teammates are solid (chase: no phasing through each other). Each 3DS
 // only moves its own miner: a step that would end closer than MATE_GAP to a
 // teammate is refused, but a step away is always allowed, so two miners who
-// overlap (both teleported to the plaza) can still walk apart.
+// overlap (both sent to the plaza) can still walk apart.
 #define MATE_GAP 0.62f
 static bool mateBlocks(const C3State* s, float x, float z) {
     for (int m = 0; m < C3_MATES; m++) {
@@ -256,7 +256,7 @@ static bool mateBlocks(const C3State* s, float x, float z) {
     }
     return false;
 }
-// Standing inside a teammate (teleports, joining, lag): ease apart a little every frame
+// Standing inside a teammate (joining, lag): ease apart a little every frame
 static void matePushOut(const C3State* s) {
     if (c3p.riding || !c3p.ground) return;
     for (int m = 0; m < C3_MATES; m++) {
@@ -402,14 +402,6 @@ void c3KeepOut(const C3State* s) {
 }
 float c3FloorFrontZ(const C3State* s) { return zTopS(s, floorIdx(s)); }
 // Knocked back by a boss: out of the (now solid) boss chunk, in front of the floor before it
-// Pause menu teleport: just in front of the floor you're digging, facing it
-void c3PlaceAtFace(const C3State* s) {
-    if (inRoom) return;
-    c3p.x = -1.2f; c3p.z = zTopS(s, floorIdx(s)) + 1.6f; c3p.y = 0.0f; c3p.vy = 0.0f;
-    c3p.yaw = 0.0f; c3p.pitch = -0.08f;
-    c3p.riding = false; c3p.ground = true;
-    c3KeepOut(s);
-}
 void c3PlaceBeforeFloor(const C3State* s) {
     float front = zTopS(s, floorIdx(s));
     if (s->room || inRoom || c3p.z > front + 0.6f) return;          // in town, a room, or already in front of it
@@ -446,9 +438,10 @@ int c3PlayerFloor(const C3State* s) {
 }
 float c3DistToTown(void) { return c3p.z < 0 ? -c3p.z : 0.0f; }
 // The Mine Cart (cart3d.c): stand on its rails, or next to where it waits at
-// the dig face. One cart, so not while your co-op partner rides it.
+// the dig face. One cart, so not while your co-op partner
+// rides it. Everyone can ride (the Shop upgrade is only the auto-sell).
 bool c3CanRide(const C3State* s) {
-    if (!s->hasCart || c3p.riding || s->room != ROOM_NONE || s->partnerRiding) return false;
+    if (c3p.riding || s->room != ROOM_NONE || s->partnerRiding) return false;
     float hz = cart3dHomeZ(s);
     bool onRails = fabsf(c3p.x - CART3D_X) < 1.0f && c3p.z > hz - 1.0f && c3p.z < CART3D_RAIL_END;
     float dx = c3p.x - CART3D_X, dz = c3p.z - hz;
@@ -470,8 +463,9 @@ float c3Move(const C3State* s, float fwd, float strafe, bool jump, bool sprint) 
         if (!cart3dAboard()) { rideV = 0; return 0; }   // your cart is still rolling over to you
         float stopZ = c3p.rideDir > 0 ? CART3D_TOWN_Z : cart3dHomeZ(s);
         float left = (stopZ - c3p.z) * c3p.rideDir;     // distance still to go
-        rideV = fminf(rideV + 0.012f, 0.30f);
-        float sp = fminf(rideV, sqrtf(fmaxf(left, 0.0f) * 0.016f) + 0.03f);
+        float top = cart3dTopSpeed(s), acc = top / 40.0f;   // up to speed in 2/3 of a second, however deep
+        rideV = fminf(rideV + acc, top);
+        float sp = fminf(rideV, sqrtf(fmaxf(left, 0.0f) * acc * 1.6f) + 0.03f);
         float nz = c3p.z + c3p.rideDir * sp;
         if (left <= sp) {                               // there: hop out toward the middle of the tunnel
             nz = stopZ; c3p.riding = false; rideV = 0;
@@ -794,12 +788,13 @@ static void lightAt(float x, float y, float z, float shade, float out[3]) {
 // The last LEAD_FLOORS floors before the change already show some of the next type, more and more,
 // and it takes over in the first SEAM_LAST blocks after (blockart.c's seam walls, blockArtView).
 // The living-wall glow and what floats in the air mix the same way.
+#define RIDE_SEAM_AHEAD 20
 static bool  seamOn;                                       // there's a change in or near view
 static int   seamA, seamB, seamZ0, seamLen;                // from / to, where it starts (going down), blocks long
-static void seamSync(int here, int k0, int k1) {
+static int seamLook(int k0, int k1) {                      // the first change in floors k0..k1: the floor it starts on (-1: none)
     const C3State* s = S;
     seamOn = false;
-    int kv = 0;
+    int kv = -1;
     for (int k = k0 < 0 ? 0 : k0; k <= k1 + 1 && s->minFloor + k <= s->maxFloor && !seamOn; k++) {
         // (the first floor after a change still shows the end of it: look back at the floor before too)
         for (int j = k; j >= k - 1 && j >= 0 && !seamOn; j--) {
@@ -815,7 +810,20 @@ static void seamSync(int here, int k0, int k1) {
             if (seamLen > SEAM_TILES * SEAM_TILE) seamLen = SEAM_TILES * SEAM_TILE;
         }
     }
-    blockArtView(mineSection(s->cave, s->minFloor + here), seamOn ? seamA : -1, seamB, seamZ0, seamLen, camZ, seamOn && kv <= k1);
+    return kv;
+}
+static void seamSync(int here, int k0, int k1) {
+    const C3State* s = S;
+    int kv = seamLook(k0, k1);
+    // On the Mine Cart the next change comes up fast: start on its walls floors ahead, a bit every
+    // frame, or they'd all have to be done in the frame you get there
+    for (int i = 1; c3p.riding && !seamOn && i <= RIDE_SEAM_AHEAD; i++) {
+        int k = c3p.rideDir > 0 ? k0 - i : k1 + 1 + i;
+        if (k < 0 || s->minFloor + k > s->floor) break;
+        kv = seamLook(k, k);
+        if (seamOn && c3p.rideDir > 0) kv = k1 + 1;        // (not in view yet: no rush)
+    }
+    blockArtView(mineSection(s->cave, s->minFloor + here), seamOn ? seamA : -1, seamB, seamZ0, seamLen, camZ, kv <= k1 ? 2 : c3p.riding);
 }
 static float seamAt(float z) { return seamOn ? seamMix((seamZ0 - z) / seamLen) : 0.0f; }   // how much of the next type at z
 // A wall corner: its light plus the living-wall glow of its cave type (wall3d.c). Each corner's
@@ -1346,7 +1354,7 @@ static void buildChunkShell(int k, bool current) {
         spriteMisc(MT_LANTERN, -6.45f, H - 0.85f, z0, 0.42f, lc);
         spriteMisc(MT_LANTERN, 6.45f, H - 0.85f, z0, 0.42f, lc);
     }
-    if (cart3dShown(s) && !current) railRun(z0 - D, z0);     // the Mine Cart's rails (cart3d.c)
+    if (!current) railRun(z0 - D, z0);     // the Mine Cart's rails (cart3d.c)
 }
 
 static void buildCurrentOres(void) {
@@ -1504,7 +1512,7 @@ static void buildEntrance(void) {
         float so[3] = { -1.6f, 4.9f, 0.4f }, sU[3] = { 3.2f, 0, 0 }, sV[3] = { 0, -1.6f, 0 };
         face(TEX_BOARD, so, sU, sV, su0, sv0, su1, sv1, 0.9f, 0);
     }
-    if (cart3dShown(s)) {                                          // the Mine Cart's rails out of the mine + a buffer stop
+    {                                                              // the Mine Cart's rails out of the mine + a buffer stop
         railRun(-ENTRY_LEN, CART3D_RAIL_END);
         box(TEX_DARKWOOD, CART3D_X - 0.6f, 0.0f, CART3D_RAIL_END, CART3D_X + 0.6f, 0.45f, CART3D_RAIL_END + 0.35f, 0.5f, 0);
         box(TEX_DARKWOOD, CART3D_X - 0.5f, 0.45f, CART3D_RAIL_END + 0.05f, CART3D_X - 0.3f, 0.75f, CART3D_RAIL_END + 0.3f, 0.5f, 0);

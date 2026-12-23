@@ -208,13 +208,12 @@ void  c3ForgetRoom(void);
 void  c3KeepOut(const C3State* s);              // step out of rock after the floor changed under you
 bool  c3CellExposed(const C3State* s, int cx, int cy);   // a face of the block touches air
 float c3CellDist(const C3State* s, int cx, int cy);      // miner's eyes -> block middle
-bool  c3CanRide(const C3State* s);              // standing on the rails with the Mine Cart
+bool  c3CanRide(const C3State* s);              // standing on the Mine Cart's rails
 void  c3CellCenter(const C3State* s, int cx, int cy, float out[3]);
 void  c3Camera(const C3State* s, C3Camera* cam);
 float c3FloorFrontZ(const C3State* s);          // z of the current floor's front (where its chunk starts)
 // A boss knocked you back a floor: if you stand in (or past) the current floor's chunk,
 // step back out in front of it, facing it. Nothing happens in town or in a room.
-void  c3PlaceAtFace(const C3State* s);          // pause menu teleport: in front of the floor you're digging
 void  c3PlaceBeforeFloor(const C3State* s);
 
 // Effects

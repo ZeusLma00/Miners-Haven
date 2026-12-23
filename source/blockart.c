@@ -719,7 +719,7 @@ static void bakeAll(int cave, const unsigned char rgb[][3], int tintPct, int tr,
     wormSec = -1;
 }
 
-void blockArtView(int secEye, int secA, int secB, int z0, int len, float eyeZ, bool now) {
+void blockArtView(int secEye, int secA, int secB, int z0, int len, float eyeZ, int hurry) {
     if (bakedWorld < 0 || worldOfSection(secEye) != bakedWorld) return;
     viewEye = secEye;
     viewEyeZ = eyeZ;
@@ -728,7 +728,8 @@ void blockArtView(int secEye, int secA, int secB, int z0, int len, float eyeZ, b
         viewA = secA; viewB = secB; viewZ = z0; viewLen = len;
         seamDone = 0;
     }
-    while (now && seamDone < NUM_SEAMS * 64 * 64) seamNext();
+    if (hurry == 1 && seamDone < NUM_SEAMS * 64 * 64) seamNext();       // (blockArtAnimate does the other one)
+    while (hurry > 1 && seamDone < NUM_SEAMS * 64 * 64) seamNext();
 }
 
 #ifdef SCENERY_PREVIEW

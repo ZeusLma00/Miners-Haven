@@ -6245,34 +6245,9 @@ static bool infoRailTouch(touchPosition t) {
 }
 
 static bool petsPageTouch(touchPosition t);
-// Home page teleport buttons (where the floor map used to be; the only teleport now)
-static bool teleportOk(void);
-static void doTeleport(void);
-#define TP_BTN_X 143
-#define TP_BTN_W 122
-#define TP_BTN_H 28
-#define TP_PLAZA_Y 44
-#define TP_FLOOR_Y 74
-static bool tpPlazaOk(void) { return teleportOk() && c3InCave(); }
-// Already at the floor: on it, or anywhere near the spot the teleport puts you (just in front of it;
-// atDigFace3 misses that spot because it counts as the floor before, e.g. after a boss knock-back)
+// Already at the floor: on it, or just in front of it (atDigFace3 misses that spot because it counts
+// as the floor before, e.g. after a boss knock-back)
 static bool atFloorSpot3(void) { return atDigFace3() || (c3InCave() && c3p.z < c3FloorFrontZ(&g3) + 3.0f); }
-static bool tpFloorOk(void) { return teleportOk() && !atFloorSpot3(); }   // greyed out once you're at that floor
-// true if the touch was on a teleport button
-static bool homeTeleportTouch(touchPosition t) {
-    bool plaza = inRect(t, TP_BTN_X, TP_PLAZA_Y, TP_BTN_W, TP_BTN_H);
-    bool toFloor = inRect(t, TP_BTN_X, TP_FLOOR_Y, TP_BTN_W, TP_BTN_H);
-    if (!plaza && !toFloor) return false;
-    if (plaza ? !tpPlazaOk() : !tpFloorOk()) { playSfx(SFX_DENY); return true; }
-    if (plaza) doTeleport();                           // in the cave: doTeleport goes to the plaza
-    else {
-        menu = MENU_NONE; invOpen = false;
-        c3PlaceAtFace(&g3); setToast("Teleported to floor %d", floorNum);
-        saveDirty = true;
-    }
-    playSfx(SFX_PORTAL);
-    return true;
-}
 
 // ---- The Shop is a room you walk into (places3d.c builds it) ----
 static const char* const SHOP_INTRO[] = {
@@ -6482,16 +6457,16 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
 
     // ---- X: the rail cart ----
     if ((kDown & KEY_X) && !lHeld) {
-        if (c3CanRide(&g3)) {                     // Mine Cart upgrade: ride the rails
+        if (c3CanRide(&g3)) {                     // the Mine Cart: ride the rails
             c3p.riding = true;
             float face = -c3FloorFrontZ(&g3);   // blocks from the mouth to the dig
             c3p.rideDir = c3DistToTown() > face * 0.5f ? 1.0f : -1.0f;               // deep half: up, else down
             setToast(c3p.rideDir > 0 ? "All aboard! Riding up to town" : "All aboard! Riding down to the dig");
             playSfx(SFX_TAB);
-        } else if (upgradeLevel[UP_CART] > 0 && g3.partnerRiding) {
+        } else if (g3.partnerRiding) {
             setToast("%s is riding the cart right now", coopNames(COOP_NAMES_RIDER));   // one cart in co-op
-        } else if (c3InCave() && upgradeLevel[UP_CART] == 0 && c3DistToTown() > 20.0f) {
-            setToast("Buy the Mine Cart in the Shop to ride the rails");
+        } else if (c3InCave()) {
+            setToast("Stand by the rails and press X to call the cart");
         }
     }
 
@@ -6507,7 +6482,6 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
                  inRect(touch, RETRY_BTN_X, RETRY_BTN_Y, RETRY_BTN_W, RETRY_BTN_H)) ringGong();   // = ringing the Boss Gong
         return;
     }
-    if (infoTab == TAB_HOME && (kDown & KEY_TOUCH) && homeTeleportTouch(touch)) return;   // Home page teleport buttons
     if (infoTab != TAB_FLOOR) return;                  // mining taps only on the Floor page
     if (kDown & KEY_TOUCH) {
         if (touchCell(touch, &cx, &cy) && cx < COLS && cy < ROWS) {
@@ -6648,7 +6622,7 @@ static void update3dWorld(void) {
     int pf = c3PlayerFloor(&g3);                       // walked into a brand-new floor: show its name
     // Once and only once per floor: only the floor you're digging (floorNum) can pop it, and only
     // the first time you reach it. Walking back through old floors, leaving town, switching worlds,
-    // teleporting or redigging after a boss never shows it again.
+    // walking off or redigging after a boss never shows it again.
     if (pf != floor3Shown) {
         if (pf > 0 && pf == floorNum && pf > floorBannered[curCave]) {
             floorBannered[curCave] = pf;
@@ -10345,19 +10319,13 @@ static void drawHomePage(void) {
     if (n == 0) { uiIcon(UI_IC_PICK, 60, 66, 1.0f, 0.6f); uiText(UI_CENTER, 68, 86, 0.40f, uiCol(UIC_DIM), "Empty. Go dig!"); }
     if (n) uiText(UI_LEFT, 8, 113, 0.36f, uiCol(UIC_GOOD), "Worth $%s", moneyStr(sellTotal()));
 
-    // teleport: to the plaza / to the floor you're digging
-    uiCard(138, 25, 131, 104, "Teleport", UI_IC_DOOR, false);
-    for (int i = 0; i < 2; i++) {
-        bool ok = i == 0 ? tpPlazaOk() : tpFloorOk();
-        char l[32];
-        if (ok && i)                             snprintf(l, sizeof l, "To Floor %d", floorNum);
-        else if (ok)                             snprintf(l, sizeof l, "To the Plaza");
-        else if (!teleportOk())                  snprintf(l, sizeof l, "Not from here");
-        else if (i == 0)                         snprintf(l, sizeof l, "You're in town");
-        else                                     snprintf(l, sizeof l, "You're at floor %d", floorNum);
-        uiButton(TP_BTN_X, i == 0 ? TP_PLAZA_Y : TP_FLOOR_Y, TP_BTN_W, TP_BTN_H, l, i ? UI_IC_STAIRS : UI_IC_HOUSE, ok ? UIB_IDLE : UIB_OFF);
-    }
-    // one line about this floor under the buttons
+    // the floor you're digging, and the cart that takes you there
+    char fl[24];
+    snprintf(fl, sizeof fl, "Floor %d", floorNum);
+    uiCard(138, 25, 131, 104, fl, UI_IC_STAIRS, false);
+    uiIcon(UI_IC_CART, 146, 52, 2.0f, 1.0f);
+    uiTextWrap(184, 50, 82, 0.36f, 13, uiCol(UIC_TEXT), 3, c3p.riding ? "Riding the rails" : c3CanRide(&g3) ? "Press X to ride the cart" : "Cart: press X by the rails");
+    // one line about this floor under it
     float lx = 144;
     if (bossActive) {
         int secs = (bossClock + 59) / 60;
@@ -10938,18 +10906,6 @@ static int  pauseSel;
 static int  pauseAsk;                    // PA_TITLE / PA_QUIT while "Are you sure?" is up, else PA_NONE
 static bool pauseYes;                    // the highlighted answer (starts on No)
 enum { PA_NONE, PA_RESUME, PA_SETTINGS, PA_TITLE, PA_QUIT, NUM_PAUSE };
-// Teleport (Home tab buttons): in the cave -> the plaza; in town -> in front of the floor you're digging.
-// Not from a room (Shop, Rebirth Room), the Mine Cart, or while fishing.
-static bool teleportOk(void) {
-    return scene == SCENE_TOWN && gfx3dReady() && c3Room() == ROOM_NONE && !c3p.riding && !fishView3
-        && fishState != FS_WAIT && fishState != FS_BITE && fishState != FS_REEL;
-}
-static void doTeleport(void) {
-    menu = MENU_NONE; invOpen = false;
-    if (c3InCave()) { c3ResetPlayer(); setToast("Teleported to the plaza"); }
-    else            { c3PlaceAtFace(&g3); setToast("Teleported to floor %d", floorNum); }
-    saveDirty = true;
-}
 static const char* pauseLabel(int item) {
     switch (item) {
     case PA_RESUME:   return "Resume";
