@@ -21,7 +21,7 @@ static int  flash;                 // frames of the "Back to the defaults" note
 static int  arm;                   // Reset pressed once: frames left to press it again
 static int  openT;                 // frames since the tab opened (rows slide in)
 
-enum { ST_CAMERA, ST_LOOK, ST_INVERT, ST_BOB, ST_SHAKE, ST_BRIGHT, ST_COLOR, ST_DEPTH, ST_DETAIL, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_FPS, ST_MUSIC, ST_SFX,
+enum { ST_CAMERA, ST_LOOK, ST_INVERT, ST_BOB, ST_SHAKE, ST_BRIGHT, ST_COLOR, ST_DEPTH, ST_DETAIL, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_CROSSCOL, ST_FPS, ST_MUSIC, ST_SFX,
 #if DEBUG_CHEATS
        ST_LAGAUTO, ST_LAGSAVE,
 #endif
@@ -40,6 +40,7 @@ static const struct { const char* name; int icon; const char* help; } ROW[NUM_ST
     [ST_NAMES]    = { "Building names", UI_IC_SIGN, "Names floating over the buildings in town." },
     [ST_POPS]     = { "Ore pop-ups", UI_IC_POPS, "\"+1 Coal\" floating up when a block breaks." },
     [ST_CROSS]    = { "Crosshair", UI_IC_AIM, "The aiming cross in the cave." },
+    [ST_CROSSCOL] = { "Crosshair color", UI_IC_AIM, "Classic is white and turns gold on a block. Other colors light up on a block." },
     [ST_FPS]      = { "Show FPS", UI_IC_METER, "Frames per second and how long each frame takes (CPU / GPU), top right." },
 #if DEBUG_CHEATS
     [ST_LAGSAVE]  = { "Save lag log", UI_IC_SCROLL, "Saves what the last 20 seconds were spent on. It goes to 3ds/MinersHaven3D/lag-logs on the SD card." },
@@ -64,12 +65,25 @@ static const char* const PAGE_NAME[NUM_PAGES] = { "Camera", "Picture", "Screen",
 static const s8 PAGE[NUM_PAGES][ROWS_MAX + 1] = {
     [PG_CAMERA]   = { ST_CAMERA, ST_LOOK, ST_INVERT, ST_BOB, ST_SHAKE, -1 },
     [PG_PICTURE]  = { ST_BRIGHT, ST_COLOR, ST_DEPTH, ST_DETAIL, -1 },
-    [PG_SCREEN]   = { ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, -1 },
+    [PG_SCREEN]   = { ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_CROSSCOL, -1 },
     [PG_SOUND]    = { ST_MUSIC, ST_SFX, -1 },
     [PG_CONTROLS] = { -1 },        // the actions in controls.h
 #if DEBUG_CHEATS
     [PG_DEBUG]    = { ST_FPS, ST_LAGSAVE, ST_LAGAUTO, -1 },
 #endif
+};
+// Crosshair colors: away from a block / aiming at one
+static const struct { const char* name; u8 idle[3], on[3]; } CROSS[NUM_CROSS_COLORS] = {
+    { "Classic", { 230, 230, 230 }, { 255, 215,  90 } },
+    { "White",   { 190, 190, 190 }, { 255, 255, 255 } },
+    { "Red",     { 190,  50,  46 }, { 255,  70,  64 } },
+    { "Orange",  { 190, 104,  30 }, { 255, 146,  44 } },
+    { "Yellow",  { 190, 176,  40 }, { 255, 240,  60 } },
+    { "Green",   {  56, 170,  60 }, {  90, 255,  96 } },
+    { "Cyan",    {  46, 166, 180 }, {  80, 240, 255 } },
+    { "Blue",    {  58, 100, 200 }, {  90, 150, 255 } },
+    { "Purple",  { 132,  72, 190 }, { 186, 110, 255 } },
+    { "Pink",    { 190,  78, 140 }, { 255, 116, 196 } },
 };
 static int first;                  // Controls tab: the top row in view
 static int waitBtn;                // frames left to press the new button for the picked action (0 = not waiting)
@@ -84,7 +98,7 @@ static int rowsOn(int p) {
 static int current(void) { int n = rowsOn(page); return sel >= n ? ST_DEFAULTS : page == PG_CONTROLS ? ST_BUTTON : PAGE[page][sel]; }
 
 static void defaults(Settings* s) {
-    s->showControls = true; s->showNames = true; s->showPops = true; s->crosshair = true; s->shake = true;
+    s->showControls = true; s->showNames = true; s->showPops = true; s->crosshair = true; s->crossColor = 0; s->shake = true;
     s->invertY = false; s->lookSpeed = 3; s->depthPct = 100; s->musicVol = 8; s->sfxVol = 10;
     s->showFps = false; s->thirdPerson = true;
 #if DEBUG_CHEATS
@@ -110,6 +124,7 @@ void settingsInit(void) {
         else if (!strcmp(key, "names")) gSettings.showNames = v != 0;
         else if (!strcmp(key, "pops")) gSettings.showPops = v != 0;
         else if (!strcmp(key, "crosshair")) gSettings.crosshair = v != 0;
+        else if (!strcmp(key, "crosscolor")) gSettings.crossColor = clampi(v, 0, NUM_CROSS_COLORS - 1);
         else if (!strcmp(key, "shake")) gSettings.shake = v != 0;
         else if (!strcmp(key, "invert")) gSettings.invertY = v != 0;
         else if (!strcmp(key, "look")) gSettings.lookSpeed = clampi(v, 1, 5);
@@ -143,6 +158,7 @@ void settingsSave(void) {
 #if DEBUG_CHEATS
     fprintf(f, "lagauto=%d\n", lagAuto);
 #endif
+    fprintf(f, "crosscolor=%d\n", s->crossColor);
     fprintf(f, "bob=%d\nbright=%d\ncolor=%d\n", s->headBob, s->bright, s->color);
     for (int i = 0; i < NUM_CTL; i++) fprintf(f, "ctl%d=%d\n", i, controlsGet(i));
     fclose(f);
@@ -217,6 +233,7 @@ static bool change(int row, int dir) {
     case ST_LAGSAVE: return lagSave();
 #endif
     case ST_DETAIL: before = s->detail;   s->detail = clampi(s->detail + dir, 0, 2); return before != s->detail;
+    case ST_CROSSCOL: s->crossColor = (s->crossColor + dir + NUM_CROSS_COLORS) % NUM_CROSS_COLORS; return true;   // goes round
     case ST_DEFAULTS:
         if (page == PG_CONTROLS) { controlsDefaults(); swapped = -1; } else defaults(s);
         flash = 90;
@@ -290,6 +307,14 @@ void settingsInput(u32 kDown, u32 kHeld, touchPosition t, void (*sfx)(int)) {
 }
 
 // ---- drawing ----
+void settingsDrawCrosshair(float x, float y, float k, bool onBlock) {
+    const u8* c = onBlock ? CROSS[gSettings.crossColor].on : CROSS[gSettings.crossColor].idle;
+    u32 edge = C2D_Color32(0, 0, 0, 160), col = C2D_Color32(c[0], c[1], c[2], 255);
+    C2D_DrawRectSolid(x - 6 * k, y - k, 0, 4 * k, 2 * k, edge); C2D_DrawRectSolid(x + 2 * k, y - k, 0, 4 * k, 2 * k, edge);
+    C2D_DrawRectSolid(x - k, y - 6 * k, 0, 2 * k, 4 * k, edge); C2D_DrawRectSolid(x - k, y + 2 * k, 0, 2 * k, 4 * k, edge);
+    C2D_DrawRectSolid(x - 5 * k, y - 0.5f * k, 0, 3 * k, k, col); C2D_DrawRectSolid(x + 2 * k, y - 0.5f * k, 0, 3 * k, k, col);
+    C2D_DrawRectSolid(x - 0.5f * k, y - 5 * k, 0, k, 3 * k, col); C2D_DrawRectSolid(x - 0.5f * k, y + 2 * k, 0, k, 3 * k, col);
+}
 static void valueText(int row, char* out, size_t n) {
     bool* b = boolOf(row);
     const Settings* s = &gSettings;
@@ -306,6 +331,7 @@ static void valueText(int row, char* out, size_t n) {
     case ST_LAGSAVE: snprintf(out, n, "%s", lagStatus()); break;
 #endif
     case ST_DETAIL: { static const char* const D[3] = { "Low", "Medium", "High" }; snprintf(out, n, "%s", D[s->detail < 0 ? 0 : s->detail > 2 ? 2 : s->detail]); break; }
+    case ST_CROSSCOL: snprintf(out, n, "%s", CROSS[s->crossColor].name); break;
     default:       out[0] = 0; break;
     }
 }
@@ -347,7 +373,8 @@ void settingsDrawTop(void) {
     if (st == ST_BUTTON) { drawTopButton(); return; }
     uiGlow(84, 118, 92, uiCol(UIC_GLOW), 0.32f);
     uiSocket(34, 68, 100);
-    uiIcon(ROW[st].icon, 52, 86 + floorf(sinf(uiFrame() * 0.05f) * 2), 4.0f, b && st != ST_CAMERA && !*b ? 0.35f : 1.0f);
+    if (st == ST_CROSSCOL) settingsDrawCrosshair(84, 118, 6, uiFrame() % 120 >= 60);   // takes turns: away from a block, on one
+    else uiIcon(ROW[st].icon, 52, 86 + floorf(sinf(uiFrame() * 0.05f) * 2), 4.0f, b && st != ST_CAMERA && !*b ? 0.35f : 1.0f);
     uiTitle(UI_LEFT, 152, 52, 0, ROW[st].name);
     if (isSlider(st)) {
         uiBar(153, 86, 150, sliderPos(st), uiCol(UIC_GLOW));
@@ -394,7 +421,8 @@ void settingsDrawBottom(void) {
         float x = ROW_X + uiSlideIn(openT - i * 2, 10, 300), y = ROW_Y0 + i * ROW_H, cx = x + CTL_X - ROW_X;
         char v[16];
         valueText(st, v, sizeof v);
-        uiIcon(ROW[st].icon, x + 7, y + 3, 1.0f, 1.0f);
+        if (st == ST_CROSSCOL) settingsDrawCrosshair(x + 15, y + 11, 1.5f, true);
+        else uiIcon(ROW[st].icon, x + 7, y + 3, 1.0f, 1.0f);
         uiText(UI_LEFT, x + 30, y + 4, 0.46f, on ? C2D_Color32(255, 255, 255, 255) : uiCol(UIC_TEXT), "%s", ROW[st].name);
         if (isSlider(st)) {
             uiSlider(cx, y + 1, SLIDE_W, sliderPos(st), on);

@@ -18,6 +18,7 @@ typedef struct {
     bool showNames;         // building names floating over the town
     bool showPops;          // "+1 Coal" when a block breaks
     bool crosshair;
+    int  crossColor;        // which crosshair color: 0 .. NUM_CROSS_COLORS - 1 (0 = Classic, white that turns gold on a block)
     bool shake;             // screen shake on crits and boss hits
     bool invertY;           // look up/down reversed
     int  lookSpeed;         // 1 .. 5 (3 = normal)
@@ -34,6 +35,7 @@ typedef struct {
 } Settings;                 // (your own buttons are in controls.h, saved in the same file)
 
 extern Settings gSettings;
+#define NUM_CROSS_COLORS 10
 
 void settingsInit(void);
 void settingsSave(void);
@@ -42,5 +44,6 @@ bool settingsActive(void);
 void settingsInput(u32 kDown, u32 kHeld, touchPosition t, void (*sfx)(int));
 void settingsDrawTop(void);
 void settingsDrawBottom(void);
+void settingsDrawCrosshair(float x, float y, float scale, bool onBlock);   // in the player's color; the cave uses scale 1
 
 #endif

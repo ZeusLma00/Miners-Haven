@@ -15,6 +15,7 @@ with a local model, branches `hermes/*`).
 | Lag log: a Debug tab in Settings that saves what every frame was spent on (debug builds) | claude | `claude/project-thread-wujypy` | `laglog.c/.h` (new), `settings.c`, `main.c`, `cave3d.c`, `gfx3d.c` | Dec 24 |
 | V1.8.3: refresh of all 45 cave types (walls, animations, glints) | claude | `claude/project-thread-rhr8be` | `blockart.c`, `blockart_data.c`, `wall3d.c`, `tools/cavefinish.py`, `tools/cavewalls.py`, `tools/blockart_gen.py` | Dec 24 |
 | V1.8.3: 2 FPS in the plaza (the town was rebuilt every frame when memory was too broken up) | claude | claude/project-thread-1lemse | mesh3d.c, cave3d.c | Dec 24 |
+| Crosshair color setting (V1.8.3) | claude | claude/project-thread-9oaroc | settings.c/.h, main.c (crosshair drawing) | Dec 24 2026 |
 
 ## Up next (unclaimed)
 
