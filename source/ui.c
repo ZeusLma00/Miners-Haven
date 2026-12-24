@@ -43,11 +43,41 @@ static bool load(int s) {
     ready[s] = 1;
     return true;
 }
-void uiInit(void) { load(SHARED); load(UI_HAVEN); }     // the other worlds' sheets load when a menu first wears them
+// ---- finished panels ----
+// A box is put together from up to 240 little pieces of a sheet, and every piece costs as much to
+// draw as a whole picture. So each size of box is put together once, in this texture, and drawn
+// from there as one picture: the same pixels. No room (or no memory): drawn piece by piece.
+#define PANEL_W 512
+#define PANEL_H 512
+#define PANELS 160
+#define PANEL_BUDGET 12000                 // pixels put together in a frame (a menu full of new boxes: over a few frames)
+#define PANEL_WAIT 3                       // frames before the texture is used again after it was full
+typedef struct { short s, sx, sy, w, h, cx, cy, x, y; } Panel;
+static C3D_Tex panelTex;
+static bool    panelOk;
+static Panel   panels[PANELS];
+static int     nPanels, shelfX, shelfY, shelfH, panelWait, panelWork;
+static struct { unsigned key; int frame; } asked[32];   // sizes asked for lately: one that lasts is worth keeping, a box that is growing isn't
+
+void uiInit(void) {                        // the other worlds' sheets load when a menu first wears them
+    load(SHARED); load(UI_HAVEN);
+    panelOk = C3D_TexInit(&panelTex, PANEL_W, PANEL_H, GPU_RGBA8);
+    if (panelOk) {
+        C3D_TexSetFilter(&panelTex, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(&panelTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    }
+}
 void uiExit(void) {
+    if (panelOk) C3D_TexDelete(&panelTex);
+    panelOk = false; nPanels = shelfX = shelfY = shelfH = panelWait = 0;
     for (int s = 0; s < 6; s++) { if (ready[s] > 0) C3D_TexDelete(&tex[s]); ready[s] = 0; }
 }
-void uiTick(void) { frame++; }
+void uiTick(void) {
+    frame++;
+    panelWork = 0;
+    // full: start over, once the GPU is done with the frames that still show the old panels
+    if (panelWait > 0 && --panelWait == 0) nPanels = shelfX = shelfY = shelfH = 0;
+}
 int  uiFrame(void) { return frame; }
 void uiSetTheme(int w) { theme = w < 0 || w >= UI_THEMES ? 0 : w; }
 int  uiTheme(void) { return theme; }
@@ -92,12 +122,68 @@ static void tile(int s, int sx, int sy, int sw, int sh, float x, float y, int w,
         for (int i = 0; i < w; i += sw)
             blit(s, sx, sy, w - i < sw ? w - i : sw, h - j < sh ? h - j : sh, x + i, y + j, 1.0f, color);
 }
+static u32 texAt(int W, int x, int y) {    // where a pixel is in a texture (8x8 tiles in Morton order)
+    return ((u32)((y >> 3) * (W >> 3) + (x >> 3)) << 6)
+         + ((x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3));
+}
+// The finished box of this size (NULL: draw it from its pieces)
+static const Panel* panel(int s, const UiRect* r, int w, int h, int cx, int cy) {
+    if (!panelOk || panelWait > 0 || w > PANEL_W || h > PANEL_H || r->w <= 2 * cx || r->h < 2 * cy || (r->h == 2 * cy && h > r->h)) return NULL;
+    for (int i = 0; i < nPanels; i++) {
+        const Panel* p = &panels[i];
+        if (p->w == w && p->h == h && p->sx == r->x && p->sy == r->y && p->s == s && p->cx == cx && p->cy == cy) return p;
+    }
+    unsigned key = ((((unsigned)w * 521u + h) * 521u + r->x) * 521u + r->y) * 13u + s;
+    int k = 0;
+    for (int i = 0; i < 32; i++) {
+        if (asked[i].key == key) { k = i; break; }
+        if (asked[i].frame < asked[k].frame) k = i;                       // (not there: the oldest makes room)
+    }
+    if (asked[k].key != key || asked[k].frame == frame || frame - asked[k].frame > 60) {   // the first time
+        asked[k].key = key; asked[k].frame = frame;
+        return NULL;
+    }
+    if (panelWork > 0 && panelWork + w * h > PANEL_BUDGET) return NULL;    // next frame
+    panelWork += w * h;
+    if (shelfX + w > PANEL_W) { shelfY += shelfH; shelfX = shelfH = 0; }
+    if (nPanels >= PANELS || shelfY + h > PANEL_H) { panelWait = PANEL_WAIT; return NULL; }
+    Panel* p = &panels[nPanels++];
+    *p = (Panel){ s, r->x, r->y, w, h, cx, cy, shelfX, shelfY };
+    shelfX += w; if (h > shelfH) shelfH = h;
+    const u32* src = (const u32*)tex[s].data;
+    u32* dst = (u32*)panelTex.data;
+    const int W = s == SHARED ? UI_SHARED_W : UI_THEME_W, mw = r->w - 2 * cx, mh = r->h - 2 * cy;
+    static u32 to[PANEL_W], from[PANEL_W];                                // a column's part of texAt (its row's part is added)
+    for (int i = 0; i < w; i++) {
+        to[i] = texAt(PANEL_W, p->x + i, 0);
+        from[i] = texAt(W, r->x + (i < cx ? i : i >= w - cx ? r->w - (w - i) : cx + (i - cx) % mw), 0);
+    }
+    for (int j = 0; j < h; j++) {
+        int sy = j < cy ? j : j >= h - cy ? r->h - (h - j) : cy + (j - cy) % mh;
+        u32 *d = dst + texAt(PANEL_W, 0, p->y + j);
+        const u32* f = src + texAt(W, 0, r->y + sy);
+        for (int i = 0; i < w; i++) d[to[i]] = f[from[i]];
+    }
+    int t0 = p->y >> 3, t1 = (p->y + h + 7) >> 3;                          // whole rows of tiles
+    GSPGPU_FlushDataCache(dst + t0 * PANEL_W * 8, (t1 - t0) * PANEL_W * 8 * 4);
+    return p;
+}
 // A piece as a box of any size: corners cx x cy stay, the edges and the middle repeat
 static void nineOf(int s, const UiRect* r, float x, float y, float fw, float fh, int cx, int cy, u32 color) {
     int w = (int)(fw + 0.5f), h = (int)(fh + 0.5f);
     x = floorf(x + 0.5f); y = floorf(y + 0.5f);
     if (h < 2 * cy) cy = h / 2;
     if (w < 2 * cx) cx = w / 2;
+    if (w <= 0 || h <= 0 || ready[s] <= 0) return;
+    const Panel* p = panel(s, r, w, h, cx, cy);
+    if (p) {
+        Tex3DS_SubTexture t = { (u16)w, (u16)h, p->x / (float)PANEL_W, 1.0f - p->y / (float)PANEL_H,
+                                (p->x + w) / (float)PANEL_W, 1.0f - (p->y + h) / (float)PANEL_H };
+        C2D_ImageTint tint;
+        C2D_PlainImageTint(&tint, color, 1.0f);
+        C2D_DrawImageAt((C2D_Image){ &panelTex, &t }, x, y, 0.0f, &tint, 1.0f, 1.0f);
+        return;
+    }
     int mw = r->w - 2 * cx, mh = r->h - 2 * cy, iw = w - 2 * cx, ih = h - 2 * cy;
     for (int j = 0; j < 3; j++) {
         int sy = j == 0 ? 0 : j == 1 ? cy : r->h - cy, sh = j == 1 ? mh : cy;

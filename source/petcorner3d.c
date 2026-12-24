@@ -300,27 +300,40 @@ static void put(VoxXf xf, float vs, float ox, float oy, float oz) {
 }
 // ---- parts that move: their own quads, drawn every frame ----
 enum { D_GATE, D_A, D_B, D_C, D_D, NUM_D };
-static struct { int q0, n; } dyn[NUM_D];
+static struct { int q0, n; float r; } dyn[NUM_D];            // r: how far it reaches from its middle
 static void dynBegin(int d) { curLod = -1; dyn[d].q0 = nPq; }
-static void dynEnd(int d) { dyn[d].n = nPq - dyn[d].q0; curLod = MESH_ST_ALL; }
+static void dynEnd(int d) {
+    dyn[d].n = nPq - dyn[d].q0; curLod = MESH_ST_ALL;
+    float r2 = 0;
+    for (int i = dyn[d].q0; i < nPq; i++) for (int j = 0; j < 4; j++) {
+        const float* p = pq[i].p[j];
+        r2 = fmaxf(r2, p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+    }
+    dyn[d].r = sqrtf(r2);
+}
 static const float* EYE;
 static bool NIGHT;
 static void drawDyn(int d, VoxXf xf) {
-    float l[3], nl[3];
-    c3pLight(xf.t[0], xf.t[1], xf.t[2], 1.0f, l);
-    for (int i = 0; i < 3; i++) nl[i] = l[i];
+    const float r = dyn[d].r, *M = xf.m, *T = xf.t;
+    int view = meshBoxView(T[0] - r, T[1] - r, T[2] - r, T[0] + r, T[1] + r, T[2] + r);
+    if (!view) return;
+    float l[3], tint[2][3], e[3], s2 = M[0] * M[0] + M[3] * M[3] + M[6] * M[6];
+    c3pLight(T[0], T[1], T[2], 1.0f, l);
+    for (int i = 0; i < 3; i++) {
+        tint[0][i] = l[i] / 127.0f; tint[1][i] = 1.0f / 127.0f;
+        e[i] = M[i] * (EYE[0] - T[0]) + M[i + 3] * (EYE[1] - T[1]) + M[i + 6] * (EYE[2] - T[2]);      // the camera as the part sees it
+    }
     for (int i = dyn[d].q0; i < dyn[d].q0 + dyn[d].n; i++) {
         const PQ* q = &pq[i];
-        float n[3] = { q->n[0] / 127.0f, q->n[1] / 127.0f, q->n[2] / 127.0f }, wn[3], p[4][3], c[4][3];
-        for (int e = 0; e < 3; e++) wn[e] = xf.m[e * 3] * n[0] + xf.m[e * 3 + 1] * n[1] + xf.m[e * 3 + 2] * n[2];
-        voxXfApply(&xf, q->p[0], p[0]);
-        if ((EYE[0] - p[0][0]) * wn[0] + (EYE[1] - p[0][1]) * wn[1] + (EYE[2] - p[0][2]) * wn[2] <= 0) continue;
-        bool glow = q->kind == K_GLOW || (q->kind == K_NIGHT && NIGHT);
+        const float* o = q->p[0];
+        if ((e[0] - s2 * o[0]) * q->n[0] + (e[1] - s2 * o[1]) * q->n[1] + (e[2] - s2 * o[2]) * q->n[2] <= 0) continue;   // turned away
+        float p[4][3], c[4][3];
+        const float* k = tint[q->kind == K_GLOW || (q->kind == K_NIGHT && NIGHT)];
         for (int j = 0; j < 4; j++) {
-            if (j) voxXfApply(&xf, q->p[j], p[j]);
-            for (int e = 0; e < 3; e++) c[j][e] = (q->kind == K_NIGHT && NIGHT ? q->night[e] : q->rgb[j][e]) / 127.0f * (glow ? 1.0f : nl[e]);
+            voxXfApply(&xf, q->p[j], p[j]);
+            for (int g = 0; g < 3; g++) c[j][g] = (q->kind == K_NIGHT && NIGHT ? q->night[g] : q->rgb[j][g]) * k[g];
         }
-        meshQuadC(q->tex, p, q->uv, c);
+        if (view == 1) meshQuadSeen(q->tex, p, q->uv, c); else meshQuadC(q->tex, p, q->uv, c);
     }
 }
 

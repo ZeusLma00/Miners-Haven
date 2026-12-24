@@ -3587,8 +3587,9 @@ void sceneryWorldColors(SceneryColors* c) {
 static float s3Yaw, s3Pitch, s3Dx, s3F, s3Fx;
 
 // direction -> top-screen pixel (false if behind you or far off screen)
+static float s3Cy, s3Sy, s3Cp, s3Sp;                   // the camera's turn (drawSky3D)
 static bool skyDir(const float d[3], float* sx, float* sy) {
-    float cy = cosf(-s3Yaw), syw = sinf(-s3Yaw), cp = cosf(-s3Pitch), sp = sinf(-s3Pitch);
+    const float cy = s3Cy, syw = s3Sy, cp = s3Cp, sp = s3Sp;
     float x1 = cy * d[0] + syw * d[2], z1 = -syw * d[0] + cy * d[2];
     float y2 = cp * d[1] - sp * z1, z2 = sp * d[1] + cp * z1;
     if (z2 > -0.08f) return false;
@@ -3596,9 +3597,17 @@ static bool skyDir(const float d[3], float* sx, float* sy) {
     *sy = (1.0f - (y2 * s3F / -z2 * 0.5f + 0.5f)) * 240.0f;
     return *sx > -140 && *sx < 540 && *sy > -100 && *sy < 340;
 }
+// The sky asks for hundreds of directions a frame: sines from a table, a point per degree, and a
+// straight line in between (at most 0.01 pixel off)
+static float DEGS[451];
+static float degSin(float d) {                       // d = 0 .. 449
+    int i = (int)d;
+    return DEGS[i] + (DEGS[i + 1] - DEGS[i]) * (d - i);
+}
+static float turn360(float d) { d -= (float)(int)(d * (1.0f / 360.0f)) * 360.0f; return d < 0 ? d + 360.0f : d; }
 static bool skyAt(float azDeg, float elDeg, float* sx, float* sy) {
-    float az = azDeg * (float)M_PI / 180.0f, el = elDeg * (float)M_PI / 180.0f;
-    float d[3] = { sinf(az) * cosf(el), sinf(el), -cosf(az) * cosf(el) };
+    float az = turn360(azDeg), el = turn360(elDeg), ce = degSin(el + 90.0f);
+    float d[3] = { degSin(az) * ce, degSin(el), -degSin(az + 90.0f) * ce };
     return skyDir(d, sx, sy);
 }
 
@@ -4045,6 +4054,8 @@ void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
     s3Yaw = yaw; s3Pitch = pitch; s3Dx = eyeDX;
     s3F = 1.0f / tanf(62.0f * (float)M_PI / 360.0f);           // C3_FOVY_DEG
     s3Fx = s3F / (400.0f / 240.0f);
+    s3Cy = cosf(-yaw); s3Sy = sinf(-yaw); s3Cp = cosf(-pitch); s3Sp = sinf(-pitch);
+    if (DEGS[90] == 0.0f) for (int i = 0; i <= 450; i++) DEGS[i] = sinf(i * (float)M_PI / 180.0f);
     float n = night();
     float sx, sy;
 
