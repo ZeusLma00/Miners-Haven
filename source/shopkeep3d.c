@@ -661,7 +661,7 @@ static const char* const FACES[6][8] = {
     { "FFFFFFFF", "FHHHHHHF", "FH....HF", "F.WE.EWF", "FRR..RRF", "F..mm..F", "FFFFFFFF", "Y......Y" },   // Sigrid
     { "CCCCCCCC", "CCCCCCCC", "HwwHHwwH", "gEgggEgg", "...NN...", ".R.mm.R.", "...mm...", "HH....HH" },   // Granny Morel
     { "..SSSS..", "HHHHHHHH", "HHHGGHHH", "H.WE.EWH", "H......H", "H.R..R.H", "H..mm..H", "H......H" },   // Astra
-    { "HHSHHHHH", "BBBBBGBB", "HHSS...H", "H....OOH", "HWE.OLLO", "HR...OOH", "H..mm.RH", "H......H" },   // Opal
+    { "HHHHHSHH", "BBGBBBBB", "H...SSHH", "HOO....H", "OLLO.EWH", "HOO...RH", "HR.mm..H", "H......H" },   // Opal
 };
 const char* const* shopkeep3dFace(int world) { return FACES[world >= SK_OPAL ? 5 : world < 1 || world > 4 ? 1 : world]; }
 bool shopkeep3dFaceColor(int world, char c, unsigned char rgb[3]) {

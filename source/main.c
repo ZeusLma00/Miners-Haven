@@ -793,8 +793,8 @@ enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
        ACH_CAVEFLOOR,                                                        // deepest floor reached IN that world
        ACH_WORLDKEY,                                                         // its final boss beaten (you got its key)
        ACH_MECH,                                                             // hits that used its boss mechanic (param = BM_*)
-       ACH_BIGJOB,
-       ACH_GEMS };                                                         // weekly Big Jobs finished
+       ACH_BIGJOB,                                                           // weekly Big Jobs finished
+       ACH_GEMS };                                                           // Perfect gems cut
 // chase (Dec 11): achievements add at most +50% ore value. The 50% is shared out over the solo
 // achievements; co-op ones count too, so a co-op player reaches 50% sooner.
 #define ACH_BONUS_MAX_PCT     50
@@ -5768,6 +5768,7 @@ static int menuRowCount(void) {
     if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
     if (menu == MENU_FORGE) return pickWorldCount(curCave);                  // the tool wall: the same set
     if (menu == MENU_QUEST) return NUM_QUESTS;
+    if (menu == MENU_GEMS) { int rows[NUM_TYPES]; return gemRows(rows); }
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
     if (menu == MENU_ALCH) return ALCH_ROWS[alchTab];
     if (menu == MENU_MERCHANT) return merchantTab ? NUM_SX : MERCHANT_SLOTS;
@@ -8219,9 +8220,9 @@ static void drawPickTab(void) {
         float x = RX + c++ * cw;
         bool ok = got >= need;
         uiWell(x, 151, cw - 2, 33);
-        uiTextFit(UI_LEFT, x + 5, 151, 0.36f, cw - 10, uiCol(UIC_TEXT), gem ? "%s gem" : "%s", BLOCKS[ore].name);
+        uiTextFit(UI_LEFT, x + 5, 151, 0.36f, cw - 10, uiCol(UIC_TEXT), gem && cells < 3 ? "%s gem" : "%s", BLOCKS[ore].name);
         if (gem) gemIcon(ore, x + 4, 162, 1, 1); else twOreIcon(ore, x + 5, 163);
-        uiText(UI_LEFT, x + 20, 163, 0.36f, uiCol(ok ? UIC_GOOD : UIC_BAD), "%d/%d", got < need ? got : need, need);
+        uiTextFit(UI_LEFT, x + 19, 163, 0.36f, cw - 23, uiCol(ok ? UIC_GOOD : UIC_BAD), "%d/%d", got < need ? got : need, need);
         rect(x + 5, 177, cw - 12, 3, 0, 0, 0, 170);
         rect(x + 5, 177, (cw - 12) * (ok ? 1.0f : (float)got / need), 3, ok ? 110 : 255, ok ? 226 : 170, ok ? 110 : 60, 255);
     }
@@ -10550,8 +10551,38 @@ static int bagPicked(const int* held, int n) {                           // the 
     for (int i = 0; i < n; i++) if (held[i] == bagSel) return i;
     return n > 0 ? (bagPage < bagPages(n) ? bagPage : bagPages(n) - 1) * BAG_SLOTS : -1;
 }
+// The gem pouch: the button next to the title swaps the ore for your Perfect gems (they take no Bag space)
+#define BAG_GEM_X    58
+#define BAG_GEM_W    56
+static bool bagGems;                 // showing the pouch
+static int  bagGemSel;               // the picked gem (an ore type)
+static bool bagGemsKnown(void) { return gemTipSeen || gemIntroSeen || statGems > 0; }     // no button before you've heard of gems
+static int bagGemList(int* out) {    // the gems of the worlds you've opened, in tool order, and any you hold
+    int n = 0;
+    for (int i = 1; i < NUM_PICKS; i++) {
+        int o = PICKS[i].gem[0];
+        bool in = false;
+        for (int k = 0; k < n; k++) in |= out[k] == o;
+        if (!in && PICKS[i].gem[1] > 0 && (gemsCut[o] > 0 || rebirths >= gemWorld(o) || cavesAllCheat)) out[n++] = o;
+    }
+    return n < BAG_SLOTS ? n : BAG_SLOTS;
+}
+static int bagGemPicked(const int* gems, int n) {
+    for (int i = 0; i < n; i++) if (gems[i] == bagGemSel) return i;
+    int nx = nextPickIn(curCave);                         // nothing picked: what your next tool needs
+    for (int i = 0; i < n; i++) if (nx >= 0 && gems[i] == PICKS[nx].gem[0]) return i;
+    return 0;
+}
 static bool bagTouch(touchPosition t) {
     int held[NUM_TYPES], n = heldOres(held, NUM_TYPES);
+    if (bagGemsKnown() && inRect(t, BAG_GEM_X - 6, 0, BAG_GEM_W + 12, 22)) { bagGems = !bagGems; playSfx(SFX_TAB); return true; }
+    if (bagGems && bagGemsKnown()) {
+        int gems[NUM_TYPES], g = bagGemList(gems), cx = (t.px - BAG_X) / BAG_DX, cy = (t.py - BAG_Y) / BAG_DY;
+        if (t.px < BAG_X || t.py < BAG_Y || cx >= BAG_COLS || cy >= BAG_SLOTS / BAG_COLS || cy * BAG_COLS + cx >= g) return false;
+        bagGemSel = gems[cy * BAG_COLS + cx];
+        playSfx(SFX_CURSOR);
+        return true;
+    }
     if (upgradeLevel[UP_CART] > 0 && inRect(t, 0, BAG_CART_Y - 2, RAIL_X, 240 - BAG_CART_Y + 2)) { cartToggle(); return true; }
     if (upgradeLevel[UP_CART] > 0 && n > 0 && inRect(t, 0, BAG_SELL_Y - 4, RAIL_X, BAG_CART_Y - 2 - BAG_SELL_Y + 4)) {
         bagSel = held[bagPicked(held, n)];               // it stays the picked one, whatever the cart sells next
@@ -10571,6 +10602,40 @@ static bool bagTouch(touchPosition t) {
     return true;
 }
 
+static void drawBagGems(void) {
+    int gems[NUM_TYPES], n = bagGemList(gems), sel = bagGemPicked(gems, n), total = 0;
+    for (int t = 0; t < NUM_TYPES; t++) total += gemsCut[t];
+    uiText(UI_RIGHT, RAIL_X - 7, 3, 0.44f, uiCol(UIC_GOLD), "%d Perfect", total);
+    uiTextFit(UI_CENTER, RAIL_X / 2, 24, 0.40f, RAIL_X - 16, uiCol(UIC_DIM), "Your gem pouch takes no Bag space");
+    for (int i = 0; i < BAG_SLOTS; i++) {
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        if (i >= n) { uiWell(x, y, BAG_W, BAG_H); continue; }
+        const BlockInfo* b = &BLOCKS[gems[i]];
+        bool have = gemsCut[gems[i]] > 0;
+        uiRow(x, y, BAG_W, BAG_H, i == sel);
+        if (have) uiGlow(x + 21, y + 16, 22, C2D_Color32((b->r + 255) / 2, (b->g + 255) / 2, (b->b + 255) / 2, 255), 0.55f);
+        drawGem(gems[i], x + 21, y + 15, 11.5f, 7, 0, have ? 1.0f : 0.28f);
+    }
+    for (int i = 0; i < n; i++) {                         // you have / your tools still take, or a tick
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        int want = gemWant(gems[i]), have = gemsCut[gems[i]];
+        if (want + have > 0) uiText(UI_CENTER, x + 21, y + 26, 0.36f, want ? uiCol(UIC_TEXT) : uiCol(UIC_GOOD), "%d/%d", have, want + have);
+        else uiIcon(UI_IC_CHECK, x + 13, y + 24, 1.0f, 1.0f);
+    }
+    uiRow(3, BAG_CARD_Y, RAIL_X - 7, 53, false);
+    if (sel < n) {
+        int t = gems[sel], tool = gemToolFor(t), want = gemWant(t);
+        float y = BAG_CARD_Y + 2, r = RAIL_X - 11;
+        uiSocket(7, BAG_CARD_Y + 5, 43);
+        drawGem(t, 28, BAG_CARD_Y + 26, 16, 7, 0, 1);
+        float w = uiText(UI_RIGHT, r, y, 0.50f, uiCol(UIC_GOLD), "x%d", gemsCut[t]);
+        uiTextFit(UI_LEFT, 56, y, 0.50f, r - w - 62, uiCol(UIC_TITLE), "Perfect %s", BLOCKS[t].name);
+        if (tool >= 0) uiTextFit(UI_LEFT, 56, y + 17, 0.40f, r - 56, uiCol(UIC_TEXT), "%s takes %d", PICKS[tool].name, PICKS[tool].gem[1]);
+        else uiTextFit(UI_LEFT, 56, y + 17, 0.40f, r - 56, uiCol(UIC_GOOD), "You have every tool that takes it");
+        uiTextFit(UI_LEFT, 56, y + 33, 0.36f, r - 56, uiCol(UIC_DIM), want ? "Opal cuts it from %d %s ore" : "Opal pays double for a Perfect one", GEM_ORE, BLOCKS[t].name);
+    }
+    uiTextFit(UI_CENTER, RAIL_X / 2, BAG_CART_Y + 1, 0.40f, RAIL_X - 16, uiCol(UIC_DIM), "Cut gems at the Gem Cutter in town");
+}
 static void drawBagPage(void) {
     int used = backpackCount(), cap = backpackCap();
     bool full = used >= cap;
@@ -10583,6 +10648,10 @@ static void drawBagPage(void) {
 
     // what the bag is worth, how full it is
     infoHead("Bag", UI_IC_BAG);
+    if (bagGemsKnown()) {
+        uiMini(BAG_GEM_X, 3, BAG_GEM_W, 16, "Gems", UI_IC_GEM, bagGems ? UIB_ON : UIB_IDLE);
+        if (bagGems) { drawBagGems(); return; }
+    }
     float w = uiTextFit(UI_RIGHT, RAIL_X - 7, 3, 0.44f, 130, uiCol(UIC_GOOD), "$%s", moneyStr(sellTotal()));
     uiIcon(UI_IC_COIN, floorf(RAIL_X - 7 - w - 19), 2, 1.0f, 1.0f);
     float bw = pages > 1 ? BAG_PAGE_X - 8 : RAIL_X - 8;
@@ -10638,13 +10707,16 @@ static void drawBagPage(void) {
         w = uiText(UI_RIGHT, r, y2, 0.44f, uiCol(UIC_GOOD), "$%s", moneyStr(worth));
         if (cart && locked > 0) uiTextFit(UI_LEFT, 56, y2, 0.40f, r - w - 62, uiCol(UIC_GOLD), "%s held for trade", countStr(locked));
         else uiTextFit(UI_LEFT, 56, y2, 0.40f, r - w - 62, uiCol(UIC_DIM), "$%s each", moneyStr(worthOf(t, 1)));
+        if (gemCuttable(t) && bagGemsKnown()) gemIcon(t, 36, BAG_CARD_Y + 34, 1.0f, 1.0f);           // Opal can cut this one
         float share = sum > 0 ? (float)((double)worth / sum) : 0;
         if (cart) {                                       // does the cart sell this one? Tap to change it
             bool sells = cartSells(t);
             float a = cartOn ? 1.0f : 0.5f, tw = RAIL_X - 39 - 6 - 74;
             uiIcon(sells ? UI_IC_CART : UI_IC_BAG, 55, BAG_SELL_Y + 1, 1.0f, a);
             u32 c = !cartOn ? uiCol(UIC_DIM) : sells ? uiCol(UIC_GOOD) : uiCol(UIC_GOLD);
-            if (!sells && cartRule[t] == CART_AUTO)
+            if (!sells && cartRule[t] == CART_AUTO && PICKS[nextPickIn(curCave)].gem[0] == t)
+                uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, "Cart keeps %d to cut gems", cartToolNeed(t));
+            else if (!sells && cartRule[t] == CART_AUTO)
                 uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, "Cart keeps %d for your %s", cartToolNeed(t), PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
             else uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, sells ? "Cart sells this ore" : "Cart keeps this ore");
             uiSwitch(RAIL_X - 39, BAG_SELL_Y, sells);

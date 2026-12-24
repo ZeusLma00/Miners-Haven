@@ -73,6 +73,8 @@ static bool gemCutStart(int ore) {
     static const float HALF[NUM_CAVES] = { 0.085f, 0.080f, 0.076f, 0.073f, 0.070f };
     memset(&gc, 0, sizeof gc);
     inventory[ore] -= GEM_ORE;
+    int rows[NUM_TYPES], n = gemRows(rows);          // (that can take the last of it off the list)
+    if (menuSel >= n) menuSel = n - 1;
     gc.phase = GC_SWEEP;
     gc.ore = ore;
     gc.sure = gemTry[ore] >= GEM_SURE - 1;

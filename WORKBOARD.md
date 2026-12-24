@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Gem Cutter: Perfect gems in every pickaxe and drill recipe (for V1.8.3) | claude | `claude/project-thread-884h22` | `main.c`, `gemcutter.h`, `gemcut_menu.h`, `bldg3d.c`, `shopkeep3d.c`, `places3d.c`, `cave3d.c`, `sound.c`, `net.h` | Dec 24 |
 
 ## Up next (unclaimed)
 
