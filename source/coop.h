@@ -14,8 +14,8 @@
 //     turns its own damage into that fraction using its own block health. So
 //     every player keeps their own backpack, upgrades, pickaxe, pets, money
 //     and rebirths, and each one's progress really counts.
-//   - Every block that breaks gives EVERY player its ore (each console rolls
-//     its own lucky drops, chests and perks). A full backpack still lets you
+//   - Only the player who breaks a block gets its ore (with their own lucky
+//     drops, chests and perks). A full backpack still lets you
 //     hit blocks to help ("Assist"), you just don't get the ore.
 //   - Co-op extras: Tandem Strikes (hit the same block within half a second
 //     of a teammate = double damage), ore trading on the Co-op tab,

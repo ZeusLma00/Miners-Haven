@@ -273,8 +273,8 @@ static void matePushOut(const C3State* s) {
         if (!t->on || t->riding) continue;
         float dx = c3p.x - t->x, dz = c3p.z - t->z, d = sqrtf(dx * dx + dz * dz);
         if (d >= MATE_GAP) continue;
+        float push = fminf(0.04f, MATE_GAP - d);
         if (d < 0.01f) { float a = 1.3f + 2.1f * m; dx = cosf(a); dz = sinf(a); d = 1.0f; }   // right on top: pick a side
-        float push = fminf(0.04f, MATE_GAP - (d < 0.01f ? 0 : d));
         float nx = c3p.x + dx / d * push, nz = c3p.z + dz / d * push;
         const float r = 0.28f;
         (void)r;

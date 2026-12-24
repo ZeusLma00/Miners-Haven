@@ -1975,8 +1975,7 @@ static bool writeFile(const char* path, const void* data, size_t len) {
     FILE* f = fopen(path, "wb");
     if (!f) return false;
     size_t n = fwrite(data, 1, len, f);
-    fclose(f);
-    return n == len;
+    return fclose(f) == 0 && n == len;              // a full SD card often only shows when the file is closed
 }
 
 // Fills saveBuf with the save text (fast, no SD card access)
@@ -6823,7 +6822,7 @@ static void leaveRoom(void) {
 // Talking to the guide: in co-op everyone has to be in the room (chase's rule)
 static void roomTalk(void) {
     if (coopActive() && !coopAllInScene(2)) {
-        setToast("Waiting for %s to join you in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+        setToast("Rebirth Room: waiting for %s", coopNames(COOP_NAMES_OUT_OF_ROOM));
         playSfx(SFX_DENY);
         return;
     }
@@ -6878,7 +6877,7 @@ static void updateModPick(u32 kDown, touchPosition touch) {
     if (!pick) return;
     if (coopActive() && !coopAllInScene(2)) {
         roomPrompt = PROMPT_NONE;
-        setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+        setToast("Rebirth Room: waiting for %s", coopNames(COOP_NAMES_OUT_OF_ROOM));
         playSfx(SFX_DENY);
         return;
     }
@@ -6922,7 +6921,7 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
         if (yes) {
             if (coopActive() && !coopAllInScene(2)) {          // a teammate walked out while you were deciding
                 roomPrompt = PROMPT_NONE;
-                setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+                setToast("Rebirth Room: waiting for %s", coopNames(COOP_NAMES_OUT_OF_ROOM));
                 playSfx(SFX_DENY);
             } else openModPick();                              // pick this run's modifier, then the rebirth (chase #50)
         }
@@ -11375,7 +11374,7 @@ int main(void) {
     settingsInit();                     // settings.cfg (look speed, volumes, hide controls...)
     resetToNewGame();
     bool slotLoaded = false;
-    updateInit(saveList(SAVE_SOLO, &(int){ 0 }, NULL, 1) + saveList(SAVE_COOP, &(int){ 0 }, NULL, 1) > 0);   // patch notes after an update (update.c)
+    updateInit(saveAny());   // patch notes after an update (update.c)
     openTitle(false);                   // title screen + intro (title.c): shows your last slot's world sky and miner
     saveWorkerStart();
 
