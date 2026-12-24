@@ -247,11 +247,13 @@ static void drawStatsTop(void) {
     fmtNum(v, sizeof v, statBlocks);   statRow(L, B + 24 + 2 * D, W, "Blocks broken", val, "%s", v);
     fmtNum(v, sizeof v, statCrits);    statRow(L, B + 24 + 3 * D, W, "Critical hits", val, "%s", v);
 
+    const float D5 = 11.0f;                                            // five rows here, a little closer together
     statCard(R, B, W, 78, UI_IC_STAR, "Life");
-    statRow(R, B + 24, W, "Rebirths", val, "%d", rebirths);
-    fmtNum(v, sizeof v, statPicks);    statRow(R, B + 24 + D, W, "Tools crafted", val, "%s", v);
-    fmtNum(v, sizeof v, statPotions);  statRow(R, B + 24 + 2 * D, W, "Potions crafted", val, "%s", v);
-    fmtNum(v, sizeof v, statPetBlocks); statRow(R, B + 24 + 3 * D, W, "Mined by pets", val, "%s", v);
+    statRow(R, B + 21, W, "Rebirths", val, "%d", rebirths);
+    fmtNum(v, sizeof v, statPicks);    statRow(R, B + 21 + D5, W, "Tools crafted", val, "%s", v);
+    fmtNum(v, sizeof v, statGems);     statRow(R, B + 21 + 2 * D5, W, "Perfect gems cut", val, "%s", v);
+    fmtNum(v, sizeof v, statPotions);  statRow(R, B + 21 + 3 * D5, W, "Potions crafted", val, "%s", v);
+    fmtNum(v, sizeof v, statPetBlocks); statRow(R, B + 21 + 4 * D5, W, "Mined by pets", val, "%s", v);
 
     // what you carry: the tool in hand, the pets at your side
     const PickInfo* pk = &PICKS[pickTier];
@@ -347,7 +349,7 @@ static void statsTick(u32 kDown, touchPosition t) {
 }
 
 // ===================================================================
-//  Trophy Hall: 72 medals on the shelves of a cabinet, the picked one big on the top screen
+//  Trophy Hall: the medals on the shelves of a cabinet, the picked one big on the top screen
 // ===================================================================
 #define TC_COLS   8
 #define TC_ROWS   4                                 // shelves on the screen
@@ -366,6 +368,7 @@ static int achIcon(int i) {
         [ACH_FISH] = UI_IC_FISH, [ACH_DRIP] = UI_IC_FISH, [ACH_KEYS] = UI_IC_KEY, [ACH_COOP] = UI_IC_COOP,
         [ACH_TRADES] = UI_IC_SCALES, [ACH_LOOKS] = UI_IC_SHIRT, [ACH_QUESTS] = UI_IC_SCROLL, [ACH_TOOL] = UI_IC_PICK,
         [ACH_CAVEFLOOR] = UI_IC_STAIRS, [ACH_WORLDKEY] = UI_IC_KEY, [ACH_MECH] = UI_IC_AIM, [ACH_BIGJOB] = UI_IC_SIGN,
+        [ACH_GEMS] = UI_IC_GEM,
     };
     return IC[ACHS[i].kind];
 }

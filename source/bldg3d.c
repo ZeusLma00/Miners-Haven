@@ -1350,10 +1350,159 @@ static void wardrobe(void) {
 }
 
 // ===================================================================
+//  The Gem Cutter: an open workshop, the big cutting wheel on the left (it turns: bldg3dBuildDynamic),
+//  Opal's counter on the right, a great lit gem over the front
+// ===================================================================
+static const uint8_t GEMC[5][3] = { { 96, 214, 255 }, { 255, 132, 54 }, { 128, 212, 255 }, { 112, 255, 196 }, { 206, 150, 255 } };
+#define WHEEL_A (-1.22f)               // the wheel's middle, in building space
+#define WHEEL_Y 1.24f
+#define WHEEL_D (-0.42f)
+#define WHEEL_R 0.86f
+// A cut gem, table up: r wide, about 1.5 r high, its girdle at y. Lights itself
+static void gemstone(float a, float y, float d, float r, const uint8_t c[3]) {
+    const int N = 6;
+    for (int i = 0; i < N; i++) {
+        float g0 = i * 2 * PI / N, g1 = (i + 1) * 2 * PI / N, s0 = sinf(g0), c0 = cosf(g0), s1 = sinf(g1), c1 = cosf(g1);
+        float up = y + r * 0.42f, dn = y - r * 0.95f, t = r * 0.58f;
+        float crown[4][3] = { { a + s0 * t, up, d + c0 * t }, { a + s1 * t, up, d + c1 * t }, { a + s1 * r, y, d + c1 * r }, { a + s0 * r, y, d + c0 * r } };
+        float pav[4][3] = { { a + s0 * r, y, d + c0 * r }, { a + s1 * r, y, d + c1 * r }, { a, dn, d }, { a, dn, d } };
+        float top[4][3] = { { a, up, d }, { a + s1 * t, up, d + c1 * t }, { a + s0 * t, up, d + c0 * t }, { a, up, d } };
+        static const float K[6] = { 1.0f, 0.74f, 0.88f, 0.66f, 0.94f, 0.80f };
+        for (int k = 0; k < 3; k++) {
+            float f = k == 0 ? K[i] : k == 1 ? K[(i + 2) % 6] * 0.78f : 1.0f, w = k == 0 ? 0.30f * (i % 2 == 0) : k == 2 ? 0.45f : 0;
+            tint((c[0] + (255 - c[0]) * w) * f, (c[1] + (255 - c[1]) * w) * f, (c[2] + (255 - c[2]) * w) * f);
+            GL = true;
+            whole(BT_WHITE, k == 0 ? crown : k == 1 ? pav : top);
+        }
+    }
+    plain();
+}
+static void crystals(float a, float y, float d, float s, int seed) {                           // a rough cluster, growing up
+    for (int i = 0; i < 4; i++) {
+        push(); move(a + (hf(seed + i) - 0.5f) * 0.34f * s, y, d + (hf(seed + i + 9) - 0.5f) * 0.28f * s);
+        turn(2, (hf(seed + i + 5) - 0.5f) * 0.9f); turn(0, (hf(seed + i + 7) - 0.5f) * 0.6f);
+        spike(0, 0, 0, (0.09f + 0.05f * hf(seed + i + 3)) * s, (0.34f + 0.4f * hf(seed + i + 1)) * s, GEMC[W], true);
+        pop();
+    }
+}
+static void gemCutter(void) {
+    const float HW = 2.36f, EY = 2.86f;
+    const uint8_t* gc = GEMC[W];
+    int wall = W == CELESTIAL ? BT_MARBLE : W == HAVEN || W == CRIMSON ? BT_PLASTER : BT_PLANK, roof = W == CRIMSON ? BT_ROOF_M : BT_ROOF_S;
+    boxM(BT_STONE, -2.5f, 0, -3.95f, 2.5f, 0.16f, 0.2f, STD);
+    boxM(BT_PLANK, -2.3f, 0.16f, -1.9f, 2.3f, 0.19f, 0.1f, FT);
+    // the back room
+    boxM(wall, -HW, 0.16f, -3.85f, HW, EY, -1.9f, FB | FL | FR);
+    LAMP = 0.7f;
+    boxM(BT_INNER, -HW, 0.16f, -3.85f, HW, EY, -1.9f, FF);
+    LAMP = 0;
+    boxM(BT_STONE, -HW - 0.05f, 0.16f, -3.9f, HW + 0.05f, 0.66f, -1.87f, FB | FL | FR);
+    for (int s = -1; s <= 1; s += 2) {
+        for (int k = 0; k < 2; k++) boxM(BT_BEAM, s * HW - 0.09f, 0.16f, k ? -1.99f : -3.92f, s * HW + 0.09f, EY, k ? -1.81f : -3.74f, SIDES);
+        at(s * HW, 0, -2.88f, s * PI * 0.5f); window(0, 1.65f, 0, 0.72f, 0.86f, 1, W == HAVEN ? 1 : 0); pop();
+        boxM(wall, s > 0 ? HW - 0.1f : -HW, 0.16f, -1.85f, s > 0 ? HW : -HW + 0.1f, 1.0f, -0.1f, STD);      // low side walls
+        boxM(BT_BEAM2, s * HW - 0.12f, 1.0f, -1.85f, s * HW + 0.12f, 1.08f, -0.1f, STD);
+    }
+    LAMP = 0.75f;
+    door(BT_DOOR_A, 1.42f, 0.19f, -1.9f, 0.86f, 1.75f);
+    for (int r = 0; r < 2; r++) {                              // finished gems on show behind the wheel
+        float y = 1.62f + r * 0.56f;
+        boxM(BT_BEAM2, -2.1f, y - 0.06f, -1.9f, 0.62f, y, -1.6f, FF | FT | FD);
+        nearOnly(true);
+        for (int i = 0; i < 5; i++) gemstone(-1.84f + i * 0.54f, y + 0.15f, -1.74f, 0.11f + 0.03f * hf(i + r * 5), ORE[W][(i + r * 2) % 4]);
+        nearOnly(false);
+    }
+    // the wheel's bench: a trough of water, two uprights that hold the axle
+    boxM(BT_STONE, WHEEL_A - 0.95f, 0.16f, WHEEL_D - 0.34f, WHEEL_A + 0.95f, 0.62f, WHEEL_D + 0.34f, SIDES);
+    boxM(BT_BEAM2, WHEEL_A - 1.0f, 0.62f, WHEEL_D - 0.39f, WHEEL_A + 1.0f, 0.70f, WHEEL_D - 0.20f, STD);
+    boxM(BT_BEAM2, WHEEL_A - 1.0f, 0.62f, WHEEL_D + 0.20f, WHEEL_A + 1.0f, 0.70f, WHEEL_D + 0.39f, STD);
+    tint(gc[0] * 0.55f + 40, gc[1] * 0.55f + 50, gc[2] * 0.55f + 60); GL = night; { float p[4][3] = { { WHEEL_A - 0.93f, 0.63f, WHEEL_D - 0.2f }, { WHEEL_A + 0.93f, 0.63f, WHEEL_D - 0.2f }, { WHEEL_A + 0.93f, 0.63f, WHEEL_D + 0.2f }, { WHEEL_A - 0.93f, 0.63f, WHEEL_D + 0.2f } }; whole(BT_WHITE, p); } plain();
+    for (int k = -1; k <= 1; k += 2) for (int s = -1; s <= 1; s += 2)
+        beam(BT_BEAM, WHEEL_A + s * 0.42f, 0.68f, WHEEL_D + k * 0.26f, WHEEL_A + s * 0.03f, WHEEL_Y + 0.05f, WHEEL_D + k * 0.24f, 0.1f, 0.09f);
+    cbox(L->trim, WHEEL_A - 0.09f, WHEEL_Y - 0.09f, WHEEL_D - 0.32f, WHEEL_A + 0.09f, WHEEL_Y + 0.09f, WHEEL_D + 0.32f, ALLF);
+    // the counter
+    boxM(W == FROST || W == CELESTIAL ? BT_STONE : BT_PLANK, 0.22f, 0.16f, -0.62f, 2.3f, 0.98f, 0.04f, SIDES);
+    for (int i = 0; i < 3; i++) { float a = 0.28f + i * 0.98f; boxM(BT_BEAM, a - 0.06f, 0.16f, 0.04f, a + 0.06f, 0.82f, 0.09f, NOBACK); }
+    beamF(BT_FRIEZE, 0.2f, 0.88f, 2.32f, 0.88f, 0.03f, 0.22f, 0.06f);
+    LAMP = 0.9f;
+    boxM(BT_BEAM2, 0.14f, 0.98f, -0.72f, 2.36f, 1.06f, 0.18f, ALLF);
+    cbox(L->clothA, 0.34f, 1.06f, -0.42f, 1.02f, 1.12f, 0.04f, STD);                           // a cushion with three beauties
+    LAMP = 0;
+    for (int i = 0; i < 3; i++) gemstone(0.48f + i * 0.2f, 1.22f, -0.19f + 0.05f * (i & 1), 0.085f, i == 1 ? gc : ORE[W][i + 1]);
+    LAMP = 0.9f; scales(2.0f, 1.06f, -0.28f); LAMP = 0;
+    // posts and the beam across
+    for (int s = -1; s <= 1; s += 2) postAt(s * 2.32f, 0.0f, 0.16f, EY);
+    if (W != FUNGAL) boxM(BT_BEAM, -2.5f, EY - 0.06f, -0.12f, 2.5f, EY + 0.14f, 0.12f, SIDES | FD);
+    for (int s = -1; s <= 1; s += 2) lantern(s * 1.72f, EY - 0.08f, 0.26f, true);
+    nearOnly(true);                                            // rough stones waiting their turn
+    crate(-2.0f, 0.19f, -1.45f, 0.46f, 0.2f); orePile(-2.0f, 0.65f, -1.45f, 0.4f, 0.4f, 2, 4, 610); barrel(0.45f, -1.5f, 0.9f);
+    nearOnly(false);
+    crystals(-2.75f, 0, 0.1f, 1.2f, 700 + W * 20); crystals(2.72f, 0, -0.5f, 1.0f, 710 + W * 20);
+
+    // the roof, and the gem over the front
+    switch (W) {
+    case CRIMSON: {
+        roofHip(roof, 0, -1.85f, 2.95f, 2.4f, EY + 0.05f, 1.35f, 0.8f, EY + 1.05f, 5, 1.3f);
+        boxM(BT_PLASTER, -1.2f, EY + 0.9f, -2.5f, 1.2f, EY + 1.6f, -1.2f, STD);                 // the furnace on top
+        boxM(BT_TRIM, -1.28f, EY + 1.5f, -2.58f, 1.28f, EY + 1.66f, -1.12f, STD);
+        for (int k = -1; k <= 1; k++) gboxc(gc, 1, true, k * 0.72f - 0.22f, EY + 1.12f, -1.2f, k * 0.72f + 0.22f, EY + 1.38f, -1.17f, FF);
+        chimney(-1.75f, -3.1f, EY, 5.5f, 0.3f);
+        boxM(BT_PLASTER, -0.95f, EY + 0.1f, -0.5f, 0.95f, EY + 1.15f, 0.16f, STD);              // an iron plate with claws round the gem
+        boxM(BT_TRIM, -1.03f, EY + 1.1f, -0.55f, 1.03f, EY + 1.24f, 0.22f, STD);
+        for (int s = -1; s <= 1; s += 2) { beamF(BT_TRIM, s * 0.8f, EY + 0.2f, s * 0.42f, EY + 0.5f, 0.16f, 0.14f, 0.26f); beamF(BT_TRIM, s * 0.8f, EY + 1.05f, s * 0.42f, EY + 0.8f, 0.16f, 0.14f, 0.26f); }
+        for (int i = 0; i < 5; i++) spike(-0.9f + i * 0.45f, EY + 1.24f, -0.16f, 0.09f, 0.4f + 0.16f * (i == 2), L->plank, false);
+        for (int s = -1; s <= 1; s += 2) { push(); move(s * 2.85f, EY + 0.15f, 0.45f); turn(2, -s * 0.5f); spike(0, 0, 0, 0.12f, 0.75f, L->trim, false); pop(); }
+        gemstone(0, EY + 0.76f, 0.40f, 0.50f, gc);
+        break; }
+    case FUNGAL:
+        for (int s = -1; s <= 1; s += 2) postAt(s * 2.1f, -3.6f, 0.1f, EY + 0.3f);
+        cap(roof, 0, EY - 0.05f, -1.75f, 3.45f, 2.3f, 0.80f, 16, 9, 760, true);
+        tintc(L->plaster); disc(BT_PLAIN, 0, EY + 0.32f, -1.75f, 0.88f, 16, 0.80f, false); plain();      // (no stem here: close the hole)
+        crystals(-1.1f, EY + 1.62f, -1.0f, 1.7f, 780); crystals(1.2f, EY + 1.45f, -1.9f, 1.9f, 790);
+        strands(-2.5f, 2.5f, EY - 0.1f, -0.2f, 0.6f);
+        for (int s = -1; s <= 1; s += 2) beam(BT_BEAM2, s * 0.34f, EY + 0.95f, 0.95f, 0, EY + 0.55f, 1.2f, 0.05f, 0.05f);
+        gemstone(0, EY + 0.40f, 1.20f, 0.52f, gc);
+        break;
+    case CELESTIAL: {
+        boxM(BT_MARBLE, -2.6f, EY + 0.1f, -3.95f, 2.6f, EY + 0.46f, 0.26f, STD | FD);
+        boxM(BT_TRIM, -2.68f, EY + 0.44f, -4.02f, 2.68f, EY + 0.56f, 0.34f, STD | FD);
+        RY dm[7], ring[2] = { { 1.8f, 0.24f }, { 1.86f, 0 } };
+        for (int i = 0; i < 7; i++) { float g = i / 6.0f * PI * 0.5f; dm[i].r = 1.7f * sinf(g); dm[i].y = 1.5f * cosf(g); }
+        lathe(BT_MARBLE, 0, EY + 0.56f, -1.85f, ring, 2, 16, 4, 1, PI / 16);
+        lathe(roof, 0, EY + 0.8f, -1.85f, dm, 7, 16, 4, 1, PI / 16);
+        starFinial(0, EY + 2.28f, -1.85f, 0.26f);
+        for (int k = 0; k < 4; k++) spike(k & 1 ? 2.5f : -2.5f, EY + 0.56f, k & 2 ? 0.16f : -3.84f, 0.1f, 0.5f, L->trim, false);
+        Pitch G = { 1.15f, EY + 0.52f, EY + 1.5f, 1.0f };       // a little temple front holds the gem
+        gable(BT_MARBLE, &G, 0, 1.1f, 0.3f, 3, true); roofPitch(roof, &G, 0, -1.0f, 0.42f, 3); barge(BT_TRIM, &G, 0, 0.4f, 2, 0.12f);
+        gemstone(0, EY + 0.92f, 0.56f, 0.46f, gc);
+        break; }
+    default: {                                                 // Haven, Frost: the gable looks at the plaza
+        Pitch P = { 2.92f, EY - 0.04f, 5.15f, W == FROST ? 1.0f : 1.3f };
+        roofPitch(roof, &P, 0, -4.1f, 0.5f, 8);
+        gable(wall, &P, 0, 2.36f, 0.1f, 5, true); gable(wall, &P, 0, 2.36f, -3.85f, 5, false);
+        barge(BT_BEAM2, &P, 0, 0.48f, 5, 0.17f);
+        push(); move(0, 0, -3.6f); turn(1, PI); barge(BT_BEAM2, &P, 0, 0.48f, 5, 0.17f); pop();
+        ridge(W == HAVEN ? BT_BEAM : BT_TRIM, 0, P.yr + 0.05f, -4.15f, 0.58f, 0.16f);
+        if (W == HAVEN) {
+            beamF(BT_BEAM, -1.5f, EY + 0.18f, -0.5f, 4.0f, 0.1f, 0.13f, 0.06f); beamF(BT_BEAM, 1.5f, EY + 0.18f, 0.5f, 4.0f, 0.1f, 0.13f, 0.06f);
+            chimney(1.35f, -3.1f, 3.4f, 5.6f, 0.26f); strands(-2.4f, -1.4f, EY + 0.1f, 0.15f, 0.55f);
+        } else {
+            snowPitch(&P, 0, -4.1f, 0.5f, 7, 0.8f, 820); icicles(-2.4f, 2.4f, EY - 0.06f, 0.14f, 12, 0.32f, 840);
+            crystals(-1.3f, 4.05f, -1.2f, 1.7f, 800); crystals(1.5f, 3.9f, -2.4f, 1.8f, 806);
+        }
+        spike(0, P.yr + 0.06f, 0.5f, 0.08f, 0.45f, L->trim, false);
+        RY hoop[4] = { { 0.84f, 0.06f }, { 0.72f, 0.06f }, { 0.72f, -0.06f }, { 0.84f, -0.06f } };                          // a ring of metal round the gem
+        push(); move(0, 3.78f, 0.2f); turn(0, PI * 0.5f); tintc(L->trim); lathe(BT_PLAIN, 0, 0, 0, hoop, 4, 12, 1, 1, 0); plain(); pop();
+        gemstone(0, 3.90f, 0.42f, 0.60f, gc);
+        break; }
+    }
+}
+
+// ===================================================================
 //  Called by cave3d.c
 // ===================================================================
 static const float SIZE[NUM_BLDG][3] = {                       // the solid part's width, height for the camera, the name's height
-    { 5.6f, 3.6f, 5.4f }, { 5.9f, 5.2f, 5.9f }, { 5.1f, 4.6f, 5.7f }, { 6.6f, 3.9f, 5.7f }, { 5.7f, 3.9f, 5.0f }, { 5.8f, 4.0f, 5.1f }, { 4.4f, 0, 4.7f },
+    { 5.6f, 3.6f, 5.4f }, { 5.9f, 5.2f, 5.9f }, { 5.1f, 4.6f, 5.7f }, { 6.6f, 3.9f, 5.7f }, { 5.7f, 3.9f, 5.0f }, { 5.8f, 4.0f, 5.1f }, { 4.4f, 0, 4.7f }, { 5.1f, 4.4f, 6.35f },
 };
 void bldg3dSize(int b, float* w, float* bodyH, float* labelY) { *w = SIZE[b][0]; *bodyH = SIZE[b][1]; *labelY = SIZE[b][2]; }
 void bldg3dBuild(int b, const C3State* s, float x, float z, int dir) {
@@ -1373,6 +1522,7 @@ void bldg3dBuild(int b, const C3State* s, float x, float z, int dir) {
     case BLDG_QUEST:  board(true); break;
     case BLDG_STATS:  board(false); break;
     case BLDG_WARDROBE: wardrobe(); break;
+    case BLDG_GEMS: gemCutter(); break;
     default: break;
     }
     meshStaticLod(MESH_ST_ALL);
@@ -1390,6 +1540,40 @@ static void smoke(const C3State* s, float x, float y, float z, int seed) {
         puff(x + t * t * 0.9f + 0.12f * sinf(s->frame * 0.02f + i * 2 + seed), y + t * 2.3f, z + 0.1f * cosf(s->frame * 0.017f + i * 3 + seed), (0.45f + 0.95f * t) * k, l * 1.02f, l, l * 1.05f);
     }
 }
+// The Gem Cutter's wheel: turns slowly, fast with sparks while you cut. (gx, gz) = the building's front
+static void gemWheel(const C3State* s, int w, float gx, float gz) {
+    static float ang, speed = 0.012f;
+    static int last;
+    int df = s->frame - last;                                  // (drawn once per eye: it only turns once a frame)
+    last = s->frame;
+    if (df < 0 || df > 4) df = 1;
+    speed += ((s->gemCutting ? 0.30f : 0.012f) - speed) * 0.04f * df;
+    ang = fmodf(ang + speed * df, 2 * PI);
+    const float cx = gx + WHEEL_D, cy = WHEEL_Y, cz = gz - WHEEL_A, R = WHEEL_R;
+    if (!meshBoxView(cx - 0.3f, cy - R, cz - R, cx + 0.3f, cy + R, cz + R)) return;
+    const int N = 12;
+    float lit[3], u = (BLDG_TILE[BT_PLAIN].x + 8.0f) / BLDG_ATLAS, v = 1 - (BLDG_TILE[BT_PLAIN].y + 8.0f) / BLDG_ATLAS;
+    float uv[4][2] = { { u, v }, { u, v }, { u, v }, { u, v } };
+    c3pLight(cx + 0.5f, cy, cz, 1.0f, lit);
+    for (int k = 0; k < 3; k++) if (lit[k] < 0.4f) lit[k] = 0.4f;                              // the lanterns
+    for (int i = 0; i < N; i++) {
+        float a0 = ang + i * 2 * PI / N, a1 = a0 + 2 * PI / N, y0 = sinf(a0), z0 = -cosf(a0), y1 = sinf(a1), z1 = -cosf(a1);
+        for (int part = 0; part < 4; part++) {                 // the face's outer ring (a grit band), its middle, the back, the tread
+            float r0 = part == 1 ? 0.12f : part == 2 ? 0 : 0.62f, r1 = part == 1 ? 0.62f : 1.0f, x = cx + (part == 2 ? -0.08f : 0.08f), k = part == 0 ? (i & 1 ? 0.95f : 0.70f) : part == 1 ? (i % 3 == 0 ? 0.62f : 0.84f) : 0.55f;
+            float c[3];
+            for (int j = 0; j < 3; j++) c[j] = lit[j] * k * (part == 0 ? (GEMC[w][j] * 0.6f + 90) / 255 : BLDG_LOOK[w].stone[j] / 255.0f * 1.12f);
+            float p[4][3] = { { x, cy + y0 * r1 * R, cz + z0 * r1 * R }, { x, cy + y1 * r1 * R, cz + z1 * r1 * R }, { x, cy + y1 * r0 * R, cz + z1 * r0 * R }, { x, cy + y0 * r0 * R, cz + z0 * r0 * R } };
+            if (part == 3) { p[2][0] = p[3][0] = cx - 0.08f; for (int j = 1; j < 3; j++) { p[2][j] = p[1][j]; p[3][j] = p[0][j]; } }
+            meshQuad(TEX_BLDG, p, uv, c);
+        }
+    }
+    float heat = (speed - 0.05f) / 0.25f;
+    if (heat > 0.1f)
+        for (int i = 0; i < 12; i++) {                         // sparks off the rim, over the trough
+            float t = fmodf(s->frame * 0.045f + i * 0.0833f, 1.0f), h = hf(i * 7 + (int)(s->frame * 0.045f + i * 0.0833f));
+            puff(cx + 0.15f + t * (0.2f + 0.5f * h), cy - R * 0.55f + t * (1.0f + h) - 2.0f * t * t, cz + R * 0.72f + t * (0.1f + 0.7f * h), 0.12f * (1 - t) * heat, 1.0f, 0.9f - 0.3f * t, 0.55f - 0.4f * t);
+        }
+}
 void bldg3dBuildDynamic(const C3State* s, const float eye[3]) {
     int w = s->cave < 0 || s->cave > 4 ? 0 : s->cave;
     // (places as in the builders above, turned to the world: cave3d.c PLACED)
@@ -1399,6 +1583,16 @@ void bldg3dBuildDynamic(const C3State* s, const float eye[3]) {
     if (w == 1) smoke(s, sx - 2.9f, 7.7f, sz + 3.3f, 1); else if (w == 3) smoke(s, sx - 3.0f, 8.1f, sz - 1.9f, 1); else if (w != 4) smoke(s, sx - 3.3f, 8.3f, sz + 1.75f, 1);
     if (w == 3) smoke(s, ax - 3.0f, 5.3f, az - 1.7f, 2); else smoke(s, ax - 3.1f, 5.7f, az - 1.6f, 2);
     if (w == 1) smoke(s, mx - 3.1f, 5.9f, mz + 1.7f, 3); else if (w == 0) smoke(s, mx - 3.0f, 5.7f, mz - 1.8f, 3);
+    float gx, gz;
+    if (c3pPlaced(FAC_GEMS, &gx, &gz, &dir)) {
+        float ex = eye[0] - gx, ez = eye[2] - gz;
+        if (ex * ex + ez * ez < 26 * 26) gemWheel(s, w, gx, gz);
+        if (ex * ex + ez * ez < 40 * 40) {                     // a glint on the great gem now and then
+            static const float GY[5] = { 3.8f, 3.6f, 3.8f, 3.2f, 3.76f }, GD[5] = { 0.62f, 0.62f, 0.62f, 1.6f, 0.76f };
+            float t = fmodf(s->frame * 0.008f, 1.0f);
+            if (t < 0.25f) { float b = sinf(t * 4 * PI); puff(gx + GD[w] + 0.1f, GY[w] + 0.16f, gz + 0.14f, 0.34f * b, 1, 1, 1); }
+        }
+    }
     float cx = ax - 0.42f, cz = az - 1.86f, dx = eye[0] - cx, dz = eye[2] - cz;
     static const float BREW[5][3] = { { 0.59f, 0.94f, 0.47f }, { 1.0f, 0.47f, 0.16f }, { 0.47f, 0.86f, 1.0f }, { 0.78f, 0.47f, 1.0f }, { 1.0f, 0.67f, 0.94f } };
     if (dx * dx + dz * dz < 20 * 20 && meshBoxView(cx - 0.6f, 0.6f, cz - 0.6f, cx + 0.6f, 2.0f, cz + 0.6f))

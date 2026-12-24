@@ -507,6 +507,100 @@ static void buildAstra(void) {
 }
 
 // ===================================================================
+//  Opal, the gem cutter in the plaza: the same face in every world, a coat for each
+// ===================================================================
+enum { O_COAT = K_A1, O_COAT2, O_COAT3, O_TRIM, O_APRON, O_APRON2, O_STITCH, O_GLOVE, O_GLOVE2, O_SCARF, O_SCARF2, O_BRASS, O_STEEL, O_BAND, O_CAP,
+       O_LENS = K_G1, O_GEM, O_GEM2, O_STREAK };
+static void buildOpal(int w) {
+    static const unsigned char COAT[5][3] = { { 54, 104, 132 }, { 98, 38, 42 }, { 92, 124, 176 }, { 74, 104, 62 }, { 60, 52, 126 } };
+    static const unsigned char TRIM[5][3] = { { 226, 178, 84 }, { 214, 126, 62 }, { 240, 244, 250 }, { 214, 200, 124 }, { 238, 200, 104 } };
+    static const unsigned char SCARF[5][3] = { { 206, 84, 76 }, { 52, 44, 50 }, { 206, 66, 78 }, { 196, 96, 170 }, { 150, 92, 206 } };
+    static const unsigned char GEM[5][3] = { { 96, 214, 255 }, { 255, 132, 54 }, { 176, 232, 255 }, { 112, 255, 196 }, { 206, 150, 255 } };
+#define OPC(k, C, m, g) pc(k, C[w][0] * (m) / 100, C[w][1] * (m) / 100, C[w][2] * (m) / 100, g)
+    pc(K_SKIN, 196, 138, 104, 0); pc(K_SKIN2, 166, 110, 82, 0); pc(K_BLUSH, 214, 122, 108, 0); pc(K_MOUTH, 128, 58, 56, 0);
+    pc(K_EYE, 40, 84, 92, 0); pc(K_EYEHI, 250, 250, 246, 0); pc(K_BROW, 62, 40, 66, 0);
+    pc(K_HAIR, 78, 50, 88, 0); pc(K_HAIR2, 56, 34, 66, 0); pc(K_HAIR3, 108, 74, 120, 0);
+    OPC(O_COAT, COAT, 100, 0); OPC(O_COAT2, COAT, 74, 0); OPC(O_COAT3, COAT, 122, 0); OPC(O_TRIM, TRIM, 100, 0);
+    pc(O_APRON, 188, 156, 116, 0); pc(O_APRON2, 146, 114, 80, 0); pc(O_STITCH, 232, 208, 164, 0);
+    pc(O_GLOVE, 128, 88, 58, 0); pc(O_GLOVE2, 94, 62, 42, 0); OPC(O_SCARF, SCARF, 100, 0); OPC(O_SCARF2, SCARF, 78, 0);
+    pc(O_BRASS, 218, 172, 84, 0); pc(O_STEEL, 156, 160, 174, 0); OPC(O_BAND, SCARF, 90, 0); pc(O_CAP, 236, 228, 206, 0);
+    OPC(O_LENS, GEM, 100, 1); OPC(O_GEM, GEM, 100, 1); OPC(O_GEM2, GEM, 72, 1); OPC(O_STREAK, GEM, 88, 0);
+#undef OPC
+    pc(K_PANTS, 66, 56, 70, 0); pc(K_BOOT, 60, 42, 36, 0); pc(K_BOOT2, 112, 78, 52, 0);
+
+    // ---- body: a knee-long work coat, a canvas apron full of little tools, a scarf, a gem on a chain ----
+    partBegin(-13, 0, -9, 13, NECK + 3, 8);
+    legs(K_BOOT, K_BOOT2);
+    B(-8, 8, -4, 8, 30, 4, O_COAT);
+    B(-9, 8, -5, 9, 12, 5, O_COAT);                                    // the coat's skirt
+    Rc(-9, 8, -5, 9, 9, 5, O_TRIM);
+    B(-9, 25, -4, 9, 30, 4, O_COAT);                                   // shoulders
+    Rc(-9, 28, -4, -6, 30, 4, O_COAT3); Rc(6, 28, -4, 9, 30, 4, O_COAT3);
+    for (int y = 9; y < 28; y++) { Rc(-8, y, 3, 8, y + 1, 4, (y & 3) ? O_COAT : O_COAT2); }
+    B(-3, 29, -3, 3, 31, 3, K_SKIN);
+    B(-6, 17, -5, 6, 26, -4, O_APRON);                                 // apron: bib + skirt
+    B(-7, 7, -6, 7, 18, -5, O_APRON);
+    for (int x = -7; x < 7; x += 2) V(x, 7, -6, O_STITCH);
+    for (int y = 7; y < 18; y++) { V(-7, y, -6, O_APRON2); V(6, y, -6, O_APRON2); }
+    for (int y = 18; y < 26; y++) { V(-6, y, -5, O_APRON2); V(5, y, -5, O_APRON2); }
+    for (int s = 0; s < 2; s++) { int x0 = s ? 4 : -6; B(x0, 25, -5, x0 + 2, 31, 4, O_APRON2); }
+    B(-9, 16, -5, 9, 18, 5, O_GLOVE2); B(-2, 15, -7, 2, 19, -6, O_BRASS); B(-1, 16, -7, 1, 18, -6, O_GLOVE2);   // belt
+    B(-6, 9, -7, -1, 13, -6, O_APRON2); B(1, 9, -7, 6, 13, -6, O_APRON2);                                       // two pockets
+    B(-5, 13, -7, -4, 16, -6, O_STEEL); V(-3, 13, -7, O_BRASS); V(-3, 14, -7, O_STEEL);                         // files + tweezers
+    V(2, 13, -7, O_GEM); V(3, 13, -7, O_GEM2); V(3, 14, -7, O_GEM); V(5, 13, -7, O_BRASS);                       // stones peeking out
+    B(9, 9, -2, 12, 15, 2, O_GLOVE); B(9, 14, -2, 12, 15, 2, O_TRIM); V(10, 15, -1, O_GEM); V(11, 15, 0, O_GEM2); V(10, 15, 1, O_GEM);   // the gem pouch
+    B(-6, 27, -6, 6, 31, 5, O_SCARF);                                  // scarf, its knot at the side
+    for (int x = -6; x < 6; x += 3) Rc(x, 27, -6, x + 1, 31, 5, O_SCARF2);
+    B(-7, 20, -7, -4, 29, -5, O_SCARF); Rc(-7, 20, -7, -4, 21, -5, O_SCARF2); Rc(-7, 23, -7, -4, 24, -5, O_SCARF2);
+    V(-1, 26, -6, O_BRASS); V(0, 26, -6, O_BRASS);                     // the pendant
+    B(-1, 23, -7, 1, 26, -5, O_GEM); V(-2, 24, -6, O_GEM2); V(1, 24, -6, O_GEM2); V(-1, 22, -6, O_GEM2); V(0, 22, -6, O_GEM2);
+    if (w == 2) for (int x = -9; x < 9; x++) { V(x, 8, -6, (x & 1) ? O_TRIM : O_CAP); V(x, 9, -6, O_TRIM); }     // Frost: fur along the hem
+    if (w == 4) for (int i = 0; i < 9; i++) V((int)(hsh(i * 7 + 3) % 15) - 7, 10 + (int)(hsh(i * 13 + 5) % 16), 4, O_GEM);   // Celestial: stars on the back
+    partEnd(KP_BODY, 0, 0, 0);
+
+    // ---- arms: sleeves rolled to the elbow, fingerless gloves; the left one holds a small chisel ----
+    for (int k = 0; k < 2; k++) {
+        partBegin(-4, -19, -6, 4, 1, 4);
+        armBase(O_COAT, -7, K_SKIN);
+        B(-3, -8, -3, 3, -6, 3, O_COAT3);
+        Rc(-3, -8, -3, 3, -7, 3, O_TRIM);
+        if (w == 2) B(-3, -8, -3, 3, -6, 3, O_TRIM);
+        B(-2, -14, -2, 2, -10, 2, O_GLOVE); Rc(-2, -11, -2, 2, -10, 2, O_GLOVE2);
+        B(k ? -3 : 2, -14, -1, k ? -2 : 3, -12, 1, K_SKIN);
+        if (!k) { B(-1, -14, -5, 0, -13, -2, O_GLOVE2); B(-1, -14, -6, 0, -13, -5, O_STEEL); V(-1, -13, -4, O_BRASS); }
+        partEnd(k ? KP_ARM_R : KP_ARM_L, 0, 0, 0);
+    }
+
+    // ---- head: a short plum bob with a bright streak, a headband, a jeweler's loupe over one eye ----
+    partBegin(-13, HY0 - 2, -13, 13, HY0 + 24, 13);
+    headShell(K_SKIN);
+    hairCap(12, 0, 3);
+    B(-10, HR(2), -5, -8, HR(12), 8, K_HAIR); B(8, HR(2), -5, 10, HR(12), 8, K_HAIR);        // the bob's sides
+    B(-9, HR(1), 7, 9, HR(12), 10, K_HAIR);
+    Rc(-10, HR(2), -5, 10, HR(3), 10, K_HAIR2);
+    for (int y = HR(3); y < HR(15); y++) for (int z = -4; z < 9; z += 3) { if (Gt(-10, y, z)) V(-10, y, z, K_HAIR2); if (Gt(9, y, z)) V(9, y, z, K_HAIR2); }
+    for (int z = -6; z < 6; z += 3) for (int x = -6; x < 6; x += 4) if (Gt(x, HR(16), z)) V(x, HR(16), z, K_HAIR3);
+    faceRow(-7, 5, 11, K_HAIR); faceRow(-7, 1, 10, K_HAIR); faceRow(-7, -3, 9, K_HAIR);                          // a fringe swept to one side
+    B(-7, HR(9), -9, -2, HR(12), -8, K_HAIR); B(-2, HR(10), -9, 2, HR(12), -8, K_HAIR);
+    B(-6, HR(9), -10, -4, HR(13), -9, O_STREAK); Rc(-6, HR(12), -9, -4, HR(17), 0, O_STREAK);
+    Rc(-10, HR(12), -9, 10, HR(14), 10, O_BAND);                                             // headband, a gem at its side
+    B(-9, HR(12), -9, 9, HR(14), -8, O_BAND); B(3, HR(12), -10, 6, HR(15), -9, O_BRASS); V(4, HR(13), -11, O_GEM); V(4, HR(12), -10, O_GEM2); V(4, HR(13), -10, O_GEM);
+    eyes(5, false);
+    faceRow(-5, -2, 8, K_BROW); faceRow(2, 5, 9, K_BROW);
+    for (int x = 1; x < 6; x++) { V(x, HR(4), -9, O_BRASS); V(x, HR(8), -9, O_BRASS); }     // the loupe, on an arm from the headband
+    for (int r = 4; r < 9; r++) { V(1, HR(r), -9, O_BRASS); V(5, HR(r), -9, O_BRASS); }
+    B(2, HR(5), -10, 5, HR(8), -9, O_LENS); V(2, HR(7), -11, K_EYEHI);
+    B(6, HR(6), -9, 9, HR(7), -8, O_BRASS); B(8, HR(6), -9, 9, HR(12), -8, O_BRASS);
+    nose(4); smile(2); blush(3);
+    ears(); V(-9, HR(4), -1, O_GEM);
+    if (w == 1) { B(-5, HR(14), -10, -1, HR(17), -8, O_BRASS); B(-4, HR(15), -11, -2, HR(16), -9, O_LENS); }      // Crimson: a second lens pushed up
+    if (w == 2) Ell(0, (float)HR(18), 1.0f, 4.0f, 3.0f, 4.0f, O_TRIM);                                            // Frost: a bobble
+    if (w == 3) { B(-5, HR(17), 1, -3, HR(19), 3, O_CAP); B(-7, HR(19), -1, -1, HR(21), 5, O_SCARF); B(-6, HR(21), 0, -2, HR(22), 4, O_SCARF); V(-5, HR(21), 1, O_GEM); V(-3, HR(20), -1, O_GEM); }   // Fungal: a cap grows on it
+    if (w == 4) { V(-4, HR(15), -9, O_BRASS); V(-4, HR(17), -8, O_GEM); V(-4, HR(16), -9, O_GEM); V(-5, HR(16), -9, O_BRASS); V(-3, HR(16), -9, O_BRASS); }   // Celestial: a star pin
+    partEnd(KP_HEAD, 0, NECK, 0);
+}
+
+// ===================================================================
 //  Build / draw
 // ===================================================================
 static void build(int world) {
@@ -517,15 +611,16 @@ static void build(int world) {
     case 1: buildCinda(); break;
     case 2: buildSigrid(); break;
     case 3: buildMorel(); break;
-    default: buildAstra(); break;
+    case 4: buildAstra(); break;
+    default: buildOpal(world - SK_OPAL); break;
     }
     builtWorld = world;
 }
-int shopkeep3dQuads(int world) { if (world < 1 || world > 4) return 0; build(world); return MM.n; }
+int shopkeep3dQuads(int world) { if (world < 1 || world > SK_OPAL + 4) return 0; build(world); return MM.n; }
 
 void shopkeep3dDraw(int world, float x, float y, float z, float yaw, float headYaw, bool wave, bool talking,
                     int frame, const float light[3]) {
-    if (world < 1 || world > 4) return;
+    if (world < 1 || world > SK_OPAL + 4) return;
     build(world);
     float breath = sinf(frame * 0.05f) * 0.3f;
     VoxXf b, p;
@@ -558,17 +653,19 @@ void shopkeep3dDraw(int world, float x, float y, float z, float yaw, float headY
 //  Names + dialogue portraits (8 x 8, like Barnaby's)
 // ===================================================================
 static const char* const NAMES[5] = { "Barnaby", "Cinda", "Sigrid", "Granny Morel", "Astra" };
-const char* shopkeep3dName(int world) { return NAMES[world < 0 || world > 4 ? 0 : world]; }
+const char* shopkeep3dName(int world) { if (world >= SK_OPAL) return "Opal"; return NAMES[world < 0 || world > 4 ? 0 : world]; }
 
-static const char* const FACES[5][8] = {
+static const char* const FACES[6][8] = {
     { "", "", "", "", "", "", "", "" },
     { "BBBBBBBB", "GLLGGLLG", "HS....HH", ".WE..EW.", "...NN.o.", "........", "..mmmm..", "........" },   // Cinda
     { "FFFFFFFF", "FHHHHHHF", "FH....HF", "F.WE.EWF", "FRR..RRF", "F..mm..F", "FFFFFFFF", "Y......Y" },   // Sigrid
     { "CCCCCCCC", "CCCCCCCC", "HwwHHwwH", "gEgggEgg", "...NN...", ".R.mm.R.", "...mm...", "HH....HH" },   // Granny Morel
     { "..SSSS..", "HHHHHHHH", "HHHGGHHH", "H.WE.EWH", "H......H", "H.R..R.H", "H..mm..H", "H......H" },   // Astra
+    { "HHHHHSHH", "BBGBBBBB", "H...SSHH", "HOO....H", "OLLO.EWH", "HOO...RH", "HR.mm..H", "H......H" },   // Opal
 };
-const char* const* shopkeep3dFace(int world) { return FACES[world < 1 || world > 4 ? 1 : world]; }
+const char* const* shopkeep3dFace(int world) { return FACES[world >= SK_OPAL ? 5 : world < 1 || world > 4 ? 1 : world]; }
 bool shopkeep3dFaceColor(int world, char c, unsigned char rgb[3]) {
+    if (world >= SK_OPAL) world = 5;
     static const struct { int w; char c; unsigned char r, g, b; } T[] = {
         { 1, 'B', 184, 42, 32 }, { 1, 'G', 204, 156, 76 }, { 1, 'L', 255, 160, 60 }, { 1, 'H', 46, 34, 36 }, { 1, 'S', 255, 120, 40 },
         { 1, 'W', 250, 246, 240 }, { 1, 'E', 38, 26, 22 }, { 1, 'N', 172, 118, 86 }, { 1, 'o', 88, 76, 76 }, { 1, 'm', 130, 56, 46 },
@@ -578,12 +675,14 @@ bool shopkeep3dFaceColor(int world, char c, unsigned char rgb[3]) {
         { 3, 'N', 198, 158, 128 }, { 3, 'R', 224, 140, 128 }, { 3, 'm', 150, 80, 70 },
         { 4, 'S', 226, 228, 242 }, { 4, 'H', 226, 228, 242 }, { 4, 'G', 120, 224, 255 }, { 4, 'W', 255, 255, 255 }, { 4, 'E', 112, 70, 184 },
         { 4, 'R', 238, 162, 176 }, { 4, 'm', 178, 90, 112 },
+        { 5, 'H', 78, 50, 88 }, { 5, 'S', 96, 200, 226 }, { 5, 'B', 186, 78, 74 }, { 5, 'G', 120, 226, 255 }, { 5, 'O', 218, 172, 84 }, { 5, 'L', 150, 232, 255 },
+        { 5, 'W', 250, 250, 246 }, { 5, 'E', 40, 84, 92 }, { 5, 'R', 214, 122, 108 }, { 5, 'm', 128, 58, 56 },
     };
     for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++)
         if (T[i].w == world && T[i].c == c) { rgb[0] = T[i].r; rgb[1] = T[i].g; rgb[2] = T[i].b; return true; }
     if (c == '.') {                                                      // skin
-        static const unsigned char SK[5][3] = { { 0, 0, 0 }, { 200, 146, 108 }, { 248, 226, 212 }, { 226, 190, 160 }, { 242, 220, 208 } };
-        int w = world < 1 || world > 4 ? 1 : world;
+        static const unsigned char SK[6][3] = { { 0, 0, 0 }, { 200, 146, 108 }, { 248, 226, 212 }, { 226, 190, 160 }, { 242, 220, 208 }, { 196, 138, 104 } };
+        int w = world < 1 || world > 5 ? 1 : world;
         rgb[0] = SK[w][0]; rgb[1] = SK[w][1]; rgb[2] = SK[w][2];
         return true;
     }

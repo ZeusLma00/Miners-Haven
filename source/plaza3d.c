@@ -113,8 +113,8 @@ void plaza3dBuildStatic(const C3State* s) {
     lay(PZ_CORNER, 0, 0, 64, 64, -X1, Z0, 1, 0, Y0); lay(PZ_CORNER, 0, 0, 64, 64, X1, Z0, 0, 1, Y0);
     lay(PZ_CORNER, 0, 0, 64, 64, X1, Z1, -1, 0, Y0); lay(PZ_CORNER, 0, 0, 64, 64, -X1, Z1, 0, -1, Y0);
     side(-1, WEST, 3); side(1, EAST, 5);
-    run(PZ_PATH, -10.5f, PROM_Z, 1, 0, 21, 3, 1.5f, Y0);          // the promenade, with a kerb at each end
-    strip(PZ_EDGE, -12, 36, 0, -1, 3, 0); strip(PZ_EDGE, 12, 33, 0, 1, 3, 0);
+    run(PZ_PATH, -14.8f, PROM_Z, 1, 0, 25.3f, 3, 1.5f, Y0);       // the promenade: from the Gem Cutter's step to a kerb at the other end
+    strip(PZ_EDGE, 12, 33, 0, 1, 3, 0);
     // four pictures in the paving
     static const float AT[4][2] = { { -3.75f, 8.25f }, { 3.75f, 8.25f }, { -3.75f, 27.75f }, { 3.75f, 27.75f } };
     for (int i = 0; i < 4; i++) lay(PZ_PLATE0 + i, 0, 0, 64, 64, AT[i][0] - 1.5f, AT[i][1] - 1.5f, 1, 0, Y1);

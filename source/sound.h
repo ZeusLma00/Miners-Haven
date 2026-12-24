@@ -40,6 +40,11 @@ enum {
     SFX_BOSS_TICK,                      // the last 10 seconds: a wood-block tick each second
     SFX_BOSS_TIMEUP,                    // out of time: two heavy falling blows + rumble
     SFX_GONG,                           // the Boss Gong rung: deep bronze crash that hums out
+    // The Gem Cutter (V1.8.3)
+    SFX_GEM_START,                      // the wheel spins up
+    SFX_GEM_CUT1, SFX_GEM_CUT2, SFX_GEM_CUT3,   // a clean stroke: each one rings a step higher
+    SFX_GEM_CRACK,                      // a slip: a dull crack
+    SFX_GEM_PERFECT,                    // the Perfect gem's chime
     NUM_SFX
 };
 

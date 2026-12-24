@@ -18,6 +18,7 @@ with a local model, branches `hermes/*`).
 | Crosshair color setting (V1.8.3) | claude | claude/project-thread-9oaroc | settings.c/.h, main.c (crosshair drawing) | Dec 24 2026 |
 | V1.8.3: solid 3D "PETS" signpost and WARDROBE sign | claude | `claude/project-thread-giiwb1` | `petcorner3d.c`, `places3d.c` | Dec 24 |
 | A plaza floor of its own for every world (for V1.8.3) | claude | `claude/project-thread-k34org` | plaza3d*.c (new), cave3d.c, gfx3d.c, mesh3d.c, deco3d.c, celdeco3d.c, petcorner3d.c | Dec 24 |
+| Gem Cutter: Perfect gems in every pickaxe and drill recipe (for V1.8.3) | claude | `claude/project-thread-884h22` | `main.c`, `gemcutter.h`, `gemcut_menu.h`, `bldg3d.c`, `shopkeep3d.c`, `places3d.c`, `cave3d.c`, `sound.c`, `net.h` | Dec 24 |
 
 ## Up next (unclaimed)
 

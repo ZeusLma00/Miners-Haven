@@ -13,7 +13,7 @@ const int MESH_CAP[NUM_TEX3] = {
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
     1,      // TEX_PLAZA: the plaza floor, all in the static town layer
     3072,   // TEX_VOXW: town models that move, weather props, the Trophy Walk (what stands still is baked: meshModel)
-    16,     // TEX_BLDG: the buildings are all in the static town layer, nothing per frame
+    80,     // TEX_BLDG: the buildings are all in the static town layer; per frame only the Quest Board's "!" and the Gem Cutter's wheel
     512,    // TEX_GATE: the cave entrance's moving pieces (the rest is in the static layer)
     1,      // TEX_SHOP: only ever drawn from a room layer
     24,     // TEX_GLOW

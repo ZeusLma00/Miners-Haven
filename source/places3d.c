@@ -75,7 +75,11 @@ static const Rect2 TOWN_SOLID[] = {
 static int townWorld;                      // the world the town is in: picks the Shop's keeper (shopkeep3d.c)
 static const Rect2 KEEP_CLEAR[] = {
     { 10.8f, 23.0f, 15.2f, 28.2f },
+    { -21.0f, 30.5f, -11.0f, 39.0f },                                  // the Gem Cutter
 };
+#define OPAL_X (-16.2f)                    // behind the Gem Cutter's counter
+#define OPAL_Y 0.30f
+#define OPAL_Z 33.35f
 
 bool places3dKeepClear(float x, float z) {
     for (unsigned i = 0; i < sizeof KEEP_CLEAR / sizeof KEEP_CLEAR[0]; i++) if (inR(&KEEP_CLEAR[i], x, z)) return true;
@@ -505,6 +509,12 @@ static const char* const WILLOW_LINES[] = {
     "Pets mine right next to you!",
     "Every world has its own three pets!",
 };
+static const char* const OPAL_LINES[] = {
+    "Got something shiny for me?",
+    "A steady hand makes a Perfect gem!",
+    "Fresh wheel, sharp edge. Shall we cut?",
+    "The Shop forges, but I make it sparkle!",
+};
 void places3dSay(int who, const char* text) {
     if (who < 0 || who >= NUM_NPCS || !text) return;
     snprintf(npc[who].bubble, sizeof npc[who].bubble, "%s", text);
@@ -647,6 +657,15 @@ void places3dTick(const C3State* s) {
             places3dSay(NPC_WILLOW, WILLOW_LINES[(hsh((unsigned)s->frame) >> 3) % 4]);
         }
         w->near = near;
+        Npc* o = &npc[NPC_OPAL];                               // Opal does the same at the Gem Cutter
+        npcLook(o, OPAL_X, OPAL_Z, yaw, 1.0f);
+        d2 = (c3p.x - OPAL_X) * (c3p.x - OPAL_X) + (c3p.z - OPAL_Z) * (c3p.z - OPAL_Z);
+        near = d2 < 36.0f;
+        if (near && !o->near && o->bubbleAge > 600) {
+            o->wave = 80;
+            places3dSay(NPC_OPAL, OPAL_LINES[(hsh((unsigned)s->frame) >> 3) % 4]);
+        }
+        o->near = near;
         {   // the merchant: looks at you and waves when you come over
             float want = atan2f(-(c3p.x - MERCH_X), -(c3p.z - MERCH_Z)) - (float)M_PI * 0.5f;
             want = angWrap(want);
@@ -698,6 +717,7 @@ void places3dTick(const C3State* s) {
 bool places3dBubble(int who, float pos[3], const char** text, int* age) {
     if (who < 0 || who >= NUM_NPCS || !npc[who].bubble[0] || npc[who].bubbleAge > 240) return false;
     if (who == NPC_BARNABY) { pos[0] = 0; pos[1] = 2.75f; pos[2] = BARNABY_Z; }
+    else if (who == NPC_OPAL) { pos[0] = OPAL_X + 0.4f; pos[1] = OPAL_Y + 2.1f; pos[2] = OPAL_Z; }
     else                    { pos[0] = WILLOW_X; pos[1] = 2.55f; pos[2] = ALLEY_Z; }
     *text = npc[who].bubble;
     *age = npc[who].bubbleAge;
@@ -705,10 +725,12 @@ bool places3dBubble(int who, float pos[3], const char** text, int* age) {
 }
 void places3dSetWorld(int world) { townWorld = world < 0 || world > 4 ? 0 : world; }
 const char* const* places3dFace(int who) {
+    if (who == NPC_OPAL) return shopkeep3dFace(SK_OPAL + townWorld);
     if (who == NPC_BARNABY && townWorld > 0) return shopkeep3dFace(townWorld);
     return who == NPC_WILLOW ? FACE_W : FACE_B;
 }
 bool places3dFaceColor(int who, char c, unsigned char rgb[3]) {
+    if (who == NPC_OPAL) return shopkeep3dFaceColor(SK_OPAL + townWorld, c, rgb);
     if (who == NPC_BARNABY && townWorld > 0) return shopkeep3dFaceColor(townWorld, c, rgb);
     int p = palOf(c);
     if (c == '.') p = PC_SKIN;
@@ -719,7 +741,7 @@ bool places3dFaceColor(int who, char c, unsigned char rgb[3]) {
 }
 const char* places3dNpcName(int who) {
     if (who == NPC_BARNABY) return shopkeep3dName(townWorld);
-    return "Willow";
+    return who == NPC_OPAL ? shopkeep3dName(SK_OPAL + townWorld) : "Willow";
 }
 
 // ===================================================================
@@ -886,6 +908,18 @@ static void buildPetCorner(const C3State* s) {
         }
     }
     drawWillow(WILLOW_X - 0.05f, ALLEY_Z, -(float)M_PI * 0.5f);
+}
+
+// Opal behind the Gem Cutter's counter (bldg3d.c builds it). From across the plaza the counter hides
+// most of the figure, so it's only drawn once you're near enough to see it.
+static void drawOpal(const float eye[3]) {
+    float dx = eye[0] - OPAL_X, dz = eye[2] - OPAL_Z, far = c3Detail == C3_DETAIL_LOW ? 12.0f : c3Detail == C3_DETAIL_MED ? 16.0f : 21.0f;
+    if (dx * dx + dz * dz > far * far || !meshBoxView(OPAL_X - 0.6f, OPAL_Y, OPAL_Z - 0.6f, OPAL_X + 0.6f, OPAL_Y + 1.9f, OPAL_Z + 0.6f)) return;
+    const Npc* n = &npc[NPC_OPAL];
+    float light[3];
+    c3pLight(OPAL_X + 0.6f, 1.2f, OPAL_Z, 1.0f, light);
+    for (int i = 0; i < 3; i++) if (light[i] < 0.42f) light[i] = 0.42f;      // the lanterns under the roof
+    shopkeep3dDraw(SK_OPAL + townWorld, OPAL_X, OPAL_Y, OPAL_Z, -(float)M_PI * 0.5f, n->headYaw, n->wave > 0, n->talking, frameNow, light);
 }
 
 // ===================================================================
@@ -1185,6 +1219,7 @@ void places3dBuildTownPart(const C3State* s, int part) {
     if (dp < 60.0f * 60.0f) buildPetCorner(s);
     float dm = (eye[0] - 18.4f) * (eye[0] - 18.4f) + (eye[2] - 30.0f) * (eye[2] - 30.0f);
     if (dm < 60.0f * 60.0f) buildWagon(s);
+    drawOpal(eye);                                                  // at the Gem Cutter
 }
 
 // ===================================================================

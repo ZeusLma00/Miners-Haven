@@ -70,6 +70,10 @@ static const float SFX_SECONDS[NUM_SFX] = {
     0.12f,                 // boss clock tick
     1.70f,                 // boss time's up
     2.60f,                 // Boss Gong
+    0.45f,                 // gem: wheel spins up
+    0.42f, 0.42f, 0.42f,   // gem: clean strokes
+    0.30f,                 // gem: slip
+    1.30f,                 // gem: Perfect
 };
 
 // Loudness of each effect (1.0 = full scale)
@@ -102,6 +106,10 @@ static const float SFX_PEAK[NUM_SFX] = {
     0.40f,                 // boss clock tick (every second for 10 s)
     0.82f,                 // boss time's up
     0.80f,                 // Boss Gong
+    0.38f,                 // gem: wheel spins up
+    0.55f, 0.55f, 0.55f,   // gem: clean strokes
+    0.58f,                 // gem: slip
+    0.62f,                 // gem: Perfect
 };
 
 int sfx_length(int id) { return (int)(SFX_SECONDS[id] * SR); }
@@ -745,6 +753,49 @@ static void renderGong(float* out, int n) {
     }
 }
 
+// The Gem Cutter's wheel getting up to speed: a rising whirr with a stony hiss
+static void renderGemStart(float* out, int n) {
+    float ph = 0.0f, hp = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, u = (float)i / n, nz = noise();
+        ph += (120.0f + 420.0f * u * (2.0f - u)) / SR;
+        hp += (nz - hp) * 0.55f;
+        float env = (u < 0.25f ? u * 4.0f : 1.0f) * (1.0f - u * u);
+        out[i] = (sinf(TWO_PI * ph) * 0.4f + sinf(TWO_PI * ph * 2.0f) * 0.2f + (nz - hp) * 0.25f * (0.7f + 0.3f * sinf(TWO_PI * 24.0f * t))) * env;
+    }
+}
+// A clean stroke: a quick zing of the wheel, then the facet rings (C6, E6, G6 for the three)
+static void renderGemCut(float* out, int n, int k) {
+    static const float NOTE[3] = { 1046.5f, 1318.5f, 1568.0f };
+    float hp = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, nz = noise();
+        hp += (nz - hp) * 0.4f;
+        float zing = (nz - hp) * expf(-t * 38.0f) * 0.8f + sinf(TWO_PI * (2600.0f + 2400.0f * t) * t) * expf(-t * 45.0f) * 0.25f;
+        out[i] = zing + ping(t, 0.02f, NOTE[k], 9.0f) * 0.6f + ping(t, 0.02f, NOTE[k] * 2.76f, 16.0f) * 0.22f + ping(t, 0.05f, NOTE[k] * 2.0f, 12.0f) * 0.18f;
+    }
+}
+// A slip: a dull crack and a crumb falling off
+static void renderGemCrack(float* out, int n) {
+    float lp = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, nz = noise();
+        lp += (nz - lp) * 0.35f;
+        out[i] = lp * expf(-t * 60.0f) * 1.5f + sinf(TWO_PI * 210.0f * t) * expf(-t * 32.0f) * 0.6f
+               + ping(t, 0.09f, 640.0f, 50.0f) * 0.3f + ping(t, 0.15f, 520.0f, 60.0f) * 0.2f;
+    }
+}
+// Perfect: the three notes together, an octave bell on top and a trail of glints
+static void renderGemPerfect(float* out, int n) {
+    static const float F[5] = { 1046.5f, 1318.5f, 1568.0f, 2093.0f, 2637.0f };
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, v = 0.0f;
+        for (int k = 0; k < 5; k++) v += ping(t, k * 0.07f, F[k], 3.6f) * 0.34f + ping(t, k * 0.07f, F[k] * 2.01f, 7.0f) * 0.10f;
+        for (int k = 0; k < 7; k++) v += ping(t, 0.42f + k * 0.085f, 3136.0f + (k * 5 % 7) * 260.0f, 22.0f) * 0.12f;
+        out[i] = v;
+    }
+}
+
 void sfx_render(int id, int16_t* out) {
     int n = sfx_length(id);
     float* buf = (float*)malloc(n * sizeof(float));
@@ -775,6 +826,11 @@ void sfx_render(int id, int16_t* out) {
     case SFX_BOSS_TICK:     renderBossTick(buf, n);     break;
     case SFX_BOSS_TIMEUP:   renderBossTimeUp(buf, n);   break;
     case SFX_GONG:          renderGong(buf, n);         break;
+    case SFX_GEM_START:     renderGemStart(buf, n);     break;
+    case SFX_GEM_CUT1: case SFX_GEM_CUT2: case SFX_GEM_CUT3:
+        renderGemCut(buf, n, id - SFX_GEM_CUT1); break;
+    case SFX_GEM_CRACK:     renderGemCrack(buf, n);     break;
+    case SFX_GEM_PERFECT:   renderGemPerfect(buf, n);   break;
     case SFX_BREAK_STONE2: case SFX_BREAK_STONE3:
         renderBreakStone(buf, n, id - SFX_BREAK_STONE2 + 1); break;
     case SFX_BREAK_METAL1: case SFX_BREAK_METAL2: case SFX_BREAK_METAL3:

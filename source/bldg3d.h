@@ -1,6 +1,6 @@
 // The town's buildings as real 3D models, a different build in every world (chase, V1.8.2):
 // the Marketplace, the Shop, the Alchemist, the Hall of Fame, the frames of the Quest Board and
-// the Stats Board, and the Wardrobe's pavilion. They used to be flat 2D art on a box.
+// the Stats Board, the Wardrobe's pavilion and the Gem Cutter. They used to be flat 2D art on a box.
 //   Haven      storybook village: timber frames, clay and slate tiles, flower boxes
 //   Crimson    a foundry: basalt, riveted iron, brick stacks, molten seams
 //   Frost      log cabins under thick snow, icicles, carved ice
@@ -17,7 +17,7 @@
 #include "cave3d.h"
 
 #define BLDG_ATLAS 256                      // RGBA, row 0 = top
-enum { BLDG_MARKET, BLDG_SHOP, BLDG_ALCH, BLDG_HALL, BLDG_QUEST, BLDG_STATS, BLDG_WARDROBE, NUM_BLDG };
+enum { BLDG_MARKET, BLDG_SHOP, BLDG_ALCH, BLDG_HALL, BLDG_QUEST, BLDG_STATS, BLDG_WARDROBE, BLDG_GEMS, NUM_BLDG };
 
 void  bldg3dPaint(int world, uint32_t* pix);            // paints the atlas (0xRRGGBBAA); call when the world changes
 // One building's model, its front's middle at ground level at (x, z), facing dir (0 +z, 1 +x, 2 -z, 3 -x).
