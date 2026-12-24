@@ -990,12 +990,12 @@ bool wardrobe3dBuild(VoxMesh* m, W3Model* o, const int look[4]) {
     }
     partEnd(&o->part[MP_HEAD], 0, (float)NECK, 0);
     // ---- hat, and its moving pieces ----
-    partBegin(-22, HTOP - 20, -22, 22, HTOP + 28, 22);
+    partBegin(-24, HTOP - 26, -22, 24, HTOP + 22, 22);         // 48 is the most a side can have: from the beanie's tassels to the tallest hat, and the horns' tips
     buildHat();
     partEnd(&o->part[MP_HAT], 0, (float)NECK, 0);
     for (int i = 0; i < 2; i++) {
         float pv[3] = { 0, 0, 0 };
-        partBegin(-22, HTOP - 20, -22, 22, HTOP + 28, 22);
+        partBegin(-22, HTOP - 24, -22, 22, HTOP + 24, 22);     // (the bucket hat's fish hangs low, the Frost Crown's snowflake floats high)
         if (!buildHatFx(i, &o->hatFx[i], pv)) o->hatFx[i].kind = W3_HFX_NONE;
         partEnd(&o->part[MP_HFX0 + i], pv[0], pv[1], pv[2]);
     }

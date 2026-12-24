@@ -373,7 +373,7 @@ static void buildTool(int tool) {
 // ===================================================================
 // Each trophy's quads are placed in the world once, at the detail its distance calls for (wq), and
 // drawn from there: no transforms every frame. Only the one the menu is on turns, so it's redone.
-static struct { Trophy t; TModel m; bool ready; VoxWQ* wq; int wqN, wqLv, wqCap; float yaw; } slot[TROPHY_SLOTS];
+static struct { Trophy t; TModel m; bool ready; int wait; VoxWQ* wq; int wqN, wqLv, wqCap; float yaw; } slot[TROPHY_SLOTS];
 static int focus = -1;
 static bool init;
 
@@ -385,6 +385,7 @@ void trophy3dSet(int i, const Trophy* t) {
     slot[i].wq = NULL; slot[i].wqN = slot[i].wqCap = 0; slot[i].wqLv = -1;
     memset(&slot[i].m, 0, sizeof slot[i].m);
     slot[i].t = *t;
+    slot[i].wait = 0;
     slot[i].ready = false;                                                     // meshed the next time it's looked at
 }
 void trophy3dFocus(int i) { focus = i; }
@@ -401,7 +402,7 @@ static void buildSlot(int i) {
     } else if (t->kind == TROPHY_BOSS) buildBoss(t->idx);
     else if (t->kind == TROPHY_KEY)    buildKey(t->idx);
     else                               buildFish(t->idx);
-    keep();
+    if (!keep()) { slot[i].ready = false; slot[i].wait = 60; }                 // no memory for it: tried again in a second
 }
 
 // ===================================================================
@@ -436,7 +437,7 @@ static void place(int i, int lv, float yaw) {
         slot[i].wqCap = slot[i].wq ? need : 0;
     }
     slot[i].wqN = 0; slot[i].wqLv = lv;
-    if (!slot[i].wq) return;                                                   // no memory for it: not drawn at this distance
+    if (!slot[i].wq) { slot[i].wqLv = -1; return; }                            // no memory for it: tried again next frame
     const float x = SPOT[i][0], z = SPOT[i][1];
     if (pet) { slot[i].wqN = pets3dStatueBake(t->idx, lv > 0, x, PED_H, z, yaw, slot[i].wq); return; }
     VoxXf xf; voxXfIdent(&xf);
@@ -473,7 +474,12 @@ void trophy3dBuild(const C3State* s, const float eye[3]) {
         }
         if (t->kind == TROPHY_NONE) continue;
         if (!meshBoxView(x - 0.75f, PED_H - 0.05f, z - 0.75f, x + 0.75f, PED_H + 1.5f, z + 0.75f)) continue;
-        if (!slot[i].ready) { if (!budget) continue; budget--; buildSlot(i); voxSetBatch(TEX_VOXW); }
+        if (!slot[i].ready) {
+            if (slot[i].wait > 0) { slot[i].wait--; continue; }
+            if (!budget) continue;
+            budget--; buildSlot(i); voxSetBatch(TEX_VOXW);
+            if (!slot[i].ready) continue;
+        }
         float dx = x - eye[0], dz = z - eye[2], d = sqrtf(dx * dx + dz * dz);
         float yaw = SPOT[i][2] + (foc ? 0.55f * sinf(T * 0.018f) : 0), light[3];
         c3pLight(x, PED_H + 0.5f, z, 1.0f, light);

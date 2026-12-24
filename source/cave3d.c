@@ -8,6 +8,7 @@
 #include "deco3d.h"
 #include "plaza3d.h"
 #include "entrance3d.h"
+#include "petcorner3d.h"
 #include "actors3d.h"
 #include "portals3d.h"
 #include "cart3d.h"
@@ -1839,7 +1840,7 @@ static unsigned townKey(const C3State* s, bool all) {   // all = also what can c
     unsigned h = 2166136261u;
 #define MIX(v) (h = (h ^ (unsigned)(v)) * 16777619u)
     MIX(s->cave); MIX(c3Detail);
-    if (all) { MIX(s->night); MIX(s->bigDock); MIX(s->portalOpen); MIX(s->templeOpen); MIX(bldg3dVersion()); }   // (the last: the Hall of Fame's cups)
+    if (all) { MIX(s->night); MIX(s->bigDock); MIX(s->portalOpen); MIX(s->templeOpen); MIX(bldg3dVersion()); MIX(entrance3dVersion()); MIX(petCorner3dVersion()); }   // (the last three: the Hall of Fame's cups, what memory was short for before)
 #undef MIX
     return h;
 }
@@ -1940,6 +1941,8 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
         float at[MESH_LAMPS][3];
         meshLampsSet(at, deco3dLamps(at, MESH_LAMPS));
         int was = lagPart(LAG_TOWNBAKE);
+        entrance3dRetry(s->cave);
+        petCorner3dRetry(s->cave);
         townStaticBake(s);
         townModelsBake();
         lagPart(was);
