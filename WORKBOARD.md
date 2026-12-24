@@ -12,7 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
-| V1.8.3: solid 3D "PETS" signpost on the plaza | claude | `claude/project-thread-giiwb1` | `petcorner3d.c` | Dec 24 |
+| V1.8.3: solid 3D "PETS" signpost and WARDROBE sign | claude | `claude/project-thread-giiwb1` | `petcorner3d.c`, `places3d.c` | Dec 24 |
 
 ## Up next (unclaimed)
 

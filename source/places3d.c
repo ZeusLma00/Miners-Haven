@@ -766,7 +766,6 @@ static void buildWardrobe(const C3State* s) {
     tbox(TEX_DARKWOOD, cx0 + 0.08f, ch - 0.12f, cz0, back, ch, z, 0.6f);                        // its top
     cbox(cx0 + 0.08f, 0.05f, cz0, back, 0.3f, z, 70, 46, 30);                                   // its floor
     tbox(TEX_DARKWOOD, cx0 - 0.04f, ch, cz0 - 0.1f, cx1 + 0.08f, ch + 0.18f, cz1 + 0.1f, 0.6f);   // crown
-    tbox(TEX_DARKWOOD, cx0 + 0.02f, ch + 0.18f, z - 0.35f, cx0 + 0.12f, ch + 0.3f, z + 0.35f, 0.6f);
     cbox(cx0, 0.05f, cz0 + 0.05f, cx0 + 0.1f, 0.25f, cz1 - 0.05f, 70, 46, 30);                  // plinth
     {   // inside of the open half: back panel, rail, hanging clothes
         float o[3] = { back - 0.01f, ch - 0.12f, z }, U[3] = { 0, 0, -0.79f }, V[3] = { 0, -(ch - 0.42f), 0 };
@@ -797,7 +796,13 @@ static void buildWardrobe(const C3State* s) {
         crect(o3, U2, V3, 118, 82, 52, 0.8f);
         cbox(cx0 - 0.02f, 1.15f, z + 0.1f, cx0 + 0.07f, 1.27f, z + 0.18f, 236, 196, 84);
     }
-    {   // WARDROBE sign standing on the crown
+    {   // WARDROBE sign standing on the crown: a solid board with a raised rim round the writing
+        const float y0 = ch + 0.18f, y1 = ch + 0.83f, z0 = z - 0.9f, z1 = z + 0.9f, rim = cx0 - 0.03f;
+        tbox(TEX_PLANK, cx0, y0, z0, cx0 + 0.1f, y1, z1, 0.6f);
+        tbox(TEX_DARKWOOD, rim, y0, z0, cx0, y0 + 0.05f, z1, 0.6f);
+        tbox(TEX_DARKWOOD, rim, y1 - 0.05f, z0, cx0, y1, z1, 0.6f);
+        tbox(TEX_DARKWOOD, rim, y0 + 0.05f, z0, cx0, y1 - 0.05f, z0 + 0.05f, 0.6f);
+        tbox(TEX_DARKWOOD, rim, y0 + 0.05f, z1 - 0.05f, cx0, y1 - 0.05f, z1, 0.6f);
         float o[3] = { cx0 - 0.01f, ch + 0.78f, z + 0.85f }, U[3] = { 0, 0, -1.7f }, V[3] = { 0, -0.55f, 0 };
         boardFace(SIGN_WARD, o, U, V, 0.45f, true);    // seen from the plaza (west): the text runs +z, so flip it (it read mirrored)
     }
