@@ -786,15 +786,28 @@ static void lightRaw(float x, float y, float z, float c, float l[3]) {
 // Neighbouring faces share corners, so each frame's cave lighting is remembered by
 // position (most cave corners are lit 3-4 times otherwise). Cleared every c3Build.
 #define LCACHE 2048                                        // power of two
-typedef struct { int x, y, z; unsigned stamp; float l[3]; bool glowing; float mul, add[3]; } LightSlot;   // (mul, add: a wall corner's glow)
+// From town, the light inside the cave (out of your helmet lamp's reach) is worked out again only every
+// 4th frame, each corner in its own turn: it breathes slowly, and up to 300 corners are in view.
+typedef struct { int x, y, z; unsigned stamp; float l[3]; bool glowing; unsigned char keep; float mul, add[3]; } LightSlot;   // (mul, add: a wall corner's glow)
 static LightSlot lcache[LCACHE];
+static float lkeepZ = -1e9f;                               // deeper than this, light lasts 4 frames (townLight)
 
+// Each c3Build: what the cache holds is out of date, but for the cave seen from town (see LightSlot)
+static void newLight(void) {
+    static int cave = -1, floor, top;
+    bool town = !S->room && camZ > 0.0f;
+    if (!town || cave != S->cave || floor != S->floor || top != S->minFloor) lstamp += 4;   // (another place: all of it)
+    cave = S->cave; floor = S->floor; top = S->minFloor;
+    if (++lstamp < 8) { memset(lcache, 0, sizeof lcache); lstamp = 8; }                      // (it wrapped round)
+    lkeepZ = town ? c3p.z - 7.8f : -1e9f;                  // the lamp reaches 7.3 (lightRaw), and you can walk on for 3 frames
+}
 static LightSlot* lightSlot(float x, float y, float z, float c) {
     int ix = (int)(x * 64.0f + 262144.5f), iy = (int)(y * 64.0f + 262144.5f), iz = (int)(z * 64.0f + 262144.5f);   // (offset: positive, so the cast rounds)
     unsigned h = ((unsigned)ix * 73856093u) ^ ((unsigned)iy * 19349663u) ^ ((unsigned)iz * 83492791u);
     LightSlot* e = &lcache[(h ^ (h >> 13)) & (LCACHE - 1)];
-    if (e->stamp != lstamp || e->x != ix || e->y != iy || e->z != iz) {
+    if (lstamp - e->stamp > e->keep || e->x != ix || e->y != iy || e->z != iz) {
         lightRaw(x, y, z, c, e->l);
+        e->keep = z > lkeepZ ? 0 : e->x == ix && e->y == iy && e->z == iz && lstamp - e->stamp <= 4 ? 3 : (h >> 5) & 3;
         e->x = ix; e->y = iy; e->z = iz; e->stamp = lstamp; e->glowing = false;
     }
     return e;
@@ -1734,7 +1747,17 @@ static void spriteFlat(int tile, float x, float y, float z, float w, float h, fl
     float uv[4][2] = { { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 } };
     meshQuad(TEX_MISC, p, uv, col);
 }
-static bool evBlocked(float x, float z) { return townSolid(S, x, z); }   // no meteorite / coin inside a building
+// No meteorite / coin inside a building. A coin asks about its landing spot every frame of its life: the answer is kept.
+static bool evBlocked(float x, float z) {
+    static struct { float x, z; unsigned key; bool hit; } kept[256];
+    unsigned key = 1u + (unsigned)S->cave * 2u + (S->merchantHere ? 1u : 0u) + (unsigned)(S->frame >> 7) * 16u;   // (asked again every 2 s)
+    unsigned i = ((unsigned)(int)(x * 1024.0f) * 73856093u ^ (unsigned)(int)(z * 1024.0f) * 19349663u);
+    i = (i ^ i >> 13) & 255u;
+    if (kept[i].key != key || kept[i].x != x || kept[i].z != z) {
+        kept[i].x = x; kept[i].z = z; kept[i].key = key; kept[i].hit = townSolid(S, x, z);
+    }
+    return kept[i].hit;
+}
 
 static void buildWeather(const C3Camera* cam) {
     const C3State* s = S;
@@ -1858,7 +1881,7 @@ static void townStaticPass(const C3State* s, int pass) {
     float keep[3] = { s->outside[0], s->outside[1], s->outside[2] };
     ws->outside[0] = ws->outside[1] = ws->outside[2] = pass == 1 ? 1.0f : 0.5f;
     meshNoView();
-    if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }
+    newLight();
     meshStaticBegin(pass);
     buildTownStatic();
     meshStaticEnd();
@@ -1903,7 +1926,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
     // Inside the mine the fog ends at fogFar and the backdrop is its color, so nothing past it can be told apart
     if (!rm && cam->caveAmount >= 1.0f) meshSetFar(cam->fogFar + 0.1f);
-    if (++lstamp == 0) { memset(lcache, 0, sizeof lcache); lstamp = 1; }          // forget last frame's lighting
+    newLight();          // forget last frame's lighting
     meshStaticFrame(town, cam->eye, TOWN_NEAR_DIST, s->outside);
     meshModelsFrame(town, cam->eye, s->night);
     lampsFrame(s, town);

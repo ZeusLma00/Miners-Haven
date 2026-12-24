@@ -399,12 +399,13 @@ static void matQuad(const VoxMat* m, MatCol* mc, const VoxQuad* q, int qi, const
     // one color for the whole face unless something changes along it (a reflection per corner, or a
     // big face with a wave, the aurora or the glint running along it)
     bool big = (xu - mu) + (xv - mv) > 2.5f && MFX.detail >= 2;   // (low detail: always one color)
-    bool corner = (reflect && shineLod >= 2) || (big && ((pulse && mc->waveK > 0.0f) || model == VM_AURORA || sweep));
+    bool shineC = reflect && shineLod >= 2 && (xu - mu) + (xv - mv) > 2.5f;   // (a reflection barely changes over a face of 1 or 2 voxels)
+    bool corner = shineC || (big && ((pulse && mc->waveK > 0.0f) || model == VM_AURORA || sweep));
     int ncol = corner ? 4 : 1;
     float ctr[3] = { (m4[0][0] + m4[2][0]) * 0.5f, (m4[0][1] + m4[2][1]) * 0.5f, (m4[0][2] + m4[2][2]) * 0.5f };
     float e0 = 0.62f, ry0 = 0.3f, rk0 = 0.3f;     // a reflection for the whole face
-    if (reflect && shineLod == 1) {
-        if (perDir) { e0 = dirE[q->dir]; ry0 = dirRy[q->dir]; rk0 = dirRk[q->dir]; }
+    if (reflect && shineLod >= 1 && !shineC) {
+        if (perDir && shineLod == 1) { e0 = dirE[q->dir]; ry0 = dirRy[q->dir]; rk0 = dirRk[q->dir]; }
         else {
             float cx = (p[0][0] + p[2][0]) * 0.5f - eyeX, cy = (p[0][1] + p[2][1]) * 0.5f - eyeY, cz = (p[0][2] + p[2][2]) * 0.5f - eyeZ;
             float dn = cx * n[0] + cy * n[1] + cz * n[2];
@@ -449,7 +450,7 @@ static void matQuad(const VoxMat* m, MatCol* mc, const VoxQuad* q, int qi, const
         }
         if (reflect) {
             float e = e0, ry = ry0, rk = rk0;
-            if (shineLod >= 2) {
+            if (shineC) {
                 float dx = p[k][0] - eyeX, dy = p[k][1] - eyeY, dz = p[k][2] - eyeZ;
                 float dn = dx * n[0] + dy * n[1] + dz * n[2];
                 float il = 1.0f / sqrtf(dx * dx + dy * dy + dz * dz + 1e-6f);
