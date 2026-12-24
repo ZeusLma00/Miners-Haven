@@ -73,6 +73,8 @@ void netPump(void) {}
 bool netSend(u8 type, const void* data, u16 len, bool reliable) { (void)type; (void)data; (void)len; (void)reliable; return true; }
 void netKick(u8 id) { (void)id; }
 void netGrace(u8 id, int frames) { (void)id; (void)frames; }
+void netSetSkip(NetSkip f) { (void)f; }
+bool netAllReceived(void) { return true; }
 const char* mhcFishName(int s, bool d) { (void)s; (void)d; return "Fish"; }
 NetState netState(void) { return NET_CONNECTED; }
 bool netIsHost(void) { return host; }

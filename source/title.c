@@ -243,6 +243,7 @@ static int  slotT;            // frames since the picker opened (cards slide in)
 static int  skyWorld = -1, skyFade;   // top screen: world being shown, and a quick dip to black on change
 static int  msgT;             // "Deleted!" / "Copied!" note under the cards
 static char msg[40];
+static bool msgBad;          // it didn't work: a red cross instead of a green check
 static int  phase, t, idleT, leaveT, fadeIn;
 static int  shakeT;
 static float shakeAmp;
@@ -921,6 +922,7 @@ static void setMsg(const char* m) {
     msg[sizeof msg - 1] = '\0';
     msgT = 120;
 }
+void titleNote(const char* s, bool ok) { setMsg(s); msgBad = !ok; }
 
 static void chooseSlot(void (*play)(int)) {
     const TitleSlot* S = rowSlot(slotSel);
@@ -1001,11 +1003,9 @@ void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
         if (yes && S) {
             if (slotMode == SS_DELETE_ASK) {
                 pendAct = TSA_DELETE; pendA = S->id; pendB = -1;
-                setMsg("Save deleted");
                 if (play) play(SFX_BREAK);
             } else {
                 pendAct = TSA_COPY; pendA = S->id; pendB = -1;
-                setMsg("Save copied");
                 if (play) play(SFX_BUY);
             }
             slotMode = SS_PICK;
@@ -1085,8 +1085,8 @@ static void drawSlotPicker(void) {
     if (msgT > 0) {
         float w = floorf(fontWidth(msg, 0.46f)) + 44;
         uiRow(160 - w / 2, 201, w, 26, true);
-        uiIcon(UI_IC_CHECK, 160 - w / 2 + 8, 206, 1.0f, 1.0f);
-        uiText(UI_LEFT, 160 - w / 2 + 28, 206, 0.46f, uiCol(UIC_GOOD), "%s", msg);
+        uiIcon(msgBad ? UI_IC_CROSS : UI_IC_CHECK, 160 - w / 2 + 8, 206, 1.0f, 1.0f);
+        uiText(UI_LEFT, 160 - w / 2 + 28, 206, 0.46f, uiCol(msgBad ? UIC_BAD : UIC_GOOD), "%s", msg);
     } else {
         uiHint(bar ? 146 : 160, 208, UI_CENTER, pickerCoop ? "{A} Pick   {X} Delete   {Y} Copy   {B} Back" : "{A} Play   {X} Delete   {Y} Copy   {B} Back");
     }

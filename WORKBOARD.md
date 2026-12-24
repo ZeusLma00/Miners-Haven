@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Audit fixes, save + co-op + network: N1 C1-C8 C10 F4 F5 M1 M6 R4 X2 | claude | `claude/audit-fixes-saves` | coop.c, net.c, main.c, title.c | Dec 24 |
 
 ## Up next (unclaimed)
 

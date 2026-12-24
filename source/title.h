@@ -65,6 +65,7 @@ void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx));
 // titleSetSlots() again. Returns TSA_NONE when nothing is waiting.
 enum { TSA_NONE, TSA_DELETE, TSA_COPY };
 int  titleSlotAction(int* idA, int* unused);    // DELETE / COPY save id a (in the list titlePickerCoop() shows)
+void titleNote(const char* s, bool ok);         // a short note under the cards: how that went
 int  titleChosenSlot(void);   // -1 until a single-player save is picked (0 = new game, else its id)
 int  titleChosenCoop(void);   // -1, or once after a co-op save is picked (0 = new): main loads it + opens the lobby
 
