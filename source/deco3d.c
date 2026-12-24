@@ -8,7 +8,7 @@
 // Every world also gets voxel trees / bushes (colors from scenery.c's world looks)
 // and voxel lamp posts. Models are greedy-meshed once per world (deco3dBake),
 // with a half-resolution copy for far away (LOD), and drawn through vox3d into
-// their own TEX_VOXW batch. The plaza medallion stays a painted ground decal (TEX_DECO).
+// their own TEX_VOXW batch.
 #include "deco3d.h"
 #include "tex3d.h"
 #include "celdeco3d.h"
@@ -20,13 +20,6 @@
 #include <string.h>
 #include <stdlib.h>
 
-static uint32_t* A;
-
-static uint32_t C(int r, int g, int b) {
-    r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
-    return ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8) | 255u;
-}
-static uint32_t dim(uint32_t c, int pct) { return C((int)(c >> 24) * pct / 100, (int)((c >> 16) & 255) * pct / 100, (int)((c >> 8) & 255) * pct / 100); }
 static unsigned hh(unsigned n) { n = (n << 13) ^ n; return (n * (n * n * 15731u + 789221u) + 1376312589u) & 0x7fffffffu; }
 static unsigned h3(int x, int y, int z) { return hh((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u); }
 
@@ -524,42 +517,8 @@ static void buildModels(int world) {
     begin(8, 34, 8, 0.12f); lamp(); finish(M_LAMP);
     if (world == 3) buildCapPalettes();
 }
-// ---------------- plaza medallion ----------------
-static void medallion(int world) {
-    static const uint8_t ore[5][3] = { { 240, 200, 60 }, { 214, 44, 60 }, { 110, 200, 245 }, { 120, 210, 90 }, { 170, 120, 255 } };
-    const uint8_t* o = ore[world < 0 || world > 4 ? 0 : world];
-    for (int y = 0; y < 64; y++)
-        for (int x = 0; x < 64; x++) {
-            float dx = x - 31.5f, dy = y - 31.5f, d = sqrtf(dx * dx + dy * dy), a = atan2f(dy, dx);
-            uint32_t c = 0;
-            if (d < 31.5f) {
-                unsigned h = hh(x * 13 + y * 71);
-                if (d > 28.5f) c = C(60, 54, 58);                                         // outer ring
-                else if (d > 25.5f) c = ((int)((a + 3.1416f) * 10) & 1) ? C(196, 188, 176) : C(150, 144, 136);   // ring of pale stones
-                else if (d > 24.5f) c = C(60, 54, 58);
-                else c = (h % 5 == 0) ? C(112, 106, 104) : C(128, 122, 118);              // field
-                // eight-point star in the world's ore colour
-                float k = fabsf(cosf(a * 4)), k2 = fabsf(cosf(a * 4 + 0.785f));
-                float r1 = 4 + 19 * powf(k, 6), r2 = 4 + 11 * powf(k2, 6);
-                if (d < r1 || d < r2) {
-                    bool hi = (d < r1 ? sinf(a * 8) : cosf(a * 8)) > 0;
-                    c = d < r1 ? C(o[0] * (hi ? 105 : 80) / 100, o[1] * (hi ? 105 : 80) / 100, o[2] * (hi ? 105 : 80) / 100)
-                               : C(220, 214, 200);
-                }
-                if (d < 4.5f) c = C(60, 54, 58);
-                if (d < 3.0f) c = C(o[0], o[1], o[2]);
-                if ((h & 7) == 0 && d < 28.5f) c = dim(c, 90);
-            }
-            A[(64 + y) * DECO_ATLAS + x] = c;
-        }
-}
-
-
 static unsigned bakeId;             // goes up with every deco3dBake
-void deco3dBake(int world, uint32_t* pix) {
-    A = pix;
-    memset(pix, 0, sizeof(uint32_t) * DECO_ATLAS * DECO_ATLAS);
-    if (world == 4) celDecoMedallion(pix, DECO_ATLAS); else medallion(world);
+void deco3dBake(int world) {
     buildModels(world);
     bakeId++;
 }
@@ -583,16 +542,6 @@ static void spotAt(int world, int i, float* x, float* z) {      // Celestial's a
     if (world == 4 && i == 7) { *x = 11.0f; *z = 3.8f; }
 }
 static bool spotUsable(int i) { return !places3dKeepClear(SPOTS[i].x, SPOTS[i].z); }
-
-static void quad(const float o[3], const float U[3], const float V[3], int px, int py, int w, int h, const float col3[3]) {
-    float p[4][3], uv[4][2], c[4][3];
-    for (int i = 0; i < 3; i++) { p[0][i] = o[i]; p[1][i] = o[i] + U[i]; p[2][i] = o[i] + U[i] + V[i]; p[3][i] = o[i] + V[i]; }
-    float u0 = (px + 0.02f) / DECO_ATLAS, u1 = (px + w - 0.02f) / DECO_ATLAS;
-    float v0 = 1.0f - (py + 0.02f) / DECO_ATLAS, v1 = 1.0f - (py + h - 0.02f) / DECO_ATLAS;
-    uv[0][0] = u0; uv[0][1] = v0; uv[1][0] = u1; uv[1][1] = v0; uv[2][0] = u1; uv[2][1] = v1; uv[3][0] = u0; uv[3][1] = v1;
-    for (int k = 0; k < 4; k++) { c[k][0] = col3[0]; c[k][1] = col3[1]; c[k][2] = col3[2]; }
-    meshQuadC(TEX_DECO, p, uv, c);
-}
 
 // Everything here stands still, so it's baked once per world into mesh3d's placed models (GPU memory)
 // and only the parts of the Celestial World's that move are built every frame
@@ -704,12 +653,6 @@ void deco3dPlaceAll(void) {
     }
     // voxel lamp posts (the glass lights up at night, and lights what's round it: mesh3d.h meshLamps*)
     for (int i = 0; i < NUM_LAMPS; i++) deco3dPlace(M_LAMP, LAMP[i][0], 0, LAMP[i][1], 1.0f, i * 1.5708f);
-}
-// The medallion in the middle of the plaza (a painted ground decal), part of the static town
-void deco3dMedallion(const C3State* s) {
-    float o[3] = { -3.0f, 0.035f, 15.0f }, U[3] = { 6.0f, 0, 0 }, V[3] = { 0, 0, 6.0f };
-    if (bakedWorld == 4) quad(o, U, V, 0, 0, DECO_ATLAS, DECO_ATLAS, s->outside);     // (sharper: it has the whole atlas)
-    else quad(o, U, V, 0, 64, 64, 64, s->outside);
 }
 int deco3dLamps(float at[][3], int cap) {
     int n = 0;

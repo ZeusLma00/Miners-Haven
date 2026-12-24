@@ -1,6 +1,7 @@
 // Willow's Pet Corner, a different one in every world. See petcorner3d.h.
 #include "petcorner3d.h"
 #include "c3parts.h"
+#include "plaza3d.h"
 #include "boards3d.h"
 #include "tex3d.h"
 #include "vox3d.h"
@@ -1369,8 +1370,7 @@ void petCorner3dBuildStatic(const C3State* s) {
     build(s->cave);
     bool night = s->night;
     {   // the path down the alley
-        float o[3] = { -18.2f, 0.013f, AZ - 0.7f }, U[3] = { 9.3f, 0, 0 }, V[3] = { 0, 0, 1.4f };
-        c3pFace(TEX_PATH, o, U, V, o[0] / 3, o[2] / 3, (o[0] + U[0]) / 3, (o[2] + V[2]) / 3, 0.92f, 0);
+        plaza3dPath(-18.2f, AZ - 0.7f, -8.6f, AZ + 0.7f, 0.013f);
         float bo[3] = { -8.75f, 1.90f, 10.43f }, bU[3] = { -1.7f, 0, 0 }, bV[3] = { 0, -0.53f, 0 };
         c3pFace(TEX_PLANK, bo, bU, bV, 0, 0.5f, 1.6f, 0, 0.6f, 0);
     }

@@ -6,6 +6,7 @@
 #include "places3d.h"
 #include "bigjob3d.h"
 #include "deco3d.h"
+#include "plaza3d.h"
 #include "entrance3d.h"
 #include "actors3d.h"
 #include "portals3d.h"
@@ -1588,16 +1589,7 @@ static void buildTownStatic(void) {
         float oo[3] = { RIVER_X1, 0, 0 }, UU[3] = { 30, 0, 0 }, VV[3] = { 0, 0, 60 };
         face(TEX_GRASS, oo, UU, VV, oo[0] / 4, 0, (oo[0] + 30) / 4, 15, 1.0f, 0);
     }
-    // cobblestone plaza + paths
-    struct { float x0, z0, x1, z1; } P[] = {
-        { -9, 3, 9, 33 }, { -2, 0, 2, 3 }, { -12.5f, 6.5f, -9, 9.5f }, { -12.5f, 15.5f, -9, 18.5f }, { -12.5f, 24.5f, -9, 27.5f },
-        { 9, 6.5f, 12.5f, 9.5f }, { 9, 15.5f, 12.5f, 18.5f }, { 9, 24, 12.5f, 27 }, { 9, 13, RIVER_X0, 15 },
-        { -12, 33, 12, 36 }, { 9, 29, 16, 31 },
-    };
-    for (unsigned i = 0; i < sizeof P / sizeof P[0]; i++) {
-        float oo[3] = { P[i].x0, 0.025f, P[i].z0 }, UU[3] = { P[i].x1 - P[i].x0, 0, 0 }, VV[3] = { 0, 0, P[i].z1 - P[i].z0 };
-        face(TEX_PATH, oo, UU, VV, oo[0] / 3, oo[2] / 3, P[i].x1 / 3, P[i].z1 / 3, 1.0f, 0);
-    }
+    plaza3dBuildStatic(s);                                       // the plaza and the paths (plaza3d.c)
     // the cliff with the cave mouth
     {
         float oo[3], UU[3] = { 0 }, VV[3] = { 0, -CLIFF_H, 0 };
@@ -1669,7 +1661,6 @@ static void buildTownStatic(void) {
     buildPlaced(1);
     places3dBuildTownPart(s, 1);                                  // the Wardrobe
     trophy3dBuildStatic();                                       // the Trophy Walk's pedestals (trophy3d.c)
-    deco3dMedallion(s);
 }
 static void buildTrees(void) {
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)

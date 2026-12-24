@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| A plaza floor of its own for every world (for V1.8.3) | claude | `claude/project-thread-k34org` | plaza3d*.c (new), cave3d.c, gfx3d.c, mesh3d.c, deco3d.c, celdeco3d.c, petcorner3d.c | Dec 24 |
 
 ## Up next (unclaimed)
 

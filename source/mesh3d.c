@@ -11,7 +11,7 @@ const int MESH_CAP[NUM_TEX3] = {
     6144,   // TEX_MISC: chests, lanterns, rails, particles, voxel people/pets/portals (actors3d.c, portals3d.c)
     64,     // TEX_BOARD: board writing, shop signs
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
-    8,      // TEX_DECO: the medallion
+    1,      // TEX_PLAZA: the plaza floor, all in the static town layer
     3072,   // TEX_VOXW: town models that move, weather props, the Trophy Walk (what stands still is baked: meshModel)
     16,     // TEX_BLDG: the buildings are all in the static town layer, nothing per frame
     512,    // TEX_GATE: the cave entrance's moving pieces (the rest is in the static layer)
@@ -425,12 +425,12 @@ static bool stStore(int tex, const float p[4][3], const float uv[4][2], const fl
     return true;
 }
 // Lamp light is worked out at the corners, so big faces near a lamp are cut up: its pool of light is round
-#define LAMP_TILE 1.4f
+#define LAMP_TILE 1.5f
 static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
     float lu = 0, lv = 0;
     for (int k = 0; k < 3; k++) { lu += (p[1][k] - p[0][k]) * (p[1][k] - p[0][k]); lv += (p[3][k] - p[0][k]) * (p[3][k] - p[0][k]); }
     if ((lu <= LAMP_TILE * LAMP_TILE && lv <= LAMP_TILE * LAMP_TILE) || lu > 400 || lv > 400 || !lampNear(p)) return stStore(tex, p, uv, c);
-    int nu = (int)ceilf(sqrtf(lu) / LAMP_TILE), nv = (int)ceilf(sqrtf(lv) / LAMP_TILE);
+    int nu = (int)ceilf(sqrtf(lu) / LAMP_TILE - 0.01f), nv = (int)ceilf(sqrtf(lv) / LAMP_TILE - 0.01f);
     for (int j = 0; j < nv; j++) for (int i = 0; i < nu; i++) {
         float pp[4][3], tt[4][2], cc[4][3];
         for (int e = 0; e < 4; e++) {

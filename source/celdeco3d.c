@@ -173,48 +173,6 @@ void celDecoTiles(uint32_t* atlas) {
     for (int y = 0; y < 64; y++) memcpy(&atlas[(64 + y) * TX_MISC_SIZE], &cache[y * 128], sizeof(uint32_t) * 128);
 }
 
-// ---- the plaza medallion ----
-void celDecoMedallion(uint32_t* pix, int n) {
-    static const float ST[9][2] = { { -0.36f, 0.20f }, { -0.20f, 0.36f }, { 0.02f, 0.28f }, { 0.22f, 0.38f }, { 0.40f, 0.18f }, { 0.34f, -0.10f }, { 0.18f, -0.34f }, { -0.12f, -0.38f }, { -0.38f, -0.16f } };
-    tw = th = 32;                                     // (vn's period)
-    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
-        float dx = (x + 0.5f) * 2 / n - 1, dy = (y + 0.5f) * 2 / n - 1, d = sqrtf(dx * dx + dy * dy), a = atan2f(dy, dx);
-        if (d >= 0.99f) { pix[y * n + x] = 0; continue; }
-        float k = qz(0.6f * vn(x * 0.25f, y * 0.25f, 5, 5, 301) + 0.4f * vn(x * 0.25f, y * 0.25f, 16, 16, 302), 0.10f);
-        float c[3] = { 0.17f + 0.20f * k, 0.13f + 0.14f * k, 0.36f + 0.26f * k };            // midnight stone
-        bool gold = false;
-        if (d > 0.93f || (d > 0.66f && d < 0.69f)) gold = true;                           // two gold rings, the moon's phases between them
-        else if (d >= 0.69f) {
-            int m = (int)floorf(a * 4 / (float)M_PI + 8.5f) & 7;                       // eight moons, new at m = 4, full at 0
-            float ca = m * (float)M_PI / 4, mx = dx - cosf(ca) * 0.81f, my = dy - sinf(ca) * 0.81f;
-            float along = my * cosf(ca) - mx * sinf(ca), up = mx * cosf(ca) + my * sinf(ca), R = 0.092f;
-            c[0] *= 0.75f; c[1] *= 0.75f; c[2] *= 0.8f;
-            if (along * along + up * up < R * R) {
-                float edge = sqrtf(R * R - up * up) * (m == 0 || m == 4 ? -1 : cosf(ca));    // where night falls across it
-                bool lit = m == 0 || (m < 4 ? along > -edge : m > 4 && along < edge);
-                c[0] = lit ? 1.0f : 0.34f; c[1] = lit ? 0.95f : 0.29f; c[2] = lit ? 0.82f : 0.58f;
-            }
-        } else {
-            float k1 = fabsf(cosf(a * 2)), k2 = fabsf(sinf(a * 2)), r1 = 0.09f + 0.50f * powf(k1, 9), r2 = 0.09f + 0.34f * powf(k2, 9);
-            for (int i = 0; i < 9; i++) {                                                      // a constellation behind the star
-                float ax = ST[i][0], ay = ST[i][1], bx = ST[(i + 1) % 9][0] - ax, by = ST[(i + 1) % 9][1] - ay;
-                float t = ((dx - ax) * bx + (dy - ay) * by) / (bx * bx + by * by);
-                t = cl(t);
-                float ex = dx - ax - bx * t, ey = dy - ay - by * t;
-                if (ex * ex + ey * ey < 0.00008f) { c[0] = 0.42f; c[1] = 0.46f; c[2] = 0.82f; }
-                if (fabsf(dx - ax) + fabsf(dy - ay) < 0.035f) { c[0] = 0.85f; c[1] = 0.96f; c[2] = 1.0f; }
-            }
-            if (d < r2) { bool hi = sinf(a * 4) > 0; c[0] = hi ? 0.62f : 0.46f; c[1] = hi ? 0.86f : 0.66f; c[2] = 1.0f; }
-            if (d < r1) { bool hi = sinf(a * 4) < 0; c[0] = hi ? 1.0f : 0.80f; c[1] = hi ? 0.86f : 0.62f; c[2] = hi ? 0.50f : 0.28f; }
-            if (d < 0.10f) gold = true;
-            if (d < 0.075f) { c[0] = 0.93f; c[1] = 0.80f; c[2] = 1.0f; gold = false; }
-        }
-        if (gold) { bool hi = dx + dy < 0; c[0] = hi ? 1.0f : 0.84f; c[1] = hi ? 0.84f : 0.62f; c[2] = hi ? 0.48f : 0.28f; }
-        else if (hf(x, y, 303) > 0.988f && d < 0.66f) c[0] = c[1] = c[2] = 0.9f;
-        pix[y * n + x] = ((uint32_t)(cl(c[0]) * 255) << 24) | ((uint32_t)(cl(c[1]) * 255) << 16) | ((uint32_t)(cl(c[2]) * 255) << 8) | 255u;
-    }
-}
-
 // ===================================================================
 //  Inks: what a voxel is made of
 // ===================================================================
