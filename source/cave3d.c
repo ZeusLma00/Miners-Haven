@@ -107,7 +107,7 @@ typedef struct {
     int   bldg;          // BLDG_* (bldg3d.h), -1 = drawn by another file
 } Placed;
 
-enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL_TROPHY, PL_WAGON, NUM_PLACED };
+enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL_TROPHY, PL_WAGON, PL_GEMS, NUM_PLACED };
 static const Placed PLACED[NUM_PLACED] = {
     { FAC_MARKET, -12.0f,  8.0f, 1, 4.0f, SPOT_MARKET,   BLDG_MARKET },
     { FAC_SHOP,   -12.0f, 17.0f, 1, 4.5f, SPOT_SHOP,     BLDG_SHOP },
@@ -119,6 +119,7 @@ static const Placed PLACED[NUM_PLACED] = {
     { FAC_STATS,    0.0f, 37.5f, 2, 0.6f, SPOT_STATS,    BLDG_STATS },
     { FAC_TROPHY,  10.5f, 37.0f, 2, 3.0f, SPOT_TROPHY,   BLDG_HALL },
     { FAC_WAGON,   17.0f, 30.0f, 3, 2.5f, SPOT_MERCHANT, -1 },
+    { FAC_GEMS,   -15.0f, 34.6f, 1, 4.0f, SPOT_GEMS,     BLDG_GEMS },     // the corner between the Alchemist and the Quest Board
 };
 // How wide the solid part is, how high it blocks the camera, how high its name floats (world units)
 static void placedSize(int i, float* w, float* bodyH, float* labelY) {
@@ -654,7 +655,7 @@ void c3SpotLabel(int spot, float out[3]) {
 }
 const char* c3SpotName(int spot) {
     static const char* const N[NUM_SPOTS] = { "", "MARKETPLACE", "SHOP", "ALCHEMIST", "WORLDS", "REBIRTH", "CO-OP CAMP",
-                                              "QUEST BOARD", "STATS BOARD", "TROPHY HALL", "FISHING DOCK", "MERCHANT", "" };
+                                              "QUEST BOARD", "STATS BOARD", "TROPHY HALL", "FISHING DOCK", "MERCHANT", "", "GEM CUTTER" };
     if (spot >= NUM_SPOTS) return places3dSpotName(spot);
     return (spot >= 0 && spot < NUM_SPOTS) ? N[spot] : "";
 }
@@ -1592,7 +1593,7 @@ static void buildTownStatic(void) {
     struct { float x0, z0, x1, z1; } P[] = {
         { -9, 3, 9, 33 }, { -2, 0, 2, 3 }, { -12.5f, 6.5f, -9, 9.5f }, { -12.5f, 15.5f, -9, 18.5f }, { -12.5f, 24.5f, -9, 27.5f },
         { 9, 6.5f, 12.5f, 9.5f }, { 9, 15.5f, 12.5f, 18.5f }, { 9, 24, 12.5f, 27 }, { 9, 13, RIVER_X0, 15 },
-        { -12, 33, 12, 36 }, { 9, 29, 16, 31 },
+        { -12, 33, 12, 36 }, { 9, 29, 16, 31 }, { -14.8f, 33, -12, 36 },
     };
     for (unsigned i = 0; i < sizeof P / sizeof P[0]; i++) {
         float oo[3] = { P[i].x0, 0.025f, P[i].z0 }, UU[3] = { P[i].x1 - P[i].x0, 0, 0 }, VV[3] = { 0, 0, P[i].z1 - P[i].z0 };

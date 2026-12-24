@@ -20,6 +20,7 @@ enum {
     FAC_MINER = FAC_PET0 + 10,                  // the miner (your Wardrobe look): idle, walk, swing up, swing down
     FAC_PARTNER = FAC_MINER + 4,                // the co-op partner in their own look (same 4 frames)
     FAC_PANORAMA = FAC_PARTNER + 4,             // mountains + treeline (sky is see-through), wraps around the town
+    FAC_GEMS,                                   // the Gem Cutter (a name only, like the other buildings)
     NUM_FACADES
 };
 #define FAC_MINER_IDLE  0

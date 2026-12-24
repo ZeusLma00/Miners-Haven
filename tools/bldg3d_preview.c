@@ -35,13 +35,17 @@ static const View VIEWS[] = {
     { "plaza_east",   2.0f, 25.0f, -1.571f,  0.08f, false },     // j the Wardrobe from the plaza
     { "ward_in",     12.3f, 25.5f,  1.571f, -0.10f, true },      // k standing in the Wardrobe, looking out
     { "ward_play",    9.0f, 25.5f, -1.571f, -0.05f, true },      // l walking up to it
+    { "gems",        -8.2f, 34.0f,  1.571f,  0.16f, false },     // m the Gem Cutter
+    { "gems_near",  -12.6f, 33.6f,  1.6f,    0.05f, false },     // n at Opal's counter
+    { "gems_play",   -4.0f, 30.0f,  2.0f,    0.05f, true },      // o from the plaza
+    { "gems_side",  -10.8f, 30.8f,  2.2f,    0.14f, false },     // p from the Alchemist's side
 };
 
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : ".";
     int only = argc > 2 ? atoi(argv[2]) : -1;
     const char* when = argc > 3 ? argv[3] : "dn";
-    const char* views = argc > 4 ? argv[4] : "0123456789abcdefghijkl";
+    const char* views = argc > 4 ? argv[4] : "0123456789abcdefghijklmnop";
     c3Init();
     blockArtInit();
     places3dInit();

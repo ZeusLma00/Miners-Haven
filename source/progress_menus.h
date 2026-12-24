@@ -247,11 +247,13 @@ static void drawStatsTop(void) {
     fmtNum(v, sizeof v, statBlocks);   statRow(L, B + 24 + 2 * D, W, "Blocks broken", val, "%s", v);
     fmtNum(v, sizeof v, statCrits);    statRow(L, B + 24 + 3 * D, W, "Critical hits", val, "%s", v);
 
+    const float D5 = 11.0f;                                            // five rows here, a little closer together
     statCard(R, B, W, 78, UI_IC_STAR, "Life");
-    statRow(R, B + 24, W, "Rebirths", val, "%d", rebirths);
-    fmtNum(v, sizeof v, statPicks);    statRow(R, B + 24 + D, W, "Tools crafted", val, "%s", v);
-    fmtNum(v, sizeof v, statPotions);  statRow(R, B + 24 + 2 * D, W, "Potions crafted", val, "%s", v);
-    fmtNum(v, sizeof v, statPetBlocks); statRow(R, B + 24 + 3 * D, W, "Mined by pets", val, "%s", v);
+    statRow(R, B + 21, W, "Rebirths", val, "%d", rebirths);
+    fmtNum(v, sizeof v, statPicks);    statRow(R, B + 21 + D5, W, "Tools crafted", val, "%s", v);
+    fmtNum(v, sizeof v, statGems);     statRow(R, B + 21 + 2 * D5, W, "Perfect gems cut", val, "%s", v);
+    fmtNum(v, sizeof v, statPotions);  statRow(R, B + 21 + 3 * D5, W, "Potions crafted", val, "%s", v);
+    fmtNum(v, sizeof v, statPetBlocks); statRow(R, B + 21 + 4 * D5, W, "Mined by pets", val, "%s", v);
 
     // what you carry: the tool in hand, the pets at your side
     const PickInfo* pk = &PICKS[pickTier];
