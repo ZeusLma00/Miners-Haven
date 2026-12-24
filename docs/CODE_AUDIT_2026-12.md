@@ -10,20 +10,20 @@ tried on a console.
 ## Audit progress
 
 - [x] Save / co-op / net (highest risk): 6 of 6 files
-- [ ] Core: 14 of 15 files
+- [x] Core: 15 of 15 files
 - [x] World generation and places: 46 of 46 files
 - [x] Actors, NPCs and bosses: 20 of 20 files
 - [x] Items and economy: 23 of 23 files
-- [ ] Rendering: 2 of 25 files
-- [ ] Sound and misc: 0 of 12 files
-- [ ] The shaders and `MinersHaven3D.rsf`
+- [x] Rendering: 25 of 25 files
+- [x] Sound and misc: 12 of 12 files
+- [x] The shaders and `MinersHaven3D.rsf`
 
 The full list, file by file, is at the end.
 
-## Where it stands (after session 3)
+## Where it stands (after session 4: every file is done)
 
-111 of 147 source files done, 66,981 of 116,589 lines (about 10,000 of those are generated picture data, checked with a script).
-Next: rendering.
+147 of 147 source files done, 116,589 of 116,589 lines (about 10,000 of those are generated picture data, checked with a script).
+Next: chase picks which fixes to make.
 
 | | S1 crash / lost save | S2 logic | S3 memory / speed | S4 minor | Total |
 |---|---|---|---|---|---|
@@ -32,7 +32,9 @@ Next: rendering.
 | World generation and places | 0 | 0 | 1 | 5 | 6 |
 | Actors, NPCs and bosses | 0 | 0 | 2 | 3 | 5 |
 | Items and economy | 0 | 0 | 2 | 2 | 4 |
-| **So far** | **3** | **10** | **6** | **20** | **39** |
+| Rendering | 0 | 0 | 2 | 2 | 4 |
+| Sound and misc | 0 | 0 | 1 | 1 | 2 |
+| **Total** | **3** | **10** | **9** | **23** | **45** |
 
 **Fix first:** N1 (co-op may crash on a real 3DS), C1 and C2 (a guest's own floors get replaced by the
 host's), C3 (free ore), F1 (a full SD card can destroy a save).
@@ -129,6 +131,33 @@ All trophies, all keys, the menu pictures and the modifier emblems were built th
 
 Close to full, but it fits: the Fungal Shop room uses 15,931 of 16,200 faces.
 
+## Rendering
+
+| Severity | File:Line | Bug | Evidence / reasoning | Suggested minimal fix |
+|---|---|---|---|---|
+| **S3** R1 Read, rare | `gfx3d.c:110-114`, `121-154`, `168` | **If graphics memory is short at launch, the game crashes** instead of falling back to the flat 2D view. | The fallback is there (`ready`), but it's checked too late: the index list is written right after it's asked for, and most textures are filled without looking if they got memory. A few newer ones (boards, shop, plaza) do check. At launch memory is normally free, so I don't expect anyone to have seen this. | Check the index list, the vertex lists and each `C3D_TexInit` before using them, and return with `ready = false`. |
+| **S3** R2 Read, rare | `ui.c:16-18` | **If memory is short once, a world's menus keep Haven's look until you restart the game.** | A failed menu sheet is marked "failed" for good. Same mistake as W1. | Don't keep the mark; try again a second later. |
+| **S4** R3 Read | `main.c:578`, `6768`, `6823`, `6867` | Co-op with 3 or 4 players: "Waiting for ... to join you in the Rebirth Room" can lose its end. | A notification holds 63 letters. The sentence is 44 without names, and a 3DS name can be 10, so two long names are already too much. | Make `toastText` (and the two texts in `hud.c`) 96 long, or shorten the sentence. |
+| **S4** R4 Read | `font.c:62`, `net.c:124`, `230` | Accents and Japanese letters in a teammate's 3DS name show as "??". | The font only has plain letters, and one such letter counts as 2 or 3 unknown ones. | `[co-op/save]` When the name comes in, turn accented letters into plain ones and show one "?" for the rest. |
+
+How it was checked: the drawing engine, voxel builder, textures, both shaders, menu kit, top screen and fishing scene were read.
+The font and menu pictures were checked with scripts: every letter and picture lies inside its sheet, and all six sheets
+unpack to exactly the right size. All 24 fish were built on a PC with a memory checker on (at most 1,060 of 1,400 faces),
+and four players landing Drip fish at once used at most 29,640 of 32,000 corners in the test.
+
+## Sound and misc
+
+| Severity | File:Line | Bug | Evidence / reasoning | Suggested minimal fix |
+|---|---|---|---|---|
+| **S3** X1 Read, rare | `entrance3d.c:1123-1131` | **If memory is short during a world change, the cave entrance is invisible but still solid**, or has holes. | The world is marked as built even when there was no memory to build it. It stays that way until you go to another world and back. | Only set `bakedWorld` when nothing failed. |
+| **S4** X2 Read | `title.c:1002-1009`, `main.c:2771-2772` | "Save copied" shows even when the copy failed, for example on a full SD card. "Save deleted" does the same. | The title shows the message first and the copy happens after. `main.c` gets the result but tells nobody. | `[co-op/save]` Show the message after the copy, with "Couldn't copy: SD card full?" when it returns 0. |
+
+How it was checked: the logic was read. The song texts, and the voxel and picture lists in `entrance3d.c`, `portals3d.c`
+and `wx3d.c`, were checked by running them on a PC with a memory checker on. All 46 sound effects and
+all 32 songs play without silence or distortion, and every song has the right number of notes. All weather props, both
+portals, the cart and all 5 cave entrances fit their lists. Closest to full: the portals, with 4,005 of 4,200 faces and 89 of 96 parts.
+The updater's 21 certificates are all readable, and the first one to run out does so in December 2034.
+
 ## Extra compiler warnings
 
 Built in a scratch copy with `-Wextra -Wshadow -Wuninitialized -Wmaybe-uninitialized -Wlogical-op
@@ -139,10 +168,10 @@ The normal build has zero warnings.
 - **Text that could be cut off** (22, `hud.c`, `ui.c`, `patchnotes.c`, `update.c`, `coop.c`, `main.c`): all of them are
   `snprintf` with the right size, so the worst case is a missing end of a line. No overflow.
 - **Same value on both sides of a choice** (16): the ones in `main.c`, `ui.c` and `title.c` do nothing wrong.
-  In `pets3d.c:295, 629, 711, 818`, `bldg3d.c:357, 714` and `hats3d.h:361` they're harmless too. `fishart.c:309` is still
-  to check.
-- **Same check twice** (`coop.c:1489`, `main.c:5991`) and **reused names** (18, some inside the 3DS libraries): the ones
-  in the files read so far are harmless.
+  In `pets3d.c:295, 629, 711, 818`, `bldg3d.c:357, 714` and `hats3d.h:361` they're harmless too. In `fishart.c:309`
+  it only means a mushroom cap on the Sporecap Carp sits one voxel off center.
+- **Same check twice** (`coop.c:1489`, `main.c:5991`) and **reused names** (18, some inside the 3DS libraries): all
+  harmless.
 
 ## The Dec 17 review, checked again
 
@@ -176,10 +205,18 @@ Actors, NPCs, bosses and items:
 - Looks and pet tricks that come from a teammate are kept within limits before they're used.
 - The Shop room is built over about 10 frames behind a black screen. That is on purpose.
 
+Rendering, sound and misc:
+
+- The fish, portals and ring lists drop what doesn't fit instead of writing past the end.
+- Two notifications in the same moment: only the last one shows. That is on purpose (`hud.c`).
+- World textures are repainted while the last picture may still be on its way to the screen. At worst that's one odd
+  frame during a world change.
+
 ## Progress, file by file
 
 `[x]` = done: read, with two exceptions. Generated data (pictures as numbers) was checked with a script. In `wardrobe3d.c`,
-`hats3d.h`, `outfits3d.h`, `pets3d.c`, `petcorner3d.c`, `toolmat3d.c`, `shoprooms3d.c` and `shoptex3d.c` the long lists of shapes were
+`hats3d.h`, `outfits3d.h`, `pets3d.c`, `petcorner3d.c`, `toolmat3d.c`, `shoprooms3d.c`, `shoptex3d.c`, `fishart.c`, `entrance3d.c`
+and `portals3d.c` the long lists of shapes were
 partly skimmed and tested by building them on a PC. Line counts in brackets.
 
 **Save / co-op / net (highest risk)** (6 of 6 files)
@@ -191,7 +228,7 @@ partly skimmed and tested by building them on a PC. Line counts in brackets.
 - [x] `net.c` (530)
 - [x] `net.h` (75)
 
-**Core** (14 of 15 files)
+**Core** (15 of 15 files)
 
 - [x] `main.c` (11,580)
 - [x] `gemcutter.h` (131)
@@ -207,7 +244,7 @@ partly skimmed and tested by building them on a PC. Line counts in brackets.
 - [x] `laglog.h` (52)
 - [x] `settings.c` (455)
 - [x] `settings.h` (49)
-- [ ] `cacerts.c` (499)
+- [x] `cacerts.c` (499)
 
 **World generation and places** (46 of 46 files)
 
@@ -307,50 +344,50 @@ partly skimmed and tested by building them on a PC. Line counts in brackets.
 - [x] `trophy3d.c` (527)
 - [x] `trophy3d.h` (28)
 
-**Rendering** (2 of 25 files)
+**Rendering** (25 of 25 files)
 
-- [ ] `gfx3d.c` (695)
-- [ ] `gfx3d.h` (54)
+- [x] `gfx3d.c` (695)
+- [x] `gfx3d.h` (54)
 - [x] `mesh3d.c` (840)
 - [x] `mesh3d.h` (176)
-- [ ] `vox3d.c` (686)
-- [ ] `vox3d.h` (100)
-- [ ] `tex3d.c` (418)
-- [ ] `tex3d.h` (41)
-- [ ] `font.c` (105)
-- [ ] `font.h` (26)
-- [ ] `font_data.c` (33,304, generated data)
-- [ ] `font_data.h` (24, generated data)
-- [ ] `hud.c` (366)
-- [ ] `hud.h` (36)
-- [ ] `ui.c` (593)
-- [ ] `ui.h` (110)
-- [ ] `ui_data.c` (4,927, generated data)
-- [ ] `ui_data.h` (155, generated data)
-- [ ] `fish3d.c` (98)
-- [ ] `fish3d.h` (31)
-- [ ] `fish3d_geom.c` (716)
-- [ ] `fish3d_types.h` (73)
-- [ ] `fishart.c` (398)
-- [ ] `fishart.h` (29)
-- [ ] `preview_shim.h` (8)
+- [x] `vox3d.c` (686)
+- [x] `vox3d.h` (100)
+- [x] `tex3d.c` (418)
+- [x] `tex3d.h` (41)
+- [x] `font.c` (105)
+- [x] `font.h` (26)
+- [x] `font_data.c` (33,304, generated data)
+- [x] `font_data.h` (24, generated data)
+- [x] `hud.c` (366)
+- [x] `hud.h` (36)
+- [x] `ui.c` (593)
+- [x] `ui.h` (110)
+- [x] `ui_data.c` (4,927, generated data)
+- [x] `ui_data.h` (155, generated data)
+- [x] `fish3d.c` (98)
+- [x] `fish3d.h` (31)
+- [x] `fish3d_geom.c` (716)
+- [x] `fish3d_types.h` (73)
+- [x] `fishart.c` (398)
+- [x] `fishart.h` (29)
+- [x] `preview_shim.h` (8)
 
-**Sound and misc** (0 of 12 files)
+**Sound and misc** (12 of 12 files)
 
-- [ ] `sound.c` (1,716)
-- [ ] `sound.h` (115)
-- [ ] `wx3d.c` (493)
-- [ ] `wx3d.h` (20)
-- [ ] `title.c` (1,264)
-- [ ] `title.h` (84)
-- [ ] `portals3d.c` (749)
-- [ ] `portals3d.h` (22)
-- [ ] `cart3d.c` (340)
-- [ ] `cart3d.h` (32)
-- [ ] `entrance3d.c` (1,250)
-- [ ] `entrance3d.h` (31)
+- [x] `sound.c` (1,716)
+- [x] `sound.h` (115)
+- [x] `wx3d.c` (493)
+- [x] `wx3d.h` (20)
+- [x] `title.c` (1,264)
+- [x] `title.h` (84)
+- [x] `portals3d.c` (749)
+- [x] `portals3d.h` (22)
+- [x] `cart3d.c` (340)
+- [x] `cart3d.h` (32)
+- [x] `entrance3d.c` (1,250)
+- [x] `entrance3d.h` (31)
 
 **Other**
 
 - [x] `Makefile`
-- [ ] the shaders (`*.v.pica`) and `MinersHaven3D.rsf`
+- [x] the shaders (`*.v.pica`) and `MinersHaven3D.rsf`
