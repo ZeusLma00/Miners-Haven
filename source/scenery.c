@@ -2847,7 +2847,8 @@ void drawRebirthRoomTop(int frame) {
     for (int k = 0; k < 18; k++) {
         u32 q = hash32((u32)(k * 389 + 11));
         float x = fmodf((float)(q % 400) + frame * (0.05f + (q >> 9) % 5 * 0.02f), 400.0f);
-        float y = fmodf((float)((q >> 12) % 200) - frame * 0.08f + 400.0f, 200.0f) + 4;
+        float y = fmodf((float)((q >> 12) % 200) - frame * 0.08f, 200.0f) + 4;
+        if (y < 4) y += 200;
         int a = 60 + (int)(60 * sinf(frame * 0.05f + k * 2.3f));
         if (k % 4 == 0) pixStar(x, y, 1, 200, 170, 240, a);
         else E((float)(int)x, (float)(int)y, 1, 1, 200, 180, 230, a);
@@ -2941,7 +2942,8 @@ void drawRebirthRoomBottom(int frame) {
     for (int k = 0; k < 10; k++) {
         u32 q = hash32((u32)(k * 613 + 5));
         float x = 20 + (q % 280) + 4.0f * sinf(frame * 0.02f + k);
-        float y = fmodf((float)((q >> 10) % 240) - frame * 0.1f + 480.0f, 240.0f);
+        float y = fmodf((float)((q >> 10) % 240) - frame * 0.1f, 240.0f);
+        if (y < 0) y += 240;
         E((float)(int)x, (float)(int)y, 1, 1, 200, 170, 240, 50 + (int)(40 * sinf(frame * 0.07f + k)));
     }
 }

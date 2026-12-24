@@ -246,6 +246,7 @@ static float drawItem(const char* s, float x, float y, float w, int size) {
             snprintf(t, sizeof t, "%.*s ", (int)(colon + 1 - s), s);
             tx += fontWidthInk(t, scale);
             s = colon + 2;
+            if (e < s) e = s;                       // the next word starts on the next line
         }
         snprintf(t, sizeof t, "%.*s", (int)(e - s), s);
         fontDrawInk(t, tx, y, scale, INK);

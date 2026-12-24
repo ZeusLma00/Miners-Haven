@@ -1173,7 +1173,7 @@ static void hall(void) {
         float bk[4][3] = { { -CW, y1, dB }, { CW, y1, dB }, { CW, y0, dB }, { -CW, y0, dB } };
         static const uint8_t VEL[5][3] = { { 58, 74, 128 }, { 92, 34, 42 }, { 52, 92, 148 }, { 54, 84, 66 }, { 64, 48, 128 } };
         tint(VEL[W][0] * (night ? 1.25f : 1), VEL[W][1] * (night ? 1.25f : 1), VEL[W][2] * (night ? 1.25f : 1)); GL = night;
-        for (int i = 0; i < 4; i++) { float p[4][3]; for (int k = 0; k < 4; k++) { memcpy(p[k], bk[k], 12); p[k][0] = -CW + CW * 0.5f * (i + (k == 1 || k == 2)); } quadT(BT_AWNING, p, 0, 0, 1, 1); whole(BT_PLAIN, p); }
+        for (int i = 0; i < 4; i++) { float p[4][3]; for (int k = 0; k < 4; k++) { memcpy(p[k], bk[k], 12); p[k][0] = -CW + CW * 0.5f * (i + (k == 1 || k == 2)); } whole(BT_PLAIN, p); }
         plain();
         for (int s = -1; s <= 1; s += 2) { float q[4][3] = { { s * CW, y1, s > 0 ? dB : FD_ }, { s * CW, y1, s > 0 ? FD_ : dB }, { s * CW, y0, s > 0 ? FD_ : dB }, { s * CW, y0, s > 0 ? dB : FD_ } }; tintc(VEL[W]); SH = 0.8f; whole(BT_PLAIN, q); plain(); }
         boxM(BT_BEAM2, -CW, y0 - 0.17f, dB, CW, y0, FD_ + 0.1f, FF | FT);

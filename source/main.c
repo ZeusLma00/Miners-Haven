@@ -6404,7 +6404,7 @@ static const char* const SHOP_INTRO[] = {
     "Well hello there, a new face! Welcome to The Shop. I'm Barnaby, and I've kept this shop since the first miner came to town.",
     "Here's how the Haven works. Walk into the cave past the plaza and swing your pickaxe at the rock. Every block you break drops ore in your backpack.",
     "When your backpack is full, carry it to the Marketplace and sell it. The deeper you dig, the richer the ore. Watch out: every 25th floor a boss block waits.",
-    "That's where I come in! Spend your coins here on UPGRADES: harder hits, a bigger backpack, faster clicks and more. Bring me ore and Perfect gems and I'll forge you a better PICKAXE.",
+    "That's where I come in! Spend your coins here on UPGRADES: harder hits, a bigger backpack, faster clicks and more. Bring me ore and Perfect gems for a better PICKAXE.",
     "Gems, you ask? Opal cuts them at the GEM CUTTER, in the corner past the Alchemist. Bring a few of your rarest ores and a steady hand.",
     "Dig all the way down and the Rebirth Room opens. Rebirth starts you over, but stronger every time, with new worlds to mine.",
     "Oh, and my friend Willow sells pets in her corner behind this shop. Fancy new clothes? The Wardrobe stands by the plaza. Daily quests go up on the Quest Board.",
@@ -6658,7 +6658,8 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
 static void fmtTime(char* out, size_t n, long long frames);
 static void boards3dFeed(void) {
     static int pickInfoKey = -1;
-    int key = pickTier * 64 + curCave * 8 + picksOwnedCount();
+    int key = pickTier * 8 + curCave;
+    for (int i = 0; i < 8; i++) key = key * 2 + (i < pickWorldCount(curCave) && pickOwned[pickWorldFirst(curCave) + i]);
     if (pickInfoKey != key) {                           // the Shop: your tool on the counter, this world's set on the rack
         unsigned char rgb[8][3];
         int f = pickWorldFirst(curCave), n = pickWorldCount(curCave), mask = 1;
@@ -8470,6 +8471,7 @@ static void drawMerchantMenu(void) {
     uiTabs(14, 36, 250, TAB, ICON, 2, merchantTab);
     if (star) shardTag(385, 38, 0.46f, uiCol(UIC_GOLD), starShards); else myMoney(384, 37);
     int s = scenerySecsToSwitch();
+    if (wxNow() == TOWNWX_MARKET && !(sceneryIsNight() && merchantComesOn(sceneryDayNumber()))) s = wxFrames / 60;   // here for Market Day only
     uiText(UI_RIGHT, 384, 50, 0.34f, uiCol(UIC_DIM), "Leaves in %d:%02d", s / 60, s % 60);
 
     // the goods
@@ -11611,6 +11613,7 @@ int main(void) {
     }
 
     updateExit();
+    if (settingsActive()) settingsSave();   // closed from the HOME Menu with Settings still open
     if (slotLoaded) saveGame();          // resume exactly where you left off (never over a slot that wasn't opened)
     saveWorkerStop();
 #if DEBUG_CHEATS
