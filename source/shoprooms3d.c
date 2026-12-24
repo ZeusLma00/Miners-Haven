@@ -1887,9 +1887,11 @@ static MeshLayer LAYER;
 static int  layerKey = -1;                             // what LAYER holds
 static int  part;                                      // where the next slice starts, 0 = nothing begun
 static bool entered;                                   // you just walked in: look if it's still right
+#define ROOM_WAIT 120                                  // no memory to build it for this many frames: show the Shop without its things
+static int  waited;
 void shopRoomsInit(void) { skTilesInit(); meshLayerReserve(&LAYER, ROOM_QUADS); }
-void shopRoomEnter(void) { entered = true; part = 0; }
-bool shopRoomReady(void) { return !entered; }
+void shopRoomEnter(void) { entered = true; part = 0; waited = 0; }
+bool shopRoomReady(void) { return !entered || waited >= ROOM_WAIT; }
 void shopRoomBuild(int world, const C3State* s) {
     static int key;
     S = s; FR = s ? s->frame : 0;
@@ -1900,7 +1902,7 @@ void shopRoomBuild(int world, const C3State* s) {
         if (key == layerKey) entered = false;
         else {
             lightW = world; lightS = s; WD = world == 2 ? 0.045f : 0;
-            if (!part && !skOpen(world, stillLight)) return;                         // (no memory: tries again next frame)
+            if (!part && !skOpen(world, stillLight)) { if (waited < ROOM_WAIT) waited++; return; }   // (no memory: tries again next frame)
             meshLayerBegin(298.0f, part > 0);
             skSlice(part, SLICE_QUADS);
             ROOMS[world]();

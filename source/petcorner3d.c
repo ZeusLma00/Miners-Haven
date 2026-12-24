@@ -161,6 +161,9 @@ static PQ*  pq;
 static int  nPq, capPq;
 static int  curLod;                             // MESH_ST_*: small things aren't drawn from across town
 static int  builtWorld = -1;
+static int  shortWorld = -1;                    // there wasn't enough memory for this world's corner (petCorner3dRetry)
+static unsigned builds;
+static bool lost;                               // a list couldn't grow: faces are missing
 #define TMPQ 3000
 static VoxQuad* tmp;
 
@@ -175,7 +178,7 @@ static PQ* newQ(void) {
     if (nPq >= capPq) {
         int cap = capPq ? capPq + 1024 : 3072;
         PQ* np = (PQ*)realloc(pq, sizeof(PQ) * cap);
-        if (!np) return NULL;
+        if (!np) { lost = true; return NULL; }
         pq = np; capPq = cap;
     }
     return &pq[nPq++];
@@ -1342,7 +1345,9 @@ static void lampLight(int w, const float p[3], const float n[3], float out[3]) {
 }
 
 static void build(int world) {
-    if (world == builtWorld) return;
+    if (world == builtWorld || world == shortWorld) return;
+    builtWorld = -1; shortWorld = world;                                      // (the old one goes now; put right when nothing failed)
+    lost = false;
     W = world < 0 || world > 4 ? 0 : world;
     nPq = 0;
     memset(dyn, 0, sizeof dyn);
@@ -1367,8 +1372,23 @@ static void build(int world) {
         PQ* np = (PQ*)realloc(pq, sizeof(PQ) * nPq);
         if (np) { pq = np; capPq = nPq; }
     }
-    builtWorld = world;
+    if (lost) return;
+    builtWorld = world; shortWorld = -1;
 }
+// Every frame in town: a corner there was no memory for is tried again, less and less often. When it works out,
+// petCorner3dVersion changes and the town is baked again with it
+void petCorner3dRetry(int world) {
+    static int wait, pause;
+    if (world != shortWorld) { wait = pause = 0; return; }
+    if (!pause) { wait = pause = 60; return; }
+    if (--wait > 0) return;
+    shortWorld = -1;
+    build(world);
+    if (builtWorld == world) { builds++; pause = 0; return; }
+    pause = pause < 600 ? pause * 2 : pause;
+    wait = pause;
+}
+unsigned petCorner3dVersion(void) { return builds; }
 
 static void signFace(int area, const float o[3], const float U[3], const float V[3]) {
     float u0, v0, u1, v1;

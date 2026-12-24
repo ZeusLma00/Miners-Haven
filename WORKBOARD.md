@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Audit fixes, 3D memory + hats: R1 X1 A4 I2 I4 A1 | claude | `claude/audit-fixes-memory` | gfx3d.c, entrance3d.c, petcorner3d.c, trophy3d.c, shoprooms3d.c, wardrobe3d.c | Dec 24 |
 
 ## Up next (unclaimed)
 
