@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Lag log: a Debug tab in Settings that saves what every frame was spent on (debug builds) | claude | `claude/project-thread-wujypy` | `laglog.c/.h` (new), `settings.c`, `main.c`, `cave3d.c`, `gfx3d.c` | Dec 24 |
 
 ## Up next (unclaimed)
 

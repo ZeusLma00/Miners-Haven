@@ -10,10 +10,8 @@
 #include "sound.h"
 #include "ui.h"
 #include "controls.h"
+#include "laglog.h"
 
-#ifndef DEBUG_CHEATS
-#define DEBUG_CHEATS 0
-#endif
 #define SETTINGS_PATH "sdmc:/3ds/MinersHaven3D/settings.cfg"
 
 Settings gSettings;
@@ -23,7 +21,7 @@ static int  flash;                 // frames of the "Back to the defaults" note
 static int  arm;                   // Reset pressed once: frames left to press it again
 static int  openT;                 // frames since the tab opened (rows slide in)
 
-enum { ST_CAMERA, ST_LOOK, ST_INVERT, ST_BOB, ST_SHAKE, ST_BRIGHT, ST_COLOR, ST_DEPTH, ST_DETAIL, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_FPS, ST_MUSIC, ST_SFX,
+enum { ST_CAMERA, ST_LOOK, ST_INVERT, ST_BOB, ST_SHAKE, ST_BRIGHT, ST_COLOR, ST_DEPTH, ST_DETAIL, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_FPS, ST_LAGAUTO, ST_LAGSAVE, ST_MUSIC, ST_SFX,
        ST_DEFAULTS, ST_BUTTON, NUM_ST };   // ST_BUTTON: any row of the Controls tab (which one is sel)
 static const struct { const char* name; int icon; const char* help; } ROW[NUM_ST] = {
     [ST_CAMERA]   = { "Camera view", UI_IC_CAMERA, "3rd person: camera behind you. 1st person: through your miner's eyes." },
@@ -40,24 +38,35 @@ static const struct { const char* name; int icon; const char* help; } ROW[NUM_ST
     [ST_POPS]     = { "Ore pop-ups", UI_IC_POPS, "\"+1 Coal\" floating up when a block breaks." },
     [ST_CROSS]    = { "Crosshair", UI_IC_AIM, "The aiming cross in the cave." },
     [ST_FPS]      = { "Show FPS", UI_IC_METER, "Frames per second and how long each frame takes (CPU / GPU), top right." },
+#if DEBUG_CHEATS
+    [ST_LAGSAVE]  = { "Save lag log", UI_IC_SCROLL, "Saves what the last 20 seconds were spent on. It goes to 3ds/MinersHaven3D/lag-logs on the SD card." },
+    [ST_LAGAUTO]  = { "Auto lag log", UI_IC_CLOCK, "Saves a lag log by itself when the game stays under 50 fps for a few seconds." },
+#endif
     [ST_MUSIC]    = { "Music", UI_IC_NOTE, "Music loudness." },
     [ST_SFX]      = { "Sounds", UI_IC_SOUND, "Loudness of mining, selling, menus and everything else." },
     [ST_DEFAULTS] = { "Reset to defaults", UI_IC_RESET, "Put every setting back the way it started. Your buttons stay as they are." },
 };
 // The tabs and what's on them
-enum { PG_CAMERA, PG_PICTURE, PG_SCREEN, PG_SOUND, PG_CONTROLS, NUM_PAGES };
-static const char* const PAGE_NAME[NUM_PAGES] = { "Camera", "Picture", "Screen", "Sound", "Controls" };
+enum { PG_CAMERA, PG_PICTURE, PG_SCREEN, PG_SOUND, PG_CONTROLS,
+#if DEBUG_CHEATS
+       PG_DEBUG,                   // debug builds only: the release has no FPS meter and no lag log
+#endif
+       NUM_PAGES };
+static const char* const PAGE_NAME[NUM_PAGES] = { "Camera", "Picture", "Screen", "Sound", "Controls",
+#if DEBUG_CHEATS
+    "Debug",
+#endif
+};
 #define ROWS_MAX 6                 // rows that fit; the Controls tab scrolls
 static const s8 PAGE[NUM_PAGES][ROWS_MAX + 1] = {
     [PG_CAMERA]   = { ST_CAMERA, ST_LOOK, ST_INVERT, ST_BOB, ST_SHAKE, -1 },
     [PG_PICTURE]  = { ST_BRIGHT, ST_COLOR, ST_DEPTH, ST_DETAIL, -1 },
-    [PG_SCREEN]   = { ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS,
-#if DEBUG_CHEATS
-      ST_FPS,                      // debug builds only: the release has no FPS meter
-#endif
-      -1 },
+    [PG_SCREEN]   = { ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, -1 },
     [PG_SOUND]    = { ST_MUSIC, ST_SFX, -1 },
     [PG_CONTROLS] = { -1 },        // the actions in controls.h
+#if DEBUG_CHEATS
+    [PG_DEBUG]    = { ST_FPS, ST_LAGSAVE, ST_LAGAUTO, -1 },
+#endif
 };
 static int first;                  // Controls tab: the top row in view
 static int waitBtn;                // frames left to press the new button for the picked action (0 = not waiting)
@@ -75,6 +84,9 @@ static void defaults(Settings* s) {
     s->showControls = true; s->showNames = true; s->showPops = true; s->crosshair = true; s->shake = true;
     s->invertY = false; s->lookSpeed = 3; s->depthPct = 100; s->musicVol = 8; s->sfxVol = 10;
     s->showFps = false; s->thirdPerson = true;
+#if DEBUG_CHEATS
+    lagAuto = false;
+#endif
     s->headBob = true; s->bright = s->color = 100;
     bool n3ds = false;
     APT_CheckNew3DS(&n3ds);
@@ -102,6 +114,9 @@ void settingsInit(void) {
         else if (!strcmp(key, "music")) gSettings.musicVol = clampi(v, 0, 10);
         else if (!strcmp(key, "sfx")) gSettings.sfxVol = clampi(v, 0, 10);
         else if (!strcmp(key, "fps")) gSettings.showFps = v != 0;
+#if DEBUG_CHEATS
+        else if (!strcmp(key, "lagauto")) lagAuto = v != 0;
+#endif
         else if (!strcmp(key, "camera")) gSettings.thirdPerson = v != 0;
         else if (!strcmp(key, "detail")) gSettings.detail = clampi(v, 0, 2);
         else if (!strcmp(key, "bob")) gSettings.headBob = v != 0;
@@ -122,6 +137,9 @@ void settingsSave(void) {
     fprintf(f, "controls=%d\nnames=%d\npops=%d\ncrosshair=%d\nshake=%d\ninvert=%d\nlook=%d\ndepth=%d\nmusic=%d\nsfx=%d\nfps=%d\ncamera=%d\ndetail=%d\n",
             s->showControls, s->showNames, s->showPops, s->crosshair, s->shake, s->invertY,
             s->lookSpeed, s->depthPct, s->musicVol, s->sfxVol, s->showFps, s->thirdPerson, s->detail);
+#if DEBUG_CHEATS
+    fprintf(f, "lagauto=%d\n", lagAuto);
+#endif
     fprintf(f, "bob=%d\nbright=%d\ncolor=%d\n", s->headBob, s->bright, s->color);
     for (int i = 0; i < NUM_CTL; i++) fprintf(f, "ctl%d=%d\n", i, controlsGet(i));
     fclose(f);
@@ -140,6 +158,9 @@ static bool* boolOf(int row) {
     case ST_BOB:      return &gSettings.headBob;
     case ST_INVERT:   return &gSettings.invertY;
     case ST_FPS:      return &gSettings.showFps;
+#if DEBUG_CHEATS
+    case ST_LAGAUTO:  return &lagAuto;
+#endif
     case ST_CAMERA:   return &gSettings.thirdPerson;
     default:          return NULL;
     }
@@ -189,6 +210,9 @@ static bool change(int row, int dir) {
     int *v, lo, hi, step, before;
     if (sliderOf(row, &v, &lo, &hi, &step)) { before = *v; *v = clampi(*v + dir * step, lo, hi); return before != *v; }
     switch (row) {
+#if DEBUG_CHEATS
+    case ST_LAGSAVE: return lagSave();
+#endif
     case ST_DETAIL: before = s->detail;   s->detail = clampi(s->detail + dir, 0, 2); return before != s->detail;
     case ST_DEFAULTS:
         if (page == PG_CONTROLS) { controlsDefaults(); swapped = -1; } else defaults(s);
@@ -275,6 +299,9 @@ static void valueText(int row, char* out, size_t n) {
     case ST_COLOR: snprintf(out, n, "%d%%", s->color); break;
     case ST_MUSIC: snprintf(out, n, "%d", s->musicVol); break;
     case ST_SFX:   snprintf(out, n, "%d", s->sfxVol); break;
+#if DEBUG_CHEATS
+    case ST_LAGSAVE: snprintf(out, n, "%s", lagStatus()); break;
+#endif
     case ST_DETAIL: { static const char* const D[3] = { "Low", "Medium", "High" }; snprintf(out, n, "%s", D[s->detail < 0 ? 0 : s->detail > 2 ? 2 : s->detail]); break; }
     default:       out[0] = 0; break;
     }
@@ -370,6 +397,9 @@ void settingsDrawBottom(void) {
             uiSlider(cx, y + 1, SLIDE_W, sliderPos(st), on);
             uiText(UI_RIGHT, x + ROW_W - 8, y + 4, 0.44f, uiCol(UIC_TEXT), "%s", v);
         } else if (b && st != ST_CAMERA) uiSwitch(x + ROW_W - 42, y + 2, *b);
+#if DEBUG_CHEATS
+        else if (st == ST_LAGSAVE) uiMini(cx, y + 2, CTL_W - 8, 18, "Save now", -1, on ? UIB_ON : UIB_IDLE);   // (a button)
+#endif
         else uiPicker(cx, y + 1, CTL_W - 8, v, on);
     }
     if (page == PG_PICTURE) {                         // colors to judge the picture by (they change with it)

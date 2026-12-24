@@ -59,6 +59,7 @@
 #include "shops3d.h"        // every world's own Shop: name, room, keeper (shopkeep3d.c)
 #include "wardrobe3d.h"      // tool models -> Shop icons
 #include "npcui.h"         // NPC dialogue box
+#include "laglog.h"         // the lag log (debug builds)
 
 // Debug cheats: ZL = open/close the cheat menu (New 3DS only). Pick a cheat
 // with Up/Down and press A; B or ZL closes it.
@@ -1844,6 +1845,7 @@ static void rollNext(void) {
 static bool nextReady(void) { return nextCave == curCave && nextFloorN == floorNum + 1; }
 
 static void generateFloor(void) {
+    lagMark(LAG_M_FLOOR);
     buildPool();
 
     if (nextCave == curCave && nextFloorN == floorNum && !forceGolden) {   // the floor you saw coming
@@ -2216,6 +2218,7 @@ static void saveTick(void) {
     if (!saveThread) { writeSaveFile(saveBuf, saveLen); return; }   // no thread: old behaviour
     memcpy(saveOut, saveBuf, saveLen);
     saveOutLen = saveLen;
+    lagMark(LAG_M_SAVE);
     saveBusy = true;
     LightEvent_Signal(&saveEvent);
 }
@@ -9498,8 +9501,11 @@ static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
     C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(t);
     if (!progressCoversTop() && !townMenuOpen()) {      // (a menu that fills the screen: nothing to see behind it)
+        int was = lagPart(LAG_SKY);
         gfx3dDrawSkyEye(&cam3, frameCount, iod);
+        lagPart(LAG_DRAW);
         gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
+        lagPart(was);
         if (menu != MENU_WARDROBE) drawWorldOverlay3(iod);
         if (menu != MENU_WARDROBE) drawShopGuide3(iod); // fresh save: arrow to the Shop
     }
@@ -11084,6 +11090,18 @@ static void drawDebugBadge(void) {
 #endif
 }
 
+#if DEBUG_CHEATS
+// The lag log (laglog.h) keeps where you were with every frame, and tells you when a log is ready
+static void lagLogFrame(bool stereo) {
+    LagInfo in = { .world = CAVES[curCave].name, .event = wxNow() ? wxEventName(wxNow()) : NULL, .x = c3p.x, .z = c3p.z, .yaw = c3p.yaw,
+                   .floor = floorNum, .menu = menu, .tab = infoTab, .detail = gSettings.detail, .bright = gSettings.bright, .color = gSettings.color,
+                   .inCave = c3InCave(), .room = c3Room() != 0, .night = sceneryIsNight(), .stereo = stereo, .coop = coopActive(), .thirdPerson = c3p.thirdPerson };
+    lagFrameEnd(paused ? NULL : &in);
+    char news[48];
+    if (!paused && lagNews(news, sizeof news)) setToast("%s", news);
+}
+#endif
+
 // The end of every frame: Settings > Brightness and Color over everything that was drawn (gfx3d.c; does nothing at 100%)
 static void frameEnd(C3D_RenderTarget* top, C3D_RenderTarget* topR, C3D_RenderTarget* bot) {
     gfx3dGrade(top, gSettings.bright, gSettings.color);
@@ -11127,6 +11145,9 @@ int main(void) {
     audioInit();
     saveSlotsInit();                    // save slots: the game is loaded once you pick one on the title
     batteryInit();                      // battery % on the title and pause screens (battery.c)
+#if DEBUG_CHEATS
+    lagInit();                          // the lag log (laglog.c)
+#endif
     settingsInit();                     // settings.cfg (look speed, volumes, hide controls...)
     resetToNewGame();
     bool slotLoaded = false;
@@ -11248,6 +11269,9 @@ int main(void) {
 
         if (!slotLoaded) { startSlot(saveSlotActive()); slotLoaded = true; }
         updateGameStarted();
+#if DEBUG_CHEATS
+        lagFrameStart();
+#endif
 
         // START: pause menu. Paused, your buttons only drive the menu.
         if (!paused && (kDown & KEY_START) && fxTimer == 0) { paused = true; pauseSel = 0; pauseT = 0; pauseAsk = PA_NONE; playSfx(SFX_CURSOR); kDown = 0; }
@@ -11283,7 +11307,9 @@ int main(void) {
         }
         sceneryUpdate();
         if (!frozen) {
+            lagPart(LAG_GAME);
             update(kDown, kHeld, touch, cp);
+            lagPart(LAG_WORLD);
             if (scene == SCENE_TOWN && gfx3dReady()) update3dWorld();   // camera, effects, this frame's 3D meshes
             else if (scene == SCENE_ROOM && gfx3dReady()) {                // the 3D Rebirth Room (room3d.c)
                 r3SetState(roomTalkState(), fxTimer);
@@ -11302,7 +11328,9 @@ int main(void) {
         if (fxTimer > 0)               track = MUS_NONE;
         else if (scene == SCENE_ROOM)  track = MUS_ROOM;
         else if (curCave >= 1)         track = MUS_CAVE1 + (curCave - 1);   // each rebirth cave has its own 6-song rotation
+        lagPart(LAG_MUSIC);
         audioUpdate(track);
+        lagPart(LAG_OTHER);
 
         // Stereo 3D only in the 3D world with no menu open (menus stay flat and cheap)
         bool stereo = (scene == SCENE_TOWN || scene == SCENE_ROOM) && gfx3dReady() && osGet3DSliderState() > 0.01f
@@ -11312,15 +11340,20 @@ int main(void) {
 #if DEBUG_CHEATS
         perfUpdateEnd();
 #endif
+        lagPart(LAG_WAIT);
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        lagPart(LAG_UPLOAD);
 #if DEBUG_CHEATS
+        lagGpu(C3D_GetDrawingTime());
         perfDrawStart();
 #endif
         C2D_TextBufClear(textBuf);
         if (scene == SCENE_TOWN || (scene == SCENE_ROOM && gfx3dReady())) gfx3dUpload();
         if (scene == SCENE_ROOM) room3dGpuUpload();
         uiHintMap(worldControls() ? controlsHintIcons : NULL);   // hints in the world show the buttons you picked
+        lagPart(LAG_HUD);
         drawTop(top, topR, stereo);
+        lagPart(LAG_BOTTOM);
         if (paused) {
             uiHintMap(NULL);                   // pause menu (or Settings) over the world
             C2D_SceneBegin(top);
@@ -11333,6 +11366,7 @@ int main(void) {
         C2D_SceneBegin(bot);
         drawFx(160, 120);
         titleDrawFadeIn(320);
+        lagPart(LAG_OTHER);
 #if DEBUG_CHEATS
         if (gSettings.showFps) {        // Settings > Show FPS
             C2D_SceneBegin(top);
@@ -11346,12 +11380,19 @@ int main(void) {
 #if DEBUG_CHEATS
         perfDrawEnd();
 #endif
+        lagPart(LAG_FINISH);
         frameEnd(top, topR, bot);
+#if DEBUG_CHEATS
+        lagLogFrame(stereo);
+#endif
     }
 
     updateExit();
     if (slotLoaded) saveGame();          // resume exactly where you left off (never over a slot that wasn't opened)
     saveWorkerStop();
+#if DEBUG_CHEATS
+    lagExit();
+#endif
     coopExit();
     audioExit();
     batteryExit();

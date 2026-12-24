@@ -67,6 +67,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `townart.c`, `townart.h`, `townart_data.c` | The town menus' scenes and portraits (Marketplace scale, Alchemist lab, forge, merchant's wagon, a pen per world, all 15 pets, Willow). The menus themselves are in `main.c` under "The town menus". `townart_data.c` is generated: `cd tools && python3 make_town_ui.py ../source/townart_data.c ../source/townart_data.h` (pictures the pets from their 3D models with `pet_portraits.c`; run it again when a pet model changes) |
 | `keyart.c/.h` | The five world keys: one voxel model each, used for the Trophy Walk and for every key picture in the menus (painted at start-up, one size per use) |
 | `title.c`, `saveslots.c`, `settings.c`, `npcui.c`, `font*.c` | Title screen, unlimited save slots (`saves/` and separate `coop/` list), settings, NPC dialogue box, the game font |
+| `laglog.c/.h` | The lag log (debug builds only, Settings > Debug): always remembers what each frame of the last 20 s was spent on, and saves it as text in `sdmc:/3ds/MinersHaven3D/lag-logs/`. New drawing work that runs every frame: wrap it in `lagPart()` (how-to in `laglog.h`). Outside debug builds it compiles to nothing |
 | `controls.c/.h` | Your own buttons (Settings > Controls). main.c turns the pressed buttons into the actions' usual buttons once a frame (`controlsMap`, only while `worldControls()`); menus keep A / B |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |
 

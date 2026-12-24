@@ -25,6 +25,7 @@
 #endif
 
 #include "blockart_layout.h"                   // the block atlas: HD ores, the world's cave walls (blockart.c)
+#include "laglog.h"
 #define SLOT_CRACK  BLOCKART_CRACK
 #define ATLAS_W     ((float)BLOCKART_W)
 #define ATLAS_H     ((float)BLOCKART_H)
@@ -1697,15 +1698,23 @@ static void buildTownDynamic(void) {
         float flow = (S->frame % 600) / 600.0f * 3.0f;
         face(TEX_WATER, wo, wU, wV, 0, flow, (RIVER_X1 - RIVER_X0) / 4, 15 + flow, 1.0f, 0);
     }
+    int was = lagPart(LAG_PORTALS);
     buildPlaced(2);                                               // the portals
+    lagPart(LAG_BLDG);
     { float e[3] = { camX, camY, camZ }; bldg3dBuildDynamic(s, e); }   // chimney smoke and the like
+    lagPart(LAG_PLACES);
     places3dBuildTownPart(s, 2);                                  // board writing, Pet Corner, Merchant wagon (places3d.c)
     {
         float eye[3] = { camX, camY, camZ };
+        lagPart(LAG_DECO);
         deco3dBuild(s, eye);                                      // the decorations' moving parts (the rest is baked: townModelsBake)
+        lagPart(LAG_GATE);
         entrance3dBuild(s, eye);                                  // the cave entrance's moving pieces
+        lagPart(LAG_EVENT);
         wx3dBuild(s, eye, c3p.x, c3p.z);                          // the weather event's props (wx3d.c)
+        lagPart(LAG_TROPHY);
         trophy3dBuild(s, eye);                                    // what stands on the Trophy Walk (trophy3d.c)
+        lagPart(was);
     }
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
     // from inside the mine it showed the outside world in the dark tunnel: only out in the open now
@@ -1806,8 +1815,11 @@ static const C3Camera* CAMB;       // camera of the frame being built (actors3d.
 static void buildEntities(void) {
     const C3State* s = S;
     // you, the co-op partner and the pets: 3D voxel models (actors3d.c)
+    int was = lagPart(LAG_YOU);
     if (CAMB) actors3dBuild(s, CAMB);
+    lagPart(LAG_CART);
     if (CAMB) cart3dBuild(s, CAMB);                                  // the Mine Cart (cart3d.c)
+    lagPart(LAG_YOU);
     // debris and sparks
     float uv[4][2], o[3], U[3], V[3];
     for (int i = 0; i < MAX_DEBRIS; i++) {
@@ -1825,6 +1837,7 @@ static void buildEntities(void) {
             face(TEX_ORES, o, U, V, uv[0][0] + 0.01f, uv[0][1] - 0.01f, uv[0][0] + 0.03f, uv[0][1] - 0.03f, FSHADE[fc], 0);
         }
     }
+    lagPart(was);
 }
 
 // Bake the static town layer again when what it shows changed (world, night palette, the
@@ -1856,6 +1869,7 @@ static void townModelsBake(void) {
         have = meshModelsEnd();
     }
     deco3dForceLod(-1);
+    lagMark(LAG_M_MODELS);
     have = true; version = deco3dVersion(); detail = c3Detail;
 }
 // The lamp posts come on as it gets dark (the glass lights up at nightfall)
@@ -1880,6 +1894,7 @@ static void townStaticPass(const C3State* s, int pass) {
     C3State* ws = (C3State*)s;                  // the caller's state: outside light swapped for the bake only
     float keep[3] = { s->outside[0], s->outside[1], s->outside[2] };
     ws->outside[0] = ws->outside[1] = ws->outside[2] = pass == 1 ? 1.0f : 0.5f;
+    lagMark(LAG_M_TOWN);
     meshNoView();
     newLight();
     meshStaticBegin(pass);
@@ -1920,8 +1935,10 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     if (town) {                                            // (only when something they show changed)
         float at[MESH_LAMPS][3];
         meshLampsSet(at, deco3dLamps(at, MESH_LAMPS));
+        int was = lagPart(LAG_TOWNBAKE);
         townStaticBake(s);
         townModelsBake();
+        lagPart(was);
     }
     meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
     // Inside the mine the fog ends at fogFar and the backdrop is its color, so nothing past it can be told apart
@@ -1932,7 +1949,9 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     lampsFrame(s, town);
 
     if (rm) {                                              // inside a room: just the room, then the people
+        int was = lagPart(LAG_CAVE);
         if (rm->build) rm->build(s, cam);
+        lagPart(was);
         buildEntities();
         return;
     }
@@ -1944,6 +1963,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     int k0 = here - 2, k1 = here + 4;
     if (k0 < 0) k0 = 0;
     if (k1 > fi) k1 = fi;
+    int was = lagPart(LAG_CAVE);                                   // (from here down: the cave)
     seamSync(here, k0 - 1, k1);
     // boss floors: the boss ore lights the tunnel in its own color (pulsing like the 2D aura),
     // the Boss Gong glows warm while it waits to be rung
@@ -1968,7 +1988,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
         }
     }
     // Town (skip it when you're deep in the tunnel: it's lost in the dark anyway)
-    if (town) buildTownDynamic();                           // (the static part is drawn from mesh3d's layer)
+    if (town) { lagPart(LAG_WORLD); buildTownDynamic(); lagPart(LAG_CAVE); }                           // (the static part is drawn from mesh3d's layer)
     if (cam->eye[2] > -ENTRY_LEN - 10) buildEntrance();
     // From town (or the entrance tunnel) the floors are only seen through the 4 x 3 hole at the
     // tunnel's inner end: everything that hole hides is dropped before it's lit.
@@ -1986,7 +2006,9 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     if (k1 >= fi - 1 && s->bossGong) boss3dBuildGong(s);              // the gong you ring to retry a boss
 
     if (cam->eye[2] < 0.5f) buildWallMotes(cam);                   // living walls: glints, embers, spores... (wall3d.c)
+    lagPart(LAG_MOTES);
     buildWeather(cam);
+    lagPart(was);
     buildEntities();                // (still through the hole: pets and the cart down the tunnel)
     meshNoPortal();
 }

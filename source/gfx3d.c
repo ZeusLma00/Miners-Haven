@@ -9,6 +9,7 @@
 #include "bldg3d.h"
 #include "shopkit3d.h"           // the Shop rooms' texture (TEX_SHOP)
 #include "world3d_shbin.h"
+#include "laglog.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -180,6 +181,7 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
     if (haveLook && lk->world == lastWorld) return;     // same world: nothing to paint (the miners are voxel models: actors3d.c)
     lastWorld = lk->world;
     haveLook = true;
+    lagMark(LAG_M_WORLD);
 
     bldg3dPaint(lk->world, facPix);
     uploadPix(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, facPix);
@@ -219,6 +221,7 @@ static void flushRange(const void* p, unsigned bytes) { GSPGPU_FlushDataCache(p,
 static void shopTexUpload(void) {               // a Shop's materials were painted (once per world you visit)
     const uint32_t* pix = skTexFresh();
     if (!pix) return;
+    lagMark(LAG_M_SHOP);
     if (!shopTexReady && C3D_TexInit(&shopTex, SK_TEX, SK_TEX, GPU_RGBA5551)) {
         C3D_TexSetFilter(&shopTex, GPU_NEAREST, GPU_NEAREST);
         C3D_TexSetWrap(&shopTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
@@ -266,6 +269,7 @@ void gfx3dUpload(void) {
             C3D_TexSetWrap(&boardTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
             boardTexReady = true;
         }
+        lagMark(LAG_M_BOARD);
         if (boardTexReady) {
             if (texFor[TEX_BOARD] != &boardTex) { boardY0 = 0; boardY1 = boardH; }   // first time: all of it
             u32* dst = (u32*)boardTex.data;          // only the rows that changed (8x8 tiles, Morton order inside)
@@ -402,10 +406,11 @@ static void drawBatch(int t) {
     BufInfo_Init(bi);
     BufInfo_Add(bi, vdraw[t], sizeof(Vtx3), 3, 0x210);
     C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, ibo);
+    lagQuads(LAG_Q_LIVE, quads);
 }
 
 // Runs of quads out of a baked buffer (VtxS)
-static void drawRuns(const VtxS* v, int quads, const int* first, const int* count, int n) {
+static void drawRuns(const VtxS* v, int quads, const int* first, const int* count, int n, int what) {   // what: LAG_Q_*, for the lag log
     for (int r = 0; r < n; r++)
         for (int q = first[r], left = count[r]; left > 0;) {
             int k = left > MESH_MAX_QUADS ? MESH_MAX_QUADS : left;
@@ -414,6 +419,7 @@ static void drawRuns(const VtxS* v, int quads, const int* first, const int* coun
             BufInfo_Init(bi);
             BufInfo_Add(bi, v + q * 4, sizeof(VtxS), 3, 0x210);
             C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
+            lagQuads(what, k);
             q += k; left -= k;
         }
 }
@@ -434,7 +440,7 @@ static void drawStatic(void) {
                 int n = meshStaticRuns(t, cls, first, count, MESH_RUNS);
                 if (n <= 0) continue;
                 C3D_TexBind(0, texFor[t]);
-                drawRuns(stDraw, stDrawQuads, first, count, n);
+                drawRuns(stDraw, stDrawQuads, first, count, n, LAG_Q_BAKED);
             }
         }
     if (mdDraw && mdDrawQuads > 0) {
@@ -443,7 +449,7 @@ static void drawStatic(void) {
             int n = meshModelsRuns(k, first, count, MESH_RUNS);
             if (n <= 0) continue;
             setLight(meshModelsLightOf(k), k == MESH_MK_LIT ? meshLampsColor() : NULL);
-            drawRuns(mdDraw, mdDrawQuads, first, count, n);
+            drawRuns(mdDraw, mdDrawQuads, first, count, n, LAG_Q_MODELS);
         }
     }
 }
@@ -488,6 +494,7 @@ static void drawLayers(const C3Camera* cam) {
             BufInfo_Init(bi);
             BufInfo_Add(bi, r[i].v + q * 4, sizeof(RoomVtx), 3, 0x210);
             C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
+            lagQuads(LAG_Q_ROOM, k);
             q += k; left -= k;
         }
     }

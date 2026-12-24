@@ -6,6 +6,7 @@
 //   bottom half: walls made from the others (seams between cave types, lead-in floors)
 // The bottom-screen ores are shrunk from the HD ones, so both match.
 #include "blockart.h"
+#include "laglog.h"
 #include <string.h>
 #include <math.h>
 
@@ -794,6 +795,7 @@ static void upload(void) {
     for (int y = 0; y < 256 + 64; y++)             // (the made walls below go straight into the texture)
         for (int x = 0; x < ATLAS_W; x++) dst[swz(x, y)] = pix[y * ATLAS_W + x];
     C3D_TexFlush(&atlas);
+    lagMark(LAG_M_ORES);
 }
 void blockArtInit(void) {
     if (!C3D_TexInit(&atlas, ATLAS_W, ATLAS_H, GPU_RGBA8)) return;
