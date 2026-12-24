@@ -4,17 +4,33 @@ Bug hunt over every file in `source/`, asked for by chase. Audited version: bran
 `8723b09` (V1.8.3). All line numbers are from that commit.
 
 **Nothing in the game's code has been changed.** Every fix below is a proposal waiting for chase's OK.
-All of this was found by reading the code; none of it was tried on a console.
+All of this was found by reading the code, plus test runs of the drawing code on a PC. None of it was
+tried on a console.
 
-## Where it stands (session 1)
+## Audit progress
 
-20 of 147 source files read in full, 18,355 of 116,589 lines. Next: world generation and places.
+- [x] Save / co-op / net (highest risk): 6 of 6 files
+- [ ] Core: 14 of 15 files
+- [x] World generation and places: 46 of 46 files
+- [ ] Actors, NPCs and bosses: 0 of 20 files
+- [ ] Items and economy: 0 of 23 files
+- [ ] Rendering: 2 of 25 files
+- [ ] Sound and misc: 0 of 12 files
+- [ ] The shaders and `MinersHaven3D.rsf`
+
+The full list, file by file, is at the end.
+
+## Where it stands (after session 2)
+
+68 of 147 source files done, 51,158 of 116,589 lines (about 10,000 of those are generated picture data, checked with a script).
+Next: actors, NPCs and bosses.
 
 | | S1 crash / lost save | S2 logic | S3 memory / speed | S4 minor | Total |
 |---|---|---|---|---|---|
 | Save, co-op, net | 3 | 9 | 1 | 4 | 17 |
 | Core | 0 | 1 | 0 | 6 | 7 |
-| **So far** | **3** | **10** | **1** | **10** | **24** |
+| World generation and places | 0 | 0 | 1 | 5 | 6 |
+| **So far** | **3** | **10** | **2** | **15** | **30** |
 
 **Fix first:** N1 (co-op may crash on a real 3DS), C1 and C2 (a guest's own floors get replaced by the
 host's), C3 (free ore), F1 (a full SD card can destroy a save).
@@ -61,6 +77,25 @@ How sure is each one?
 | **S4** M6 Guess | `main.c:6280-6283` | If the host changes world while you're at the Wardrobe, you may end up back in front of it instead of on the plaza. | Closing the Wardrobe puts you back where you stood, after the move. Test: be a guest, open the Wardrobe, let the host switch worlds. | Skip the "back where you stood" step after a world move. |
 | **S4** M7 Guess | `update.c:266-271`, `updcore.c:146` | Opening Co-op or quitting could freeze for a few seconds on bad Wi-Fi. | Both wait for the update check to stop. It stops quickly while loading, but maybe not while looking up the address. Test: Wi-Fi with no internet, open Co-op right after launch. | None until a test shows it. |
 
+## World generation and places
+
+The healthiest part so far: no crash, no floor or economy bug. Everything here is about looks.
+
+| Severity | File:Line | Bug | Evidence / reasoning | Suggested minimal fix |
+|---|---|---|---|---|
+| **S3** W1 Read | `townart.c:14-16`, `50`; `places3d.c:1287` | **If memory is short once, the town menus lose their pictures until you restart the game.** Same for a tool on the Shop's rack. | When the picture sheet (Marketplace, Alchemist, forge, Pet Corner, merchant) doesn't fit, it's marked "failed", and only quitting the game clears that mark. The rack marks a tool the same way. It never tries again, even when there's room later. | Leave the mark at 0 and try again the next time the menu opens (not every frame). |
+| **S4** W2 Read, rare | `cave3d.c:275-276` | Two co-op players on exactly the same spot: one jumps 0.38 of a block instead of being eased apart. | The distance is set to 1 first, and the push is worked out from it after, so it comes out as 0.62 - 1 = -0.38. The most it should be is 0.04. | `[co-op/save]` Work out `push` before changing `d`. |
+| **S4** W3 Read | `bldg3d.c:1176` | The Hall of Fame trophy case has an almost black back wall instead of the velvet color it was given. | Each panel is drawn twice in the same place, first multiplied with one pixel of the awning cloth, then plain. The first of two equal depths stays on screen. In Haven the blue velvet (58, 74, 128) becomes (43, 16, 25). Look at the back of the case in town to confirm. | Delete the `quadT(BT_AWNING, ...)` call. It also saves 4 faces. |
+| **S4** W4 Read | `places3d.c:604`, `649`, `691`; `actors3d.c:916` | Buy a pet, then walk into the Shop or the Rebirth Room before it reaches you: it isn't with you until you go back outside. | The rule "you went into a room, so it pops over" is there, but that code only runs while you're outside. | In `places3dTick`, when you're in a room and a pet is on its way, mark it as arrived. |
+| **S4** W5 Read | `room3d.c:1058` | The floating dust in the Rebirth Room is gone once the game has been on for about 4 and a half minutes. | Its height counts down from the frame number. After 15,000 frames it starts going below zero, which is under the floor, and it stays there. | Add 6 when the result is below 0. |
+| **S4** W6 Read | `scenery.c:2850`, `2944`; `riverside.c:415` | Same mistake in the flat 2D pictures: the Rebirth Room dust and the Spore Bloom spores disappear. | Only seen if the 3D view couldn't start, so almost never. | Same fix, with 200 / 240 / 200. |
+
+**Tested on a PC** (the game's own drawing code, no console): all five worlds, day and night, every weather
+event, three detail levels, the Shop, the Rebirth Room with the whole blast, and floors from all worlds.
+With memory and number checks on, it ran clean. No list of faces overflows: the fullest are Celestial's
+decorations (4,156 of 4,400 faces, 70 of 72 parts), Fungal's plaza plants (278 of 300) and the blast's
+light (2,579 of 2,800). Keep an eye on those when adding art, because extra faces are dropped silently.
+
 ## Extra compiler warnings
 
 Built in a scratch copy with `-Wextra -Wshadow -Wuninitialized -Wmaybe-uninitialized -Wlogical-op
@@ -91,9 +126,19 @@ The normal build has zero warnings.
 - The save has room to spare: it can't outgrow its buffer, and an oversized one is refused instead of written.
 - The updater checks size, checksum, game id and version before it installs anything.
 
-## Progress
+World generation and places:
 
-`[x]` = read in full. Line counts in brackets.
+- The Market Day props need more faces than their own list holds (up to 4,066 of 3,072), but the rest goes to
+  a second list on purpose (`voxTownBatch`). Nothing goes missing.
+- `c3KeepOut` moves you 100 blocks at most, but it runs every frame, so it catches up.
+- The cave textures, cracks, back walls and pet drawings: every row has the right length and only known
+  letters. The town menus' packed pictures unpack to exactly the right size.
+- The Stats Board has room for 8 lines, and the game writes 8.
+- `bldg3d.c:357` and `:714` pick between two equal values. Harmless leftovers.
+
+## Progress, file by file
+
+`[x]` = done: read in full, except generated data (pictures as numbers), which was checked with a script. Line counts in brackets.
 
 **Save / co-op / net (highest risk)** (6 of 6 files)
 
@@ -122,54 +167,54 @@ The normal build has zero warnings.
 - [x] `settings.h` (49)
 - [ ] `cacerts.c` (499)
 
-**World generation and places** (0 of 46 files)
+**World generation and places** (46 of 46 files)
 
-- [ ] `cave3d.c` (2,067)
-- [ ] `cave3d.h` (233)
-- [ ] `c3parts.h` (34)
-- [ ] `wall3d.c` (406)
-- [ ] `wall3d.h` (29)
-- [ ] `blockart.c` (1,003)
-- [ ] `blockart.h` (68)
-- [ ] `blockart_hd.c` (1,400)
-- [ ] `blockart_cracks.c` (366)
-- [ ] `blockart_layout.h` (80)
-- [ ] `blockart_data.c` (3,762, generated data)
-- [ ] `bldg3d.c` (1,626)
-- [ ] `bldg3d.h` (56)
-- [ ] `bldg3d_tex.c` (635)
-- [ ] `townart.c` (90)
-- [ ] `townart.h` (35)
-- [ ] `townart_data.c` (6,033, generated data)
-- [ ] `townart_data.h` (61, generated data)
-- [ ] `scenery.c` (4,312)
-- [ ] `scenery.h` (138)
-- [ ] `room3d.c` (1,660)
-- [ ] `room3d.h` (121)
-- [ ] `room3d_gpu.c` (166)
-- [ ] `room3d_gpu.h` (10)
-- [ ] `room3d_tex.c` (473)
-- [ ] `plaza3d.c` (126)
-- [ ] `plaza3d.h` (50)
-- [ ] `plaza3d_rim.c` (139)
-- [ ] `plaza3d_tex.c` (1,255)
-- [ ] `facades.c` (89)
-- [ ] `facades.h` (57)
-- [ ] `facades_riv.c` (25)
-- [ ] `facades_scn.c` (125)
-- [ ] `deco3d.c` (679)
-- [ ] `deco3d.h` (29)
-- [ ] `celdeco3d.c` (788)
-- [ ] `celdeco3d.h` (27)
-- [ ] `shroomcaps.h` (18)
-- [ ] `amb3d.c` (647)
-- [ ] `amb3d.h` (46)
-- [ ] `places3d.c` (1,397)
-- [ ] `places3d.h` (56)
-- [ ] `riverside.c` (475)
-- [ ] `riverside.h` (35)
-- [ ] `boards3d.c` (812)
-- [ ] `boards3d.h` (48)
+- [x] `cave3d.c` (2,067)
+- [x] `cave3d.h` (233)
+- [x] `c3parts.h` (34)
+- [x] `wall3d.c` (406)
+- [x] `wall3d.h` (29)
+- [x] `blockart.c` (1,003)
+- [x] `blockart.h` (68)
+- [x] `blockart_hd.c` (1,400)
+- [x] `blockart_cracks.c` (366)
+- [x] `blockart_layout.h` (80)
+- [x] `blockart_data.c` (3,762, generated data)
+- [x] `bldg3d.c` (1,626)
+- [x] `bldg3d.h` (56)
+- [x] `bldg3d_tex.c` (635)
+- [x] `townart.c` (90)
+- [x] `townart.h` (35)
+- [x] `townart_data.c` (6,033, generated data)
+- [x] `townart_data.h` (61, generated data)
+- [x] `scenery.c` (4,312)
+- [x] `scenery.h` (138)
+- [x] `room3d.c` (1,660)
+- [x] `room3d.h` (121)
+- [x] `room3d_gpu.c` (166)
+- [x] `room3d_gpu.h` (10)
+- [x] `room3d_tex.c` (473)
+- [x] `plaza3d.c` (126)
+- [x] `plaza3d.h` (50)
+- [x] `plaza3d_rim.c` (139)
+- [x] `plaza3d_tex.c` (1,255)
+- [x] `facades.c` (89)
+- [x] `facades.h` (57)
+- [x] `facades_riv.c` (25)
+- [x] `facades_scn.c` (125)
+- [x] `deco3d.c` (679)
+- [x] `deco3d.h` (29)
+- [x] `celdeco3d.c` (788)
+- [x] `celdeco3d.h` (27)
+- [x] `shroomcaps.h` (18)
+- [x] `amb3d.c` (647)
+- [x] `amb3d.h` (46)
+- [x] `places3d.c` (1,397)
+- [x] `places3d.h` (56)
+- [x] `riverside.c` (475)
+- [x] `riverside.h` (35)
+- [x] `boards3d.c` (812)
+- [x] `boards3d.h` (48)
 
 **Actors, NPCs and bosses** (0 of 20 files)
 
@@ -220,12 +265,12 @@ The normal build has zero warnings.
 - [ ] `trophy3d.c` (527)
 - [ ] `trophy3d.h` (28)
 
-**Rendering** (0 of 25 files)
+**Rendering** (2 of 25 files)
 
 - [ ] `gfx3d.c` (695)
 - [ ] `gfx3d.h` (54)
-- [ ] `mesh3d.c` (840)
-- [ ] `mesh3d.h` (176)
+- [x] `mesh3d.c` (840)
+- [x] `mesh3d.h` (176)
 - [ ] `vox3d.c` (686)
 - [ ] `vox3d.h` (100)
 - [ ] `tex3d.c` (418)
