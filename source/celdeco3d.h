@@ -15,8 +15,6 @@
 // Paints this file's tiles into the misc atlas (tex3d.c TX_MISC, 256 wide, row 0 = top): the 128 x 64
 // block at (0, 64), which nothing else uses.
 void celDecoTiles(uint32_t* atlas);
-// Paints the plaza medallion (n x n, 0xRRGGBBAA): the moon's phases round a star chart.
-void celDecoMedallion(uint32_t* pix, int n);
 // Builds the models (once; they never change).
 void celDecoBake(void);
 // This frame's camera, light and clock. Call before celDecoDraw.

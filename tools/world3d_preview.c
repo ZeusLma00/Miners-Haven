@@ -4,7 +4,7 @@
 // screenshots without a 3DS.
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/world3d_preview.c (continued)
-//     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c \
+//     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c $S/plaza3d.c $S/plaza3d_tex.c $S/plaza3d_rim.c \
 //     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c -lm -o world3d_preview
 //   ./world3d_preview outdir       (writes .ppm files)
 #include "shopkit3d.h"
@@ -15,6 +15,7 @@
 #include "blockart.h"
 #include "riverside.h"
 #include "deco3d.h"
+#include "plaza3d.h"
 #include "entrance3d.h"
 #include "scenery.h"
 #include <math.h>
@@ -48,7 +49,7 @@ bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, uint32_t c) 
 
 static float zbuf[W * H];
 
-typedef struct { const uint32_t* pix; int w, h; bool repeat; } Tex;
+typedef struct { const uint32_t* pix; int w, h; bool repeat; const uint32_t* half[PLAZA_MIPS]; } Tex;      // half: smaller copies for far away
 static Tex tex[NUM_TEX3];
 static uint32_t facPix[FACADE_ATLAS_W * FACADE_ATLAS_H];
 static uint32_t txPix[NUM_TX][TX_MISC_SIZE * TX_MISC_SIZE];
@@ -63,6 +64,7 @@ static bool fogOn;
 
 typedef struct { float x, y, z, w, u, v, r, g, b, d; } SV;   // screen-space vertex (x,y pixels), d = view distance
 
+static int plazaPass;                // the plaza floor's alpha (plaza3d.h): 1 = the floor, 2 = only what glows
 static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, bool blend) {
     float minx = fminf(a->x, fminf(b->x, c->x)), maxx = fmaxf(a->x, fmaxf(b->x, c->x));
     float miny = fminf(a->y, fminf(b->y, c->y)), maxy = fmaxf(a->y, fmaxf(b->y, c->y));
@@ -79,7 +81,7 @@ static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, bool 
             if (w0 < 0 || w1 < 0 || w2 < 0) continue;
             float iw = w0 / a->w + w1 / b->w + w2 / c->w;          // perspective-correct
             float z = (w0 * a->z / a->w + w1 * b->z / b->w + w2 * c->z / c->w) / iw;
-            if (z >= zbuf[y * W + x]) continue;
+            if (plazaPass == 2 ? z > zbuf[y * W + x] * 1.00001f : z >= zbuf[y * W + x]) continue;
             float u = (w0 * a->u / a->w + w1 * b->u / b->w + w2 * c->u / c->w) / iw;
             float v = (w0 * a->v / a->w + w1 * b->v / b->w + w2 * c->v / c->w) / iw;
             float d = (w0 * a->d / a->w + w1 * b->d / b->w + w2 * c->d / c->w) / iw;
@@ -89,13 +91,28 @@ static void rasterTri(const SV* a, const SV* b, const SV* c, const Tex* t, bool 
             // v = 1 is row 0 (top), like the 3DS textures
             float tu = u, tv = 1.0f - v;
             if (t->repeat) { tu -= floorf(tu); tv -= floorf(tv); }
-            int tx = (int)(tu * t->w), ty = (int)(tv * t->h);
+            const uint32_t* pix = t->pix; int tw = t->w, th = t->h;
+            if (t->half[0]) {                                       // which copy the GPU would take: texels per pixel at 400 x 240
+                float s[2] = { 1, 0 }, lod = 0;
+                for (int k = 0; k < 2; k++) {                       // one pixel to the right, one down
+                    float qx = px + s[k] * W / 400, qy = py + (1 - s[k]) * H / 240;
+                    float q0 = ((b->x - qx) * (c->y - qy) - (b->y - qy) * (c->x - qx)) / area, q1 = ((c->x - qx) * (a->y - qy) - (c->y - qy) * (a->x - qx)) / area, q2 = 1 - q0 - q1;
+                    float qw = q0 / a->w + q1 / b->w + q2 / c->w;
+                    float du = fabsf((q0 * a->u / a->w + q1 * b->u / b->w + q2 * c->u / c->w) / qw - u) * tw, dv = fabsf((q0 * a->v / a->w + q1 * b->v / b->w + q2 * c->v / c->w) / qw - v) * th;
+                    lod = fmaxf(lod, fmaxf(du, dv));
+                }
+                int l = (int)floorf(log2f(lod + 1e-6f) + PLAZA_LOD_BIAS + 0.5f);
+                if (l > PLAZA_MIPS) l = PLAZA_MIPS;
+                if (l > 0) { pix = t->half[l - 1]; tw >>= l; th >>= l; }
+            }
+            int tx = (int)(tu * tw), ty = (int)(tv * th);
             if (tx < 0) tx = 0;
-            if (tx >= t->w) tx = t->w - 1;
+            if (tx >= tw) tx = tw - 1;
             if (ty < 0) ty = 0;
-            if (ty >= t->h) ty = t->h - 1;
-            uint32_t p = t->pix[ty * t->w + tx];
+            if (ty >= th) ty = th - 1;
+            uint32_t p = pix[ty * tw + tx];
             int alpha = p & 255;
+            if (plazaPass) { if (alpha <= (plazaPass == 2 ? 0xD0 : 0x40)) continue; alpha = 255; }
             if (!blend && alpha <= 128) continue;                   // alpha test
             float ta = alpha < 250 && !blend ? alpha / 255.0f : 1.0f;   // (texels the test lets through still blend by their alpha)
             float r = (p >> 24) / 255.0f * cr, g = ((p >> 16) & 255) / 255.0f * cg, bb = ((p >> 8) & 255) / 255.0f * cb;
@@ -188,7 +205,7 @@ static void drawRuns(const VtxS* v, const int* first, const int* count, int n, c
 static void drawStatic(void) {
     VtxS* v; int nq; unsigned ver;
     static int first[MESH_RUNS], count[MESH_RUNS];
-    static const float one[3] = { 1, 1, 1 }, none[3] = { 0, 0, 0 };
+    static const float none[3] = { 0, 0, 0 };
     float lit[3];
     staticQuadsDrawn = 0;
     if (!meshStaticOn()) return;
@@ -196,8 +213,13 @@ static void drawStatic(void) {
     meshStaticLight(lit);
     for (int t = 0; t < NUM_TEX3; t++) {
         if (t == TEX_SKYLINE || t == TEX_WATER || !tex[t].pix) continue;
-        for (int cls = 0; cls < 2; cls++)
-            drawRuns(v, first, count, meshStaticRuns(t, cls, first, count, MESH_RUNS), cls ? one : lit, cls ? none : meshLampsColor(), &tex[t]);
+        for (int cls = 0; cls < 2; cls++) {
+            float glow[3], k = meshLampsOn() ? meshLampsColor()[0] / 1.8f : 0;
+            for (int i = 0; i < 3; i++) glow[i] = t == TEX_PLAZA ? lit[i] + (plaza3dGlow(0) - lit[i]) * k : 1;
+            plazaPass = t == TEX_PLAZA ? cls + 1 : 0;
+            drawRuns(v, first, count, meshStaticRuns(t, cls, first, count, MESH_RUNS), cls ? glow : lit, cls ? none : meshLampsColor(), &tex[t]);
+        }
+        plazaPass = 0;
     }
     meshModelsBuffer(&v, &nq, &ver);
     for (int k = 0; k < MESH_MK_KINDS; k++)
@@ -267,9 +289,11 @@ static void setCamera(const C3Camera* cam) {
 }
 
 static bool noCrosshair;
+static const C3Camera* fixedCam;     // look from here instead of from the player's eyes
 static void render(const C3State* s, const char* dir, const char* name) {
     C3Camera cam;
     for (int i = 0; i < 40; i++) c3Camera(s, &cam);      // let the third-person camera settle
+    if (fixedCam) cam = *fixedCam;
     setCamera(&cam);
     // sky: the same animated skybox as the 3DS (scenery.c drawSky3D)
     skyRects = 0;
@@ -328,9 +352,12 @@ static void setupWorld(int world, C3State* s) {
         tex[MAP[t]].pix = txPix[t]; tex[MAP[t]].w = tex[MAP[t]].h = tex3dSize(t); tex[MAP[t]].repeat = t != TX_MISC;
     }
     tex[TEX_VOXW] = tex[TEX_MISC];      // deco3d voxel models use the misc texture
-    static uint32_t decoPix[DECO_ATLAS * DECO_ATLAS];
-    deco3dBake(world, decoPix);
-    tex[TEX_DECO].pix = decoPix; tex[TEX_DECO].w = tex[TEX_DECO].h = DECO_ATLAS;
+    deco3dBake(world);
+    static uint32_t plazaPix[PLAZA_W * PLAZA_H], plazaHalf[PLAZA_W * PLAZA_H / 2];
+    plaza3dBake(world, pal.grass, pal.grassTop, plazaPix);
+    tex[TEX_PLAZA].pix = plazaPix; tex[TEX_PLAZA].w = PLAZA_W; tex[TEX_PLAZA].h = PLAZA_H;
+    const uint32_t* from = plazaPix; uint32_t* to = plazaHalf;
+    for (int l = 0, w = PLAZA_W, h = PLAZA_H; l < PLAZA_MIPS; l++) { plaza3dHalf(from, w, h, to); tex[TEX_PLAZA].half[l] = to; from = to; w /= 2; h /= 2; to += w * h; }
     static uint32_t gatePix[GATE_ATLAS * GATE_ATLAS];
     entrance3dBake(world, gatePix);
     tex[TEX_GATE].pix = gatePix; tex[TEX_GATE].w = tex[TEX_GATE].h = GATE_ATLAS;
