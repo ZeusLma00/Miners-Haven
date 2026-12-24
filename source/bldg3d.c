@@ -297,9 +297,7 @@ static void gable(int t, const Pitch* P, float ac, float hw, float d, int rows, 
             float px[4][2] = { { T->x + u0 * PXU, T->y + vv * PXU }, { T->x + u0 * PXU, T->y + vv * PXU }, { T->x + (u0 + w) * PXU, T->y + (vv + h) * PXU - IN }, { T->x + u0 * PXU, T->y + (vv + h) * PXU - IN } };
             float in = sg * w0, out = sg * w1;
             if (s) { in = -in; out = -out; }
-            bool rightHand = (s == 0) == front;                // keep the corner order as seen from outside
             float A[3] = { ac + in, y0, d }, B[3] = { ac + out, y1, d }, C[3] = { ac + in, y1, d };
-            (void)rightHand;
             if (s == 0) { memcpy(p[0], A, 12); memcpy(p[1], A, 12); memcpy(p[2], B, 12); memcpy(p[3], C, 12); }
             else { memcpy(p[0], A, 12); memcpy(p[1], A, 12); memcpy(p[2], C, 12); memcpy(p[3], B, 12); float tx = px[2][0]; px[2][0] = px[3][0]; px[3][0] = tx; }
             quadUV(p, px);
