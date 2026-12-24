@@ -111,7 +111,7 @@ enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL
 static const Placed PLACED[NUM_PLACED] = {
     { FAC_MARKET, -12.0f,  8.0f, 1, 4.0f, SPOT_MARKET,   BLDG_MARKET },
     { FAC_SHOP,   -12.0f, 17.0f, 1, 4.5f, SPOT_SHOP,     BLDG_SHOP },
-    { FAC_ALCH,   -12.0f, 26.0f, 1, 4.0f, SPOT_ALCH,     BLDG_ALCH },
+    { FAC_ALCH,   -12.0f, 27.3f, 1, 4.0f, SPOT_ALCH,     BLDG_ALCH },     // (its porch, not its middle, is on the path: z 26)
     { FAC_PORTAL,  12.0f,  8.0f, 3, 1.4f, SPOT_PORTAL,   -1 },
     { FAC_TEMPLE,  12.0f, 17.0f, 3, 1.2f, SPOT_TEMPLE,   -1 },
     // the Quest Board's x keeps its right edge next to the Big Job's post (bigjob3d.h)
