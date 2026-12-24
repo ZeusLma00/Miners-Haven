@@ -12,25 +12,27 @@ tried on a console.
 - [x] Save / co-op / net (highest risk): 6 of 6 files
 - [ ] Core: 14 of 15 files
 - [x] World generation and places: 46 of 46 files
-- [ ] Actors, NPCs and bosses: 0 of 20 files
-- [ ] Items and economy: 0 of 23 files
+- [x] Actors, NPCs and bosses: 20 of 20 files
+- [x] Items and economy: 23 of 23 files
 - [ ] Rendering: 2 of 25 files
 - [ ] Sound and misc: 0 of 12 files
 - [ ] The shaders and `MinersHaven3D.rsf`
 
 The full list, file by file, is at the end.
 
-## Where it stands (after session 2)
+## Where it stands (after session 3)
 
-68 of 147 source files done, 51,158 of 116,589 lines (about 10,000 of those are generated picture data, checked with a script).
-Next: actors, NPCs and bosses.
+111 of 147 source files done, 66,981 of 116,589 lines (about 10,000 of those are generated picture data, checked with a script).
+Next: rendering.
 
 | | S1 crash / lost save | S2 logic | S3 memory / speed | S4 minor | Total |
 |---|---|---|---|---|---|
 | Save, co-op, net | 3 | 9 | 1 | 4 | 17 |
 | Core | 0 | 1 | 0 | 6 | 7 |
 | World generation and places | 0 | 0 | 1 | 5 | 6 |
-| **So far** | **3** | **10** | **2** | **15** | **30** |
+| Actors, NPCs and bosses | 0 | 0 | 2 | 3 | 5 |
+| Items and economy | 0 | 0 | 2 | 2 | 4 |
+| **So far** | **3** | **10** | **6** | **20** | **39** |
 
 **Fix first:** N1 (co-op may crash on a real 3DS), C1 and C2 (a guest's own floors get replaced by the
 host's), C3 (free ore), F1 (a full SD card can destroy a save).
@@ -38,6 +40,7 @@ host's), C3 (free ore), F1 (a full SD card can destroy a save).
 How sure is each one?
 
 - **Read** = the whole path was followed in the code and it does this.
+- **PC test** = read, and also shown by running that code on a PC.
 - **Runtime test** = the code looks wrong, but only a console can prove it. The steps are given.
 - **Guess** = unverified, look before fixing.
 
@@ -96,6 +99,36 @@ With memory and number checks on, it ran clean. No list of faces overflows: the 
 decorations (4,156 of 4,400 faces, 70 of 72 parts), Fungal's plaza plants (278 of 300) and the blast's
 light (2,579 of 2,800). Keep an eye on those when adding art, because extra faces are dropped silently.
 
+## Actors, NPCs and bosses
+
+| Severity | File:Line | Bug | Evidence / reasoning | Suggested minimal fix |
+|---|---|---|---|---|
+| **S3** A2 Read | `pets3d.c:1739`, `1428` | **If memory is short once, a pet stays invisible until you restart the game.** Same for one of its accessories. | The pet is marked as built before the game knows if the memory was there. With no memory it has 0 faces, and it's never tried again. Same mistake as W1. | Only mark it as built when the memory was there. |
+| **S3** A4 Read, rare | `petcorner3d.c:1344-1366`, `177` | **If memory is short while the Pet Corner is built, it can be invisible but still solid**, or miss parts. | `build()` throws the old corner away first. If the memory for the new one isn't there, it still remembers the old world as built. Go back to that world and it thinks the corner is ready. A list that can't grow drops faces and the half corner is kept. | Set `builtWorld = -1` when the old one is thrown away, and set it to the new world only when nothing failed. |
+| **S4** A5 PC test | `main.c:6350`, `npcui.c:12`, `35` | **Barnaby's welcome is cut off.** His 4th page ends with "...and I'll forge you a". The words "better PICKAXE." never show. | The box holds 4 lines and drops the rest. I measured all 27 pages of Barnaby, Willow, Opal and the other keepers with the game's own font: only this one needs a 5th line. | Shorten that page by a few words, or split it in two. |
+| **S4** A1 PC test | `hats3d.h:212`; hat part in `wardrobe3d.c` | **Three hats lose a piece.** Wool Beanie: the tassels are missing and the strings are cut short. Bucket Hat: the hanging fish has no tail. Viking horns: the outer edge is cut. | A hat is drawn in a box that starts 20 voxels below its top. These pieces hang lower (or stick out 1 voxel at the sides), so they're thrown away: 66, 27 and 40 voxels. | Make the box start lower for hats that hang down (it can be 48 high at most, so check the tall hats), or shorten the pieces. |
+| **S4** A3 Read | `pets3d.c:1675` | The Star Whale twitches each time it starts or stops moving. | Its swim position is "time x speed", and the speed changes when it moves, so the position jumps. The longer you play, the bigger the jump. | Use one speed, or add up the position a bit each frame. |
+
+How it was checked: the code that moves and controls things was read. The voxel shapes (body parts, hats, outfits, pet
+parts, Pet Corner scenery) were partly skimmed and checked with scripts instead: every character with every hat and
+outfit, all 18 tools, all 15 pets with their tricks and accessories, all shopkeepers and all 5 Pet Corners were built on
+a PC with a memory checker on. No bad memory use, and no list overflows. 4,000 random pen walks per world: no pet gets stuck.
+
+## Items and economy
+
+| Severity | File:Line | Bug | Evidence / reasoning | Suggested minimal fix |
+|---|---|---|---|---|
+| **S3** I2 Read, rare | `trophy3d.c:395`, `438-439` | **If memory is short once, a trophy on the Trophy Walk stays invisible** until you put up another one or restart. | The trophy is marked as ready even when there was no memory for it. On High and Medium detail its distance level never changes either, so nothing makes it try again. | Leave the mark off when the memory wasn't there. |
+| **S3** I4 Read, rare | `shoprooms3d.c:1903`, `main.c:6745` | **If memory is short when you enter a Shop, the screen stays black** for as long as the memory is missing. | The room can't start building without about 120 KB, and the black screen waits until the room is ready. It tries again each frame, but nothing frees memory in the meantime. | Give up after about 2 seconds and show the room without its props. |
+| **S4** I1 PC test | `wares3d.c:17`, `119` | **The big Star Shard on the Merchant's counter is more than half missing.** | The bottles and the star share one list of 3,600 faces, but they need 3,861. The star is made last, so 261 of its 430 faces are dropped and you look through holes. | Make the list 4,000. It costs about 10 KB. |
+| **S4** I3 Read, rare | `patchnotes.c:243-250` | A patch note can run off the paper in one long line. | Only when a note starts with "Word:" and the next word is too long for that same line. The length then becomes -1, which means "print everything". | Skip the rest of that line when `e < s`. |
+
+How it was checked: the logic of all files was read. The insides of the 5 Shops (`shoprooms3d.c`), the 40 wall and floor
+patterns and the shop pictures are drawing lists: those were partly skimmed, then built for all worlds with a memory checker on.
+All trophies, all keys, the menu pictures and the modifier emblems were built the same way. The texts of the Rebirth modifiers match their numbers.
+
+Close to full, but it fits: the Fungal Shop room uses 15,931 of 16,200 faces.
+
 ## Extra compiler warnings
 
 Built in a scratch copy with `-Wextra -Wshadow -Wuninitialized -Wmaybe-uninitialized -Wlogical-op
@@ -106,8 +139,8 @@ The normal build has zero warnings.
 - **Text that could be cut off** (22, `hud.c`, `ui.c`, `patchnotes.c`, `update.c`, `coop.c`, `main.c`): all of them are
   `snprintf` with the right size, so the worst case is a missing end of a line. No overflow.
 - **Same value on both sides of a choice** (16): the ones in `main.c`, `ui.c` and `title.c` do nothing wrong.
-  `pets3d.c:295, 629, 711, 818`, `bldg3d.c:357, 714`, `hats3d.h:361` and `fishart.c:309` may be left/right details
-  that were meant to mirror. To check when those files are read.
+  In `pets3d.c:295, 629, 711, 818`, `bldg3d.c:357, 714` and `hats3d.h:361` they're harmless too. `fishart.c:309` is still
+  to check.
 - **Same check twice** (`coop.c:1489`, `main.c:5991`) and **reused names** (18, some inside the 3DS libraries): the ones
   in the files read so far are harmless.
 
@@ -136,9 +169,18 @@ World generation and places:
 - The Stats Board has room for 8 lines, and the game writes 8.
 - `bldg3d.c:357` and `:714` pick between two equal values. Harmless leftovers.
 
+Actors, NPCs, bosses and items:
+
+- The boss's weak spot moves every 4 seconds, but 1 time in 8 it lands in the same column again. That's just chance.
+- Teammates' swings are seen every time: a swing lasts longer than the gap between two messages.
+- Looks and pet tricks that come from a teammate are kept within limits before they're used.
+- The Shop room is built over about 10 frames behind a black screen. That is on purpose.
+
 ## Progress, file by file
 
-`[x]` = done: read in full, except generated data (pictures as numbers), which was checked with a script. Line counts in brackets.
+`[x]` = done: read, with two exceptions. Generated data (pictures as numbers) was checked with a script. In `wardrobe3d.c`,
+`hats3d.h`, `outfits3d.h`, `pets3d.c`, `petcorner3d.c`, `toolmat3d.c`, `shoprooms3d.c` and `shoptex3d.c` the long lists of shapes were
+partly skimmed and tested by building them on a PC. Line counts in brackets.
 
 **Save / co-op / net (highest risk)** (6 of 6 files)
 
@@ -216,54 +258,54 @@ World generation and places:
 - [x] `boards3d.c` (812)
 - [x] `boards3d.h` (48)
 
-**Actors, NPCs and bosses** (0 of 20 files)
+**Actors, NPCs and bosses** (20 of 20 files)
 
-- [ ] `actors3d.c` (1,216)
-- [ ] `actors3d.h` (52)
-- [ ] `boss3d.c` (614)
-- [ ] `boss3d.h` (24)
-- [ ] `bossmech.c` (189)
-- [ ] `bossmech.h` (54)
-- [ ] `pets3d.c` (2,091)
-- [ ] `pets3d.h` (38)
-- [ ] `petcorner3d.c` (1,545)
-- [ ] `petcorner3d.h` (31)
-- [ ] `shopkeep3d.c` (690)
-- [ ] `shopkeep3d.h` (29)
-- [ ] `npcui.c` (120)
-- [ ] `npcui.h` (13)
-- [ ] `wardrobe3d.c` (1,142)
-- [ ] `wardrobe3d.h` (90)
-- [ ] `hats3d.h` (729)
-- [ ] `outfits3d.h` (749)
-- [ ] `toolmat3d.c` (853)
-- [ ] `toolmat3d.h` (41)
+- [x] `actors3d.c` (1,216)
+- [x] `actors3d.h` (52)
+- [x] `boss3d.c` (614)
+- [x] `boss3d.h` (24)
+- [x] `bossmech.c` (189)
+- [x] `bossmech.h` (54)
+- [x] `pets3d.c` (2,091)
+- [x] `pets3d.h` (38)
+- [x] `petcorner3d.c` (1,545)
+- [x] `petcorner3d.h` (31)
+- [x] `shopkeep3d.c` (690)
+- [x] `shopkeep3d.h` (29)
+- [x] `npcui.c` (120)
+- [x] `npcui.h` (13)
+- [x] `wardrobe3d.c` (1,142)
+- [x] `wardrobe3d.h` (90)
+- [x] `hats3d.h` (729)
+- [x] `outfits3d.h` (749)
+- [x] `toolmat3d.c` (853)
+- [x] `toolmat3d.h` (41)
 
-**Items and economy** (0 of 23 files)
+**Items and economy** (23 of 23 files)
 
-- [ ] `itemart.c` (228)
-- [ ] `itemart.h` (28)
-- [ ] `keyart.c` (518)
-- [ ] `keyart.h` (37)
-- [ ] `wares3d.c` (148)
-- [ ] `wares3d.h` (14)
-- [ ] `shops3d.c` (253)
-- [ ] `shops3d.h` (33)
-- [ ] `shoprooms3d.c` (1,916)
-- [ ] `shoprooms3d.h` (16)
-- [ ] `shopkit3d.c` (335)
-- [ ] `shopkit3d.h` (72)
-- [ ] `shoptex3d.c` (524)
-- [ ] `rebmods.c` (158)
-- [ ] `rebmods.h` (35)
-- [ ] `battery.c` (69)
-- [ ] `battery.h` (5)
-- [ ] `patchnotes.c` (297)
-- [ ] `patchnotes.h` (23)
-- [ ] `bigjob3d.c` (233)
-- [ ] `bigjob3d.h` (16)
-- [ ] `trophy3d.c` (527)
-- [ ] `trophy3d.h` (28)
+- [x] `itemart.c` (228)
+- [x] `itemart.h` (28)
+- [x] `keyart.c` (518)
+- [x] `keyart.h` (37)
+- [x] `wares3d.c` (148)
+- [x] `wares3d.h` (14)
+- [x] `shops3d.c` (253)
+- [x] `shops3d.h` (33)
+- [x] `shoprooms3d.c` (1,916)
+- [x] `shoprooms3d.h` (16)
+- [x] `shopkit3d.c` (335)
+- [x] `shopkit3d.h` (72)
+- [x] `shoptex3d.c` (524)
+- [x] `rebmods.c` (158)
+- [x] `rebmods.h` (35)
+- [x] `battery.c` (69)
+- [x] `battery.h` (5)
+- [x] `patchnotes.c` (297)
+- [x] `patchnotes.h` (23)
+- [x] `bigjob3d.c` (233)
+- [x] `bigjob3d.h` (16)
+- [x] `trophy3d.c` (527)
+- [x] `trophy3d.h` (28)
 
 **Rendering** (2 of 25 files)
 
