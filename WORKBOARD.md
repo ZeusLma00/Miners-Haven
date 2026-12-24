@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.8.3: 2 FPS in the plaza (the town was rebuilt every frame when memory was too broken up) | claude | claude/project-thread-1lemse | mesh3d.c, cave3d.c | Dec 24 |
 
 ## Up next (unclaimed)
 
