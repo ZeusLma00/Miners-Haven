@@ -166,18 +166,67 @@ static void bakeCracks(void) {
 static void wallOrigin(int section, int* ax, int* ay) {
     blockArtSlotXY(blockArtWallSlot(section), ax, ay);
 }
-static unsigned wallColor(const BackWallArt* w, char ch) {
-    const unsigned char* pal[7] = { w->pal[0], w->pal[1], w->pal[2], w->pal[3], w->pal[4], w->glow, w->glowHi };
-    int k = (ch >= '0' && ch <= '4') ? ch - '0' : ch == 'a' ? 5 : ch == 'A' ? 6 : 1;
-    return rgba(pal[k][0], pal[k][1], pal[k][2], 255);
+// The wall letters (tools/cavefinish.py): rock shades 0 n 1 o 2 p 3 q 4 r (half steps between the 5 palette
+// colors, r = a highlight) and y z (rock lit by the glow: strong, faint), then the glow: b dim, a, A bright.
+enum { WL_LIT = 10, WL_FAINT, WL_ROCKS, WL_GLOW = WL_ROCKS, NUM_WL = WL_GLOW + 3 };
+static int letterOf(char ch) {
+    static const char L[NUM_WL + 1] = "0n1o2p3q4ryzbaA";
+    static unsigned char tab[128];
+    static bool ready;
+    if (!ready) { memset(tab, 2, sizeof tab); for (int i = 0; i < NUM_WL; i++) tab[(int)L[i]] = (unsigned char)i; ready = true; }
+    return tab[ch & 127];
+}
+static bool isGlow(char ch) { return ch == 'a' || ch == 'A' || ch == 'b'; }
+static void mixTo(const int* a, const int* b, int pct, int* out) { for (int i = 0; i < 3; i++) out[i] = a[i] + (b[i] - a[i]) * pct / 100; }
+static unsigned solid(const int* c) { return rgba(clamp255(c[0]), clamp255(c[1]), clamp255(c[2]), 255); }
+static void wallTable(const BackWallArt* w, unsigned out[NUM_WL]) {      // every letter's color on this wall
+    int P[5][3], G[3], H[3], c[3];
+    for (int i = 0; i < 3; i++) { for (int k = 0; k < 5; k++) P[k][i] = w->pal[k][i]; G[i] = w->glow[i]; H[i] = w->glowHi[i]; }
+    for (int k = 0; k < 9; k++) { mixTo(P[k / 2], P[k / 2 + (k & 1)], 50, c); out[k] = solid(c); }
+    mixTo(P[3], P[4], 165, c); mixTo(c, G, 8, c); out[9] = solid(c);
+    mixTo(P[2], G, 42, c); out[WL_LIT] = solid(c);
+    mixTo(P[1], G, 17, c); out[WL_FAINT] = solid(c);
+    mixTo(P[2], G, 58, c); out[WL_GLOW] = solid(c);
+    out[WL_GLOW + 1] = solid(G); out[WL_GLOW + 2] = solid(H);
+}
+// The light the glow throws on the rock round it: painted once, for the glow that stays put (still = not in mask)
+static void wallHalo(const BackWallArt* w, const unsigned char* mask, unsigned* px, int stride) {
+    static unsigned char lit[64 * 64];
+    static const signed char O[12][3] = { { 1, 0, 100 }, { -1, 0, 100 }, { 0, 1, 100 }, { 0, -1, 100 }, { 1, 1, 70 }, { -1, 1, 70 },
+                                          { 1, -1, 70 }, { -1, -1, 70 }, { 2, 0, 38 }, { -2, 0, 38 }, { 0, 2, 38 }, { 0, -2, 38 } };
+    if (!w->halo) return;
+    memset(lit, 0, sizeof lit);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            char ch = w->rows[y][x];
+            if (!isGlow(ch) || (mask && mask[y * 64 + x])) continue;
+            for (int i = 0; i < 12; i++) {
+                unsigned char* l = &lit[((y + O[i][1]) & 63) * 64 + ((x + O[i][0]) & 63)];
+                int v = ch == 'b' ? O[i][2] * 6 / 10 : O[i][2];
+                if (*l < v) *l = (unsigned char)v;
+            }
+        }
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            int a = lit[y * 64 + x] * w->halo * 255 / 10000;
+            if (!a || (isGlow(w->rows[y][x]) && !(mask && mask[y * 64 + x]))) continue;
+            unsigned* d = &px[y * stride + x];
+            int c[3] = { (int)(*d >> 24), (int)((*d >> 16) & 255), (int)((*d >> 8) & 255) };
+            blend(c, w->glow[0], w->glow[1], w->glow[2], a);
+            *d = rgba(c[0], c[1], c[2], 255);
+        }
 }
 static void bakeWalls(int cave) {
     for (int k = 0; k <= WORLD_SECS[cave]; k++) {
         int s = k < WORLD_SECS[cave] ? WORLD_FIRST[cave] + k : SEC_FINALE + cave, ax, ay;
         const BackWallArt* w = &BACKWALL_ART[s];
+        unsigned col[NUM_WL];
+        wallTable(w, col);
         wallOrigin(s, &ax, &ay);
+        unsigned* px = &pix[ay * ATLAS_W + ax];
         for (int y = 0; y < 64; y++)
-            for (int x = 0; x < 64; x++) pix[(ay + y) * ATLAS_W + ax + x] = wallColor(w, w->rows[y][x]);
+            for (int x = 0; x < 64; x++) px[y * ATLAS_W + x] = col[letterOf(w->rows[y][x])];
+        wallHalo(w, NULL, px, ATLAS_W);
     }
 }
 
@@ -196,6 +245,8 @@ static int           nWorms, nWormPix, wormSec = -1;
 static void wormsFind(int sec) {
     const BackWallArt* w = &BACKWALL_ART[sec];
     static bool used[64][64];
+    unsigned col[NUM_WL];
+    wallTable(w, col);
     memset(used, 0, sizeof used);
     nWorms = nWormPix = 0;
     wormSec = sec;
@@ -213,12 +264,12 @@ static void wormsFind(int sec) {
                 while (nWormPix < WORM_MAXPIX) {    // walk the squiggle: straight neighbours first, then diagonals
                     used[y][x] = true;
                     wormX[nWormPix] = (unsigned char)x; wormY[nWormPix] = (unsigned char)y;
-                    int cnt[8] = { 0 }; char best = '1';    // the soil under it: the commonest non-worm neighbour
+                    int cnt[WL_ROCKS] = { 0 }, best = 2;    // the soil under it: the commonest non-worm neighbour
                     for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
-                        char c = w->rows[(y + dy) & 63][(x + dx) & 63];
-                        if (c >= '0' && c <= '4' && ++cnt[c - '0'] > cnt[best - '0']) best = c;
+                        int c = letterOf(w->rows[(y + dy) & 63][(x + dx) & 63]);
+                        if (c < WL_ROCKS && ++cnt[c] > cnt[best]) best = c;
                     }
-                    wormBg[nWormPix] = wallColor(w, best);
+                    wormBg[nWormPix] = col[best];
                     nWormPix++; wp->n++;
                     static const int DX[8] = { 1, -1, 0, 0, 1, -1, 1, -1 }, DY[8] = { 0, 0, 1, -1, 1, 1, -1, -1 };
                     int k;
@@ -250,7 +301,7 @@ static const unsigned char FMODE[NUM_SECTIONS][2] = {
     { FM_RISE, FM_SWAY }, { FM_RISE, FM_NONE }, { FM_RISE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_ORBIT }, { FM_RISE, FM_NONE },
     // Frost: Frozen Deep, Snowdrift Grotto, Icicle Gallery, Glacier Heart, Rime Catacombs, Aurora Vault, Permafrost Tomb, Absolute Zero
     { FM_FALL, FM_FALL }, { FM_FALL, FM_SPARKLE }, { FM_FALL, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_SPARKLE },
-    { FM_FALL, FM_NONE }, { FM_SPARKLE, FM_ORBIT }, { FM_FALL, FM_FALL },
+    { FM_FALL, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_FALL, FM_FALL },
     // Fungal: Fungal Hollows (worms), Mossy Burrows, Spore Caverns, Toxic Bloom, Rootwood Tangle, Glowcap Grotto,
     //         Hive Chambers, Lichen Ruins, Rot Marrow, Mother Mycelium
     { FM_NONE, FM_NONE }, { FM_SPARKLE, FM_SWAY }, { FM_RISE, FM_RISE }, { FM_RISE, FM_SWAY }, { FM_ORBIT, FM_NONE }, { FM_RISE, FM_SWAY },
@@ -258,7 +309,7 @@ static const unsigned char FMODE[NUM_SECTIONS][2] = {
     // Celestial: Celestial Rift, Moonstone Halls, Comet Trail, Starforge, Prism Spire, Gravity Well, Constellation Vault,
     //            Solar Furnace, Cosmic Reef, Eclipse Chamber, Quasar Core, Event Horizon
     { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_ORBIT }, { FM_SPARKLE, FM_DRIFT }, { FM_SPARKLE, FM_SPARKLE }, { FM_SPARKLE, FM_NONE },
-    { FM_ORBIT, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE }, { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_ORBIT },
+    { FM_ORBIT, FM_NONE }, { FM_SPARKLE, FM_SPARKLE }, { FM_RISE, FM_NONE }, { FM_RISE, FM_SWAY }, { FM_SPARKLE, FM_NONE },
     { FM_SPARKLE, FM_SPARKLE }, { FM_ORBIT, FM_NONE },
     // The finale caves: Heart of the Haven, Throne of Cinders, Crown of Winter, The Elder Bloom, Throne of the Cosmos
     { FM_SPARKLE, FM_NONE }, { FM_RISE, FM_NONE }, { FM_SPARKLE, FM_NONE }, { FM_SPARKLE, FM_SWAY }, { FM_SPARKLE, FM_NONE },
@@ -269,7 +320,7 @@ static const unsigned char FMODE[NUM_SECTIONS][2] = {
 #define FEAT_SPAN    30
 #define FEAT_BIG     10
 typedef struct { unsigned char x0, y0, mode, ph; short start, n; } Feat;
-typedef struct { signed char dx, dy; unsigned char hi; } FeatPix;
+typedef struct { signed char dx, dy; unsigned char lv; } FeatPix;    // lv: 0 dim, 1 glow, 2 bright
 #define WALLS_LIVE 3            // walls that move at once: both sides of a change of cave type + the floor you dig
 static Feat     feat[WALLS_LIVE][FEAT_MAX];
 static FeatPix  featPix[WALLS_LIVE][FEAT_PIXMAX];
@@ -287,13 +338,15 @@ static void featFind(int k, int sec) {
     nFeat[k] = 0;
     featSec[k] = sec;
     int np = 0;
+    unsigned col[NUM_WL];
+    wallTable(w, col);
     for (int y = 0; y < 64; y++)
-        for (int x = 0; x < 64; x++) featBg[k][y * 64 + x] = wallColor(w, w->rows[y][x]);
-    if (FMODE[sec][0] == FM_NONE && FMODE[sec][1] == FM_NONE) return;
+        for (int x = 0; x < 64; x++) featBg[k][y * 64 + x] = col[letterOf(w->rows[y][x])];
+    if (FMODE[sec][0] == FM_NONE && FMODE[sec][1] == FM_NONE) { wallHalo(w, NULL, featBg[k], 64); return; }
     for (int y0 = 0; y0 < 64; y0++)
         for (int x0 = 0; x0 < 64; x0++) {
             char c0 = w->rows[y0][x0];
-            if ((c0 != 'a' && c0 != 'A') || seen[y0 * 64 + x0]) continue;
+            if (!isGlow(c0) || seen[y0 * 64 + x0]) continue;
             // flood the shape (glow pixels up to 2 apart belong together, so a flake's loose bits move
             // as one; wrapping round the tile), keeping offsets from its first pixel
             int head = 0, tail = 0, minx = 0, maxx = 0, miny = 0, maxy = 0;
@@ -306,7 +359,7 @@ static void featFind(int k, int sec) {
                     for (int ox = -2; ox <= 2; ox++) {
                         int nx = (x + ox) & 63, ny = (y + oy) & 63;
                         char c = w->rows[ny][nx];
-                        if ((c != 'a' && c != 'A') || seen[ny * 64 + nx]) continue;
+                        if (!isGlow(c) || seen[ny * 64 + nx]) continue;
                         seen[ny * 64 + nx] = 1;
                         qx[tail] = (short)nx; qy[tail] = (short)ny; qdx[tail] = (short)(dx + ox); qdy[tail] = (short)(dy + oy);
                         if (dx + ox < minx) minx = dx + ox;
@@ -326,35 +379,36 @@ static void featFind(int k, int sec) {
             for (int i = 0; i < tail; i++) {
                 FeatPix* p = &featPix[k][np++];
                 p->dx = (signed char)qdx[i]; p->dy = (signed char)qdy[i];
-                p->hi = w->rows[qy[i]][qx[i]] == 'A';
+                p->lv = (unsigned char)(letterOf(w->rows[qy[i]][qx[i]]) - WL_GLOW);
                 featMask[k][qy[i] * 64 + qx[i]] = 1;
             }
         }
         // fill the rock under every lifted shape: the commonest plain shade around it (growing in from the edge)
-    static char shade[64 * 64];
-    for (int i = 0; i < 64 * 64; i++) shade[i] = w->rows[i / 64][i % 64];
+    static unsigned char shade[64 * 64];
+    for (int i = 0; i < 64 * 64; i++) shade[i] = (unsigned char)letterOf(w->rows[i / 64][i % 64]);
     for (int pass = 0; pass < 6; pass++)
         for (int y = 0; y < 64; y++)
             for (int x = 0; x < 64; x++) {
                 if (featMask[k][y * 64 + x] != 1) continue;
-                int cnt[5] = { 0 }, best = -1;
+                int cnt[WL_ROCKS] = { 0 }, best = -1;
                 for (int oy = -1; oy <= 1; oy++)
                     for (int ox = -1; ox <= 1; ox++) {
                         int nx = (x + ox) & 63, ny = (y + oy) & 63;
-                        char c = shade[ny * 64 + nx];
-                        if (featMask[k][ny * 64 + nx] == 1) continue;
-                        if (c >= '0' && c <= '4') { int i = c - '0'; if (++cnt[i], best < 0 || cnt[i] > cnt[best]) best = i; }
+                        int c = shade[ny * 64 + nx];
+                        if (featMask[k][ny * 64 + nx] == 1 || c >= WL_ROCKS) continue;
+                        if (++cnt[c], best < 0 || cnt[c] > cnt[best]) best = c;
                     }
                 if (best < 0 && pass < 5) continue;   // nothing plain next to it yet: try again next pass
-                shade[y * 64 + x] = best < 0 ? '1' : (char)('0' + best);
-                featBg[k][y * 64 + x] = wallColor(w, shade[y * 64 + x]);
+                shade[y * 64 + x] = (unsigned char)(best < 0 ? 2 : best);
+                featBg[k][y * 64 + x] = col[shade[y * 64 + x]];
                 featMask[k][y * 64 + x] = 2;          // filled (still a moving-shape pixel for glowFind)
             }
+    wallHalo(w, featMask[k], featBg[k], 64);
 }
 
-// Glow pixels of one wall, found once per wall (positions + whether it's the bright 'A')
+// Glow pixels of one wall, found once per wall (positions + 0 dim, 1 glow, 2 bright)
 #define GLOW_MAX 1400
-typedef struct { unsigned char x, y, hi, ph; } GlowPix;
+typedef struct { unsigned char x, y, lv, ph; } GlowPix;
 static GlowPix glowPix[WALLS_LIVE][GLOW_MAX];
 static int     glowN[WALLS_LIVE], glowSec[WALLS_LIVE] = { -1, -1, -1 };
 
@@ -367,9 +421,9 @@ static void glowFind(int k, int sec) {
         for (int x = 0; x < 64; x++) {
             char ch = w->rows[y][x];
             if (featSec[k] == sec && featMask[k][y * 64 + x]) continue;   // a moving shape: drawn by featPaint
-            if ((ch == 'a' || ch == 'A') && glowN[k] < GLOW_MAX) {
+            if (isGlow(ch) && glowN[k] < GLOW_MAX) {
                 GlowPix* g = &glowPix[k][glowN[k]++];
-                g->x = (unsigned char)x; g->y = (unsigned char)y; g->hi = ch == 'A';
+                g->x = (unsigned char)x; g->y = (unsigned char)y; g->lv = (unsigned char)(letterOf(ch) - WL_GLOW);
                 g->ph = (unsigned char)(hsh((unsigned)(x * 977 + y * 131 + sec * 7)) & 255);
             }
         }
@@ -397,19 +451,28 @@ static float heartbeat(float p) {                  // lub-dub, p in turns
     return v > 1 ? 1 : v;
 }
 
+// Every glow level's color at its darkest and at its brightest (dim, glow, bright -> white-hot)
+static void glowRange(const BackWallArt* w, int lo[3][3], int hi[3][3]) {
+    bool shift = w->anim == BWA_SHIFT;             // (the color drifts between the two glows)
+    for (int i = 0; i < 3; i++) {
+        int G = w->glow[i], H = w->glowHi[i], p1 = w->pal[1][i], p2 = w->pal[2][i], Wt = H + (255 - H) / 2;
+        lo[0][i] = shift ? (G + p2) / 2 : (G + p1 * 3) / 4;
+        hi[0][i] = shift ? (H + p2) / 2 : (G * 3 + p2) / 4;
+        lo[1][i] = shift ? G : (G * 2 + p2 * 3) / 5;
+        hi[1][i] = H;
+        lo[2][i] = shift ? G + (Wt - G) / 5 : (H + G) / 2;
+        hi[2][i] = shift ? G + (Wt - G) * 4 / 5 : Wt;
+    }
+}
+
 // Paint one wall's glow for this frame (into pix). True if anything changed.
 static bool glowPaint(int k, int frame) {
     int sec = glowSec[k];
     const BackWallArt* w = &BACKWALL_ART[sec];
     int ax, ay;
     wallOrigin(sec, &ax, &ay);
-    int G[3] = { w->glow[0], w->glow[1], w->glow[2] }, H[3] = { w->glowHi[0], w->glowHi[1], w->glowHi[2] };
-    int Gd[3], Hd[3], Wt[3];                       // dim glow, dim bright glow, white-hot
-    for (int i = 0; i < 3; i++) {
-        Gd[i] = (G[i] * 2 + w->pal[2][i] * 3) / 5;
-        Hd[i] = (H[i] + G[i]) / 2;
-        Wt[i] = H[i] + (255 - H[i]) / 2;
-    }
+    int lo[3][3], hi[3][3];
+    glowRange(w, lo, hi);
     float t = frame * (1.0f / 60.0f);
     bool changed = false;
     for (int i = 0; i < glowN[k]; i++) {
@@ -423,7 +486,7 @@ static bool glowPaint(int k, int frame) {
         case BWA_TWINKLE: {                         // each glint flashes on its own
             float s = sinT(t / (2.2f + ph * 2.0f) + ph);
             v = s > 0 ? s * s * s * s : 0;
-            if (!g->hi) v = 0.25f + 0.75f * v * 0.7f;
+            if (g->lv < 2) v = 0.25f + 0.75f * v * 0.7f;
             break;
         }
         case BWA_PULSE:                             // a heartbeat, rippling down the wall
@@ -435,7 +498,7 @@ static bool glowPaint(int k, int frame) {
             p -= floorf(p);
             v = 1.0f - p;
             v = v * v * v;
-            if (g->hi) v = 0.4f + 0.6f * v;
+            if (g->lv == 2) v = 0.4f + 0.6f * v;
             break;
         }
         case BWA_SHIFT:                             // the color drifts between the two glows
@@ -451,13 +514,53 @@ static bool glowPaint(int k, int frame) {
         default:
             continue;
         }
-        unsigned c;
-        if (w->anim == BWA_SHIFT) c = g->hi ? lerpCol(G, Wt, v * 0.6f + 0.2f) : lerpCol(G, H, v);
-        else c = g->hi ? lerpCol(Hd, Wt, v) : lerpCol(Gd, H, v);
+        unsigned c = lerpCol(lo[g->lv], hi[g->lv], v);
         unsigned* dst = &pix[(ay + g->y) * ATLAS_W + ax + g->x];
         if (*dst != c) { *dst = c; changed = true; }
     }
     return changed;
+}
+
+// Glints (V1.8.3): a few sparkles wander over every wall: a point of light swells into a little star
+// on some lit bit of rock, goes out, and the next one shows up somewhere else.
+#define GLINT_MAX 3
+#define GLINT_PIX 13
+static short    glintAt[GLINT_MAX * GLINT_PIX * 2];        // worm walls: the pixels they touched (sendWall), the ones
+static unsigned glintWas[GLINT_MAX * GLINT_PIX];           // of the last tick first, and what was under the new ones
+static int      nGlintOld, nGlintNew;
+static void glintPix(unsigned* d, const int* c, float a) {
+    int o[3] = { (int)(*d >> 24), (int)((*d >> 16) & 255), (int)((*d >> 8) & 255) };
+    blend(o, c[0], c[1], c[2], (int)(a * 255.0f));
+    *d = rgba(o[0], o[1], o[2], 255);
+}
+static void glintsPaint(int sec, int frame, bool keep) {
+    static const signed char S[GLINT_PIX][3] = { { 0, 0, 0 }, { 1, 0, 1 }, { -1, 0, 1 }, { 0, 1, 1 }, { 0, -1, 1 }, { 2, 0, 2 }, { -2, 0, 2 },
+                                                 { 0, 2, 2 }, { 0, -2, 2 }, { 1, 1, 3 }, { -1, 1, 3 }, { 1, -1, 3 }, { -1, -1, 3 } };
+    const BackWallArt* w = &BACKWALL_ART[sec];
+    int ax, ay, core[3], arm[3];
+    wallOrigin(sec, &ax, &ay);
+    for (int i = 0; i < 3; i++) { arm[i] = w->glowHi[i]; core[i] = arm[i] + (255 - arm[i]) * 3 / 4; }
+    for (int i = 0; i < w->glints && i < GLINT_MAX; i++) {
+        unsigned salt = (unsigned)(sec * 64 + i) * 7919u;
+        int per = 130 + (int)(hsh(salt) % 90u), tt = frame + (int)(hsh(salt + 1u) % (unsigned)per);
+        float age = (float)(tt % per) * (1.0f / 66.0f);         // it shines for about a second, then rests
+        if (age >= 1.0f) continue;
+        unsigned h = hsh(salt + 2u + (unsigned)(tt / per) * 104729u);
+        int x = 0, y = 0;
+        for (int q = 0; q < 4; q++, h = hsh(h + 1u)) {          // (not in a crack, if it can help it)
+            x = (int)(h & 63); y = (int)((h >> 6) & 63);
+            if (letterOf(w->rows[y][x]) >= 3) break;
+        }
+        float e = sinT(age * 0.5f);
+        e *= e;
+        float a[4] = { e, 0.75f * e, e > 0.6f ? (e - 0.6f) * 1.4f : 0, e > 0.75f ? (e - 0.75f) * 1.0f : 0 };   // the middle, the arms, their tips, the corners
+        for (int q = 0; q < GLINT_PIX; q++) {
+            if (a[S[q][2]] < 0.02f) continue;
+            int at = (ay + ((y + S[q][1]) & 63)) * ATLAS_W + ax + ((x + S[q][0]) & 63);
+            if (keep) { glintWas[nGlintNew] = pix[at]; glintAt[nGlintOld + nGlintNew++] = (short)(at - ay * ATLAS_W); }
+            glintPix(&pix[at], q ? arm : core, a[S[q][2]]);
+        }
+    }
 }
 
 // Draw a wall with moving shapes for this frame: the lifted wall, the big shapes' glow, then every
@@ -469,19 +572,15 @@ static void featPaint(int k, int frame) {
     wallOrigin(sec, &ax, &ay);
     for (int y = 0; y < 64; y++) memcpy(&pix[(ay + y) * ATLAS_W + ax], &featBg[k][y * 64], 64 * sizeof(unsigned));
     if (w->anim != BWA_NONE && w->anim != BWA_WORMS) glowPaint(k, frame);
-    int G[3] = { w->glow[0], w->glow[1], w->glow[2] }, H[3] = { w->glowHi[0], w->glowHi[1], w->glowHi[2] };
-    int Gd[3], Hd[3], Wt[3];
-    for (int i = 0; i < 3; i++) {
-        Gd[i] = (G[i] * 2 + w->pal[2][i] * 3) / 5;
-        Hd[i] = (H[i] + G[i]) / 2;
-        Wt[i] = H[i] + (255 - H[i]) / 2;
-    }
+    int lo[3][3], hi[3][3];
+    glowRange(w, lo, hi);
     float t = frame * (1.0f / 60.0f);
     for (int i = 0; i < nFeat[k]; i++) {
         const Feat* f = &feat[k][i];
         float ph = f->ph * (1.0f / 256.0f), ox = 0, oy = 0, v;
         float sp = f->n >= 40 ? 1.0f : 0.75f + 0.5f * ph;     // each shape its own pace (big ones all together: no pile-ups)
         bool cross = false;
+        int trail = 0;                                        // small falling / rising ones leave a faint pixel behind
         switch (f->mode) {
         case FM_SPARKLE: {                                    // twinkles, with a little cross of light at its peak
             float s2 = sinT(t / (2.0f + ph * 1.8f) + ph);
@@ -494,11 +593,13 @@ static void featPaint(int k, int frame) {
             oy = t * 3.2f * sp + ph * 64.0f;
             ox = 1.4f * sinT(t / (3.0f + ph * 2.0f) + ph);
             v = 0.7f + 0.3f * sinT(t / 1.7f + ph);
+            trail = -1;
             break;
         case FM_RISE:                                         // floats up, wavering
             oy = -(t * 2.6f * sp + ph * 64.0f);
             ox = 1.2f * sinT(t / (2.4f + ph * 1.5f) + ph);
             v = 0.55f + 0.45f * sinT(t / 1.3f + ph * 3.0f);
+            trail = 1;
             break;
         case FM_SWAY:                                         // rocks gently from side to side
             ox = 1.3f * sinT(t / (2.8f + ph * 1.6f) + ph);
@@ -516,12 +617,18 @@ static void featPaint(int k, int frame) {
             break;
         }
         int ix = (int)floorf(ox + 0.5f), iy = (int)floorf(oy + 0.5f);
-        unsigned clo = lerpCol(Gd, H, v), chi = lerpCol(Hd, Wt, v);
+        unsigned col[3] = { lerpCol(lo[0], hi[0], v), lerpCol(lo[1], hi[1], v), lerpCol(lo[2], hi[2], v) }, clo = col[1], chi = col[2];
+        if (trail && f->n <= 4) {
+            int q = trail < 0 ? 0 : f->n - 1, x = (f->x0 + featPix[k][f->start + q].dx + ix) & 63;
+            int y = f->y0 + featPix[k][f->start + q].dy + iy + trail;
+            glintPix(&pix[(ay + (y & 63)) * ATLAS_W + ax + x], lo[1], 0.6f);
+            glintPix(&pix[(ay + ((y + trail) & 63)) * ATLAS_W + ax + x], lo[1], 0.3f);
+        }
         for (int j = 0; j < f->n; j++) {
             const FeatPix* p = &featPix[k][f->start + j];
             int x = (f->x0 + p->dx + ix) & 63, y = (f->y0 + p->dy + iy) & 63;
-            pix[(ay + y) * ATLAS_W + ax + x] = p->hi ? chi : clo;
-            if (cross && p->hi) {                             // the sparkle: light the 4 pixels round a bright one
+            pix[(ay + y) * ATLAS_W + ax + x] = col[p->lv];
+            if (cross && p->lv == 2) {                             // the sparkle: light the 4 pixels round a bright one
                 static const int CX[4] = { 1, -1, 0, 0 }, CY[4] = { 0, 0, 1, -1 };
                 for (int q = 0; q < 4; q++) {
                     int xx = (x + CX[q]) & 63, yy = (y + CY[q]) & 63;
@@ -531,14 +638,20 @@ static void featPaint(int k, int frame) {
             }
         }
     }
+    glintsPaint(sec, frame, false);
 }
 
 static bool wormsPaint(int frame) {
     const BackWallArt* w = &BACKWALL_ART[wormSec];
     int ax, ay;
     wallOrigin(wormSec, &ax, &ay);
-    unsigned body = wallColor(w, 'a'), head = wallColor(w, 'A');
-    bool changed = false;
+    unsigned col[NUM_WL];
+    wallTable(w, col);
+    unsigned tail = col[WL_GLOW], body = col[WL_GLOW + 1], head = col[WL_GLOW + 2];
+    bool changed = nGlintNew > 0;
+    memmove(glintAt, glintAt + nGlintOld, (size_t)nGlintNew * sizeof glintAt[0]);
+    for (int i = nGlintNew - 1; i >= 0; i--) pix[ay * ATLAS_W + glintAt[i]] = glintWas[i];    // take the last glints off
+    nGlintOld = nGlintNew; nGlintNew = 0;
     for (int i = 0; i < nWorms; i++) {
         const WormPath* wp = &worms[i];
         int n = wp->n, len = n / 2;
@@ -558,14 +671,15 @@ static bool wormsPaint(int frame) {
             int p = wp->start + k;
             unsigned c = wormBg[p];
             if (k >= pos && k < pos + len) {
-                c = body;
+                c = len > 3 && k == (forward ? pos : pos + len - 1) ? tail : body;
                 if (room > 0 && k == (forward ? pos + len - 1 : pos)) c = head;
             }
             unsigned* dst = &pix[(ay + wormY[p]) * ATLAS_W + ax + wormX[p]];
             if (*dst != c) { *dst = c; changed = true; }
         }
     }
-    return changed;
+    glintsPaint(wormSec, frame, true);
+    return changed || nGlintNew > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -601,7 +715,8 @@ static int seamPick(int a, int b, int x, int y, int along, int across, int wrap,
              + (int)(hsh((unsigned)across + salt) % 5u)) % wrap;
     float n = 0.62f * seamNoise(along, across, wrap, 16, salt) + 0.38f * seamNoise(along, across, wrap, 4, salt + 991u);
     char ch = BACKWALL_ART[b].rows[y][x];
-    n += ch == '0' ? -0.10f : ch == 'a' || ch == 'A' ? -0.05f : ch >= '3' ? 0.05f : 0.0f;   // its dark lines come first
+    int L = letterOf(ch);
+    n += L < 2 ? -0.10f : L >= WL_LIT ? -0.05f : L >= 6 ? 0.05f : 0.0f;   // its dark lines come first
     n = 0.5f + (n - 0.5f) * 1.8f;
     n = n < 0.03f ? 0.03f : n > 0.97f ? 0.97f : n;
     int ox, oy;
@@ -718,6 +833,7 @@ static void bakeAll(int cave, const unsigned char rgb[][3], int tintPct, int tr,
     for (int k = 0; k < WALLS_LIVE; k++) glowSec[k] = featSec[k] = -1;
     viewEye = viewA = viewB = leadSec = -1;
     wormSec = -1;
+    nGlintOld = nGlintNew = 0;
 }
 
 void blockArtView(int secEye, int secA, int secB, int z0, int len, float eyeZ, int hurry) {
@@ -825,9 +941,20 @@ static void sendWall(int section) {
             int x = ax + wormX[i], y = ay + wormY[i];
             dst[swz(x, y)] = pix[y * ATLAS_W + x];
         }
-    } else {                                       // moving shapes: the whole 64 x 64 wall
-        for (int y = ay; y < ay + 64; y++)
-            for (int x = ax; x < ax + 64; x++) dst[swz(x, y)] = pix[y * ATLAS_W + x];
+        for (int i = 0; i < nGlintOld + nGlintNew; i++) {
+            int x = glintAt[i] % ATLAS_W, y = ay + glintAt[i] / ATLAS_W;
+            dst[swz(x, y)] = pix[y * ATLAS_W + x];
+        }
+    } else {                                       // moving shapes: the whole 64 x 64 wall, 8x8 tile by tile
+        static unsigned short in[64];              // a tile's pixels in the texture's order
+        if (!in[1]) for (int i = 0; i < 64; i++) { int x, y; seamXY(i, &x, &y); in[i] = (unsigned short)(y * ATLAS_W + x); }
+        for (int ty = 0; ty < 64; ty += 8) {
+            u32* d = dst + swz(ax, ay + ty);
+            for (int tx = 0; tx < 64; tx += 8) {
+                const unsigned* s = &pix[(ay + ty) * ATLAS_W + ax + tx];
+                for (int i = 0; i < 64; i++) *d++ = s[in[i]];
+            }
+        }
     }
     GSPGPU_FlushDataCache(dst + ((ay >> 3) * (ATLAS_W >> 3) << 6), 64 * ATLAS_W * sizeof(u32));
 }
