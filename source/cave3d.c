@@ -6,6 +6,7 @@
 #include "places3d.h"
 #include "bigjob3d.h"
 #include "deco3d.h"
+#include "plaza3d.h"
 #include "entrance3d.h"
 #include "actors3d.h"
 #include "portals3d.h"
@@ -25,6 +26,7 @@
 #endif
 
 #include "blockart_layout.h"                   // the block atlas: HD ores, the world's cave walls (blockart.c)
+#include "laglog.h"
 #define SLOT_CRACK  BLOCKART_CRACK
 #define ATLAS_W     ((float)BLOCKART_W)
 #define ATLAS_H     ((float)BLOCKART_H)
@@ -107,7 +109,7 @@ typedef struct {
     int   bldg;          // BLDG_* (bldg3d.h), -1 = drawn by another file
 } Placed;
 
-enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL_TROPHY, PL_WAGON, NUM_PLACED };
+enum { PL_MARKET, PL_SHOP, PL_ALCH, PL_PORTAL, PL_TEMPLE, PL_QUEST, PL_STATS, PL_TROPHY, PL_WAGON, PL_GEMS, NUM_PLACED };
 static const Placed PLACED[NUM_PLACED] = {
     { FAC_MARKET, -12.0f,  8.0f, 1, 4.0f, SPOT_MARKET,   BLDG_MARKET },
     { FAC_SHOP,   -12.0f, 17.0f, 1, 4.5f, SPOT_SHOP,     BLDG_SHOP },
@@ -119,6 +121,7 @@ static const Placed PLACED[NUM_PLACED] = {
     { FAC_STATS,    0.0f, 37.5f, 2, 0.6f, SPOT_STATS,    BLDG_STATS },
     { FAC_TROPHY,  10.5f, 37.0f, 2, 3.0f, SPOT_TROPHY,   BLDG_HALL },
     { FAC_WAGON,   17.0f, 30.0f, 3, 2.5f, SPOT_MERCHANT, -1 },
+    { FAC_GEMS,   -15.0f, 34.6f, 1, 4.0f, SPOT_GEMS,     BLDG_GEMS },     // the corner between the Alchemist and the Quest Board
 };
 // How wide the solid part is, how high it blocks the camera, how high its name floats (world units)
 static void placedSize(int i, float* w, float* bodyH, float* labelY) {
@@ -654,7 +657,7 @@ void c3SpotLabel(int spot, float out[3]) {
 }
 const char* c3SpotName(int spot) {
     static const char* const N[NUM_SPOTS] = { "", "MARKETPLACE", "SHOP", "ALCHEMIST", "WORLDS", "REBIRTH", "CO-OP CAMP",
-                                              "QUEST BOARD", "STATS BOARD", "TROPHY HALL", "FISHING DOCK", "MERCHANT", "" };
+                                              "QUEST BOARD", "STATS BOARD", "TROPHY HALL", "FISHING DOCK", "MERCHANT", "", "GEM CUTTER" };
     if (spot >= NUM_SPOTS) return places3dSpotName(spot);
     return (spot >= 0 && spot < NUM_SPOTS) ? N[spot] : "";
 }
@@ -1588,16 +1591,7 @@ static void buildTownStatic(void) {
         float oo[3] = { RIVER_X1, 0, 0 }, UU[3] = { 30, 0, 0 }, VV[3] = { 0, 0, 60 };
         face(TEX_GRASS, oo, UU, VV, oo[0] / 4, 0, (oo[0] + 30) / 4, 15, 1.0f, 0);
     }
-    // cobblestone plaza + paths
-    struct { float x0, z0, x1, z1; } P[] = {
-        { -9, 3, 9, 33 }, { -2, 0, 2, 3 }, { -12.5f, 6.5f, -9, 9.5f }, { -12.5f, 15.5f, -9, 18.5f }, { -12.5f, 24.5f, -9, 27.5f },
-        { 9, 6.5f, 12.5f, 9.5f }, { 9, 15.5f, 12.5f, 18.5f }, { 9, 24, 12.5f, 27 }, { 9, 13, RIVER_X0, 15 },
-        { -12, 33, 12, 36 }, { 9, 29, 16, 31 },
-    };
-    for (unsigned i = 0; i < sizeof P / sizeof P[0]; i++) {
-        float oo[3] = { P[i].x0, 0.025f, P[i].z0 }, UU[3] = { P[i].x1 - P[i].x0, 0, 0 }, VV[3] = { 0, 0, P[i].z1 - P[i].z0 };
-        face(TEX_PATH, oo, UU, VV, oo[0] / 3, oo[2] / 3, P[i].x1 / 3, P[i].z1 / 3, 1.0f, 0);
-    }
+    plaza3dBuildStatic(s);                                       // the plaza and the paths (plaza3d.c)
     // the cliff with the cave mouth
     {
         float oo[3], UU[3] = { 0 }, VV[3] = { 0, -CLIFF_H, 0 };
@@ -1669,7 +1663,6 @@ static void buildTownStatic(void) {
     buildPlaced(1);
     places3dBuildTownPart(s, 1);                                  // the Wardrobe
     trophy3dBuildStatic();                                       // the Trophy Walk's pedestals (trophy3d.c)
-    deco3dMedallion(s);
 }
 static void buildTrees(void) {
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
@@ -1697,15 +1690,23 @@ static void buildTownDynamic(void) {
         float flow = (S->frame % 600) / 600.0f * 3.0f;
         face(TEX_WATER, wo, wU, wV, 0, flow, (RIVER_X1 - RIVER_X0) / 4, 15 + flow, 1.0f, 0);
     }
+    int was = lagPart(LAG_PORTALS);
     buildPlaced(2);                                               // the portals
+    lagPart(LAG_BLDG);
     { float e[3] = { camX, camY, camZ }; bldg3dBuildDynamic(s, e); }   // chimney smoke and the like
+    lagPart(LAG_PLACES);
     places3dBuildTownPart(s, 2);                                  // board writing, Pet Corner, Merchant wagon (places3d.c)
     {
         float eye[3] = { camX, camY, camZ };
+        lagPart(LAG_DECO);
         deco3dBuild(s, eye);                                      // the decorations' moving parts (the rest is baked: townModelsBake)
+        lagPart(LAG_GATE);
         entrance3dBuild(s, eye);                                  // the cave entrance's moving pieces
+        lagPart(LAG_EVENT);
         wx3dBuild(s, eye, c3p.x, c3p.z);                          // the weather event's props (wx3d.c)
+        lagPart(LAG_TROPHY);
         trophy3dBuild(s, eye);                                    // what stands on the Trophy Walk (trophy3d.c)
+        lagPart(was);
     }
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
     // from inside the mine it showed the outside world in the dark tunnel: only out in the open now
@@ -1806,8 +1807,11 @@ static const C3Camera* CAMB;       // camera of the frame being built (actors3d.
 static void buildEntities(void) {
     const C3State* s = S;
     // you, the co-op partner and the pets: 3D voxel models (actors3d.c)
+    int was = lagPart(LAG_YOU);
     if (CAMB) actors3dBuild(s, CAMB);
+    lagPart(LAG_CART);
     if (CAMB) cart3dBuild(s, CAMB);                                  // the Mine Cart (cart3d.c)
+    lagPart(LAG_YOU);
     // debris and sparks
     float uv[4][2], o[3], U[3], V[3];
     for (int i = 0; i < MAX_DEBRIS; i++) {
@@ -1825,6 +1829,7 @@ static void buildEntities(void) {
             face(TEX_ORES, o, U, V, uv[0][0] + 0.01f, uv[0][1] - 0.01f, uv[0][0] + 0.03f, uv[0][1] - 0.03f, FSHADE[fc], 0);
         }
     }
+    lagPart(was);
 }
 
 // Bake the static town layer again when what it shows changed (world, night palette, the
@@ -1856,6 +1861,7 @@ static void townModelsBake(void) {
         have = meshModelsEnd();
     }
     deco3dForceLod(-1);
+    lagMark(LAG_M_MODELS);
     have = true; version = deco3dVersion(); detail = c3Detail;
 }
 // The lamp posts come on as it gets dark (the glass lights up at nightfall)
@@ -1880,6 +1886,7 @@ static void townStaticPass(const C3State* s, int pass) {
     C3State* ws = (C3State*)s;                  // the caller's state: outside light swapped for the bake only
     float keep[3] = { s->outside[0], s->outside[1], s->outside[2] };
     ws->outside[0] = ws->outside[1] = ws->outside[2] = pass == 1 ? 1.0f : 0.5f;
+    lagMark(LAG_M_TOWN);
     meshNoView();
     newLight();
     meshStaticBegin(pass);
@@ -1887,23 +1894,35 @@ static void townStaticPass(const C3State* s, int pass) {
     meshStaticEnd();
     ws->outside[0] = keep[0]; ws->outside[1] = keep[1]; ws->outside[2] = keep[2];
 }
+#define BAKE_RETRY     30                       // frames before a bake that failed is tried again (a new world's: the old one's memory is free by then)...
+#define BAKE_RETRY_MAX 600                      // ...twice as long each time, up to this: never every frame, a bake is about 0.4 s
 static void townStaticBake(const C3State* s) {
     static unsigned key, place, next;           // what the layer shows, and what the one being made will show
     static bool have;
     static int step;                            // how much of the next one is done (0 = none)
+    static unsigned failed;                     // the place there was no memory for...
+    static int wait, pause;                     // ...how long until it's tried again, and how long the last wait was
     unsigned k = townKey(s, true), pl = townKey(s, false);
     bool old = have && pl == place && meshStaticQuads() > 0;
-    if (old && k == key) { step = 0; return; }
+    if (old && k == key) { step = wait = pause = 0; return; }
+    if (pl != failed) wait = pause = 0;                    // (another world: right away)
+    if (wait > 0) { wait--; return; }       // (go on showing the old one)
+    bool ok;
     if (!old) {                                 // another world: right now
         townStaticPass(s, 1); townStaticPass(s, 2);
-        have = meshStaticFinish();
-        key = k; place = pl; step = 0;
-        return;
+        ok = have = meshStaticFinish();
+    } else {                                    // nightfall, a new cup...: a step per frame while the old one still shows, so nothing hitches
+        if (step == 0 || next != k) { next = k; step = 1; townStaticPass(s, 1); return; }
+        if (step == 1) { step = 2; townStaticPass(s, 2); return; }
+        ok = meshStaticFinish();
     }
-    // nightfall, a new cup...: a step per frame while the old one still shows, so nothing hitches
-    if (step == 0 || next != k) { next = k; step = 1; townStaticPass(s, 1); }
-    else if (step == 1) { step = 2; townStaticPass(s, 2); }
-    else { step = 0; key = k; have = meshStaticFinish() || meshStaticQuads() > 0; }   // (no memory for the new one: go on showing the old)
+    step = 0;
+    if (ok) { key = k; place = pl; pause = 0; }
+    else {
+        pause = pause ? pause * 2 : BAKE_RETRY;
+        if (pause > BAKE_RETRY_MAX) pause = BAKE_RETRY_MAX;
+        failed = pl; wait = pause;
+    }
 }
 
 void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
@@ -1920,8 +1939,10 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     if (town) {                                            // (only when something they show changed)
         float at[MESH_LAMPS][3];
         meshLampsSet(at, deco3dLamps(at, MESH_LAMPS));
+        int was = lagPart(LAG_TOWNBAKE);
         townStaticBake(s);
         townModelsBake();
+        lagPart(was);
     }
     meshSetView(cam->eye, cam->yaw, cam->pitch, C3_FOVY_DEG, 400.0f / 240.0f);   // skip what's off screen
     // Inside the mine the fog ends at fogFar and the backdrop is its color, so nothing past it can be told apart
@@ -1932,7 +1953,9 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     lampsFrame(s, town);
 
     if (rm) {                                              // inside a room: just the room, then the people
+        int was = lagPart(LAG_CAVE);
         if (rm->build) rm->build(s, cam);
+        lagPart(was);
         buildEntities();
         return;
     }
@@ -1944,6 +1967,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     int k0 = here - 2, k1 = here + 4;
     if (k0 < 0) k0 = 0;
     if (k1 > fi) k1 = fi;
+    int was = lagPart(LAG_CAVE);                                   // (from here down: the cave)
     seamSync(here, k0 - 1, k1);
     // boss floors: the boss ore lights the tunnel in its own color (pulsing like the 2D aura),
     // the Boss Gong glows warm while it waits to be rung
@@ -1968,7 +1992,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
         }
     }
     // Town (skip it when you're deep in the tunnel: it's lost in the dark anyway)
-    if (town) buildTownDynamic();                           // (the static part is drawn from mesh3d's layer)
+    if (town) { lagPart(LAG_WORLD); buildTownDynamic(); lagPart(LAG_CAVE); }                           // (the static part is drawn from mesh3d's layer)
     if (cam->eye[2] > -ENTRY_LEN - 10) buildEntrance();
     // From town (or the entrance tunnel) the floors are only seen through the 4 x 3 hole at the
     // tunnel's inner end: everything that hole hides is dropped before it's lit.
@@ -1986,7 +2010,9 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     if (k1 >= fi - 1 && s->bossGong) boss3dBuildGong(s);              // the gong you ring to retry a boss
 
     if (cam->eye[2] < 0.5f) buildWallMotes(cam);                   // living walls: glints, embers, spores... (wall3d.c)
+    lagPart(LAG_MOTES);
     buildWeather(cam);
+    lagPart(was);
     buildEntities();                // (still through the hole: pets and the cart down the tunnel)
     meshNoPortal();
 }

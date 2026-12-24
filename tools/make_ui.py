@@ -415,7 +415,7 @@ def corners(p, th):
                 p.put(paint(shade(np.minimum(q, 2) * 2.6, 0.12, 0.42), R[th]["beam"]), m)
                 p.put(paint(shade(np.minimum(q, 2) * 2.6, 0.12, 0.55), R[th]["metal"]), m & (q < 2.2))
                 p.put(OUT[th], m & (q < 0.8))
-                star = 7.2 / (1 + 0) - (a + b + 2.6 * np.minimum(a, b))
+                star = 7.2 - (a + b + 2.6 * np.minimum(a, b))
                 p.put(R[th]["metal"][1], star > -1.3)
                 p.put(paint(0.86 - 0.05 * ((X - cx) + (Y - cy)), R[th]["metal"], 0), star > 0)
 

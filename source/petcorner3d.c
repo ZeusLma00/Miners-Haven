@@ -1,6 +1,7 @@
 // Willow's Pet Corner, a different one in every world. See petcorner3d.h.
 #include "petcorner3d.h"
 #include "c3parts.h"
+#include "plaza3d.h"
 #include "boards3d.h"
 #include "tex3d.h"
 #include "vox3d.h"
@@ -738,6 +739,11 @@ static void lampPost(float x, float z, float arm) {                      // stan
     lampModel(at(x, 1.95f, z + arm), 0.045f);
 }
 // The path down the alley and the signpost on the plaza
+#define POST_X  (-9.6f)
+#define POST_Z  10.6f
+#define BOARD_V 0.05f                    // the signpost's board: 36 x 13 voxels, the writing fills all but the rim
+#define BOARD_Y 1.635f                   // its middle
+#define BOARD_Z (POST_Z + 0.19f)         // its back, against the post
 static void pathAndSignpost(void) {
     curLod = MESH_ST_NEAR;
     static const int ST[5] = { 0xa89c90, 0x54303a, 0xe4eef8, 0x5a8c50, 0xe0d4f8 };
@@ -753,7 +759,15 @@ static void pathAndSignpost(void) {
         put(atYaw(-17.4f + (i / 2) * 1.08f + 0.2f * hf(i, 3, 21), 0, AZ + (s ? 0.78f : -0.78f), hf(i, 4, 21) * 0.8f - 0.4f), 0.045f, 4, 0, 2.5f);
     }
     curLod = MESH_ST_ALL;
-    archPost(-9.6f, 10.6f, 30, 0);
+    archPost(POST_X, POST_Z, W == 4 ? 36 : 33, 0);                         // (the marble capital sits above the board)
+    // its board: a slab with a raised rim round the writing (petCorner3dBuildDynamic), screwed to the front of the post
+    static const int WOOD[5] = { 0x8a5a32, 0x4a4450, 0x8c6a50, 0x6a4a34, 0x3c3478 }, RIM[5] = { 0x6a4224, 0x2c2830, 0x6e503a, 0x4a3428, 0xe8bc58 };
+    grid(36, 13, 4);
+    int metal = W == 1 || W == 4, b = metal ? c1(WOOD[W]) : ct(WOOD[W], TEX_PLANK, 1.2f), r = metal ? c1(RIM[W]) : ct(RIM[W], TEX_DARKWOOD, 0.9f);
+    voxBox(0, 0, 1, 36, 13, 4, r);
+    voxBox(1, 1, 1, 35, 12, 3, b); voxBox(1, 1, 3, 35, 12, 4, 0);          // the slab, set back in its rim
+    voxBox(4, 1, 0, 6, 12, 1, r); voxBox(30, 1, 0, 32, 12, 1, r);          // two battens across the back
+    put(at(POST_X, BOARD_Y, BOARD_Z), BOARD_V, 18, 6.5f, 1);
 }
 
 // ===================================================================
@@ -1369,10 +1383,7 @@ void petCorner3dBuildStatic(const C3State* s) {
     build(s->cave);
     bool night = s->night;
     {   // the path down the alley
-        float o[3] = { -18.2f, 0.013f, AZ - 0.7f }, U[3] = { 9.3f, 0, 0 }, V[3] = { 0, 0, 1.4f };
-        c3pFace(TEX_PATH, o, U, V, o[0] / 3, o[2] / 3, (o[0] + U[0]) / 3, (o[2] + V[2]) / 3, 0.92f, 0);
-        float bo[3] = { -8.75f, 1.90f, 10.43f }, bU[3] = { -1.7f, 0, 0 }, bV[3] = { 0, -0.53f, 0 };
-        c3pFace(TEX_PLANK, bo, bU, bV, 0, 0.5f, 1.6f, 0, 0.6f, 0);
+        plaza3dPath(-18.2f, AZ - 0.7f, -8.6f, AZ + 0.7f, 0.013f);
     }
     int small = c3Detail == C3_DETAIL_LOW;                              // Low detail: just the big things
     for (int i = 0; i < nPq; i++) {
@@ -1413,7 +1424,7 @@ void petCorner3dBuildDynamic(const C3State* s, const float eye[3], float gateOpe
     {   // the signs (their texture is painted while you play)
         float o[3] = { ARCH_X + 0.15f, SIGN_TOP, AZ + SIGN_H * 2 }, U[3] = { 0, 0, -SIGN_H * 4 }, V[3] = { 0, -SIGN_H, 0 };
         signFace(SIGN_PETS, o, U, V);
-        float so[3] = { -10.45f, 1.90f, 10.79f }, sU[3] = { 1.7f, 0, 0 }, sV[3] = { 0, -0.53f, 0 };
+        float so[3] = { POST_X - 17 * BOARD_V, BOARD_Y + 5.5f * BOARD_V, BOARD_Z + 2 * BOARD_V + 0.01f }, sU[3] = { 34 * BOARD_V, 0, 0 }, sV[3] = { 0, -11 * BOARD_V, 0 };
         signFace(SIGN_PETARROW, so, sU, sV);
     }
     if (builtWorld != s->cave || d2 > 26.0f * 26.0f) return;

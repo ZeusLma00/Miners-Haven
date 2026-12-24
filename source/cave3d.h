@@ -53,7 +53,7 @@ static inline int c3Row(int y, int z) { return z * CHUNK_H + (CHUNK_H - 1 - y); 
 
 // Places you can use with A / X / Y
 enum { SPOT_NONE, SPOT_MARKET, SPOT_SHOP, SPOT_ALCH, SPOT_PORTAL, SPOT_TEMPLE, SPOT_COOP,
-       SPOT_QUEST, SPOT_STATS, SPOT_TROPHY, SPOT_FISH, SPOT_MERCHANT, SPOT_CART, NUM_SPOTS };
+       SPOT_QUEST, SPOT_STATS, SPOT_TROPHY, SPOT_FISH, SPOT_MERCHANT, SPOT_CART, SPOT_GEMS, NUM_SPOTS };
 // More places, handled by places3d.c (Wardrobe, Pet Corner, inside the Shop)
 enum { SPOT_WARDROBE = NUM_SPOTS, SPOT_PETS, SPOT_SHOPKEEP, SPOT_SHOPDOOR, SPOT_TOOLWALL, NUM_SPOTS_ALL };   // TOOLWALL = the Shop's rack
 
@@ -95,6 +95,7 @@ typedef struct {
     bool bossActive; int bossType, bossX0, bossY0, bossCells, bossFlash;
     bool golden, cleared;
     bool portalOpen, templeOpen, merchantHere, questReady, hasCart;
+    bool gemCutting;           // you're cutting a gem: the Gem Cutter's wheel runs fast and throws sparks
     bool  bigJobReady;                     // the weekly Big Job is waiting to be claimed (its post's star lights up)
     float walkMul;             // Walk Speed upgrade: walk + sprint x this (1.0 = base, 0 = unset, treated as 1.0)
     int  pets[2];              // -1 = none

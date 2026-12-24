@@ -6,9 +6,11 @@
 #include "scenery.h"
 #include "riverside.h"
 #include "deco3d.h"
+#include "plaza3d.h"
 #include "bldg3d.h"
 #include "shopkit3d.h"           // the Shop rooms' texture (TEX_SHOP)
 #include "world3d_shbin.h"
+#include "laglog.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -26,9 +28,9 @@ static bool     boardTexReady;
 static const uint32_t* boardPix;         // waiting to be uploaded (NULL = nothing new)
 static int      boardW, boardH, boardY0, boardY1;   // rows [y0, y1) changed
 static C3D_Tex* texFor[NUM_TEX3];
-static uint32_t* facPix;                 // scratch for facades.c and bldg3d_tex.c
+static uint32_t* facPix;                 // scratch for facades.c, bldg3d_tex.c and plaza3d_tex.c
 static uint32_t* txPix;                  // scratch for tex3d.c
-static C3D_Tex  decoTex;                 // TEX_DECO: deco3d.c's per-world decorations
+static C3D_Tex  plazaTex;                // TEX_PLAZA: the plaza floor (plaza3d_tex.c), with smaller copies for far away
 static C3D_Tex  bldgTex;                 // TEX_BLDG: the town's buildings (bldg3d_tex.c)
 static C3D_Tex  gateTex;                 // TEX_GATE: entrance3d.c's per-world cave entrance
 static C3D_Tex  shopTex;                 // TEX_SHOP: shopkit3d.c, made when you first walk into a Shop
@@ -48,8 +50,8 @@ static int   lastWorld;
 static bool  haveLook;
 
 // ---- textures ----
-static void uploadPart(C3D_Tex* t, int w, const uint32_t* pix, int x0, int y0, int x1, int y1) {
-    u32* dst = (u32*)t->data;                       // 8x8 tiles, Morton order inside (same as blockart.c)
+static void uploadPart(C3D_Tex* t, int level, int w, const uint32_t* pix, int x0, int y0, int x1, int y1) {
+    u32* dst = (u32*)C3D_Tex2DGetImagePtr(t, level, NULL);    // 8x8 tiles, Morton order inside (same as blockart.c)
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
             u32 tile = ((y >> 3) * (w >> 3) + (x >> 3)) << 6;
@@ -58,7 +60,21 @@ static void uploadPart(C3D_Tex* t, int w, const uint32_t* pix, int x0, int y0, i
         }
     C3D_TexFlush(t);
 }
-static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) { uploadPart(t, w, pix, 0, 0, w, h); }
+static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) { uploadPart(t, 0, w, pix, 0, 0, w, h); }
+
+// The plaza floor and its smaller copies (facPix holds the sheet, txPix has room for them)
+static void plazaUpload(void) {
+    if (!texFor[TEX_PLAZA]) return;
+    const uint32_t* from = facPix;
+    uint32_t* to = txPix;
+    uploadPart(&plazaTex, 0, PLAZA_W, facPix, 0, 0, PLAZA_W, PLAZA_H);
+    for (int l = 1, w = PLAZA_W, h = PLAZA_H; l <= PLAZA_MIPS; l++) {
+        plaza3dHalf(from, w, h, to);
+        w /= 2; h /= 2;
+        uploadPart(&plazaTex, l, w, to, 0, 0, w, h);
+        from = to; to += w * h;
+    }
+}
 
 static VtxS* stDraw;                       // the static town layer (mesh3d.h), as of the last gfx3dUpload
 static int   stDrawQuads;
@@ -112,7 +128,8 @@ void gfx3dInit(void) {
         if (t == TX_MISC) C3D_TexSetWrap(&txTex[t], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         else              C3D_TexSetWrap(&txTex[t], GPU_REPEAT, GPU_REPEAT);
     }
-    facPix = (uint32_t*)malloc(sizeof(uint32_t) * BLDG_ATLAS * BLDG_ATLAS);
+    _Static_assert(PLAZA_W * PLAZA_H >= BLDG_ATLAS * BLDG_ATLAS && PLAZA_W * PLAZA_H >= FACADE_ATLAS_W * FACADE_ATLAS_H, "facPix fits every sheet");
+    facPix = (uint32_t*)malloc(sizeof(uint32_t) * PLAZA_W * PLAZA_H);
     txPix  = (uint32_t*)malloc(sizeof(uint32_t) * TX_MISC_SIZE * TX_MISC_SIZE);
 
     texFor[TEX_ORES] = blockArtTexture();
@@ -123,10 +140,13 @@ void gfx3dInit(void) {
     texFor[TEX_MISC] = texFor[TEX_VOXW] = &txTex[TX_MISC];
     texFor[TEX_WALL] = &txTex[TX_WALL];     texFor[TEX_STONE] = &txTex[TX_STONE];
     texFor[TEX_ROOF] = &txTex[TX_ROOF];
-    C3D_TexInit(&decoTex, DECO_ATLAS, DECO_ATLAS, GPU_RGBA8);
-    C3D_TexSetFilter(&decoTex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&decoTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-    texFor[TEX_DECO] = &decoTex;
+    if (C3D_TexInitWithParams(&plazaTex, NULL, (C3D_TexInitParams){ PLAZA_W, PLAZA_H, PLAZA_MIPS, GPU_RGBA8, GPU_TEX_2D, false })) {
+        C3D_TexSetFilter(&plazaTex, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetFilterMipmap(&plazaTex, GPU_NEAREST);
+        C3D_TexSetLodBias(&plazaTex, PLAZA_LOD_BIAS);
+        C3D_TexSetWrap(&plazaTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        texFor[TEX_PLAZA] = &plazaTex;
+    }
     C3D_TexInit(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, GPU_RGBA8);
     C3D_TexSetFilter(&bldgTex, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetWrap(&bldgTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
@@ -156,7 +176,7 @@ void gfx3dExit(void) {
     DVLB_Free(dvlb);
     dvlb = NULL;
     C3D_TexDelete(&facTex);
-    C3D_TexDelete(&decoTex);
+    if (texFor[TEX_PLAZA]) C3D_TexDelete(&plazaTex);
     C3D_TexDelete(&bldgTex);
     C3D_TexDelete(&glowTex);
     C3D_TexDelete(&gateTex);
@@ -180,6 +200,7 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
     if (haveLook && lk->world == lastWorld) return;     // same world: nothing to paint (the miners are voxel models: actors3d.c)
     lastWorld = lk->world;
     haveLook = true;
+    lagMark(LAG_M_WORLD);
 
     bldg3dPaint(lk->world, facPix);
     uploadPix(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, facPix);
@@ -208,8 +229,9 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
         tex3dBuild(t, txPix, &pal);
         uploadPix(&txTex[t], tex3dSize(t), tex3dSize(t), txPix);
     }
-    deco3dBake(lk->world, txPix);                 // plaza medallion (txPix is 128x128) + this world's voxel decorations
-    uploadPix(&decoTex, DECO_ATLAS, DECO_ATLAS, txPix);
+    plaza3dBake(lk->world, pal.grass, pal.grassTop, facPix);
+    plazaUpload();
+    deco3dBake(lk->world);                        // this world's voxel decorations
     entrance3dBake(lk->world, txPix);             // the cave entrance: its tiles and its shape
     uploadPix(&gateTex, GATE_ATLAS, GATE_ATLAS, txPix);
 }
@@ -219,6 +241,7 @@ static void flushRange(const void* p, unsigned bytes) { GSPGPU_FlushDataCache(p,
 static void shopTexUpload(void) {               // a Shop's materials were painted (once per world you visit)
     const uint32_t* pix = skTexFresh();
     if (!pix) return;
+    lagMark(LAG_M_SHOP);
     if (!shopTexReady && C3D_TexInit(&shopTex, SK_TEX, SK_TEX, GPU_RGBA5551)) {
         C3D_TexSetFilter(&shopTex, GPU_NEAREST, GPU_NEAREST);
         C3D_TexSetWrap(&shopTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
@@ -266,6 +289,7 @@ void gfx3dUpload(void) {
             C3D_TexSetWrap(&boardTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
             boardTexReady = true;
         }
+        lagMark(LAG_M_BOARD);
         if (boardTexReady) {
             if (texFor[TEX_BOARD] != &boardTex) { boardY0 = 0; boardY1 = boardH; }   // first time: all of it
             u32* dst = (u32*)boardTex.data;          // only the rows that changed (8x8 tiles, Morton order inside)
@@ -402,10 +426,11 @@ static void drawBatch(int t) {
     BufInfo_Init(bi);
     BufInfo_Add(bi, vdraw[t], sizeof(Vtx3), 3, 0x210);
     C3D_DrawElements(GPU_TRIANGLES, quads * 6, C3D_UNSIGNED_SHORT, ibo);
+    lagQuads(LAG_Q_LIVE, quads);
 }
 
 // Runs of quads out of a baked buffer (VtxS)
-static void drawRuns(const VtxS* v, int quads, const int* first, const int* count, int n) {
+static void drawRuns(const VtxS* v, int quads, const int* first, const int* count, int n, int what) {   // what: LAG_Q_*, for the lag log
     for (int r = 0; r < n; r++)
         for (int q = first[r], left = count[r]; left > 0;) {
             int k = left > MESH_MAX_QUADS ? MESH_MAX_QUADS : left;
@@ -414,8 +439,30 @@ static void drawRuns(const VtxS* v, int quads, const int* first, const int* coun
             BufInfo_Init(bi);
             BufInfo_Add(bi, v + q * 4, sizeof(VtxS), 3, 0x210);
             C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
+            lagQuads(what, k);
             q += k; left -= k;
         }
+}
+// The plaza floor (plaza3d.h): its alpha isn't see-through but how a pixel shines. Class 0 = the floor, lit like the rest.
+// Class 1 = the same faces again, only the pixels that glow: from nightfall on they go from the outdoor light to their own
+static void plazaDraw(int cls, const float lit[3], const VtxS* v, int quads, const int* first, const int* count, int n) {
+    C3D_TexEnv* e = C3D_GetTexEnv(0);
+    if (cls == 0) C3D_TexEnvScale(e, C3D_Alpha, GPU_TEVSCALE_2);     // PZ_SOLID (0xA0) becomes solid
+    else {
+        float k = meshLampsColor()[0] / 1.8f, own = plaza3dGlow((int)meshBuildId()), g[3];
+        for (int i = 0; i < 3; i++) g[i] = lit[i] + (own - lit[i]) * (meshLampsOn() ? k : 0);
+        setLight(g, NULL);
+        C3D_AlphaTest(true, GPU_GREATER, 0xD0);
+        C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);            // (exactly where the floor is)
+    }
+    drawRuns(v, quads, first, count, n, LAG_Q_BAKED);
+    if (cls == 0) C3D_TexEnvScale(C3D_GetTexEnv(0), C3D_Alpha, GPU_TEVSCALE_1);
+    else {
+        static const float one[3] = { 1, 1, 1 };
+        setLight(one, NULL);
+        C3D_AlphaTest(true, GPU_GREATER, 0x80);
+        C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
+    }
 }
 // The static town layer (mesh3d.h), only the cells in view, and the placed models. Class 0 (lit) quads
 // get the outdoor light and the lamp posts' in the vertex shader, class 1 (glowing) ones are drawn as they are.
@@ -434,7 +481,8 @@ static void drawStatic(void) {
                 int n = meshStaticRuns(t, cls, first, count, MESH_RUNS);
                 if (n <= 0) continue;
                 C3D_TexBind(0, texFor[t]);
-                drawRuns(stDraw, stDrawQuads, first, count, n);
+                if (t == TEX_PLAZA) plazaDraw(cls, lit, stDraw, stDrawQuads, first, count, n);
+                else drawRuns(stDraw, stDrawQuads, first, count, n, LAG_Q_BAKED);
             }
         }
     if (mdDraw && mdDrawQuads > 0) {
@@ -443,7 +491,7 @@ static void drawStatic(void) {
             int n = meshModelsRuns(k, first, count, MESH_RUNS);
             if (n <= 0) continue;
             setLight(meshModelsLightOf(k), k == MESH_MK_LIT ? meshLampsColor() : NULL);
-            drawRuns(mdDraw, mdDrawQuads, first, count, n);
+            drawRuns(mdDraw, mdDrawQuads, first, count, n, LAG_Q_MODELS);
         }
     }
 }
@@ -488,6 +536,7 @@ static void drawLayers(const C3Camera* cam) {
             BufInfo_Init(bi);
             BufInfo_Add(bi, r[i].v + q * 4, sizeof(RoomVtx), 3, 0x210);
             C3D_DrawElements(GPU_TRIANGLES, k * 6, C3D_UNSIGNED_SHORT, ibo);
+            lagQuads(LAG_Q_ROOM, k);
             q += k; left -= k;
         }
     }

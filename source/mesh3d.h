@@ -17,7 +17,7 @@ enum {
     TEX_MISC,        // tex3d.c misc atlas (chests, lanterns, rails, particles, signs)
     TEX_BOARD,       // boards3d.c: the writing on the Stats + Quest Boards and shop signs (painted on the CPU)
     TEX_WALL, TEX_STONE, TEX_ROOF,   // tex3d.c, repeating: building outsides (plaster + timber, dressed stone, slates)
-    TEX_DECO,        // deco3d.c atlas: the plaza medallion
+    TEX_PLAZA,       // plaza3d.c: the plaza floor (its alpha: plaza3d.h PZ_*)
     TEX_VOXW,        // deco3d.c voxel town models (props, trees, lamps): drawn with the TEX_MISC texture
     TEX_BLDG,        // bldg3d.c: the town's buildings (their own 256 x 256 atlas, one per world)
     TEX_GATE,        // entrance3d.c atlas: the world's cave entrance
@@ -142,7 +142,7 @@ bool meshStaticCapturing(void);
 // meshQuadC for closed models in the static layer: n = the way the face looks. The lamps need it, and faces
 // that all look away from the camera aren't drawn (so not for sheets you can see from behind). Corners go either way round
 void meshQuadOut(int tex, const float p[4][3], const float uv[4][2], const float c[4][3], const float n[3]);
-bool meshStaticFinish(void);         // sort + store the bake (false: passes differed, nothing changed)
+bool meshStaticFinish(void);         // sort + store the bake (false: passes differed or no memory; frees what was collected)
 void meshStaticDrop(void);
 int  meshStaticQuads(void);
 int  meshStaticCellOf(float x, float z);

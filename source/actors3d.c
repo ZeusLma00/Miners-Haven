@@ -6,6 +6,7 @@
 // places everyone in the world each frame.
 // Model space: x = the model's right, y = up, -z = the way it faces.
 #include "actors3d.h"
+#include "laglog.h"
 #include "places3d.h"       // a just-adopted pet walks out of the pen first
 #include "vox3d.h"
 #include "mesh3d.h"
@@ -1206,7 +1207,9 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
         }
     }
 
+    int was = lagPart(LAG_PETS);
     petsUpdate(s, cam);
+    lagPart(was);
     voxFrame(cam->eye);
     memcpy(sparkEye, cam->eye, sizeof sparkEye);
     sparksTickDraw();

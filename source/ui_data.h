@@ -119,6 +119,7 @@ enum {
     UI_IC_TENT,
     UI_IC_HOOK,
     UI_IC_CHAIN,
+    UI_IC_GEM,
     UI_KEY_A,
     UI_KEY_B,
     UI_KEY_X,

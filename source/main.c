@@ -59,6 +59,7 @@
 #include "shops3d.h"        // every world's own Shop: name, room, keeper (shopkeep3d.c)
 #include "wardrobe3d.h"      // tool models -> Shop icons
 #include "npcui.h"         // NPC dialogue box
+#include "laglog.h"         // the lag log (debug builds)
 
 // Debug cheats: ZL = open/close the cheat menu (New 3DS only). Pick a cheat
 // with Up/Down and press A; B or ZL closes it.
@@ -523,7 +524,7 @@ static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current flo
 
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
        MENU_WARDROBE, MENU_PETS, MENU_TALK, MENU_FORGE,
-      MENU_TROPHY };   // Wardrobe coat stand, Willow's Pet Corner, talking to an NPC; touch GUIs: the Shop's tool wall, the Trophy Walk (Y at the Hall of Fame)
+      MENU_TROPHY, MENU_GEMS };   // GEMS = the Gem Cutter. Wardrobe coat stand, Willow's Pet Corner, talking to an NPC; touch GUIs: the Shop's tool wall, the Trophy Walk (Y at the Hall of Fame)
 enum { SCENE_TOWN, SCENE_ROOM };
 enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
@@ -619,13 +620,15 @@ enum { PERK_NONE, PERK_LUCK, PERK_CRIT, PERK_DMG, PERK_SHOCK, PERK_DOUBLE, PERK_
        PERK_SPORE, PERK_OVERDRIVE, PERK_BLOOM,                          // Fungal drills
        PERK_STARPULL, PERK_GRAVITY, PERK_SUPERNOVA, PERK_FORGE };       // Celestial drills
 
+#define PICK_ORES 2      // raw ores a tool takes, next to its Perfect gems
 typedef struct {
     const char* name;
     u8 r, g, b;
     int dmgPct;          // damage multiplier, 100 = x1 (only the tool you hold counts)
     int perk;
     const char* perkText;
-    int ing[3][2];       // { ore, count } - unused slots have count 0
+    int ing[PICK_ORES][2];   // { ore, count }: raw ore from your bag
+    int gem[2];          // { ore, count }: Perfect gems of the set's rarest ores, cut at the Gem Cutter (gemcutter.h)
     int world;           // the world (CAVES[]) whose set it belongs to; forged in order inside a set
     bool drill;          // a drill (Fungal, Celestial): drawn + animated as one
 } PickInfo;
@@ -634,28 +637,28 @@ typedef struct {
 #define NUM_PICKS 18
 static const PickInfo PICKS[NUM_PICKS] = {
     // ---- Haven World ----
-    { "Wooden Pickaxe",    150, 110,  60,  100, PERK_NONE,   "No perk",                          {{0, 0}, {0, 0}, {0, 0}}, 0, false },
-    { "Copper Pickaxe",    215, 120,  50,  150, PERK_LUCK,   "Prospector: +2% lucky drops",      {{COPPER, 15}, {IRON, 20}, {0, 0}}, 0, false },
-    { "Ardite Pickaxe",    210,  20,  20,  200, PERK_CRIT,   "Sharp Edge: +3% crit chance",      {{TIN, 25}, {LEAD, 20}, {ARDITE, 8}}, 0, false },
-    { "Diamond Pickaxe",    90, 225, 235,  300, PERK_DMG,    "Honed Edge: +15% damage", {{GOLD, 15}, {DIAMOND, 10}, {COBALT, 20}}, 0, false },
-    { "Draconium Pickaxe", 200,  40, 160,  450, PERK_SHOCK,  "Shockwave: taps also hit neighbors", {{TITANIUM, 25}, {URANIUM, 15}, {DRACONIUM, 6}}, 0, false },
+    { "Wooden Pickaxe",    150, 110,  60,  100, PERK_NONE,   "No perk",                          {{0, 0}, {0, 0}}, {0, 0}, 0, false },
+    { "Copper Pickaxe",    215, 120,  50,  150, PERK_LUCK,   "Prospector: +2% lucky drops",      {{IRON, 20}, {0, 0}}, {COPPER, 3}, 0, false },
+    { "Ardite Pickaxe",    210,  20,  20,  200, PERK_CRIT,   "Sharp Edge: +3% crit chance",      {{TIN, 25}, {LEAD, 20}}, {ARDITE, 2}, 0, false },
+    { "Diamond Pickaxe",    90, 225, 235,  300, PERK_DMG,    "Honed Edge: +15% damage", {{GOLD, 15}, {COBALT, 20}}, {DIAMOND, 2}, 0, false },
+    { "Draconium Pickaxe", 200,  40, 160,  450, PERK_SHOCK,  "Shockwave: taps also hit neighbors", {{TITANIUM, 25}, {URANIUM, 15}}, {DRACONIUM, 2}, 0, false },
     // ---- Crimson World ----
-    { "Mithril Pickaxe",   110, 170, 255,  600, PERK_DOUBLE, "Double Haul: 15% chance of 2 ore",  {{MITHRIL, 20}, {ADAMANTITE, 15}, {ORICHALCUM, 15}}, 1, false },
-    { "Voidsteel Pickaxe",  90,  50, 150,  700, PERK_VOID,   "Void Edge: crits hit 25% harder",   {{STARMETAL, 20}, {VOIDSTONE, 12}, {ADAMANTITE, 20}}, 1, false },
-    { "Eternium Pickaxe",  240, 240, 255,  800, PERK_MASTER, "Master: +5% crit, +10% damage",   {{VOIDSTONE, 15}, {ETERNIUM, 8}, {MITHRIL, 25}}, 1, false },
+    { "Mithril Pickaxe",   110, 170, 255,  600, PERK_DOUBLE, "Double Haul: 15% chance of 2 ore",  {{MITHRIL, 20}, {ADAMANTITE, 15}}, {ORICHALCUM, 3}, 1, false },
+    { "Voidsteel Pickaxe",  90,  50, 150,  700, PERK_VOID,   "Void Edge: crits hit 25% harder",   {{STARMETAL, 20}, {ADAMANTITE, 20}}, {VOIDSTONE, 3}, 1, false },
+    { "Eternium Pickaxe",  240, 240, 255,  800, PERK_MASTER, "Master: +5% crit, +10% damage",   {{VOIDSTONE, 15}, {MITHRIL, 25}}, {ETERNIUM, 2}, 1, false },
     // ---- Frost World ----
-    { "Frostite Pickaxe",  180, 230, 255,  880, PERK_FROSTBITE, "Frostbite: crits shatter 1 more block",  {{FROSTITE, 30}, {GLACIUM, 20}, {CRYOLITE, 10}}, 2, false },
-    { "Rimesteel Pickaxe", 150, 170, 215,  960, PERK_COLDSNAP,  "Cold Snap: Shockwave chips 35%",         {{RIMESTEEL, 30}, {GLACIUM, 25}, {AURORIUM, 12}}, 2, false },
-    { "Everfrost Pickaxe",  80, 130, 255, 1040, PERK_PERMAFROST,"Permafrost: +4% crit chance",            {{AURORIUM, 20}, {EVERFROST, 10}, {CRYOLITE, 25}}, 2, false },
+    { "Frostite Pickaxe",  180, 230, 255,  880, PERK_FROSTBITE, "Frostbite: crits shatter 1 more block",  {{FROSTITE, 30}, {GLACIUM, 20}}, {CRYOLITE, 2}, 2, false },
+    { "Rimesteel Pickaxe", 150, 170, 215,  960, PERK_COLDSNAP,  "Cold Snap: Shockwave chips 35%",         {{RIMESTEEL, 30}, {GLACIUM, 25}}, {AURORIUM, 3}, 2, false },
+    { "Everfrost Pickaxe",  80, 130, 255, 1040, PERK_PERMAFROST,"Permafrost: +4% crit chance",            {{AURORIUM, 20}, {CRYOLITE, 25}}, {EVERFROST, 2}, 2, false },
     // ---- Fungal World: drills ----
-    { "Mycelite Drill",    205, 180, 145, 1120, PERK_SPORE,     "Spore Spread: Double Haul 25%",          {{MYCELITE, 30}, {SPORITE, 20}, {VENOMITE, 10}}, 3, true },
-    { "Venom Drill",       110, 200,  40, 1200, PERK_OVERDRIVE, "Overdrive: +15% damage",       {{VENOMITE, 20}, {LUMINITE, 25}, {TOXIUM, 12}}, 3, true },
-    { "Bloomstone Drill",  255, 120, 200, 1280, PERK_BLOOM,     "Bloom: +4% lucky drops",                 {{TOXIUM, 20}, {BLOOMSTONE, 10}, {LUMINITE, 30}}, 3, true },
+    { "Mycelite Drill",    205, 180, 145, 1120, PERK_SPORE,     "Spore Spread: Double Haul 25%",          {{MYCELITE, 30}, {SPORITE, 20}}, {VENOMITE, 2}, 3, true },
+    { "Venom Drill",       110, 200,  40, 1200, PERK_OVERDRIVE, "Overdrive: +15% damage",       {{VENOMITE, 20}, {LUMINITE, 25}}, {TOXIUM, 3}, 3, true },
+    { "Bloomstone Drill",  255, 120, 200, 1280, PERK_BLOOM,     "Bloom: +4% lucky drops",                 {{TOXIUM, 20}, {LUMINITE, 30}}, {BLOOMSTONE, 2}, 3, true },
     // ---- Celestial World: drills ----
-    { "Astral Drill",      180, 160, 255, 1360, PERK_STARPULL,  "Star Pull: pets hit 25% harder",         {{ASTRALITE, 30}, {SOLARIUM, 20}, {LUNARITE, 10}}, 4, true },
-    { "Nebula Drill",      255, 110, 220, 1440, PERK_GRAVITY,   "Gravity Well: Shockwave hits 8",          {{COSMIUM, 25}, {NEBULITE, 15}, {LUNARITE, 20}}, 4, true },
-    { "Celestium Drill",   255, 250, 200, 1520, PERK_SUPERNOVA, "Supernova: crits hit 50% harder",        {{NEBULITE, 20}, {CELESTIUM, 12}, {COSMIUM, 30}}, 4, true },
-    { "Starforge Drill",   255, 170,  90, 1650, PERK_FORGE,     "Starforge: +25% damage",      {{CELESTIUM, 40}, {NEBULITE, 60}, {SOLARIUM, 120}}, 4, true },
+    { "Astral Drill",      180, 160, 255, 1360, PERK_STARPULL,  "Star Pull: pets hit 25% harder",         {{ASTRALITE, 30}, {SOLARIUM, 20}}, {LUNARITE, 2}, 4, true },
+    { "Nebula Drill",      255, 110, 220, 1440, PERK_GRAVITY,   "Gravity Well: Shockwave hits 8",          {{COSMIUM, 25}, {LUNARITE, 20}}, {NEBULITE, 3}, 4, true },
+    { "Celestium Drill",   255, 250, 200, 1520, PERK_SUPERNOVA, "Supernova: crits hit 50% harder",        {{NEBULITE, 20}, {COSMIUM, 30}}, {CELESTIUM, 3}, 4, true },
+    { "Starforge Drill",   255, 170,  90, 1650, PERK_FORGE,     "Starforge: +25% damage",      {{NEBULITE, 60}, {SOLARIUM, 120}}, {CELESTIUM, 9}, 4, true },
 };
 // What forging a tool costs in money, on top of its ores (chase #56). Scaled per world: each set climbs
 // toward that world's rebirth cost ($1.5M Haven, $100M Crimson, $2B Frost, $15B Fungal, $60B Celestial),
@@ -791,7 +794,8 @@ enum { ACH_BLOCKS, ACH_FLOOR, ACH_EARNED, ACH_ORE, ACH_CRITS, ACH_POTIONS,
        ACH_CAVEFLOOR,                                                        // deepest floor reached IN that world
        ACH_WORLDKEY,                                                         // its final boss beaten (you got its key)
        ACH_MECH,                                                             // hits that used its boss mechanic (param = BM_*)
-       ACH_BIGJOB };                                                         // weekly Big Jobs finished
+       ACH_BIGJOB,                                                           // weekly Big Jobs finished
+       ACH_GEMS };                                                           // Perfect gems cut
 // chase (Dec 11): achievements add at most +50% ore value. The 50% is shared out over the solo
 // achievements; co-op ones count too, so a co-op player reaches 50% sooner.
 #define ACH_BONUS_MAX_PCT     50
@@ -881,6 +885,8 @@ static const AchInfo ACHS[] = {
     { "mech_celestial","Wish Upon a Star",    "Hit bosses 120 times during starfall",  ACH_MECH,      120, BM_ECLIPSE },
     { "ore_astralite","Astral Claim",         "Mine 1,000 Astralite",                  ACH_ORE,       1000, ASTRALITE },
     { "ore_lunarite", "Lunar Layers",         "Mine 250 Lunarite",                     ACH_ORE,       250, LUNARITE },
+    { "gem_1",        "A Cut Above",          "Cut a Perfect gem",                     ACH_GEMS,      1,   0 },
+    { "gem_50",       "Flawless",             "Cut 50 Perfect gems",                   ACH_GEMS,      50,  0 },
 };
 #define NUM_ACH ((int)(sizeof(ACHS) / sizeof(ACHS[0])))
 #define ACH_ROWS 7                     // rows the Trophy Hall list shows at once
@@ -888,6 +894,11 @@ static const AchInfo ACHS[] = {
 // ---- Pickaxe, pet, achievement and stats state ----
 static int  pickTier;                  // the tool you hold: your strongest (index into PICKS, 0 = Wooden)
 static bool pickOwned[NUM_PICKS] = { true };   // tools you've forged (the Wooden Pickaxe is always yours)
+static int  gemsCut[NUM_TYPES];        // the gem pouch: Perfect gems by ore (gemcutter.h; saved as gem.<ore>, kept on rebirth)
+static int  gemTry[NUM_TYPES];         // cuts since the last Perfect one (gemTry.<ore>): the bright line widens
+static int  statGems;                  // Perfect gems cut so far
+static bool gemIntroSeen;              // Opal explained the Gem Cutter once
+static bool gemTipSeen;                // the one-time "you can cut this" note
 static bool petOwned[NUM_PETS];
 static int  petActive = -1;            // -1 = no pet out
 static int  petActive2 = -1;           // second pet (needs the Second Pet Slot)
@@ -1247,6 +1258,14 @@ static void noteSale(long long total) {
     long long b = sellBoostPct();
     if (b > 100 && total > 0) saleBoostExtra += total - total * 100 / b;
 }
+static int gemHeldOre(int t);                   // ore on the Gem Cutter's wheel (gemcutter.h)
+static void gemCutStop(bool refund);
+static bool gemCuttable(int t);
+static int gemWorld(int t) {                    // the world a gem belongs to: that of the tool it's for
+    for (int i = 1; i < NUM_PICKS; i++) if (PICKS[i].gem[0] == t) return PICKS[i].world;
+    return 0;
+}
+#define GEM_SURE 6                              // this many cuts in a row without a Perfect one can't happen
 static int invFree(int t) {                     // ore you can sell or spend (not locked in a co-op trade)
     int n = inventory[t] - coopTradeLocked(t);
     return n > 0 ? n : 0;
@@ -1739,7 +1758,7 @@ static void questEvent(int kind, int ore, long long amount);
 // (chase #51, V1.4.0: fishing, crits, chests, potions, bosses and co-op floors joined the board;
 //  new kinds go at the end, the save file stores the number)
 enum { Q_ORE, Q_BLOCKS, Q_FLOORS, Q_EARN, Q_FISH, Q_CRITS, Q_CHESTS, Q_POTIONS, Q_BOSS, Q_COOP,
-       Q_MECH, Q_GOLDEN, Q_DRIP, Q_PETLVL, NUM_QKINDS };
+       Q_MECH, Q_GOLDEN, Q_DRIP, Q_PETLVL, Q_GEMS, NUM_QKINDS };
 #define NUM_DAILY         3     // quests[0..2]: today's quests
 #define QUEST_BIG         3     // quests[3]: the Big Job, one large quest a week (Monday to Sunday)
 #define NUM_QUESTS        4
@@ -1844,6 +1863,7 @@ static void rollNext(void) {
 static bool nextReady(void) { return nextCave == curCave && nextFloorN == floorNum + 1; }
 
 static void generateFloor(void) {
+    lagMark(LAG_M_FLOOR);
     buildPool();
 
     if (nextCave == curCave && nextFloorN == floorNum && !forceGolden) {   // the floor you saw coming
@@ -2010,6 +2030,8 @@ static bool buildSave(void) {
     putInt("shopIntro", shopIntroSeen ? 1 : 0);
     putInt("shopIntroW", shopIntroWorlds);
     putInt("petIntro", petIntroSeen ? 1 : 0);
+    putInt("gemIntro", gemIntroSeen ? 1 : 0);
+    putInt("gemTip", gemTipSeen ? 1 : 0);
     putInt("fish.caught", statFish);
     putInt("fish.lure", fishLure);
     putInt("fish.rewards", fishRewards);
@@ -2027,7 +2049,10 @@ static bool buildSave(void) {
         if (worldKey[c]) putNamed("key", CAVES[c].name, worldKey[c]);
     }
     for (int t = STONE; t < NUM_TYPES; t++) {
-        if (inventory[t]) putNamed("inv", BLOCKS[t].name, inventory[t]);
+        int have = inventory[t] + gemHeldOre(t);                    // (the ore on the Gem Cutter's wheel is still yours)
+        if (have)         putNamed("inv", BLOCKS[t].name, have);
+        if (gemsCut[t])   putNamed("gem", BLOCKS[t].name, gemsCut[t]);
+        if (gemTry[t])    putNamed("gemTry", BLOCKS[t].name, gemTry[t]);
         if (cartRule[t])  putNamed("cartOre", BLOCKS[t].name, cartRule[t]);
         if (oreMined[t])  putNamed("mined", BLOCKS[t].name, oreMined[t]);
     }
@@ -2061,6 +2086,7 @@ static bool buildSave(void) {
     putInt("stat.crits", statCrits);
     putInt("stat.petBlocks", statPetBlocks);
     putInt("stat.potions", statPotions);
+    putInt("stat.gems", statGems);
     putInt("stat.picks", statPicks);
     putInt("stat.bestPick", statBestPick);
     putInt("stat.floors", statFloors);
@@ -2216,6 +2242,7 @@ static void saveTick(void) {
     if (!saveThread) { writeSaveFile(saveBuf, saveLen); return; }   // no thread: old behaviour
     memcpy(saveOut, saveBuf, saveLen);
     saveOutLen = saveLen;
+    lagMark(LAG_M_SAVE);
     saveBusy = true;
     LightEvent_Signal(&saveEvent);
 }
@@ -2411,6 +2438,8 @@ static void applySave(void) {
     shopIntroSeen = getInt("shopIntro", 0) != 0;
     shopIntroWorlds = (int)getInt("shopIntroW", 0) & 0x1e;
     petIntroSeen = getInt("petIntro", 0) != 0;
+    gemIntroSeen = getInt("gemIntro", 0) != 0;
+    gemTipSeen = getInt("gemTip", 0) != 0;
     statFish = (int)clampLL(getInt("fish.caught", 0), 0, 2000000000);
     fishLure = (int)clampLL(getInt("fish.lure", 0), 0, 100000);
     dripCharm = (int)clampLL(getInt("fish.charm", 0), 0, 1000);
@@ -2424,8 +2453,11 @@ static void applySave(void) {
     bossBait        = (int)clampLL(getInt("merchant.bait", 0), 0, 3);   // V1.7: Boss Bait charges (old saves: 0)
     petTopX = playerX - 18.0f;
 
+    gemCutStop(false);                                              // whatever was on the wheel belonged to the other game
     for (int t = 0; t < NUM_TYPES; t++) {
         inventory[t] = t == EMPTY ? 0 : (int)clampLL(getNamed("inv", BLOCKS[t].name, 0), 0, 1000000);
+        gemsCut[t]   = t == EMPTY ? 0 : (int)clampLL(getNamed("gem", BLOCKS[t].name, 0), 0, 999);
+        gemTry[t]    = t == EMPTY ? 0 : (int)clampLL(getNamed("gemTry", BLOCKS[t].name, 0), 0, GEM_SURE - 1);
         cartRule[t]  = t == EMPTY ? CART_AUTO : (u8)clampLL(getNamed("cartOre", BLOCKS[t].name, CART_AUTO), CART_AUTO, CART_KEEP);
         oreMined[t]  = t == EMPTY ? 0 : (int)clampLL(getNamed("mined", BLOCKS[t].name, 0), 0, 2000000000);
     }
@@ -2477,6 +2509,7 @@ static void applySave(void) {
     statCrits         = clampLL(getInt("stat.crits", 0), 0, 1LL << 60);
     statPetBlocks     = clampLL(getInt("stat.petBlocks", 0), 0, 1LL << 60);
     statPotions       = (int)clampLL(getInt("stat.potions", 0), 0, 2000000000);
+    statGems          = (int)clampLL(getInt("stat.gems", 0), 0, 2000000000);
     statPicks         = (int)clampLL(getInt("stat.picks", 0), 0, 2000000000);
     statBestPick      = (int)clampLL(getInt("stat.bestPick", picksOwnedCount()), picksOwnedCount(), NUM_PICKS - 1);   // tools forged
     statFloors        = (int)clampLL(getInt("stat.floors", 0), 0, 2000000000);
@@ -2795,13 +2828,14 @@ static void nextFloor(void) {
 
 #if DEBUG_CHEATS
 // ---- Debug cheat menu (ZL) ----
-enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, CH_SHARDS, CH_BOSSWORLD, CH_PICKS, NUM_CHEATS };
+enum { CH_MONEY, CH_NEXT, CH_PLUS10, CH_FLOOR100, CH_REBIRTH, CH_ALLCAVES, CH_INGRED, CH_CLOCK, CH_CHEST, CH_PETXP, CH_WEATHER, CH_MERCHANT, CH_GOLDEN, CH_LOOKS, CH_BOSS, CH_BOSSCLOCK, CH_KEY, CH_SHARDS, CH_BOSSWORLD, CH_PICKS, CH_GEMS, NUM_CHEATS };
 static const char* const CHEAT_NAMES[NUM_CHEATS] = {
     "+$100,000", "Next floor", "+10 floors", "Skip to floor 100",
     "Spawn Rebirth Portals", "Unlock all worlds", "+20 potion ingredients", "Clock +1 minute",
     "Spawn treasure chest", "+1,000 pet XP", "Start a weather event", "Bring the merchant now", "Golden floor",
     "Unlock all looks", "Go to the next boss floor", "Boss clock: 5 seconds left",
-    "Get the rebirth key", "+20 Star Shards", "Boss fight: next world's mechanic", "Tool grants ($+ores)",
+    "Get the rebirth key", "+20 Star Shards", "Boss fight: next world's mechanic", "Tool grants ($+ores+gems)",
+    "Rough gems: +15 of this world's",
 };
 // CH_PICKS sub-list: which tool's money+ores to grant (-1 = show the main list)
 static int cheatPickSel = -1;
@@ -2822,9 +2856,10 @@ static void cheatGrantPick(int tier) {
     if (tier < 0 || tier >= NUM_PICKS) return;
     if (PICK_COST[tier] > 0) addMoney(PICK_COST[tier]);
     int n = 0;
-    for (int j = 0; j < 3; j++)
+    for (int j = 0; j < PICK_ORES; j++)
         if (PICKS[tier].ing[j][1] > 0) { inventory[PICKS[tier].ing[j][0]] += PICKS[tier].ing[j][1]; n += PICKS[tier].ing[j][1]; }
-    setToast("Debug: +%s and %d ores toward the %s", moneyStr(PICK_COST[tier]), n, PICKS[tier].name);
+    gemsCut[PICKS[tier].gem[0]] += PICKS[tier].gem[1];
+    setToast("Debug: +$%s, %d ores, %d gems: %s", moneyStr(PICK_COST[tier]), n, PICKS[tier].gem[1], PICKS[tier].name);
     saveDirty = true;
 }
 
@@ -2856,6 +2891,11 @@ static void runCheat(int id) {
             setToast("Debug: potion ingredients added");
             break;
         }
+        case CH_GEMS:                          // ore to try the Gem Cutter with
+            for (int i = pickWorldFirst(curCave); i < pickWorldFirst(curCave) + pickWorldCount(curCave); i++)
+                if (PICKS[i].gem[1] > 0) inventory[PICKS[i].gem[0]] += 15;
+            setToast("Debug: +15 of each ore this world's gems take");
+            break;
         case CH_CLOCK:    sceneryAddTime(60); setToast("Debug: clock +1 minute"); break;
         case CH_CHEST:
             placeChest(true);
@@ -2929,6 +2969,7 @@ static void worldMoveToPlaza(void);   // co-op world switch: everyone to the pla
 
 static void cartLeaveWorld(int c);
 static void switchCaveNow(int c) {
+    gemCutStop(true);                            // (co-op: the host may take you along mid-cut; the ore goes back first)
     cartLeaveWorld(c);
     caveFloor[curCave] = floorNum;
     curCave = c;
@@ -3290,6 +3331,7 @@ static long long questGoal(int kind, int ore, bool big) {
         case Q_MECH:    return mechGoal(big);
         case Q_GOLDEN:  return big ? 3 : 1;                       // about 1 floor in 25 is golden
         case Q_DRIP:    return big ? 3 : 1;                       // about 1 bite in 17 is a Drip
+        case Q_GEMS:    return 3 + rand() % 3;                    // 9 to 15 ore: any cut counts, Perfect or not
         case Q_PETLVL:  { int left = petLevelsLeft(), g = big ? 6 : 1 + rand() % 2; return g > left && left > 0 ? left : g; }
     }
     long long g = floorWorth() * (big ? 25 : 3);                  // Q_EARN
@@ -3338,12 +3380,19 @@ static bool potionBrewable(void) {
     }
     return false;
 }
+static bool gemOreHere(void) {               // an ore you can cut, on the floors you've reached in this world
+    int to = deepest[curCave] > floorNum ? deepest[curCave] : floorNum;
+    for (int i = 1; i < NUM_PICKS; i++)
+        for (int f = CAVES[curCave].minFloor; f <= to; f++) if (orePct(PICKS[i].gem[0], f) > 0) return true;
+    return false;
+}
 static bool questKindOk(int kind, bool big) {
     switch (kind) {
         case Q_CRITS:   return critPermille() >= 20;
         case Q_COOP:    return coopActive();
         case Q_POTIONS: return potionBrewable();
         case Q_PETLVL:  return petLevelsLeft() > 0;
+        case Q_GEMS:    return gemOreHere();
         case Q_BOSS:    return big || bossSoon();
         case Q_MECH:    return (big || bossSoon()) && (bmMechOf(curCave) != BM_FREEZE || critPermille() >= 20);
     }
@@ -3359,7 +3408,7 @@ static int pickQuestKind(const int* kinds, int n, bool big, int not) {   // not 
 static void newDailies(void) {
     // slot 0: mine an ore (ingredients). slot 1: a digging task (cash). slot 2: anything else.
     static const int SLOT1[] = { Q_BLOCKS, Q_FLOORS, Q_CRITS, Q_CHESTS };
-    static const int SLOT2[] = { Q_EARN, Q_ORE, Q_FISH, Q_POTIONS, Q_BOSS, Q_COOP, Q_MECH, Q_GOLDEN, Q_DRIP, Q_PETLVL };
+    static const int SLOT2[] = { Q_EARN, Q_ORE, Q_FISH, Q_POTIONS, Q_BOSS, Q_COOP, Q_MECH, Q_GOLDEN, Q_DRIP, Q_PETLVL, Q_GEMS };
     rollQuestTask(&quests[0], Q_ORE, false);
     rollQuestTask(&quests[1], pickQuestKind(SLOT1, sizeof SLOT1 / sizeof SLOT1[0], false, -1), false);
     rollQuestTask(&quests[2], pickQuestKind(SLOT2, sizeof SLOT2 / sizeof SLOT2[0], false, -1), false);
@@ -3466,7 +3515,7 @@ static void questRefresh(void) {
             q->cash = bigCash();
             continue;
         }
-        if ((q->kind == Q_BOSS || q->kind == Q_MECH || q->kind == Q_COOP || q->kind == Q_POTIONS) && !questKindOk(q->kind, false))
+        if ((q->kind == Q_BOSS || q->kind == Q_MECH || q->kind == Q_COOP || q->kind == Q_POTIONS || q->kind == Q_GEMS) && !questKindOk(q->kind, false))
             rollQuestTask(q, Q_EARN, false);
         if (q->cash > 0 || (q->recipe >= 0 && curCave != 0))       // cash rewards in this world's money
             rollQuestReward(q, false);
@@ -3515,6 +3564,7 @@ static void describeQuest(const Quest* q, char* out, size_t n) {
         }
         case Q_GOLDEN: snprintf(out, n, q->goal == 1 ? "Clear a golden floor" : "Clear %s golden floors", g); break;
         case Q_DRIP:   snprintf(out, n, q->goal == 1 ? "Catch a Drip fish" : "Catch %s Drip fish", g); break;
+        case Q_GEMS:   snprintf(out, n, "Cut %s gems at the Gem Cutter", g); break;
         case Q_PETLVL: snprintf(out, n, q->goal == 1 ? "Raise a pet by a level" : "Raise your pets by %s levels", g); break;
         default:       snprintf(out, n, "Earn $%s at the Marketplace", g); break;
     }
@@ -3619,6 +3669,10 @@ static void breakBlock(int cx, int cy) {
         if (gemBonus && backpackCount() < backpackCap()) {
             inventory[drop]++;                    // Crystal Fox: Gem Sense
             oreMined[drop]++;
+        }
+        if (!gemTipSeen && !gemIntroSeen && gemCuttable(drop)) {   // once: what the Gem Cutter is for
+            gemTipSeen = true;
+            setToast("%s can be cut at the Gem Cutter in town!", BLOCKS[drop].name);
         }
         dropOre[cy][cx] = (u8)drop;
         dropN[cy][cx] = (u8)(inventory[drop] - had);
@@ -4033,6 +4087,8 @@ static void holdTapBlock(int cx, int cy) {
 // ===================================================================
 //  Marketplace, Shop, Alchemist, Rebirth
 // ===================================================================
+#include "gemcutter.h"                 // the Gem Cutter: Perfect gems for the tools
+
 static void sellAll(void) {
     long long total = sellTotal();
     for (int t = STONE; t < NUM_TYPES; t++) inventory[t] -= invFree(t);   // trade-locked ore stays
@@ -4057,10 +4113,11 @@ static void sellAll(void) {
 // worlds' tools) and the cart hauls off half a bag at a time.
 // Select = the whole cart on/off.
 static int cartPct(void) { return CART_BASE_PCT + 5 * upgradeLevel[UP_CART]; }
-static int cartToolNeed(int t) {                   // how many of an ore your next tool here takes
+static int cartToolNeed(int t) {                   // how many of an ore your next tool here takes (rough gems too)
     int tier = nextPickIn(curCave), keep = 0;
-    if (tier >= 0)
-        for (int j = 0; j < 3; j++) if (PICKS[tier].ing[j][0] == t && PICKS[tier].ing[j][1] > keep) keep = PICKS[tier].ing[j][1];
+    if (tier < 0) return 0;
+    for (int j = 0; j < PICK_ORES; j++) if (PICKS[tier].ing[j][0] == t && PICKS[tier].ing[j][1] > keep) keep = PICKS[tier].ing[j][1];
+    if (PICKS[tier].gem[0] == t && gemShort(tier) > 0) keep += (gemShort(tier) + 1) * GEM_ORE;   // what its gems take + a spare cut
     return keep;
 }
 static int cartKeep(int t) {                       // what the cart leaves of an ore
@@ -4349,7 +4406,8 @@ static void doRebirth(void) {
     petActive = -1;                    // pets rest after a rebirth (re-equip in the Shop)
     petActive2 = -1;
     money = 0;
-    for (int t = 0; t < NUM_TYPES; t++) inventory[t] = 0;
+    for (int t = 0; t < NUM_TYPES; t++) inventory[t] = 0;   // (the gem pouch and your tries stay, like the tools)
+    gemCutStop(false);
     for (int u = 0; u < NUM_UPGRADES; u++) upgradeLevel[u] = 0;
 #if !REBIRTH_KEEPS_POTIONS
     for (int p = 0; p < NUM_POTIONS; p++) potions[p] = 0;
@@ -4402,16 +4460,17 @@ static void declineRebirth(void) {
 // ===================================================================
 //  Pickaxes, pets, achievements (logic)
 // ===================================================================
-// A tool can be forged once it's the next one of its world's set and the ores are in your backpack
+// A tool can be forged once it's the next one of its world's set, the ores are in your backpack,
+// its Perfect gems are in the pouch (gemShort)
 static bool pickHasOres(int tier) {
-    for (int j = 0; j < 3; j++)
+    for (int j = 0; j < PICK_ORES; j++)
         if (PICKS[tier].ing[j][1] > 0 && invFree(PICKS[tier].ing[j][0]) < PICKS[tier].ing[j][1]) return false;
     return true;
 }
 // ...and the money (PICK_COST) is in your pocket
 static bool canCraftPick(int tier) {
     if (tier < 1 || tier >= NUM_PICKS || nextPickIn(PICKS[tier].world) != tier) return false;
-    return pickHasOres(tier) && money >= PICK_COST[tier];
+    return pickHasOres(tier) && gemShort(tier) == 0 && money >= PICK_COST[tier];
 }
 
 static void craftPick(int tier) {
@@ -4422,14 +4481,18 @@ static void craftPick(int tier) {
     if (nx != tier && nx >= 0) { setToast("Forge the %s first", PICKS[nx].name); return; }
     if (!canCraftPick(tier)) {
         bool ores = pickHasOres(tier);
-        if (!ores && money < PICK_COST[tier]) setToast("Missing ores and $%s", moneyStr(PICK_COST[tier] - money));
+        int gems = gemShort(tier);
+        if (gems > 0 && !ores)                setToast("Missing ores and %d Perfect %s gem%s", gems, BLOCKS[PICKS[tier].gem[0]].name, gems == 1 ? "" : "s");
+        else if (gems > 0)                    setToast("Cut %d Perfect %s gem%s at the Gem Cutter", gems, BLOCKS[PICKS[tier].gem[0]].name, gems == 1 ? "" : "s");
+        else if (!ores && money < PICK_COST[tier]) setToast("Missing ores and $%s", moneyStr(PICK_COST[tier] - money));
         else if (!ores)                       setToast("Missing ores");
         else                                  setToast("You need $%s more", moneyStr(PICK_COST[tier] - money));
         playSfx(SFX_DENY);
         return;
     }
-    for (int j = 0; j < 3; j++)
+    for (int j = 0; j < PICK_ORES; j++)
         if (PICKS[tier].ing[j][1] > 0) inventory[PICKS[tier].ing[j][0]] -= PICKS[tier].ing[j][1];
+    gemsCut[PICKS[tier].gem[0]] -= PICKS[tier].gem[1];
     money -= PICK_COST[tier];
     int held = pickTier;
     pickOwned[tier] = true;
@@ -4558,6 +4621,7 @@ static long long achValue(int i) {
         case ACH_WORLDKEY: return worldKey[ACHS[i].param] != KEY_NONE ? 1 : 0;
         case ACH_MECH:     return statMech[ACHS[i].param];
         case ACH_BIGJOB:   return statBigJobs;
+        case ACH_GEMS:     return statGems;
         case ACH_COOP:     return statCoopFloors;
         case ACH_TRADES:   return statTrades;
         case ACH_LOOKS:    return looksCheat ? 0 : looksUnlockedCount();   // the debug "unlock all looks" cheat doesn't count
@@ -5396,7 +5460,7 @@ static void startFishing(void) {
 // in the middle of the plaza (side by side, by player color), out of any menu, room or fishing.
 static void worldMoveToPlaza(void) {
     if (fxTimer > 0) return;                    // mid-rebirth: the rebirth puts you somewhere anyway
-    places3dSetTalking(NPC_BARNABY, false); places3dSetTalking(NPC_WILLOW, false);
+    places3dSetTalking(NPC_BARNABY, false); places3dSetTalking(NPC_WILLOW, false); places3dSetTalking(NPC_OPAL, false);
     menu = MENU_NONE; invOpen = false;
     fishState = FS_READY; fishLogFromFishing = false;
     if (scene == SCENE_ROOM) { roomPrompt = PROMPT_NONE; scene = SCENE_TOWN; }
@@ -5707,6 +5771,7 @@ static int menuRowCount(void) {
     if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
     if (menu == MENU_FORGE) return pickWorldCount(curCave);                  // the tool wall: the same set
     if (menu == MENU_QUEST) return NUM_QUESTS;
+    if (menu == MENU_GEMS) { int rows[NUM_TYPES]; return gemRows(rows); }
     if (menu == MENU_SHOP) { int n = upgradesInTab(shopTab, NULL); return n > 0 ? n : 1; }
     if (menu == MENU_ALCH) return ALCH_ROWS[alchTab];
     if (menu == MENU_MERCHANT) return merchantTab ? NUM_SX : MERCHANT_SLOTS;
@@ -5788,6 +5853,7 @@ static void fill3d(void) {
     s->templeOpen = rebirthUnlocked;
     s->merchantHere = merchantHere();
     s->questReady = anyQuestReady();
+    s->gemCutting = gemOnWheel();
     s->bigJobReady = questReady(QUEST_BIG);
     s->hasCart = upgradeLevel[UP_CART] > 0;
     s->cartOn = cartOn;                                // the Mine Cart in 3D (cart3d.c)
@@ -6264,6 +6330,13 @@ static bool infoRailTouch(touchPosition t) {
 }
 
 static bool petsPageTouch(touchPosition t);
+static void openGemMenu(void);                 // gemcut_menu.h
+static void gemTick(u32 kDown, touchPosition t);
+static void drawGemMenu(void);
+static void drawGemTop(void);
+static void gemIcon(int ore, float x, float y, float s, float a);
+static void gemNeedStr(int tier, char* out, size_t n);
+static const char* countStr(int n);
 static bool bagTouch(touchPosition t);
 // Already at the floor: on it, or just in front of it (atDigFace3 misses that spot because it counts
 // as the floor before, e.g. after a boss knock-back)
@@ -6274,7 +6347,8 @@ static const char* const SHOP_INTRO[] = {
     "Well hello there, a new face! Welcome to The Shop. I'm Barnaby, and I've kept this shop since the first miner came to town.",
     "Here's how the Haven works. Walk into the cave past the plaza and swing your pickaxe at the rock. Every block you break drops ore in your backpack.",
     "When your backpack is full, carry it to the Marketplace and sell it. The deeper you dig, the richer the ore. Watch out: every 25th floor a boss block waits.",
-    "That's where I come in! Spend your coins here on UPGRADES: harder hits, a bigger backpack, faster clicks and more. Bring me ore and I'll forge you a better PICKAXE.",
+    "That's where I come in! Spend your coins here on UPGRADES: harder hits, a bigger backpack, faster clicks and more. Bring me ore and Perfect gems and I'll forge you a better PICKAXE.",
+    "Gems, you ask? Opal cuts them at the GEM CUTTER, in the corner past the Alchemist. Bring a few of your rarest ores and a steady hand.",
     "Dig all the way down and the Rebirth Room opens. Rebirth starts you over, but stronger every time, with new worlds to mine.",
     "Oh, and my friend Willow sells pets in her corner behind this shop. Fancy new clothes? The Wardrobe stands by the plaza. Daily quests go up on the Quest Board.",
     "Right, enough of my chatter. Come to the counter any time. Let's see what you'd like!",
@@ -6285,17 +6359,24 @@ static const char* const PET_INTRO[] = {
     "A pet follows you into the cave and digs right beside you. The more it mines, the more it levels up and the harder it digs.",
     "Pick one you like, and come back any time to swap buddies. Have a look and see which one catches your eye!",
 };
+// Opal at the Gem Cutter: the same face in every world, dressed for each (shopkeep3d.c)
+static const char* const GEM_INTRO[] = {
+    "Oh! Careful, the wheel is spinning. I'm Opal, and this is my Gem Cutter. Every good pickaxe and drill starts right here.",
+    "Bring me three ore of one kind and we'll cut a gem. A light runs across it: stop the light on the bright line, three times.",
+    "Three clean strokes make a PERFECT gem, and those are what the Shop forges tools with. It goes in your gem pouch, safe even through a Rebirth.",
+    "A slip is no shame. I'll buy the gem anyway, and your next one gets easier every time. Shall we?",
+};
 // Every rebirth world's Shop has its own keeper (shopkeep3d.c), who says hello once
 static const char* const KEEPER_INTRO[NUM_CAVES][3] = {
     { "", "", "" },
     { "Hah! Mind the sparks, they bite. I'm Cinda, and this is the Ember Forge. Barnaby taught me everything, then I learned to hit harder.",
-      "Crimson rock laughs at Haven steel. Bring me Crimson ore and I'll forge you picks that can take the heat.",
+      "Crimson rock laughs at Haven steel. Bring me Crimson ore, and gems from the Gem Cutter, and I'll forge you picks that can take the heat.",
       "And two things you won't find anywhere else: a Tempered Edge for your swings and Molten Crits. They only burn this hot here in Crimson!" },
     { "Brr, shut the door, quick! Hello there! I'm Sigrid. Welcome to Frostbite Outfitters, the warmest spot in the whole Frost world.",
       "Out here your fingers freeze and your pack fills up fast. My Fur-Lined Pack carries more, and my Hand Warmers keep your taps quick.",
       "They're made for this cold, so they only help while you're in Frost. Now, what can I wrap up for you?" },
     { "Oh my, a visitor! Come in, dearie. I'm Granny Morel, and Spore & Sprout has grown in this grotto longer than I can remember.",
-      "Down here we dig with drills, not picks. Bring me glowing Fungal ore and I'll grow you one, good and sharp.",
+      "Down here we dig with drills, not picks. Bring me glowing Fungal ore and a few Perfect gems and I'll grow you one, good and sharp.",
       "Try my Spore Feed: your pets will dig like little moles. My Truffle Nose sniffs out the rare stuff. Both only work in the Fungal caves, mind." },
     { "Ah. The stars said you would come. I'm Astra, keeper of the Starfall Emporium. Everything here fell from the sky.",
       "The Celestial caves are the last and the hardest. My star-forged drills cut rock the others can't even scratch.",
@@ -6431,6 +6512,14 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
                 menu = MENU_PETS; menuSel = 0; playSfx(SFX_SHOP_OPEN);
                 places3dSay(NPC_WILLOW, petActive >= 0 ? "How's your buddy doing?" : "Which one catches your eye?");
             }
+        }
+        else if (spot3 == SPOT_GEMS) {
+            invOpen = false;
+            if (!gemIntroSeen) {                       // first visit: Opal explains cutting
+                menu = MENU_TALK;
+                npcuiOpen(NPC_OPAL, GEM_INTRO, (int)(sizeof GEM_INTRO / sizeof GEM_INTRO[0]));
+                playSfx(SFX_TAB);
+            } else openGemMenu();
         }
         else if (nearPortal()) { menu = MENU_CAVES; menuSel = curCave; invOpen = false; playSfx(SFX_SHOP_OPEN); }
         else if (nearDoor())  enterRoom();             // the Rebirth Room
@@ -6894,6 +6983,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         return;
     }
 
+    gemWatch();
     extrasTick();                                 // pets, achievements
 
 #if DEBUG_CHEATS
@@ -6934,7 +7024,10 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (menu == MENU_TALK) {                      // talking to Barnaby / Willow: A / B turn the pages
         int who = npcuiSpeaker();
         if (npcuiInput(kDown)) {
-            if (who == NPC_WILLOW) {              // Willow's intro ends at her pet menu
+            if (who == NPC_OPAL) {
+                if (!gemIntroSeen) { gemIntroSeen = true; saveDirty = true; }
+                openGemMenu();
+            } else if (who == NPC_WILLOW) {       // Willow's intro ends at her pet menu
                 if (!petIntroSeen) { petIntroSeen = true; saveDirty = true; }
                 menu = MENU_PETS; menuSel = 0; playSfx(SFX_SHOP_OPEN);
             } else {
@@ -6945,6 +7038,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
         }
         goto done;
     }
+    if (menu == MENU_GEMS)   { gemTick(kDown, touch); goto done; }      // the Gem Cutter
     if (menu == MENU_TROPHY) { trophyTick(kDown, touch); goto done; }   // the Trophy Walk
     if (menu == MENU_CAVES)    { worldsTick(kDown, touch); goto done; }       // these four: progress_menus.h
     if (menu == MENU_WARDROBE) { wardrobeTick(kDown, touch, cp); goto done; }
@@ -8119,23 +8213,25 @@ static void drawPickTab(void) {
         return;
     }
     int cells = 0;
-    for (int j = 0; j < 3; j++) cells += pk->ing[j][1] > 0;
+    for (int j = 0; j <= PICK_ORES; j++) cells += (j < PICK_ORES ? pk->ing[j][1] : pk->gem[1]) > 0;
     float cw = cells ? floorf(198.0f / cells) : 198;
-    for (int j = 0, c = 0; j < 3; j++) {
-        int ore = pk->ing[j][0], need = pk->ing[j][1];
+    for (int j = 0, c = 0; j <= PICK_ORES; j++) {                   // the raw ores, then its Perfect gems
+        bool gem = j == PICK_ORES;
+        int ore = gem ? pk->gem[0] : pk->ing[j][0], need = gem ? pk->gem[1] : pk->ing[j][1];
         if (need <= 0) continue;
-        int got = invFree(ore);
+        int got = gem ? gemsCut[ore] : invFree(ore);
         float x = RX + c++ * cw;
         bool ok = got >= need;
         uiWell(x, 151, cw - 2, 33);
-        uiTextFit(UI_LEFT, x + 5, 151, 0.36f, cw - 10, uiCol(UIC_TEXT), "%s", BLOCKS[ore].name);
-        twOreIcon(ore, x + 5, 163);
-        uiText(UI_LEFT, x + 20, 163, 0.36f, uiCol(ok ? UIC_GOOD : UIC_BAD), "%d/%d", got < need ? got : need, need);
+        uiTextFit(UI_LEFT, x + 5, 151, 0.36f, cw - 10, uiCol(UIC_TEXT), gem && cells < 3 ? "%s gem" : "%s", BLOCKS[ore].name);
+        if (gem) gemIcon(ore, x + 4, 162, 1, 1); else twOreIcon(ore, x + 5, 163);
+        uiTextFit(UI_LEFT, x + 19, 163, 0.36f, cw - 23, uiCol(ok ? UIC_GOOD : UIC_BAD), "%d/%d", got < need ? got : need, need);
         rect(x + 5, 177, cw - 12, 3, 0, 0, 0, 170);
         rect(x + 5, 177, (cw - 12) * (ok ? 1.0f : (float)got / need), 3, ok ? 110 : 255, ok ? 226 : 170, ok ? 110 : 60, 255);
     }
     char s[48];
     if (can)                          snprintf(s, sizeof s, "Forge  $%s", moneyStr(PICK_COST[id]));
+    else if (next && pickHasOres(id) && gemShort(id) > 0) gemNeedStr(id, s, sizeof s);
     else if (next && pickHasOres(id)) snprintf(s, sizeof s, "Need $%s more", moneyStr(PICK_COST[id] - money));
     else if (next)                    snprintf(s, sizeof s, "Costs $%s", moneyStr(PICK_COST[id]));
     else      snprintf(s, sizeof s, "Forge the %s first", twShort(PICKS[nx >= 0 ? nx : first].name));
@@ -8411,7 +8507,7 @@ static void drawToolGrantPanel(void) {
     { int track = VIS * ROW_H - 1, thumb = track * VIS / NUM_PICKS;
       rect(377, 42 + (track - thumb) * first / (NUM_PICKS - VIS), 3, thumb, 255, 120, 120, 255); }
     rect(16, 204, 368, 1, 255, 110, 110, 255);
-    drawTextf(AL_CENTER, 200, 208, 0.4f, grey(), "Up/Down: pick a tool   A: grant money+ores   B: back");
+    drawTextf(AL_CENTER, 200, 208, 0.4f, grey(), "Up/Down: pick a tool   A: grant money+ores+gems   B: back");
 }
 
 static void drawCheatMenu(void) {
@@ -9145,6 +9241,7 @@ static void drawTownHud(void) {
     if (menu == MENU_SHOP)   drawShop();
     if (menu == MENU_PETS)   drawPetMenu();
     if (menu == MENU_FORGE)  drawToolWallTop();
+    if (menu == MENU_GEMS)   drawGemTop();
     if (menu == MENU_TALK)   npcuiDraw();
     if (menu == MENU_ALCH)   drawAlchemy();
     if (menu == MENU_SELL)   drawSellMenu();
@@ -9196,6 +9293,7 @@ static u32 spotColor3(int sp) {
     if (sp == SPOT_FISH) return C2D_Color32(140, 200, 255, 255);
     if (sp == SPOT_COOP) return C2D_Color32(140, 230, 255, 255);
     if (sp == SPOT_TROPHY || sp == SPOT_WARDROBE || sp == SPOT_SHOPKEEP || sp == SPOT_TOOLWALL) return gold();
+    if (sp == SPOT_GEMS) return C2D_Color32(150, 232, 255, 255);
     if (sp == SPOT_PETS) return C2D_Color32(255, 190, 150, 255);
     return white();
 }
@@ -9210,6 +9308,7 @@ static void hint3d(char* out, size_t n) {
     else if (spot3 == SPOT_WARDROBE) snprintf(out, n, "{A}Change your look");
     else if (spot3 == SPOT_PETS)     snprintf(out, n, petIntroSeen ? "{A}See Willow's pets" : "{A}Talk to Willow");
     else if (nearAlch())   snprintf(out, n, "{A}Alchemist");
+    else if (spot3 == SPOT_GEMS) snprintf(out, n, gemIntroSeen ? "{A}Cut gems" : "{A}Talk to Opal");
     else if (nearPortal()) snprintf(out, n, "{A}Choose a world");
     else if (nearDoor())   snprintf(out, n, "{A}Enter the Rebirth Room");
     else if (nearBoard())    snprintf(out, n, "{A}Ore collection + more stats");
@@ -9409,12 +9508,7 @@ static void drawWorldOverlay3(float iod) {
         float p[3] = { cam3.eye[0] + fx * d, cam3.eye[1] + fy * d, cam3.eye[2] + fz * d };
         float sx = 200, sy = 120;
         gfx3dProjectEye(&cam3, p, iod, &sx, &sy);
-        bool on = aim3Cx >= 0;
-        u8 r = on ? 255 : 230, g = on ? 215 : 230, b = on ? 90 : 230;
-        rect(sx - 6, sy - 1, 4, 2, 0, 0, 0, 160); rect(sx + 2, sy - 1, 4, 2, 0, 0, 0, 160);
-        rect(sx - 1, sy - 6, 2, 4, 0, 0, 0, 160); rect(sx - 1, sy + 2, 2, 4, 0, 0, 0, 160);
-        rect(sx - 5, sy - 0.5f, 3, 1, r, g, b, 255); rect(sx + 2, sy - 0.5f, 3, 1, r, g, b, 255);
-        rect(sx - 0.5f, sy - 5, 1, 3, r, g, b, 255); rect(sx - 0.5f, sy + 2, 1, 3, r, g, b, 255);
+        settingsDrawCrosshair(sx, sy, 1, aim3Cx >= 0);
     }
 
     // a new floor's name as you walk into it
@@ -9498,8 +9592,11 @@ static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
     C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(t);
     if (!progressCoversTop() && !townMenuOpen()) {      // (a menu that fills the screen: nothing to see behind it)
+        int was = lagPart(LAG_SKY);
         gfx3dDrawSkyEye(&cam3, frameCount, iod);
+        lagPart(LAG_DRAW);
         gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
+        lagPart(was);
         if (menu != MENU_WARDROBE) drawWorldOverlay3(iod);
         if (menu != MENU_WARDROBE) drawShopGuide3(iod); // fresh save: arrow to the Shop
     }
@@ -9870,13 +9967,14 @@ static void drawToolWall(void) {
         drawTextf(AL_LEFT, TW_DET_X + 8, cy + 3, 0.34f, C2D_Color32(TC(t->desc), 255), "COST");
         drawTextf(AL_RIGHT, TW_DET_X + TW_DET_W - 8, cy + 2, 0.46f, !next ? off : money >= cost ? green() : red(), "$%s", moneyStr(cost));
         int row = 0;
-        for (int j = 0; j < 3; j++) {
-            int ore = pk->ing[j][0], need = pk->ing[j][1];
+        for (int j = 0; j <= PICK_ORES; j++) {                      // the raw ores, then its Perfect gems
+            bool gem = j == PICK_ORES;
+            int ore = gem ? pk->gem[0] : pk->ing[j][0], need = gem ? pk->gem[1] : pk->ing[j][1];
             if (need <= 0) continue;
             float ry = cy + 15 + row * 12;
-            int have = inventory[ore];
-            twOreIcon(ore, TW_DET_X + 8, ry - 1);
-            drawTextf(AL_LEFT, TW_DET_X + 24, ry - 2, 0.34f, next ? white() : off, "%s", BLOCKS[ore].name);
+            int have = gem ? gemsCut[ore] : invFree(ore);
+            if (gem) gemIcon(ore, TW_DET_X + 7, ry - 2, 1, next ? 1 : 0.6f); else twOreIcon(ore, TW_DET_X + 8, ry - 1);
+            drawTextf(AL_LEFT, TW_DET_X + 24, ry - 2, 0.34f, next ? white() : off, gem ? "Perfect %s" : "%s", BLOCKS[ore].name);
             drawTextf(AL_RIGHT, TW_DET_X + TW_DET_W - 8, ry - 2, 0.34f, !next ? off : have >= need ? green() : red(), "%d/%d", have > 9999 ? 9999 : have, need);
             float bw = TW_DET_W - 32, fr = have >= need ? 1.0f : (float)have / need;
             rect(TW_DET_X + 24, ry + 10, bw, 1, TC(t->rowShadow), 255);
@@ -9894,6 +9992,7 @@ static void drawToolWall(void) {
     else if (owned)           snprintf(lab, sizeof lab, "OWNED");
     else if (!next)           snprintf(lab, sizeof lab, "FORGE THE %s FIRST", twShort(PICKS[nx >= 0 ? nx : id].name));
     else if (!pickHasOres(id)) snprintf(lab, sizeof lab, "NEED MORE ORE");
+    else if (gemShort(id) > 0) gemNeedStr(id, lab, sizeof lab);
     else if (money < PICK_COST[id]) snprintf(lab, sizeof lab, "NEED $%s MORE", moneyStr(PICK_COST[id] - money));
     else { snprintf(lab, sizeof lab, "FORGE  $%s", moneyStr(PICK_COST[id])); live = true; }
     for (char* c = lab; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
@@ -10039,6 +10138,7 @@ static void drawTrophyTop(void) {
     uiHint(200, 210, UI_CENTER, h);
 }
 // The top screen while the tool wall is open: a small note in the Shop's look
+#include "gemcut_menu.h"               // the Gem Cutter's menu, the cutting game, pictures of gems
 static void drawToolWallTop(void) { twTopNote("Tap a tool on the touch screen    A: forge    B: back"); }
 static void twTopNote(const char* msg) {
     uiShopTheme = curCave;
@@ -10113,7 +10213,7 @@ static void infoHead(const char* title, int icon) { uiRock(0, 0, RAIL_X, 240); u
 static int questIcon(const Quest* q) {
     static const signed char IC[NUM_QKINDS] = { [Q_ORE] = UI_IC_PICK, [Q_BLOCKS] = UI_IC_CUBE, [Q_FLOORS] = UI_IC_STAIRS, [Q_EARN] = UI_IC_COIN,
         [Q_FISH] = UI_IC_FISH, [Q_CRITS] = UI_IC_AIM, [Q_CHESTS] = UI_IC_CHEST, [Q_POTIONS] = UI_IC_POTION, [Q_BOSS] = UI_IC_SKULL,
-        [Q_COOP] = UI_IC_COOP, [Q_MECH] = UI_IC_BOLT, [Q_GOLDEN] = UI_IC_STAR, [Q_DRIP] = UI_IC_CHAIN, [Q_PETLVL] = UI_IC_PAW };
+        [Q_COOP] = UI_IC_COOP, [Q_MECH] = UI_IC_BOLT, [Q_GOLDEN] = UI_IC_STAR, [Q_DRIP] = UI_IC_CHAIN, [Q_PETLVL] = UI_IC_PAW, [Q_GEMS] = UI_IC_GEM };
     return q->kind >= 0 && q->kind < NUM_QKINDS ? IC[q->kind] : UI_IC_SCROLL;
 }
 static void drawPet2x(float cx, float cy, int id, bool moving) {          // a pet at double size, its middle at (cx, cy)
@@ -10452,8 +10552,38 @@ static int bagPicked(const int* held, int n) {                           // the 
     for (int i = 0; i < n; i++) if (held[i] == bagSel) return i;
     return n > 0 ? (bagPage < bagPages(n) ? bagPage : bagPages(n) - 1) * BAG_SLOTS : -1;
 }
+// The gem pouch: the button next to the title swaps the ore for your Perfect gems (they take no Bag space)
+#define BAG_GEM_X    58
+#define BAG_GEM_W    56
+static bool bagGems;                 // showing the pouch
+static int  bagGemSel;               // the picked gem (an ore type)
+static bool bagGemsKnown(void) { return gemTipSeen || gemIntroSeen || statGems > 0; }     // no button before you've heard of gems
+static int bagGemList(int* out) {    // the gems of the worlds you've opened, in tool order, and any you hold
+    int n = 0;
+    for (int i = 1; i < NUM_PICKS; i++) {
+        int o = PICKS[i].gem[0];
+        bool in = false;
+        for (int k = 0; k < n; k++) in |= out[k] == o;
+        if (!in && PICKS[i].gem[1] > 0 && (gemsCut[o] > 0 || rebirths >= gemWorld(o) || cavesAllCheat)) out[n++] = o;
+    }
+    return n < BAG_SLOTS ? n : BAG_SLOTS;
+}
+static int bagGemPicked(const int* gems, int n) {
+    for (int i = 0; i < n; i++) if (gems[i] == bagGemSel) return i;
+    int nx = nextPickIn(curCave);                         // nothing picked: what your next tool needs
+    for (int i = 0; i < n; i++) if (nx >= 0 && gems[i] == PICKS[nx].gem[0]) return i;
+    return 0;
+}
 static bool bagTouch(touchPosition t) {
     int held[NUM_TYPES], n = heldOres(held, NUM_TYPES);
+    if (bagGemsKnown() && inRect(t, BAG_GEM_X - 6, 0, BAG_GEM_W + 12, 22)) { bagGems = !bagGems; playSfx(SFX_TAB); return true; }
+    if (bagGems && bagGemsKnown()) {
+        int gems[NUM_TYPES], g = bagGemList(gems), cx = (t.px - BAG_X) / BAG_DX, cy = (t.py - BAG_Y) / BAG_DY;
+        if (t.px < BAG_X || t.py < BAG_Y || cx >= BAG_COLS || cy >= BAG_SLOTS / BAG_COLS || cy * BAG_COLS + cx >= g) return false;
+        bagGemSel = gems[cy * BAG_COLS + cx];
+        playSfx(SFX_CURSOR);
+        return true;
+    }
     if (upgradeLevel[UP_CART] > 0 && inRect(t, 0, BAG_CART_Y - 2, RAIL_X, 240 - BAG_CART_Y + 2)) { cartToggle(); return true; }
     if (upgradeLevel[UP_CART] > 0 && n > 0 && inRect(t, 0, BAG_SELL_Y - 4, RAIL_X, BAG_CART_Y - 2 - BAG_SELL_Y + 4)) {
         bagSel = held[bagPicked(held, n)];               // it stays the picked one, whatever the cart sells next
@@ -10473,6 +10603,40 @@ static bool bagTouch(touchPosition t) {
     return true;
 }
 
+static void drawBagGems(void) {
+    int gems[NUM_TYPES], n = bagGemList(gems), sel = bagGemPicked(gems, n), total = 0;
+    for (int t = 0; t < NUM_TYPES; t++) total += gemsCut[t];
+    uiText(UI_RIGHT, RAIL_X - 7, 3, 0.44f, uiCol(UIC_GOLD), "%d Perfect", total);
+    uiTextFit(UI_CENTER, RAIL_X / 2, 24, 0.40f, RAIL_X - 16, uiCol(UIC_DIM), "Your gem pouch takes no Bag space");
+    for (int i = 0; i < BAG_SLOTS; i++) {
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        if (i >= n) { uiWell(x, y, BAG_W, BAG_H); continue; }
+        const BlockInfo* b = &BLOCKS[gems[i]];
+        bool have = gemsCut[gems[i]] > 0;
+        uiRow(x, y, BAG_W, BAG_H, i == sel);
+        if (have) uiGlow(x + 21, y + 16, 22, C2D_Color32((b->r + 255) / 2, (b->g + 255) / 2, (b->b + 255) / 2, 255), 0.55f);
+        drawGem(gems[i], x + 21, y + 15, 11.5f, 7, 0, have ? 1.0f : 0.28f);
+    }
+    for (int i = 0; i < n; i++) {                         // you have / your tools still take, or a tick
+        float x = BAG_X + (i % BAG_COLS) * BAG_DX, y = BAG_Y + (i / BAG_COLS) * BAG_DY;
+        int want = gemWant(gems[i]), have = gemsCut[gems[i]];
+        if (want + have > 0) uiText(UI_CENTER, x + 21, y + 26, 0.36f, want ? uiCol(UIC_TEXT) : uiCol(UIC_GOOD), "%d/%d", have, want + have);
+        else uiIcon(UI_IC_CHECK, x + 13, y + 24, 1.0f, 1.0f);
+    }
+    uiRow(3, BAG_CARD_Y, RAIL_X - 7, 53, false);
+    if (sel < n) {
+        int t = gems[sel], tool = gemToolFor(t), want = gemWant(t);
+        float y = BAG_CARD_Y + 2, r = RAIL_X - 11;
+        uiSocket(7, BAG_CARD_Y + 5, 43);
+        drawGem(t, 28, BAG_CARD_Y + 26, 16, 7, 0, 1);
+        float w = uiText(UI_RIGHT, r, y, 0.50f, uiCol(UIC_GOLD), "x%d", gemsCut[t]);
+        uiTextFit(UI_LEFT, 56, y, 0.50f, r - w - 62, uiCol(UIC_TITLE), "Perfect %s", BLOCKS[t].name);
+        if (tool >= 0) uiTextFit(UI_LEFT, 56, y + 17, 0.40f, r - 56, uiCol(UIC_TEXT), "%s takes %d", PICKS[tool].name, PICKS[tool].gem[1]);
+        else uiTextFit(UI_LEFT, 56, y + 17, 0.40f, r - 56, uiCol(UIC_GOOD), "You have every tool that takes it");
+        uiTextFit(UI_LEFT, 56, y + 33, 0.36f, r - 56, uiCol(UIC_DIM), want ? "Opal cuts it from %d %s ore" : "Opal pays double for a Perfect one", GEM_ORE, BLOCKS[t].name);
+    }
+    uiTextFit(UI_CENTER, RAIL_X / 2, BAG_CART_Y + 1, 0.40f, RAIL_X - 16, uiCol(UIC_DIM), "Cut gems at the Gem Cutter in town");
+}
 static void drawBagPage(void) {
     int used = backpackCount(), cap = backpackCap();
     bool full = used >= cap;
@@ -10485,6 +10649,10 @@ static void drawBagPage(void) {
 
     // what the bag is worth, how full it is
     infoHead("Bag", UI_IC_BAG);
+    if (bagGemsKnown()) {
+        uiMini(BAG_GEM_X, 3, BAG_GEM_W, 16, "Gems", UI_IC_GEM, bagGems ? UIB_ON : UIB_IDLE);
+        if (bagGems) { drawBagGems(); return; }
+    }
     float w = uiTextFit(UI_RIGHT, RAIL_X - 7, 3, 0.44f, 130, uiCol(UIC_GOOD), "$%s", moneyStr(sellTotal()));
     uiIcon(UI_IC_COIN, floorf(RAIL_X - 7 - w - 19), 2, 1.0f, 1.0f);
     float bw = pages > 1 ? BAG_PAGE_X - 8 : RAIL_X - 8;
@@ -10540,13 +10708,16 @@ static void drawBagPage(void) {
         w = uiText(UI_RIGHT, r, y2, 0.44f, uiCol(UIC_GOOD), "$%s", moneyStr(worth));
         if (cart && locked > 0) uiTextFit(UI_LEFT, 56, y2, 0.40f, r - w - 62, uiCol(UIC_GOLD), "%s held for trade", countStr(locked));
         else uiTextFit(UI_LEFT, 56, y2, 0.40f, r - w - 62, uiCol(UIC_DIM), "$%s each", moneyStr(worthOf(t, 1)));
+        if (gemCuttable(t) && bagGemsKnown()) gemIcon(t, 36, BAG_CARD_Y + 34, 1.0f, 1.0f);           // Opal can cut this one
         float share = sum > 0 ? (float)((double)worth / sum) : 0;
         if (cart) {                                       // does the cart sell this one? Tap to change it
             bool sells = cartSells(t);
             float a = cartOn ? 1.0f : 0.5f, tw = RAIL_X - 39 - 6 - 74;
             uiIcon(sells ? UI_IC_CART : UI_IC_BAG, 55, BAG_SELL_Y + 1, 1.0f, a);
             u32 c = !cartOn ? uiCol(UIC_DIM) : sells ? uiCol(UIC_GOOD) : uiCol(UIC_GOLD);
-            if (!sells && cartRule[t] == CART_AUTO)
+            if (!sells && cartRule[t] == CART_AUTO && PICKS[nextPickIn(curCave)].gem[0] == t)
+                uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, "Cart keeps %d to cut gems", cartToolNeed(t));
+            else if (!sells && cartRule[t] == CART_AUTO)
                 uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, "Cart keeps %d for your %s", cartToolNeed(t), PICKS[nextPickIn(curCave)].drill ? "drill" : "pickaxe");
             else uiTextFit(UI_LEFT, 74, BAG_SELL_Y + 1, 0.40f, tw, c, sells ? "Cart sells this ore" : "Cart keeps this ore");
             uiSwitch(RAIL_X - 39, BAG_SELL_Y, sells);
@@ -10896,6 +11067,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     }
     if (menu == MENU_FISH)    { drawFishing(); return; }   // the fish are in 3D on the top screen
     if (menu == MENU_FISHLOG) { drawFishLog(); return; }
+    if (menu == MENU_GEMS)    { drawGemMenu(); return; }    // the Gem Cutter's list and cutting game
     if (menu == MENU_FORGE)   { drawToolWall(); return; }   // the Shop's tool wall: its own touch GUI
     if (menu == MENU_TROPHY)  { drawTrophyMenu(); return; } // the Trophy Walk: pedestals, trophies
     if (drawProgressBottom()) return;                      // Worlds, Stats Board, Trophy Hall, Wardrobe
@@ -11084,6 +11256,18 @@ static void drawDebugBadge(void) {
 #endif
 }
 
+#if DEBUG_CHEATS
+// The lag log (laglog.h) keeps where you were with every frame, and tells you when a log is ready
+static void lagLogFrame(bool stereo) {
+    LagInfo in = { .world = CAVES[curCave].name, .event = wxNow() ? wxEventName(wxNow()) : NULL, .x = c3p.x, .z = c3p.z, .yaw = c3p.yaw,
+                   .floor = floorNum, .menu = menu, .tab = infoTab, .detail = gSettings.detail, .bright = gSettings.bright, .color = gSettings.color,
+                   .inCave = c3InCave(), .room = c3Room() != 0, .night = sceneryIsNight(), .stereo = stereo, .coop = coopActive(), .thirdPerson = c3p.thirdPerson };
+    lagFrameEnd(paused ? NULL : &in);
+    char news[48];
+    if (!paused && lagNews(news, sizeof news)) setToast("%s", news);
+}
+#endif
+
 // The end of every frame: Settings > Brightness and Color over everything that was drawn (gfx3d.c; does nothing at 100%)
 static void frameEnd(C3D_RenderTarget* top, C3D_RenderTarget* topR, C3D_RenderTarget* bot) {
     gfx3dGrade(top, gSettings.bright, gSettings.color);
@@ -11127,6 +11311,9 @@ int main(void) {
     audioInit();
     saveSlotsInit();                    // save slots: the game is loaded once you pick one on the title
     batteryInit();                      // battery % on the title and pause screens (battery.c)
+#if DEBUG_CHEATS
+    lagInit();                          // the lag log (laglog.c)
+#endif
     settingsInit();                     // settings.cfg (look speed, volumes, hide controls...)
     resetToNewGame();
     bool slotLoaded = false;
@@ -11248,6 +11435,9 @@ int main(void) {
 
         if (!slotLoaded) { startSlot(saveSlotActive()); slotLoaded = true; }
         updateGameStarted();
+#if DEBUG_CHEATS
+        lagFrameStart();
+#endif
 
         // START: pause menu. Paused, your buttons only drive the menu.
         if (!paused && (kDown & KEY_START) && fxTimer == 0) { paused = true; pauseSel = 0; pauseT = 0; pauseAsk = PA_NONE; playSfx(SFX_CURSOR); kDown = 0; }
@@ -11283,7 +11473,9 @@ int main(void) {
         }
         sceneryUpdate();
         if (!frozen) {
+            lagPart(LAG_GAME);
             update(kDown, kHeld, touch, cp);
+            lagPart(LAG_WORLD);
             if (scene == SCENE_TOWN && gfx3dReady()) update3dWorld();   // camera, effects, this frame's 3D meshes
             else if (scene == SCENE_ROOM && gfx3dReady()) {                // the 3D Rebirth Room (room3d.c)
                 r3SetState(roomTalkState(), fxTimer);
@@ -11302,7 +11494,9 @@ int main(void) {
         if (fxTimer > 0)               track = MUS_NONE;
         else if (scene == SCENE_ROOM)  track = MUS_ROOM;
         else if (curCave >= 1)         track = MUS_CAVE1 + (curCave - 1);   // each rebirth cave has its own 6-song rotation
+        lagPart(LAG_MUSIC);
         audioUpdate(track);
+        lagPart(LAG_OTHER);
 
         // Stereo 3D only in the 3D world with no menu open (menus stay flat and cheap)
         bool stereo = (scene == SCENE_TOWN || scene == SCENE_ROOM) && gfx3dReady() && osGet3DSliderState() > 0.01f
@@ -11312,15 +11506,20 @@ int main(void) {
 #if DEBUG_CHEATS
         perfUpdateEnd();
 #endif
+        lagPart(LAG_WAIT);
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        lagPart(LAG_UPLOAD);
 #if DEBUG_CHEATS
+        lagGpu(C3D_GetDrawingTime());
         perfDrawStart();
 #endif
         C2D_TextBufClear(textBuf);
         if (scene == SCENE_TOWN || (scene == SCENE_ROOM && gfx3dReady())) gfx3dUpload();
         if (scene == SCENE_ROOM) room3dGpuUpload();
         uiHintMap(worldControls() ? controlsHintIcons : NULL);   // hints in the world show the buttons you picked
+        lagPart(LAG_HUD);
         drawTop(top, topR, stereo);
+        lagPart(LAG_BOTTOM);
         if (paused) {
             uiHintMap(NULL);                   // pause menu (or Settings) over the world
             C2D_SceneBegin(top);
@@ -11333,6 +11532,7 @@ int main(void) {
         C2D_SceneBegin(bot);
         drawFx(160, 120);
         titleDrawFadeIn(320);
+        lagPart(LAG_OTHER);
 #if DEBUG_CHEATS
         if (gSettings.showFps) {        // Settings > Show FPS
             C2D_SceneBegin(top);
@@ -11346,12 +11546,19 @@ int main(void) {
 #if DEBUG_CHEATS
         perfDrawEnd();
 #endif
+        lagPart(LAG_FINISH);
         frameEnd(top, topR, bot);
+#if DEBUG_CHEATS
+        lagLogFrame(stereo);
+#endif
     }
 
     updateExit();
     if (slotLoaded) saveGame();          // resume exactly where you left off (never over a slot that wasn't opened)
     saveWorkerStop();
+#if DEBUG_CHEATS
+    lagExit();
+#endif
     coopExit();
     audioExit();
     batteryExit();

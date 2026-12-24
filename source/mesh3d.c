@@ -11,9 +11,9 @@ const int MESH_CAP[NUM_TEX3] = {
     6144,   // TEX_MISC: chests, lanterns, rails, particles, voxel people/pets/portals (actors3d.c, portals3d.c)
     64,     // TEX_BOARD: board writing, shop signs
     512, 512, 256,   // TEX_WALL, TEX_STONE, TEX_ROOF
-    8,      // TEX_DECO: the medallion
+    1,      // TEX_PLAZA: the plaza floor, all in the static town layer
     3072,   // TEX_VOXW: town models that move, weather props, the Trophy Walk (what stands still is baked: meshModel)
-    16,     // TEX_BLDG: the buildings are all in the static town layer, nothing per frame
+    80,     // TEX_BLDG: the buildings are all in the static town layer; per frame only the Quest Board's "!" and the Gem Cutter's wheel
     512,    // TEX_GATE: the cave entrance's moving pieces (the rest is in the static layer)
     1,      // TEX_SHOP: only ever drawn from a room layer
     24,     // TEX_GLOW
@@ -264,9 +264,15 @@ void meshRecFree(MeshRec* r) {
 // ===================================================================
 //  Static layer (town geometry that never moves), see mesh3d.h
 // ===================================================================
-typedef struct { Vtx3 v[4]; float reach[4]; unsigned char tex, lod, dir; unsigned short cell; } StQ;
-static StQ*  stA;   static int stAN, stACap;      // pass A: built with full outdoor light
-static float* stB;  static int stBN, stBCap;      // pass B: colors only, built with half light
+typedef struct { Vtx3 v[4]; float reach[4]; unsigned char tex, lod, dir, cls; unsigned short cell; } StQ;
+// A bake is collected in small blocks, never one big array: after some play the free memory is in pieces, and a
+// single piece of 5 MB may not exist any more even with 8 MB free
+#define ST_BLK 256                                // quads in a block (about 50 KB)
+#define ST_BLKS 256                               // 65536 quads: twice the biggest town
+typedef struct { StQ q[ST_BLK]; float half[ST_BLK][12]; } StBlk;   // half: the colors at half light (pass 2)
+static StBlk* stBlk[ST_BLKS];
+static int   stAN, stBN;                          // quads of pass 1 and pass 2 so far
+static bool  stFull;                              // ran out of memory: this bake can't be finished
 static int   stLod;                               // MESH_ST_ALL / NEAR / FAR for what's built now
 static VtxS* stBuf;  static int stQuads;          // the baked layer (sorted by bucket, then cell)
 static VtxS* stOld;  static int stOldAge;         // the one before (the GPU may still read it for a frame)
@@ -355,8 +361,13 @@ int meshStaticCellOf(float x, float z) {
 void meshStaticBegin(int pass) {
     stPass = pass;
     stLod = MESH_ST_ALL;
-    if (pass == 1) stAN = 0;
+    if (pass == 1) { stAN = 0; stFull = false; }
     if (pass == 2) stBN = 0;
+}
+static StQ* stQuad(int k) { return &stBlk[k / ST_BLK]->q[k % ST_BLK]; }
+static void stScratchFree(void) {                 // 5 MB: not worth keeping until the next bake
+    for (int i = 0; i < ST_BLKS; i++) { free(stBlk[i]); stBlk[i] = NULL; }
+    stAN = stBN = 0;
 }
 void meshStaticEnd(void) { stPass = 0; }
 void meshStaticLod(int lod) { stLod = lod; }
@@ -379,24 +390,17 @@ void meshQuadOut(int tex, const float p[4][3], const float uv[4][2], const float
     stDir = ST_ANY;
 }
 static bool stStore(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
+    if (stFull) return true;
     if (stPass == 2) {
-        if (stBN >= stBCap) {
-            int cap = stBCap ? stBCap + stBCap / 2 : 4096;
-            float* nb = (float*)realloc(stB, sizeof(float) * 12 * cap);
-            if (!nb) return true;
-            stB = nb; stBCap = cap;
-        }
-        float* d = &stB[stBN++ * 12];
+        if (stBN >= stAN) { stBN++; return true; }    // (more than pass 1 had: meshStaticFinish sees it)
+        float* d = stBlk[stBN / ST_BLK]->half[stBN % ST_BLK];
+        stBN++;
         for (int i = 0; i < 4; i++) { d[i * 3] = c[i][0]; d[i * 3 + 1] = c[i][1]; d[i * 3 + 2] = c[i][2]; }
         return true;
     }
-    if (stAN >= stACap) {
-        int cap = stACap ? stACap + stACap / 2 : 4096;
-        StQ* na = (StQ*)realloc(stA, sizeof(StQ) * cap);
-        if (!na) return true;
-        stA = na; stACap = cap;
-    }
-    StQ* q = &stA[stAN++];
+    int bl = stAN / ST_BLK;
+    if (bl >= ST_BLKS || (!stBlk[bl] && !(stBlk[bl] = (StBlk*)malloc(sizeof(StBlk))))) { stFull = true; return true; }
+    StQ* q = stQuad(stAN++);
     for (int i = 0; i < 4; i++) {
         q->v[i].x = p[i][0]; q->v[i].y = p[i][1]; q->v[i].z = p[i][2];
         q->v[i].u = uv[i][0]; q->v[i].v = uv[i][1];
@@ -425,12 +429,12 @@ static bool stStore(int tex, const float p[4][3], const float uv[4][2], const fl
     return true;
 }
 // Lamp light is worked out at the corners, so big faces near a lamp are cut up: its pool of light is round
-#define LAMP_TILE 1.4f
+#define LAMP_TILE 1.5f
 static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const float c[4][3]) {
     float lu = 0, lv = 0;
     for (int k = 0; k < 3; k++) { lu += (p[1][k] - p[0][k]) * (p[1][k] - p[0][k]); lv += (p[3][k] - p[0][k]) * (p[3][k] - p[0][k]); }
     if ((lu <= LAMP_TILE * LAMP_TILE && lv <= LAMP_TILE * LAMP_TILE) || lu > 400 || lv > 400 || !lampNear(p)) return stStore(tex, p, uv, c);
-    int nu = (int)ceilf(sqrtf(lu) / LAMP_TILE), nv = (int)ceilf(sqrtf(lv) / LAMP_TILE);
+    int nu = (int)ceilf(sqrtf(lu) / LAMP_TILE - 0.01f), nv = (int)ceilf(sqrtf(lv) / LAMP_TILE - 0.01f);
     for (int j = 0; j < nv; j++) for (int i = 0; i < nu; i++) {
         float pp[4][3], tt[4][2], cc[4][3];
         for (int e = 0; e < 4; e++) {
@@ -447,57 +451,54 @@ static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const 
     return true;
 }
 static int bucketOf(int tex, int cls, int lod) { return (tex * 2 + cls) * 3 + lod; }
-bool meshStaticFinish(void) {
-    stPass = 0;
+static bool stFinish(void) {
     if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
-    if (stAN != stBN || stAN == 0) return false;      // the two passes must build the same quads
+    if (stFull || stAN != stBN || stAN == 0) return false;      // the two passes must build the same quads
     // class per quad: 1 = glows (same color at half light), 0 = lit (scales with the outdoor light)
-    unsigned char* cls = (unsigned char*)malloc(stAN);
-    int (*fill)[ST_RUNS] = (int (*)[ST_RUNS])calloc(ST_BUCKETS, sizeof *fill);
-    bool used[ST_BUCKETS] = { false };
-    if (!cls || !fill) { free(cls); free(fill); return false; }
+    signed char slot[ST_BUCKETS];                     // a used bucket's place in the lists
+    memset(slot, -1, sizeof slot);
+    int nUsed = 0;
     for (int k = 0; k < stAN; k++) {
-        const StQ* q = &stA[k];
-        const float* b = &stB[k * 12];
+        StQ* q = stQuad(k);
+        const float* b = stBlk[k / ST_BLK]->half[k % ST_BLK];
         float d = 0, m = 0;
         for (int i = 0; i < 4; i++) {
             d += fabsf(q->v[i].r - b[i * 3]) + fabsf(q->v[i].g - b[i * 3 + 1]) + fabsf(q->v[i].b - b[i * 3 + 2]);
             m += q->v[i].r + q->v[i].g + q->v[i].b;
         }
-        cls[k] = d < m * 0.05f ? 1 : 0;
-        int bk = bucketOf(q->tex, cls[k], q->lod);
-        used[bk] = true;
-        fill[bk][q->cell * ST_DIRS + q->dir]++;
+        q->cls = d < m * 0.05f ? 1 : 0;
+        int bk = bucketOf(q->tex, q->cls, q->lod);
+        if (slot[bk] < 0) slot[bk] = (signed char)nUsed++;
     }
-    int nUsed = 0;
-    for (int bk = 0; bk < ST_BUCKETS; bk++) nUsed += used[bk];
+    int (*fill)[ST_RUNS] = (int (*)[ST_RUNS])calloc(nUsed, sizeof *fill);
     int* rows = (int*)malloc(sizeof(int) * (ST_RUNS + 1) * nUsed);
-    if (!rows) { free(cls); free(fill); return false; }
+    if (!fill || !rows) { free(fill); free(rows); return false; }
+    for (int k = 0; k < stAN; k++) { const StQ* q = stQuad(k); fill[slot[bucketOf(q->tex, q->cls, q->lod)]][q->cell * ST_DIRS + q->dir]++; }
     VtxS* buf = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN);
     if (!buf && stOld) { stFree(stOld); stOld = NULL; buf = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN); }
     if (!buf && stBuf) {                              // GPU memory is tight: give up the town on screen first (one frame may flicker)
         meshStaticDrop();
         buf = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN);
     }
-    if (!buf) { free(cls); free(fill); free(rows); return false; }
+    if (!buf) { free(fill); free(rows); return false; }
     free(stRows);
     stRows = rows;
     int at = 0;
     for (int bk = 0; bk < ST_BUCKETS; bk++) {
         stStart[bk] = stEmpty;
-        if (!used[bk]) continue;
+        if (slot[bk] < 0) continue;
+        int* f = fill[slot[bk]];
         stStart[bk] = rows; rows += ST_RUNS + 1;
-        for (int c = 0; c < ST_RUNS; c++) { int n = fill[bk][c]; stStart[bk][c] = fill[bk][c] = at; at += n; }
+        for (int c = 0; c < ST_RUNS; c++) { int n = f[c]; stStart[bk][c] = f[c] = at; at += n; }
         stStart[bk][ST_RUNS] = at;
     }
     for (int c = 0; c < MESH_ST_CELLS; c++) { stBox[c][0] = stBox[c][1] = stBox[c][2] = 1e9f; stBox[c][3] = stBox[c][4] = stBox[c][5] = -1e9f; for (int d = 0; d < 6; d++) stPlane[c][d] = 1e9f; }
     for (int k = 0; k < stAN; k++) {
-        const StQ* q = &stA[k];
-        int bk = bucketOf(q->tex, cls[k], q->lod);
-        int dst = fill[bk][q->cell * ST_DIRS + q->dir]++;
+        const StQ* q = stQuad(k);
+        int dst = fill[slot[bucketOf(q->tex, q->cls, q->lod)]][q->cell * ST_DIRS + q->dir]++;
         for (int i = 0; i < 4; i++) {
             const Vtx3* v = &q->v[i];
-            buf[dst * 4 + i] = (VtxS){ v->x, v->y, v->z, v->u, v->v, { byteOf(v->r, 128), byteOf(v->g, 128), byteOf(v->b, 128), cls[k] ? 0 : byteOf(q->reach[i], 255) } };
+            buf[dst * 4 + i] = (VtxS){ v->x, v->y, v->z, v->u, v->v, { byteOf(v->r, 128), byteOf(v->g, 128), byteOf(v->b, 128), q->cls ? 0 : byteOf(q->reach[i], 255) } };
         }
         float* bx = stBox[q->cell];
         for (int i = 0; i < 4; i++) {
@@ -509,13 +510,18 @@ bool meshStaticFinish(void) {
             }
         }
     }
-    free(cls); free(fill);
+    free(fill);
     if (stOld) stFree(stOld);                         // two bakes ago: long done on the GPU
     stOld = stBuf; stOldAge = 0;
     stBuf = buf; stQuads = stAN;
     stVersion++;
-    free(stA); free(stB); stA = NULL; stB = NULL; stACap = stBCap = 0;   // 5 MB: not worth keeping until the next bake
     return true;
+}
+bool meshStaticFinish(void) {
+    stPass = 0;
+    bool ok = stFinish();
+    stScratchFree();
+    return ok;
 }
 void meshStaticDrop(void) {
     if (stOld) stFree(stOld);
@@ -579,7 +585,10 @@ int meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns) {
 // ===================================================================
 typedef struct { VtxS v[4]; unsigned char bucket, model, dir; } MdQ;
 typedef struct { float box[6], farDist, n[6][3], plane[6]; int nDir; } MdBox;   // n, plane: the ways its faces look, as stPlane (a model stands turned)
-static MdQ*   mdQ; static int mdN, mdCap;             // being collected
+#define MD_BLK 512                                    // collected in small blocks, like the static layer
+#define MD_BLKS 128
+static MdQ*   mdBlk[MD_BLKS]; static int mdN;         // being collected
+static MdQ* mdQuad(int k) { return &mdBlk[k / MD_BLK][k % MD_BLK]; }
 static bool   mdFull;                                 // ran out of memory while collecting
 static bool   mdLamp;                                 // the model being collected stands near a lamp
 static MdBox  md[MESH_MODELS];
@@ -606,13 +615,9 @@ bool meshModel(const float box[6], float farDist) {
 }
 void meshModelQuad(int kind, int when, const float p[4][3], const float uv[4][2], const float c[4][3], const float n[3]) {
     if (!nMd || mdFull) return;
-    if (mdN >= mdCap) {
-        int cap = mdCap ? mdCap + mdCap / 2 : 8192;
-        MdQ* q = (MdQ*)realloc(mdQ, sizeof(MdQ) * cap);
-        if (!q) { mdFull = true; return; }
-        mdQ = q; mdCap = cap;
-    }
-    MdQ* q = &mdQ[mdN++];
+    int bl = mdN / MD_BLK;
+    if (bl >= MD_BLKS || (!mdBlk[bl] && !(mdBlk[bl] = (MdQ*)malloc(sizeof(MdQ) * MD_BLK)))) { mdFull = true; return; }
+    MdQ* q = mdQuad(mdN++);
     q->bucket = (unsigned char)(kind * MESH_MW_NUM + when); q->model = (unsigned char)(nMd - 1);
     MdBox* m = &md[nMd - 1];
     int d = 0;
@@ -631,17 +636,18 @@ bool meshModelsEnd(void) {
     if (buf) {
         static int at[MD_BUCKETS][MD_RUNS];
         memset(at, 0, sizeof at);
-        for (int i = 0; i < mdN; i++) at[mdQ[i].bucket][mdQ[i].model * ST_DIRS + mdQ[i].dir]++;
+        for (int i = 0; i < mdN; i++) { const MdQ* q = mdQuad(i); at[q->bucket][q->model * ST_DIRS + q->dir]++; }
         int n = 0;
         for (int b = 0; b < MD_BUCKETS; b++) {
             for (int k = 0; k < MD_RUNS; k++) { int c = at[b][k]; mdStart[b][k] = at[b][k] = n; n += c; }
             mdStart[b][MD_RUNS] = n;
         }
-        for (int i = 0; i < mdN; i++) memcpy(&buf[at[mdQ[i].bucket][mdQ[i].model * ST_DIRS + mdQ[i].dir]++ * 4], mdQ[i].v, sizeof mdQ[i].v);
+        for (int i = 0; i < mdN; i++) { const MdQ* q = mdQuad(i); memcpy(&buf[at[q->bucket][q->model * ST_DIRS + q->dir]++ * 4], q->v, sizeof q->v); }
         if (mdBuf) stFree(mdBuf);                     // (the caller dropped the old ones first)
         mdBuf = buf; mdQuads = mdN; mdVersion++;
     }
-    free(mdQ); mdQ = NULL; mdCap = mdN = 0;            // a couple of MB: not worth keeping for the next world
+    for (int i = 0; i < MD_BLKS; i++) { free(mdBlk[i]); mdBlk[i] = NULL; }
+    mdN = 0;                                          // a couple of MB: not worth keeping for the next world
     return buf != NULL;
 }
 bool meshModelsDrop(void) {
