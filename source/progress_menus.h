@@ -341,6 +341,7 @@ static void statsTick(u32 kDown, touchPosition t) {
     menuSel = pmClamp(menuSel, ORES_N);
     if (pmGridMove(&menuSel, ORES_N, OC_COLS, kDown)) playSfx(SFX_CURSOR);
     if (kDown & KEY_B) { menu = MENU_NONE; playSfx(SFX_TAB); }
+    else if ((kDown & KEY_X) && coopActive()) { setToast("Leave co-op first to reset your save"); playSfx(SFX_DENY); }
     else if (kDown & KEY_X) { resetConfirm = true; playSfx(SFX_CURSOR); }    // asks first
     else if ((kDown & KEY_TOUCH) && t.px >= OC_X && t.py >= OC_Y) {
         int c = (t.px - OC_X) / OC_PW, k = (t.py - OC_Y) / OC_PH * OC_COLS + c;
