@@ -892,7 +892,8 @@ def main():
         L.append('      "%s", { %s }, %s, %s, %s, {' % (name, ", ".join(c_rgb(p) for p in pal), c_rgb(a), c_rgb(A), anim))
         for r in rows:
             L.append('        "%s",' % r)
-        L.append("    }, %d, %d },          // halo, glints" % (cavefinish.spec(name)["halo"], cavefinish.spec(name)["glints"]))
+        look = cavefinish.spec(name)
+        L.append("    }, %d, %d },          // halo, glints" % (look["halo"], look["glints"]))
     L.append("};")
     open(out, "w").write("\n".join(L) + "\n")
     print("wrote", out, len(ORES), "ores,", len(SECTIONS), "sections")
