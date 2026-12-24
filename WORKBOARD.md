@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Crosshair color setting (V1.8.3) | claude | claude/project-thread-9oaroc | settings.c/.h, main.c (crosshair drawing) | Dec 24 2026 |
 
 ## Up next (unclaimed)
 

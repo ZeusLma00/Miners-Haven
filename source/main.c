@@ -9409,12 +9409,7 @@ static void drawWorldOverlay3(float iod) {
         float p[3] = { cam3.eye[0] + fx * d, cam3.eye[1] + fy * d, cam3.eye[2] + fz * d };
         float sx = 200, sy = 120;
         gfx3dProjectEye(&cam3, p, iod, &sx, &sy);
-        bool on = aim3Cx >= 0;
-        u8 r = on ? 255 : 230, g = on ? 215 : 230, b = on ? 90 : 230;
-        rect(sx - 6, sy - 1, 4, 2, 0, 0, 0, 160); rect(sx + 2, sy - 1, 4, 2, 0, 0, 0, 160);
-        rect(sx - 1, sy - 6, 2, 4, 0, 0, 0, 160); rect(sx - 1, sy + 2, 2, 4, 0, 0, 0, 160);
-        rect(sx - 5, sy - 0.5f, 3, 1, r, g, b, 255); rect(sx + 2, sy - 0.5f, 3, 1, r, g, b, 255);
-        rect(sx - 0.5f, sy - 5, 1, 3, r, g, b, 255); rect(sx - 0.5f, sy + 2, 1, 3, r, g, b, 255);
+        settingsDrawCrosshair(sx, sy, 1, aim3Cx >= 0);
     }
 
     // a new floor's name as you walk into it
