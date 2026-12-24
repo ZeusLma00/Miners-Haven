@@ -14,8 +14,8 @@
 //     turns its own damage into that fraction using its own block health. So
 //     every player keeps their own backpack, upgrades, pickaxe, pets, money
 //     and rebirths, and each one's progress really counts.
-//   - Every block that breaks gives EVERY player its ore (each console rolls
-//     its own lucky drops, chests and perks). A full backpack still lets you
+//   - Only the player who breaks a block gets its ore (with their own lucky
+//     drops, chests and perks). A full backpack still lets you
 //     hit blocks to help ("Assist"), you just don't get the ore.
 //   - Co-op extras: Tandem Strikes (hit the same block within half a second
 //     of a teammate = double damage), ore trading on the Co-op tab,
@@ -161,6 +161,7 @@ bool coopBlockRebirth(void);                               // startRebirth start
 bool coopBlockCaveSwitch(int cave);                        // switchCave start: true = return (guest: asked the host to move everyone)
 void coopOnCaveSwitched(int cave, u8 by);                  // host, after switching: everyone to that world + the plaza (by 0 = you)
 int  coopTradeLocked(int ore);                             // ore on your side of an open trade (can't be sold/used)
+bool coopTradePetLocked(int pet);                          // this pet is on the trade table (can't be bought)
 int  coopTradeReserve(void);                               // backpack room an accepted trade still needs
 bool coopAssistMode(void);                                 // hits land even with a full backpack
 
@@ -200,6 +201,9 @@ typedef struct {
     u16 bossBackFloor;                   // a boss on this floor knocked you back (0 = none): the gong is out
     u8  bossClockOn;                     // ...and whether it runs
     u8  bossPad[3];
+    u8  hitFrom[COOP_MATES];             // these players' (net ids)...
+    u8  hitPad;
+    u16 hitN[COOP_MATES];                // ...first hitN hit messages are already in this floor
     u32 nextSeed;                        // the next floor's seed (its first layer shows on the cave face; 0 = none)
 } CoopFloor;
 static inline u8  coopFracPack(u32 f)  { if (!f) return 0; u32 b = (u32)(((unsigned long long)f * 255 + COOP_FRAC_ONE - 1) / COOP_FRAC_ONE); return (u8)(b > 255 ? 255 : b < 1 ? 1 : b); }

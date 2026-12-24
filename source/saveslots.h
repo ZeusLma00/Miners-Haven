@@ -34,6 +34,7 @@ typedef struct {
 void        saveSlotsInit(void);                 // once at launch: makes the folders, moves old saves in, reads slots.cfg
 // The ids in one list, most recently saved first (summaries too, if sums isn't NULL). Returns how many.
 int         saveList(int kind, int* ids, SlotSummary* sums, int max);
+bool        saveAny(void);                       // is there any save at all? (doesn't read them)
 void        saveSlotScanId(int kind, int id, SlotSummary* out);
 int         saveSlotNewId(int kind);             // the next free id (no file yet: the game writes it on start)
 void        saveSlotSelect(int id);              // play this single-player save (remembered for next launch)

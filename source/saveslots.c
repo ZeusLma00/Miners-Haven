@@ -220,12 +220,22 @@ int saveList(int kind, int* ids, SlotSummary* sums, int max) {
     return n;
 }
 
+bool saveAny(void) {
+    int id;
+    return listIds(SAVE_SOLO, &id, 1) + listIds(SAVE_COOP, &id, 1) > 0;
+}
+
 int saveSlotNewId(int kind) {
     static int ids[SAVE_LIST_MAX];
     int n = listIds(kind, ids, SAVE_LIST_MAX), top = 0;
     for (int i = 0; i < n; i++) if (ids[i] > top) top = ids[i];
     if (lastId[kindOk(kind)] > top) top = lastId[kindOk(kind)];   // picked as new but not written yet
-    return top + 1;
+    for (;;) {                                      // the list stops at SAVE_LIST_MAX files: never land on one it didn't see
+        char p[128], tmp[140];
+        idFile(kind, ++top, "", p, sizeof p);
+        idFile(kind, top, ".tmp", tmp, sizeof tmp);
+        if (!exists(p) && !exists(tmp)) return top;
+    }
 }
 
 bool saveSlotDelete(int kind, int id) {
@@ -247,8 +257,7 @@ static bool copyFile(const char* from, const char* to) {
     FILE* out = fopen(to, "wb");
     if (!out) return false;
     size_t w = fwrite(readBuf, 1, n, out);
-    fclose(out);
-    return w == n;
+    return fclose(out) == 0 && w == n;
 }
 
 int saveSlotCopy(int kind, int from) {
@@ -260,7 +269,7 @@ int saveSlotCopy(int kind, int from) {
     idFile(kind, to, "", dst, sizeof dst);
     idFile(kind, to, ".tmp", dtmp, sizeof dtmp);
     // write to "to".tmp first, then swap it in, so a failed copy never leaves half a file
-    if (!copyFile(src, dtmp)) return 0;
+    if (!copyFile(src, dtmp)) { remove(dtmp); return 0; }
     if (rename(dtmp, dst) != 0) return 0;
     return to;
 }

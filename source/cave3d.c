@@ -8,6 +8,7 @@
 #include "deco3d.h"
 #include "plaza3d.h"
 #include "entrance3d.h"
+#include "petcorner3d.h"
 #include "actors3d.h"
 #include "portals3d.h"
 #include "cart3d.h"
@@ -272,8 +273,8 @@ static void matePushOut(const C3State* s) {
         if (!t->on || t->riding) continue;
         float dx = c3p.x - t->x, dz = c3p.z - t->z, d = sqrtf(dx * dx + dz * dz);
         if (d >= MATE_GAP) continue;
+        float push = fminf(0.04f, MATE_GAP - d);
         if (d < 0.01f) { float a = 1.3f + 2.1f * m; dx = cosf(a); dz = sinf(a); d = 1.0f; }   // right on top: pick a side
-        float push = fminf(0.04f, MATE_GAP - (d < 0.01f ? 0 : d));
         float nx = c3p.x + dx / d * push, nz = c3p.z + dz / d * push;
         const float r = 0.28f;
         (void)r;
@@ -1839,7 +1840,7 @@ static unsigned townKey(const C3State* s, bool all) {   // all = also what can c
     unsigned h = 2166136261u;
 #define MIX(v) (h = (h ^ (unsigned)(v)) * 16777619u)
     MIX(s->cave); MIX(c3Detail);
-    if (all) { MIX(s->night); MIX(s->bigDock); MIX(s->portalOpen); MIX(s->templeOpen); MIX(bldg3dVersion()); }   // (the last: the Hall of Fame's cups)
+    if (all) { MIX(s->night); MIX(s->bigDock); MIX(s->portalOpen); MIX(s->templeOpen); MIX(bldg3dVersion()); MIX(entrance3dVersion()); MIX(petCorner3dVersion()); }   // (the last three: the Hall of Fame's cups, what memory was short for before)
 #undef MIX
     return h;
 }
@@ -1940,6 +1941,8 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
         float at[MESH_LAMPS][3];
         meshLampsSet(at, deco3dLamps(at, MESH_LAMPS));
         int was = lagPart(LAG_TOWNBAKE);
+        entrance3dRetry(s->cave);
+        petCorner3dRetry(s->cave);
         townStaticBake(s);
         townModelsBake();
         lagPart(was);

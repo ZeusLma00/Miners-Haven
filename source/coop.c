@@ -36,7 +36,7 @@ enum {
     M_FISH,                                  // anyone: my fishing game at the dock (rod, bobber, bites, catches)
     M_WORLD,                                 // guest -> host: "take us to this world" (req); host -> all: everyone moved there
     M_CHAT,                                  // anyone: a chat message (typed on the 3DS keyboard)
-    M_TYPING                                 // anyone: my chat keyboard is open / closed (my game is paused meanwhile)
+    M_TYPING                                 // anyone: my game is paused (chat keyboard, HOME Menu) / runs again
 };
 
 typedef struct {
@@ -96,7 +96,10 @@ typedef struct { s8 cx, cy; u8 kind; } MsgPing;
 #define CHAT_LOG    40                     // messages kept
 #define CHAT_GRACE  (60 * 180)             // a teammate at the keyboard isn't timed out for 3 minutes
 typedef struct { char text[CHAT_LEN]; } MsgChat;
-typedef struct { u8 on; } MsgTyping;
+typedef struct { u8 on; } MsgTyping;       // AWAY_*
+enum { AWAY_NO, AWAY_TYPING, AWAY_HOME };  // their game stands still: chat keyboard / HOME Menu or closed lid
+typedef struct { u8 what; } MsgRebirth;    // RB_*
+enum { RB_ASK, RB_YES, RB_NO, RB_GO };     // host: "still ready?", guests: yes / no, host: everyone go
 typedef struct { u8 id; } MsgEmote;
 
 // boss clock + rematch (Dec 7)
@@ -136,6 +139,16 @@ static int    mateHitAt[COOP_ROWS][COOP_COLS];   // last hit by ANY teammate (Ta
 static int    myBossHitAt, mateBossHitAt;
 static u8     tandemFx[COOP_ROWS][COOP_COLS];
 static MsgHits outHits;
+// Guest: the last hit messages you sent. A floor the host sends again may have been packed before they got
+// there; it says how many it knew (CoopFloor.hitN), and the ones after that are put back in.
+#define HIT_LOG 32
+static MsgHits hitLog[HIT_LOG];
+static u16    hitsSent;
+// Guest: hits kept back while the host's game stands still (it would drop you when too many pile up), one entry per block
+#define HELD_ANY 0x80
+static u32    heldFrac[COOP_ROWS][COOP_COLS], heldBossFrac;
+static u8     heldFlags[COOP_ROWS][COOP_COLS], heldBossFlags;
+static bool   heldAny;
 static int    floorLoads;
 static bool   startTaken;                  // main.c picked up the start (loads the co-op save first)
 static bool   sessionEnded;                // a co-op game ended: main.c goes back to the title
@@ -169,7 +182,9 @@ typedef struct {
     CoopFish fishT;                        // ...as last heard
     bool  fishSeen;
     int   fishAt;                          // frame it was heard
-    bool  typing;                          // their chat keyboard is open
+    u8    away;                            // AWAY_*: their game stands still
+    bool  goYes;                           // host: said yes to RB_ASK
+    u16   hitsGot;                         // host: hit messages from them so far
 } Mate;
 static Mate   mates[COOP_MATES];
 static int    mateTrips;                   // every teammate auto-sell added up (the shared cart's trips)
@@ -183,6 +198,8 @@ static bool   myReady;
 static int    myReadyAge;
 static bool   rebirthBypass, rebirthGoSent;
 static int    rebirthGoAge;
+static int    rebirthAsk;                  // host: frames left to hear "yes" from everyone (0 = not asking)
+static int    rebirthHeld;                 // guest: you said yes, so your vote stands for this many frames
 static bool   myBossVote;                  // the Boss Gong: everyone rings it to fight the boss again
 static int    bossVoteAge, bossReqAge;
 static void   tryBossRetry(void);
@@ -204,7 +221,8 @@ static bool   chatOpen;                    // the chat window is up on the Co-op
 static int    chatSeenAt = -100;           // frame the chat window was last drawn (= you're reading it)
 static int    chatScroll;                  // lines scrolled up from the newest
 static bool   chatWantType;                // open the keyboard at the start of the next frame
-static int    chatResync;                  // guest: frames until asking the host for the floor after typing
+static bool   floorOld;                    // guest: back from a pause, the floor here may be out of date: no mining yet
+static int    chatResync;                  // guest: frames until asking the host for the floor after a pause
 static void chatAdd(int kind, u32 color, const char* name, const char* text, bool fromOther);
 
 static const char* const EMOTES[] = { "Over here!", "Nice!", "Thanks!", "Sell run!" };
@@ -390,9 +408,14 @@ static void sendFloor(void) {
     f.floorId = floorId;
     f.hpMult = (u8)hpMult;
     for (int y = 0; y < COOP_ROWS; y++)
-        for (int x = 0; x < COOP_COLS; x++) f.frac[y][x] = coopFracPack(frac[y][x]);
+        for (int x = 0; x < COOP_COLS; x++) {
+            f.frac[y][x] = coopFracPack(frac[y][x]);
+            u32 v = coopFracUnpack(f.frac[y][x]);          // you play on with the rounded health the others get,
+            if (v != frac[y][x]) { frac[y][x] = v; mhcSetCellHp(x, y, v); }   // or a block could break on one 3DS only
+        }
     f.bossFrac = bossFrac;
     mhcBossClockGet(&f.bossClockOn, &f.bossClockLeft, &f.bossBackFloor);
+    for (int i = 0; i < COOP_MATES; i++) if (mates[i].used) { f.hitFrom[i] = mates[i].id; f.hitN[i] = mates[i].hitsGot; }
     netSend(M_FLOOR, &f, sizeof(f), true);
 }
 
@@ -407,21 +430,57 @@ static void hostCaptureFloor(void) {
     outHits.n = 0;
 }
 
-static void queueHit(int cx, int cy, int flags, u32 f) {
-    if (outHits.n >= HIT_BATCH) {             // a big frame: send what we have now
-        outHits.floorId = floorId;
-        netSend(M_HITS, &outHits, (u16)(4 + outHits.n * sizeof(HitEntry)), true);
+// A teammate's game stands still (chat keyboard, HOME Menu)
+static bool mateAway(u8 id) { const Mate* m = findMate(id); return m && m->away; }
+static bool hostAway(void)  { return !host && mateAway(NET_HOST_ID); }
+
+static void sendHits(MsgHits* h) {
+    if (h->n == 0) return;
+    h->floorId = floorId;
+    hitLog[hitsSent++ % HIT_LOG] = *h;
+    netSend(M_HITS, h, (u16)(4 + h->n * sizeof(HitEntry)), true);
+    h->n = 0;
+}
+static void holdHit(const HitEntry* e) {
+    bool boss = e->cx == HIT_BOSS;
+    u32* f = boss ? &heldBossFrac : &heldFrac[e->cy][e->cx];
+    u8* fl = boss ? &heldBossFlags : &heldFlags[e->cy][e->cx];
+    if (!(*fl & HELD_ANY)) *f = 0;
+    *f = *f + e->frac > COOP_FRAC_ONE ? COOP_FRAC_ONE : *f + e->frac;
+    *fl = (u8)(*fl | HELD_ANY | (e->flags & HF_BREAK));
+    heldAny = true;
+}
+static void dropHeld(void) {
+    memset(heldFlags, 0, sizeof heldFlags);
+    heldBossFlags = 0;
+    heldAny = false;
+}
+static void sendHeld(void) {                      // the host is back: everything you did meanwhile, one hit per block
+    static MsgHits h;
+    h.n = 0; h.pad = 0;
+    for (int y = 0; y < COOP_ROWS; y++)
+        for (int x = 0; x < COOP_COLS; x++) {
+            if (!heldFlags[y][x]) continue;
+            h.e[h.n++] = (HitEntry){ (u8)x, (u8)y, (u8)((heldFlags[y][x] & HF_BREAK) | HF_QUIET), 0, heldFrac[y][x] };
+            if (h.n >= HIT_BATCH) sendHits(&h);
+        }
+    if (heldBossFlags) h.e[h.n++] = (HitEntry){ HIT_BOSS, HIT_BOSS, HF_QUIET, 0, heldBossFrac };
+    sendHits(&h);
+    dropHeld();
+}
+static void flushHits(void) {
+    if (hostAway()) {
+        for (int i = 0; i < outHits.n; i++) holdHit(&outHits.e[i]);
         outHits.n = 0;
+        return;
     }
+    if (heldAny) sendHeld();
+    sendHits(&outHits);
+}
+static void queueHit(int cx, int cy, int flags, u32 f) {
+    if (outHits.n >= HIT_BATCH) flushHits();      // a big frame: send what we have now
     HitEntry* e = &outHits.e[outHits.n++];
     e->cx = (u8)cx; e->cy = (u8)cy; e->flags = (u8)flags; e->pad = 0; e->frac = f;
-}
-
-static void flushHits(void) {
-    if (outHits.n == 0) return;
-    outHits.floorId = floorId;
-    netSend(M_HITS, &outHits, (u16)(4 + outHits.n * sizeof(HitEntry)), true);
-    outHits.n = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -459,12 +518,16 @@ static void showMessage(const char* title, const char* text) {
 //  Trading ores (Co-op tab): two players each put ores from their backpack on
 //  the table; any change takes back both "Accept"s; when both have accepted
 //  the same two offers, each 3DS swaps the ores in its own backpack.
-//  An accept is sent with the revision of both offers it saw, so both sides
-//  reach the same answer without a third message.
+//  An accept is sent with the revision of both offers it saw.
+//  One side finishes the trade: the player with the lower net id (tradeLead).
+//  It swaps as soon as both accepts match and says TR_DONE; the other 3DS
+//  swaps when that arrives. So the other side's accept is a promise: to take
+//  it back it has to ask (TR_UNDO) and wait for the answer (TR_FREE), or the
+//  trade could go through on one 3DS only.
 // ---------------------------------------------------------------------------
 #define TRADE_ORES 64                      // ore ids (main.c NUM_TYPES is 41)
 #define TRADE_LIST 16                      // most kinds of ore in one offer
-enum { TR_OPEN, TR_OFFER, TR_READY, TR_CANCEL, TR_BUSY };
+enum { TR_OPEN, TR_OFFER, TR_READY, TR_CANCEL, TR_BUSY, TR_DONE, TR_UNDO, TR_FREE };
 typedef struct { u8 kind, target, rev, seen, n, pad; u16 pets; u8 ore[TRADE_LIST]; u16 cnt[TRADE_LIST]; u32 petXp[COOP_PETS]; } MsgTrade;
 
 static bool trOn;                          // trading with trWith
@@ -478,12 +541,14 @@ static u8   trMyRev, trTheirRev;
 static bool trMyReady, trTheirReady;
 static u8   trTheirReadyRev, trTheirReadySeen;
 static int  trScroll;
+static int  trUndo;                        // asked to take your accept back: 1 = to change the offer, 2 = to cancel the trade
 
 static void tradeReset(void) {
     trOn = trWindow = trNew = false; trWith = 0;
     memset(trMine, 0, sizeof trMine); memset(trTheirs, 0, sizeof trTheirs);
     trMinePets = trTheirsPets = 0; memset(trTheirsPetXp, 0, sizeof trTheirsPetXp);
-    trMyRev = trTheirRev = 0; trMyReady = trTheirReady = false; trScroll = 0;
+    trMyRev++;                             // (never the number of an older trade: a late accept can't fit this one)
+    trTheirRev = 0; trMyReady = trTheirReady = false; trScroll = 0; trUndo = 0;
 }
 static void tradeSend(u8 kind) {
     MsgTrade t;
@@ -518,7 +583,20 @@ int coopTradeLocked(int ore) {
     return trMine[ore];
 }
 
+bool coopTradePetLocked(int pet) { return trOn && pet >= 0 && pet < COOP_PETS && ((trMinePets | trTheirsPets) & (1 << pet)); }
+
+static bool rebirthSoon(void) { return myReady || rebirthGoSent; }   // everything in your backpack goes: no trades now
+static bool tradeLead(void) { return netLocalId() < trWith; }
+// Your accept is a promise (see above): true = you can't just change or cancel. Asks to take it back.
+static bool tradePromised(int undo) {
+    if (!trMyReady || tradeLead()) return false;
+    if (!trUndo) tradeSend(TR_UNDO);
+    if (undo > trUndo) trUndo = undo;
+    return true;
+}
+
 static void tradeOpen(const Mate* m) {            // you tapped Trade on their card
+    if (rebirthSoon()) { mhcToast("Not while you're about to rebirth"); mhcSfx(3); return; }
     if (trOn && trWith == m->id) { trWindow = true; trNew = false; return; }
     if (trOn) { mhcToast("Finish or cancel your other trade first"); mhcSfx(3); return; }
     tradeReset();
@@ -527,7 +605,7 @@ static void tradeOpen(const Mate* m) {            // you tapped Trade on their c
     mhcSfx(1);
 }
 static void tradeCancel(void) {
-    if (!trOn) return;
+    if (!trOn || tradePromised(2)) return;
     tradeSend(TR_CANCEL);
     tradeReset();
     mhcToast("Trade cancelled");
@@ -539,8 +617,13 @@ static void tradeChanged(void) {                   // your offer changed: both a
     tradeSend(TR_OFFER);
 }
 // Add d of ore o to your offer (clamped to what you carry); true if it changed
+static bool tradeWait(void) {                       // can your offer change now?
+    if (tradePromised(1)) return true;
+    if (mateAway(trWith) || hostAway()) { toastf("%s is away for a moment", mateAway(trWith) ? trName() : "The host"); return true; }
+    return false;
+}
 static bool tradeAdjust(int o, int d) {
-    if (o <= 0 || o >= TRADE_ORES) return false;
+    if (o <= 0 || o >= TRADE_ORES || tradeWait()) return false;
     int have = mhcInvCount(o), v = trMine[o] + d;
     if (v > have) v = have;
     if (v < 0) v = 0;
@@ -553,7 +636,7 @@ static bool tradeAdjust(int o, int d) {
 // Put one of your pets on the table / take it back; true if it changed
 static bool tradeTogglePet(int id, bool on) {
     if (id < 0 || id >= COOP_PETS || id >= mhcPetCount()) return false;
-    if (on && !mhcPetOwned(id)) return false;
+    if ((on && !mhcPetOwned(id)) || tradeWait()) return false;
     Mate* m = findMate(trWith);
     if (on && m && m->statusSeen && (m->petMask & (1 << id))) {
         toastf("%s already has a %s", m->name, mhcPetName(id));
@@ -566,9 +649,7 @@ static bool tradeTogglePet(int id, bool on) {
     tradeChanged();
     return true;
 }
-static void tradeTryFinish(void) {
-    if (!trOn || !trMyReady || !trTheirReady) return;
-    if (trTheirReadyRev != trTheirRev || trTheirReadySeen != trMyRev) return;   // they accepted other offers
+static void tradeSwap(void) {
     for (int o = 0; o < TRADE_ORES; o++) {
         if (trMine[o]) { int have = mhcInvCount(o); mhcInvAdd(o, -(trMine[o] < have ? trMine[o] : have)); }
         if (trTheirs[o]) mhcInvAdd(o, trTheirs[o]);
@@ -583,8 +664,15 @@ static void tradeTryFinish(void) {
     mhcSaveSoon();
     tradeReset();
 }
+static void tradeTryFinish(void) {
+    if (!trOn || !trMyReady || !trTheirReady || !tradeLead()) return;
+    if (trTheirReadyRev != trTheirRev || trTheirReadySeen != trMyRev) return;   // they accepted other offers
+    tradeSend(TR_DONE);
+    tradeSwap();
+}
 static void tradeAccept(void) {
     if (!trOn || trMyReady) return;
+    if (rebirthSoon()) { mhcToast("Not while you're about to rebirth"); mhcSfx(3); return; }
     if (tableEmpty()) { mhcToast("Put some ore or a pet on the table first"); mhcSfx(3); return; }
     for (int i = 0; i < COOP_PETS; i++)
         if ((trTheirsPets & (1 << i)) && mhcPetOwned(i)) { toastf("You already have a %s", mhcPetName(i)); mhcSfx(3); return; }
@@ -608,11 +696,15 @@ static void onTrade(Mate* m, const MsgTrade* t) {
     if (phase != CP_PLAYING || t->target != netLocalId()) return;
     switch (t->kind) {
     case TR_OPEN:
-        if (trOn && trWith != m->id) {             // busy with someone else
+        if ((trOn && trWith != m->id) || (!trOn && rebirthSoon())) {   // busy with someone else, or about to lose it all
             u8 keep = trWith; trWith = m->id; tradeSend(TR_BUSY); trWith = keep;
             return;
         }
         if (!trOn) { tradeReset(); trOn = true; trWith = m->id; trNew = true; }
+        memset(trTheirs, 0, sizeof trTheirs); trTheirsPets = 0;   // their side starts empty, whatever was there before
+        trMyReady = trTheirReady = false; trUndo = 0;
+        trTheirRev = t->rev;
+        tradeSend(TR_OFFER);                       // yours, with its number
         toastf("%s wants to trade! Open the Co-op tab", m->name);
         mhcSfx(4);
         break;
@@ -622,14 +714,36 @@ static void onTrade(Mate* m, const MsgTrade* t) {
         for (int i = 0; i < t->n && i < TRADE_LIST; i++) if (t->ore[i] < TRADE_ORES) trTheirs[t->ore[i]] = t->cnt[i];
         trTheirsPets = t->pets;
         memcpy(trTheirsPetXp, t->petXp, sizeof trTheirsPetXp);
+        if (t->rev == trTheirRev) break;           // nothing new: accepts stay
         trTheirRev = t->rev;
-        trMyReady = false;                         // you accepted their old offer
+        trMyReady = trTheirReady = false;          // you accepted their old offer
+        if (trUndo == 2) { trUndo = 0; tradeCancel(); }   // you asked to cancel, and nothing holds you now
+        trUndo = 0;
         break;
     case TR_READY:
         if (!trOn || trWith != m->id) return;
         trTheirReady = true; trTheirReadyRev = t->rev; trTheirReadySeen = t->seen;
         tradeTryFinish();
         break;
+    case TR_DONE:                                  // they finished it: your half of the swap
+        if (!trOn || trWith != m->id || t->rev != trTheirRev || t->seen != trMyRev) return;
+        tradeSwap();
+        break;
+    case TR_UNDO:
+        if (!trOn || trWith != m->id) return;      // (closed or finished here: that message is on its way to them)
+        if (t->rev != trTheirRev || t->seen != trMyRev) return;   // your newer offer is on its way and frees them anyway
+        trTheirReady = false;
+        tradeSend(TR_FREE);
+        break;
+    case TR_FREE: {
+        if (!trOn || trWith != m->id || !trUndo) return;
+        if (t->rev != trTheirRev || t->seen != trMyRev) return;   // the answer to an older ask: this accept still stands
+        bool close = trUndo == 2;
+        trUndo = 0;
+        trMyReady = false;
+        if (close) tradeCancel();
+        break;
+    }
     case TR_CANCEL:
         if (!trOn || trWith != m->id) return;
         tradeReset();
@@ -639,18 +753,24 @@ static void onTrade(Mate* m, const MsgTrade* t) {
     case TR_BUSY:
         if (!trOn || trWith != m->id) return;
         tradeReset();
-        toastf("%s is trading with someone else", m->name);
+        toastf("%s can't trade right now", m->name);
         mhcSfx(3);
         break;
     }
 }
 
+#ifdef __3DS__
+static void onApt(APT_HookType h, void* param);
+#endif
 static void resetShared(void) {
     memset(mates, 0, sizeof(mates));
     memset(&myFish, 0, sizeof myFish); memset(&fishSent, 0, sizeof fishSent);
     mateTrips = 0;
     myReady = false;
     rebirthGoSent = false;
+    rebirthAsk = rebirthHeld = 0;
+    hitsSent = 0;
+    dropHeld();
     tandemTold = false;
     tradeReset();
     memset(pings, 0, sizeof(pings));
@@ -662,9 +782,16 @@ static void resetShared(void) {
 
 static void beginPlaying(void) {
     phase = CP_PLAYING;
+#ifdef __3DS__
+    static aptHookCookie cookie;
+    static bool hooked;
+    if (!hooked) { hooked = true; aptHook(&cookie, onApt, NULL); }   // the HOME Menu
+    aptSetSleepAllowed(false);                // closing the lid would cut the wireless
+#endif
     chatHead = chatN = chatUnread = chatScroll = 0;
     chatOpen = chatWantType = false;
     chatResync = 0;
+    floorOld = false;
     chatAdd(CHAT_SYSTEM, 0, "", "Co-op started. Tap \"Type a message\" to chat.", false);
     lobbyOpen = false;
     tradeReset();
@@ -691,6 +818,9 @@ static void beginPlaying(void) {
 static void endSession(const char* why) {
     bool wasPlaying = phase == CP_PLAYING;
     if (wasPlaying) sessionEnded = true;
+#ifdef __3DS__
+    if (wasPlaying) aptSetSleepAllowed(true);
+#endif
     bool wasHost = host;
     if (netState() == NET_CONNECTED) {
         netSend(M_BYE, NULL, 0, false);
@@ -786,19 +916,37 @@ static bool anyMate(bool (*pass)(const Mate*)) {
     return false;
 }
 
-// Everyone ready, everyone eligible, everyone in the Rebirth Room: you all rebirth together
-static void tryRebirthGo(void) {
-    if (phase != CP_PLAYING || !myReady || rebirthGoSent || mateCount() == 0) return;
-    if (!allMates(mateReady) || anyMate(mateNotEligible)) return;
-    if (myScene != ROOM_SCENE || anyMate(mateOutOfRoom)) return;   // everyone must be in the Rebirth Room
-    if (!mhcRebirthEligible(NULL, 0)) { myReady = false; return; }
-    rebirthGoSent = true;                     // also "done": the others' GOs that cross ours are ignored
+// Everyone ready, everyone eligible, everyone in the Rebirth Room: you all rebirth together.
+// What we know of the others can be half a second old, so the host asks first (RB_ASK). A guest who says
+// yes can't take the vote back for a moment; when everyone did, the host says RB_GO. One "no" stops it.
+static bool rebirthReadyHere(void) { return myReady && myScene == ROOM_SCENE && mhcRebirthEligible(NULL, 0); }
+static bool mateNoYes(const Mate* m) { return !m->goYes; }
+static void sendRebirth(int what) { MsgRebirth r = { (u8)what }; netSend(M_REBIRTH_GO, &r, sizeof r, true); }
+static void rebirthNow(void) {
+    if (trOn) { trMyReady = false; tradeCancel(); }     // (your ore is about to go: no trade may pay out after this)
+    rebirthGoSent = true;
     rebirthGoAge = 0;
-    netSend(M_REBIRTH_GO, NULL, 0, true);
+    rebirthAsk = rebirthHeld = 0;
     myReady = false;
     rebirthBypass = true;
     mhcStartRebirth();
     rebirthBypass = false;
+}
+static void tryRebirthGo(void) {
+    if (!host || phase != CP_PLAYING || !myReady || rebirthGoSent || mateCount() == 0) return;
+    if (!rebirthAsk) {
+        if (!allMates(mateReady) || anyMate(mateNotEligible)) return;
+        if (myScene != ROOM_SCENE || anyMate(mateOutOfRoom)) return;   // everyone must be in the Rebirth Room
+        if (!mhcRebirthEligible(NULL, 0)) { myReady = false; return; }
+        for (int i = 0; i < COOP_MATES; i++) mates[i].goYes = false;
+        rebirthAsk = 120;
+        sendRebirth(RB_ASK);
+        return;
+    }
+    if (anyMate(mateNoYes)) return;                      // still waiting for an answer
+    if (!rebirthReadyHere()) { rebirthAsk = 0; return; }
+    sendRebirth(RB_GO);
+    rebirthNow();
 }
 
 static void applyRemoteHit(const HitEntry* e) {
@@ -836,6 +984,42 @@ static void applyRemoteHit(const HitEntry* e) {
         mhcSetCellHp(cx, cy, frac[cy][cx]);
         if (!(e->flags & HF_QUIET)) mhcRemoteHitFx(cx, cy);
     }
+}
+
+// The floor you're on came again: put your own hits back in that the host hadn't heard of when it packed it.
+// (Without this the block you just broke is back, and pays its ore a second time.)
+static void replayHit(const HitEntry* e) {
+    if (e->cx == HIT_BOSS) {
+        if (!mhcBossActive()) return;
+        bossFrac = bossFrac > e->frac ? bossFrac - e->frac : 1;            // (never the last hit: you already had its purse)
+        if (!bossFrac) bossFrac = 1;
+        mhcSetBossHp(bossFrac);
+        return;
+    }
+    int cx = e->cx, cy = e->cy;
+    if (!inField(cx, cy) || mhcCellType(cx, cy) <= 0) return;
+    frac[cy][cx] = (e->flags & HF_BREAK) || frac[cy][cx] <= e->frac ? 0 : frac[cy][cx] - e->frac;
+    if (frac[cy][cx]) { mhcSetCellHp(cx, cy, frac[cy][cx]); return; }
+    applyingRemote = true;
+    mhcRemoteBreak(cx, cy);                                                // (no ore: you had it when you broke it)
+    applyingRemote = false;
+}
+static void replayHits(const CoopFloor* f) {
+    int known = -1;
+    for (int i = 0; i < COOP_MATES; i++) if (f->hitFrom[i] && f->hitFrom[i] == netLocalId()) known = f->hitN[i];
+    if (known >= 0) {
+        int late = (u16)(hitsSent - known);
+        if (late > HIT_LOG) late = HIT_LOG;
+        for (int k = late; k > 0; k--) {
+            const MsgHits* h = &hitLog[(u16)(hitsSent - k) % HIT_LOG];
+            if (h->floorId == floorId) for (int i = 0; i < h->n; i++) replayHit(&h->e[i]);
+        }
+    }
+    for (int y = 0; heldAny && y < COOP_ROWS; y++)                         // ...and what waits here for the host
+        for (int x = 0; x < COOP_COLS; x++)
+            if (heldFlags[y][x]) replayHit(&(HitEntry){ (u8)x, (u8)y, (u8)(heldFlags[y][x] & HF_BREAK), 0, heldFrac[y][x] });
+    if (heldBossFlags) replayHit(&(HitEntry){ HIT_BOSS, HIT_BOSS, 0, 0, heldBossFrac });
+    for (int i = 0; i < outHits.n; i++) replayHit(&outHits.e[i]);
 }
 
 static void onMessage(u8 from, u8 type, const void* data, u16 len) {
@@ -905,6 +1089,7 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
     case M_FLOOR: {
         if (host || !fromHost || len < sizeof(CoopFloor) || phase != CP_PLAYING) return;
         const CoopFloor* f = data;
+        bool again = floorValid && f->floorId == floorId;   // the floor you're on, sent again
         floorId = f->floorId;
         hpMult = f->hpMult ? f->hpMult : hpMult;
         for (int y = 0; y < COOP_ROWS; y++)
@@ -919,15 +1104,18 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         memset(mateHitAt, 0, sizeof(mateHitAt));
         memset(tandemFx, 0, sizeof(tandemFx));
         memset(pings, 0, sizeof(pings));
-        outHits.n = 0;
         floorValid = true;
+        floorOld = false;
         floorLoads++;
+        if (again) replayHits(f);
+        else { outHits.n = 0; dropHeld(); }
         break;
     }
     case M_REQFLOOR:
         if (host && phase == CP_PLAYING) sendFloor();
         break;
     case M_HITS: {
+        if (m) m->hitsGot++;                  // (every one, also the ones skipped below: see CoopFloor.hitN)
         if (len < 4 || phase != CP_PLAYING || !floorValid || !m) return;
         const MsgHits* h = data;
         if (h->floorId != floorId) return;    // from an older floor
@@ -1025,7 +1213,7 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         MsgChat c;
         memcpy(&c, data, sizeof c);
         c.text[CHAT_LEN - 1] = 0;
-        m->typing = false;
+        m->away = AWAY_NO;
         chatAdd(CHAT_PLAYER, coopMateColor(mateSlot(m)), m->name, c.text, true);
         mhcSfx(0);                                // a soft blip; the Chat button's badge does the rest
         break;
@@ -1033,24 +1221,29 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
     case M_TYPING: {
         if (len < sizeof(MsgTyping) || !m) return;
         const MsgTyping* t = data;
-        m->typing = t->on != 0;
-        netGrace(from, t->on ? CHAT_GRACE : 0);  // their game stands still while they type: don't time them out
+        m->away = t->on;
+        netGrace(from, t->on ? CHAT_GRACE : 0);  // their game stands still: don't time them out
         break;
     }
     case M_TRADE:
         if (len >= sizeof(MsgTrade) && m) onTrade(m, data);
         break;
-    case M_REBIRTH_GO:
-        if (phase != CP_PLAYING || rebirthGoSent) break;   // we already went (several GOs can cross)
-        rebirthGoSent = true;
-        rebirthGoAge = 0;
-        if (mhcRebirthEligible(NULL, 0)) {
-            myReady = false;
-            rebirthBypass = true;
-            mhcStartRebirth();
-            rebirthBypass = false;
+    case M_REBIRTH_GO: {
+        if (phase != CP_PLAYING || len < sizeof(MsgRebirth) || !m) break;
+        int what = ((const MsgRebirth*)data)->what;
+        if (host) {
+            if (!rebirthAsk) break;
+            if (what == RB_YES) { m->goYes = true; tryRebirthGo(); }
+            else if (what == RB_NO) { m->ready = false; rebirthAsk = 0; }
+        } else if (fromHost) {
+            if (what == RB_ASK) {
+                bool yes = rebirthReadyHere() && !rebirthGoSent;
+                if (yes) rebirthHeld = 300;
+                sendRebirth(yes ? RB_YES : RB_NO);
+            } else if (what == RB_GO && !rebirthGoSent && (rebirthHeld || rebirthReadyHere())) rebirthNow();
         }
         break;
+    }
     case M_BYE:
         if (fromHost && !host) endSession("The host closed the game.");
         else if (host) { netKick(from); }                  // net.c tells onPeer, which tells the others
@@ -1469,13 +1662,43 @@ static bool chatClean(char* s) {
     return o > s;
 }
 
-// The 3DS keyboard. It pauses this console's game while it's up, so the others are told
-// first (they won't time us out), and a guest asks the host for the floor once it's back.
+// This console's game is about to stand still (keyboard, HOME Menu), or runs again. The others are told
+// first, so they don't time us out; a guest asks the host for the floor once it's back.
+static void setAway(int what) {
+    MsgTyping t = { (u8)what };
+    netSend(M_TYPING, &t, sizeof(t), true);
+    if (!what) {
+        if (!host) { chatResync = 45; floorOld = true; }                   // after the host's queued messages are in
+        return;
+    }
+    // everyone has to know before the game stops, or they time you out: a few frames, half a second at worst
+    for (int i = 0; i < 30 && phase == CP_PLAYING && netState() == NET_CONNECTED; i++) {
+        netPump();
+        if (netAllReceived()) break;
+#ifdef __3DS__
+        svcSleepThread(16000000LL);
+#endif
+    }
+}
+// What a teammate whose game stands still can do without: a guest asks for the floor when it's back
+static bool skipWhileAway(u8 to, u8 type, const void* data) {
+    if (type == M_FISH) return true;
+    return host && (type == M_HITS || type == M_FLOOR || type == M_BOSS_CLOCK || (type == M_TRADE && ((const MsgTrade*)data)->target != to));
+}
+#ifdef __3DS__
+static bool keyboardUp;
+static void onApt(APT_HookType h, void* param) {
+    (void)param;
+    if (phase != CP_PLAYING || keyboardUp) return;
+    if (h == APTHOOK_ONSUSPEND || h == APTHOOK_ONSLEEP) setAway(AWAY_HOME);
+    else if (h == APTHOOK_ONRESTORE || h == APTHOOK_ONWAKEUP) setAway(AWAY_NO);
+}
+#endif
+
 static void chatType(void) {
     chatWantType = false;
-    MsgTyping t = { 1 };
-    netSend(M_TYPING, &t, sizeof(t), true);
-    netPump();                                         // out now, before the keyboard takes over
+    setAway(AWAY_TYPING);
+    if (phase != CP_PLAYING) return;
     char buf[CHAT_LEN * 3] = "";                       // room for UTF-8 from the keyboard
     bool sent = false;
 #ifdef __3DS__
@@ -1485,11 +1708,12 @@ static void chatType(void) {
     swkbdSetButton(&kb, SWKBD_BUTTON_LEFT, "Cancel", false);
     swkbdSetButton(&kb, SWKBD_BUTTON_RIGHT, "Send", true);
     swkbdSetValidation(&kb, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
+    keyboardUp = true;
     SwkbdButton b = swkbdInputText(&kb, buf, sizeof(buf));
+    keyboardUp = false;
     sent = b == SWKBD_BUTTON_RIGHT || b == SWKBD_BUTTON_CONFIRM;
 #endif
-    t.on = 0;
-    netSend(M_TYPING, &t, sizeof(t), true);
+    setAway(AWAY_NO);
     if (sent && chatClean(buf)) {
         MsgChat c;
         memset(&c, 0, sizeof c);
@@ -1499,7 +1723,6 @@ static void chatType(void) {
         chatScroll = 0;
         mhcSfx(0);
     }
-    if (!host) chatResync = 45;                        // after the host's queued messages are in
 }
 
 // ---------------------------------------------------------------------------
@@ -1534,6 +1757,7 @@ void coopTick(void) {
     }
 
     netSetHandler(onMessage);
+    netSetSkip(skipWhileAway);
     if (host) netSetPeerHandler(onPeer);
     netPump();
     NetState ns = netState();
@@ -1553,8 +1777,10 @@ void coopTick(void) {
     for (int i = 0; i < COOP_PING_MAX; i++)
         if (pings[i].used && ++pings[i].age >= PING_FRAMES) pings[i].used = false;
     if (rebirthGoSent && ++rebirthGoAge > 300) { rebirthGoSent = false; rebirthGoAge = 0; }
-    if (myReady && myScene != ROOM_SCENE) { myReady = false; sendStatus(); }   // leaving the room takes back your vote
-    if (myReady && ++myReadyAge > READY_TIMEOUT) { myReady = false; mhcToast("Rebirth vote timed out"); }
+    if (rebirthAsk > 0) rebirthAsk--;
+    if (rebirthHeld > 0) rebirthHeld--;
+    if (myReady && !rebirthHeld && myScene != ROOM_SCENE) { myReady = false; sendStatus(); }   // leaving the room takes back your vote
+    if (myReady && ++myReadyAge > READY_TIMEOUT && !rebirthHeld) { myReady = false; mhcToast("Rebirth vote timed out"); }
     if (bossReqAge > 0) bossReqAge--;
     if (!mhcBossRetryReady()) {                    // the boss is back (or beaten): every gong vote is spent
         myBossVote = false;
@@ -1626,7 +1852,7 @@ static u32 bestMateTap(void) {
 
 void coopLocalHit(int cx, int cy, int* dmg, bool quiet) {
     if (!coopActive() || !inField(cx, cy)) return;
-    if (!floorValid) { *dmg = 0; return; }           // the host's floor hasn't arrived yet
+    if (!floorValid || floorOld) { *dmg = 0; return; }           // the host's floor hasn't arrived yet
     long long d = *dmg;
     int flags = quiet ? HF_QUIET : 0;
     if (!quiet && mateHitAt[cy][cx] && frame - mateHitAt[cy][cx] <= TANDEM_WINDOW) {
@@ -1650,7 +1876,7 @@ void coopLocalHit(int cx, int cy, int* dmg, bool quiet) {
 
 void coopLocalBossHit(long long* dmg, bool quiet) {
     if (!coopActive()) return;
-    if (!floorValid) { *dmg = 0; return; }
+    if (!floorValid || floorOld) { *dmg = 0; return; }
     long long d = *dmg;
     int flags = quiet ? HF_QUIET : 0;
     if (!quiet && mateBossHitAt && frame - mateBossHitAt <= TANDEM_WINDOW) {
@@ -1699,7 +1925,7 @@ void coopOnFloorGenerated(void) {
 
 bool coopBlockNextFloor(void) {
     if (!coopActive() || host) return false;
-    netSend(M_NEXT, NULL, 0, true);
+    if (!hostAway()) netSend(M_NEXT, NULL, 0, true);
     return true;
 }
 
@@ -1721,11 +1947,15 @@ bool coopBlockRebirth(void) {
         mhcSfx(3);
         return true;
     }
+    if (trOn) {                                       // your backpack is emptied: the trade goes first
+        if (tradePromised(2)) { mhcToast("Your trade is closing. Try again in a moment"); mhcSfx(3); return true; }
+        tradeCancel();
+    }
     myReady = true;
     myReadyAge = 0;
     sendStatus();
-    if (allMates(mateReady)) tryRebirthGo();
-    else toastf("Ready! Waiting for %s", coopNames(COOP_NAMES_NOT_READY));
+    tryRebirthGo();
+    if (!allMates(mateReady)) toastf("Ready! Waiting for %s", coopNames(COOP_NAMES_NOT_READY));
     return true;
 }
 
@@ -1774,7 +2004,7 @@ void coopBossClockSync(void) {
 }
 
 void coopBossClockRequest(void) {
-    if (!coopActive() || host || !floorValid || bossReqAge > 0) return;
+    if (!coopActive() || host || !floorValid || bossReqAge > 0 || hostAway()) return;
     bossReqAge = 30;                                  // asked every half second at most
     MsgBossClock c;
     memset(&c, 0, sizeof(c));
@@ -2425,7 +2655,7 @@ static void drawChatWindow(void) {
     char who[64] = "";
     int typers = 0;
     for (int i = 0; i < COOP_MATES; i++)
-        if (mates[i].used && mates[i].typing) {
+        if (mates[i].used && mates[i].away == AWAY_TYPING) {
             if (typers++ == 0) snprintf(who, sizeof(who), "%.12s is typing...", mates[i].name);
             else snprintf(who, sizeof(who), "%d players are typing...", typers);
         }
@@ -2504,7 +2734,7 @@ void coopDrawPage(void) {
     for (int i = 0; i < COOP_MATES; i++) {
         const Mate* m = &mates[i];
         if (cardRowOfSlot[i] < 0) continue;
-        const char* vote = m->ready ? "Ready to rebirth" : m->bossVote ? "Rang the Boss Gong" : m->typing ? "Typing a chat message..." : NULL;
+        const char* vote = m->ready ? "Ready to rebirth" : m->bossVote ? "Rang the Boss Gong" : m->away == AWAY_TYPING ? "Typing a chat message..." : m->away ? "In the HOME Menu" : NULL;
         playerCard(cardRowOfSlot[i], pickSlot == i, m->name, m->id == NET_HOST_ID ? " (host)" : NULL, coopMateColor(i),
                    placeText(m->scene, m->anim, m->pZ, m->poseSeen), vote, m->packUsed, m->packCap, mateSignal(m), m->look);
     }

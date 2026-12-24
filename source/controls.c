@@ -90,6 +90,14 @@ int  controlsGet(int ctl) { return on[ctl]; }
 void controlsSet(int ctl, int b) { if (ctl >= 0 && ctl < NUM_CTL) on[ctl] = (u8)(b < 0 || b >= NUM_BTN ? 255 : b); }
 void controlsCheck(void) {
     u32 used = 0, can = controlsCanBind();
+    if (DEBUG_CHEATS) for (int i = 0; i < NUM_CTL; i++) {    // picked ZL in the release: just that one moves to the free button
+        if (on[i] >= NUM_BTN || BTN[on[i]].key != KEY_ZL) continue;
+        for (int b = 0; b < NUM_BTN; b++) {
+            bool taken = false;
+            for (int k = 0; k < NUM_CTL; k++) if (on[k] == b) taken = true;
+            if (!taken) { on[i] = (u8)b; break; }
+        }
+    }
     for (int i = 0; i < NUM_CTL; i++) {
         bool ok = on[i] < NUM_BTN && (BTN[on[i]].key & can) && !(used & BTN[on[i]].key);
         if (ok && !isNew3ds() && i != CTL_MINE && (BTN[on[i]].key & (KEY_ZL | KEY_ZR))) ok = false;   // (an SD card from a New 3DS)

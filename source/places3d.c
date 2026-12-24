@@ -644,6 +644,10 @@ void places3dTick(const C3State* s) {
         if (npc[i].wave > 0) npc[i].wave--;
         if (npc[i].bubbleAge < 10000) npc[i].bubbleAge++;
     }
+    if (s->room && adopt.phase != AD_NONE) {                   // you went inside while your new pet was on its way: it pops over
+        adopt.phase = AD_ARRIVED;
+        adopt.x = c3p.x; adopt.y = c3p.y; adopt.z = c3p.z;
+    }
     if (s->room == ROOM_SHOP) {
         npcLook(&npc[NPC_BARNABY], 0, BARNABY_Z, (float)M_PI, 1.0f);
     } else if (!s->room) {
@@ -1278,13 +1282,15 @@ static void drawKeeper(void) {
 // ---- the tools on the rack: each one's real voxel model (wardrobe3dToolMesh), built once ----
 static VoxMesh toolMesh[W3_PICK_TIERS];
 static VoxCol  toolPal[W3_PICK_TIERS][W3_PAL];
-static signed char toolBuilt[W3_PICK_TIERS];      // 0 not yet, 1 ok, -1 failed (out of memory)
+static signed char toolBuilt[W3_PICK_TIERS];      // 0 not yet, 1 ok, -1 failed (out of memory, tried again after a second)
+static int toolFailAt[W3_PICK_TIERS];
 static bool toolModel(int t) {
     if (t < 0 || t >= W3_PICK_TIERS) return false;
-    if (!toolBuilt[t]) {
+    if (!toolBuilt[t] || (toolBuilt[t] < 0 && frameNow - toolFailAt[t] >= 60)) {
         toolMesh[t].q = (VoxQuad*)malloc(sizeof(VoxQuad) * W3_TOOL_MAX_QUADS);
         toolMesh[t].n = 0; toolMesh[t].cap = toolMesh[t].q ? W3_TOOL_MAX_QUADS : 0;
         toolBuilt[t] = toolMesh[t].q && wardrobe3dToolMesh(t, &toolMesh[t], toolPal[t]) ? 1 : -1;
+        if (toolBuilt[t] < 0) { free(toolMesh[t].q); toolMesh[t].q = NULL; toolFailAt[t] = frameNow; }
     }
     return toolBuilt[t] > 0;
 }

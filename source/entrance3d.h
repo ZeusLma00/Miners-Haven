@@ -18,6 +18,10 @@
 
 // Paints this world's tiles into pix (GATE_ATLAS^2, 0xRRGGBBAA) and builds its entrance. Call when the world changes.
 void entrance3dBake(int world, uint32_t* pix);
+// Every frame in town: an entrance there was no memory for is tried again, less and less often. When it works out,
+// entrance3dVersion changes and the town has to be baked again
+void entrance3dRetry(int world);
+unsigned entrance3dVersion(void);
 // Adds what never moves (called while the static town layer is baked)
 void entrance3dBuildStatic(const C3State* s);
 // This frame's moving pieces: the wheel, the lava, the star ring, sparks

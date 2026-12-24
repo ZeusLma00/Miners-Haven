@@ -82,8 +82,31 @@ static VtxS* mdDraw;                       // the placed models (mesh3d.h)
 static int   mdDrawQuads;
 static C3D_Tex glowTex;                    // TEX_GLOW: a soft round light
 static void* stAlloc(unsigned n) { return linearAlloc(n); }
+static bool texNew(C3D_Tex* t, int w, int h, GPU_TEXTURE_WRAP_PARAM wrap) {
+    if (!C3D_TexInit(t, w, h, GPU_RGBA8)) return false;
+    C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(t, wrap, wrap);
+    return true;
+}
+// All the memory the 3D world can't do without; false = something didn't fit
+static bool allocAll(void) {
+    ibo = (u16*)linearAlloc(sizeof(u16) * 6 * MESH_MAX_QUADS);
+    if (!ibo) return false;
+    for (int s = 0; s < 2; s++)
+        for (int t = 0; t < NUM_TEX3; t++) if (!(vbo[s][t] = (Vtx3*)linearAlloc(sizeof(Vtx3) * 4 * MESH_CAP[t]))) return false;
+    if (!texNew(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, GPU_CLAMP_TO_EDGE)) return false;
+    for (int t = 0; t < NUM_TX; t++)
+        if (!texNew(&txTex[t], tex3dSize(t), tex3dSize(t), t == TX_MISC ? GPU_CLAMP_TO_EDGE : GPU_REPEAT)) return false;
+    if (!texNew(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, GPU_CLAMP_TO_EDGE) || !texNew(&gateTex, GATE_ATLAS, GATE_ATLAS, GPU_CLAMP_TO_EDGE)
+        || !texNew(&glowTex, 32, 32, GPU_CLAMP_TO_EDGE)) return false;
+    _Static_assert(PLAZA_W * PLAZA_H >= BLDG_ATLAS * BLDG_ATLAS && PLAZA_W * PLAZA_H >= FACADE_ATLAS_W * FACADE_ATLAS_H, "facPix fits every sheet");
+    facPix = (uint32_t*)malloc(sizeof(uint32_t) * PLAZA_W * PLAZA_H);
+    txPix  = (uint32_t*)malloc(sizeof(uint32_t) * TX_MISC_SIZE * TX_MISC_SIZE);
+    return facPix && txPix;
+}
 void gfx3dInit(void) {
     dvlb = DVLB_ParseFile((u32*)world3d_shbin, world3d_shbin_size);
+    if (!dvlb) return;                            // no 3D world: main.c falls back to the flat one
     shaderProgramInit(&prog);
     shaderProgramSetVsh(&prog, &dvlb->DVLE[0]);
     uProj = shaderInstanceGetUniformLocation(prog.vertexShader, "projection");
@@ -107,30 +130,14 @@ void gfx3dInit(void) {
     AttrInfo_AddLoader(&attrRoom, 1, GPU_SHORT, 2);
     AttrInfo_AddLoader(&attrRoom, 2, GPU_UNSIGNED_BYTE, 3);
 
-    ibo = (u16*)linearAlloc(sizeof(u16) * 6 * MESH_MAX_QUADS);
+    if (!allocAll()) { gfx3dExit(); return; }     // (gives back what it did get)
     for (int q = 0; q < MESH_MAX_QUADS; q++) {
         u16 b = (u16)(q * 4);
         u16* i = &ibo[q * 6];
         i[0] = b; i[1] = b + 1; i[2] = b + 2; i[3] = b; i[4] = b + 2; i[5] = b + 3;
     }
-    for (int s = 0; s < 2; s++)
-        for (int t = 0; t < NUM_TEX3; t++) vbo[s][t] = (Vtx3*)linearAlloc(sizeof(Vtx3) * 4 * MESH_CAP[t]);
     meshSetBuffers(vbo[0], vbo[1]);              // cave3d.c builds each frame right into GPU memory
     meshStaticSetAlloc(stAlloc, linearFree);     // the static town layer lives in GPU memory too
-
-    C3D_TexInit(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, GPU_RGBA8);
-    C3D_TexSetFilter(&facTex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&facTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-    for (int t = 0; t < NUM_TX; t++) {
-        int sz = tex3dSize(t);
-        C3D_TexInit(&txTex[t], sz, sz, GPU_RGBA8);
-        C3D_TexSetFilter(&txTex[t], GPU_NEAREST, GPU_NEAREST);
-        if (t == TX_MISC) C3D_TexSetWrap(&txTex[t], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-        else              C3D_TexSetWrap(&txTex[t], GPU_REPEAT, GPU_REPEAT);
-    }
-    _Static_assert(PLAZA_W * PLAZA_H >= BLDG_ATLAS * BLDG_ATLAS && PLAZA_W * PLAZA_H >= FACADE_ATLAS_W * FACADE_ATLAS_H, "facPix fits every sheet");
-    facPix = (uint32_t*)malloc(sizeof(uint32_t) * PLAZA_W * PLAZA_H);
-    txPix  = (uint32_t*)malloc(sizeof(uint32_t) * TX_MISC_SIZE * TX_MISC_SIZE);
 
     texFor[TEX_ORES] = blockArtTexture();
     texFor[TEX_FACADE] = texFor[TEX_SKYLINE] = &facTex;
@@ -147,25 +154,17 @@ void gfx3dInit(void) {
         C3D_TexSetWrap(&plazaTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         texFor[TEX_PLAZA] = &plazaTex;
     }
-    C3D_TexInit(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, GPU_RGBA8);
-    C3D_TexSetFilter(&bldgTex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&bldgTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     texFor[TEX_BLDG] = &bldgTex;
-    C3D_TexInit(&gateTex, GATE_ATLAS, GATE_ATLAS, GPU_RGBA8);
-    C3D_TexSetFilter(&gateTex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&gateTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     texFor[TEX_GATE] = &gateTex;
     uint32_t glow[32 * 32];
     for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
         float r = sqrtf((x - 15.5f) * (x - 15.5f) + (y - 15.5f) * (y - 15.5f)) / 15.5f, k = r < 1 ? 1 - r : 0;
         glow[y * 32 + x] = 0xFFFFFF00u | (uint32_t)(255 * k * k);
     }
-    C3D_TexInit(&glowTex, 32, 32, GPU_RGBA8);
     C3D_TexSetFilter(&glowTex, GPU_LINEAR, GPU_LINEAR);
-    C3D_TexSetWrap(&glowTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     uploadPix(&glowTex, 32, 32, glow);
     texFor[TEX_GLOW] = &glowTex;
-    ready = dvlb && ibo && facPix && txPix;
+    ready = true;
 }
 
 void gfx3dExit(void) {

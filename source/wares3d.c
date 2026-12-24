@@ -14,8 +14,8 @@ const unsigned char WARE_LIQUID[6][3] = { { 255, 200, 50 }, { 90, 200, 255 }, { 
 const unsigned char WARE_BREW_RGB[5][3] = { { 255, 200, 60 }, { 255, 140, 40 }, { 130, 214, 255 }, { 150, 240, 100 }, { 196, 130, 255 } };
 
 enum { M_BREW0 = WARE_BOTTLES, M_STAR = M_BREW0 + 5, M_COUNT };
-static VoxQuad quads[3600];
-static VoxMesh mesh = { quads, 0, 3600 };
+static VoxQuad quads[4000];
+static VoxMesh mesh = { quads, 0, 4000 };
 static struct { int q0, q1; } part[M_COUNT];
 static bool built;
 

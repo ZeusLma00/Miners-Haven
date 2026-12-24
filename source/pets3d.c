@@ -1426,10 +1426,9 @@ static PetModel* accM(int kind) {
         ACCS[kind].build();
         partEnd(&P->part[0], 0, 0, 0);
         P->quads = (VoxQuad*)malloc(sizeof(VoxQuad) * (P->mesh.n ? P->mesh.n : 1));
-        if (P->quads) memcpy(P->quads, scratch, sizeof(VoxQuad) * P->mesh.n);
-        else P->mesh.n = 0;
+        if (P->quads) { memcpy(P->quads, scratch, sizeof(VoxQuad) * P->mesh.n); free(scratch); }
+        else P->quads = scratch;                               // no room for the exact-size copy: keep the big one
         P->mesh.q = P->quads; P->mesh.cap = P->mesh.n;
-        free(scratch);
         P->built = true;
     }
     return P->mesh.n ? P : NULL;
@@ -1672,7 +1671,7 @@ static void animRabbit(const VoxXf* base, const PetAnim* a) {
 }
 static void animWhale(const VoxXf* base, const PetAnim* a) {
     VoxXf body = *base, xf;
-    float sw = a->frame * (0.07f + a->mv * 0.05f);
+    float sw = a->frame * 0.08f;                    // one speed: changing it would make the pose jump
     voxXfTrans(&body, 0, sinf(sw) * 2.4f, -a->atk * 6);
     voxXfRotX(&body, sinf(sw) * 0.07f - a->atk * 0.2f); voxXfRotZ(&body, sinf(a->frame * 0.023f) * 0.07f);
     drawP(WH_BODY, &body);
@@ -1728,7 +1727,13 @@ static const PetDef DEFS[PETS3D_N] = {
 
 static PetModel* model(int pet) {
     PetModel* P = &petM[pet];
+    static int need[PETS3D_N];                                 // it didn't fit last time: the bytes it takes
     if (!P->built) {
+        if (need[pet]) {                                       // look for room first, building it is slow
+            void* room = malloc(need[pet]);
+            if (!room) return P;
+            free(room);
+        }
         memset(P->part, 0, sizeof P->part);
         memset(P->pal, 0, sizeof P->pal);
         static VoxQuad scratch[PET_QUADS];
@@ -1737,8 +1742,12 @@ static PetModel* model(int pet) {
         CUR = P; MIR = false;
         DEFS[pet].build(P);
         P->quads = (VoxQuad*)malloc(sizeof(VoxQuad) * (P->mesh.n ? P->mesh.n : 1));
-        if (!P->quads) { P->mesh.n = 0; P->quads = scratch; }   // out of memory: draw nothing rather than crash
-        else memcpy(P->quads, scratch, sizeof(VoxQuad) * P->mesh.n);
+        if (!P->quads) {                                       // out of memory: draw nothing for now, try again later
+            need[pet] = (int)sizeof(VoxQuad) * P->mesh.n;
+            P->mesh.n = P->mesh.cap = 0; P->quads = scratch;
+            return P;
+        }
+        memcpy(P->quads, scratch, sizeof(VoxQuad) * P->mesh.n);
         P->mesh.q = P->quads; P->mesh.cap = P->mesh.n;
         P->built = true;
     }

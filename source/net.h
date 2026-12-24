@@ -17,7 +17,7 @@
 #include <3ds.h>
 #include <stdbool.h>
 
-#define NET_PROTO_VERSION  14        // 14 (V1.8.3): the Gem Cutter stands in the plaza (new town layout), 13 (V1.8.2): new town layout + faster cart (rides are timed on each console), 12 (V1.8.1): look[3] is always a crafted tool (no pickaxe skins), 11 (V1.8.0): 24 fish species (new order), new tools/looks, 10: floors 6-8 long (32-row grid, packed health, chase #63), 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush), 7 (V1.1.3): 4-tall floors + standing on blocks, synced fishing, next-floor seed, 8 (V1.2.0): world switch moves everyone (M_WORLD) + team chat (M_CHAT, M_TYPING), 9 (V1.4.0): 15 per-world pets (16-bit pet masks), 18 tools in look[3]
+#define NET_PROTO_VERSION  15        // 15 (V1.8.3): trades are finished by one side (TR_DONE), rebirth asks everyone first, floors say which hits are in them, HOME Menu pause; 14 (V1.8.3): the Gem Cutter stands in the plaza (new town layout), 13 (V1.8.2): new town layout + faster cart (rides are timed on each console), 12 (V1.8.1): look[3] is always a crafted tool (no pickaxe skins), 11 (V1.8.0): 24 fish species (new order), new tools/looks, 10: floors 6-8 long (32-row grid, packed health, chase #63), 2: difficulty scales with players, 3: boss clock + Boss Gong, 4: up to 4 players, 5: host-assigned player colors, 6: trading (no Haven Rush), 7 (V1.1.3): 4-tall floors + standing on blocks, synced fishing, next-floor seed, 8 (V1.2.0): world switch moves everyone (M_WORLD) + team chat (M_CHAT, M_TYPING), 9 (V1.4.0): 15 per-world pets (16-bit pet masks), 18 tools in look[3]
 #define NET_MSG_MAX        1200      // biggest single message payload (a full floor is ~1,070 bytes)
 #define NET_MAX_HOSTS      8         // games shown in the Join list
 #define NET_MAX_PLAYERS    4         // host + 3 guests (= COOP_MAX_PLAYERS)
@@ -60,9 +60,13 @@ bool        netJoin(int index);                // join the index-th game of the 
 void        netSetHandler(NetHandler h);
 void        netSetPeerHandler(NetPeerHandler h);
 void        netPump(void);                     // once per frame: receive, deliver, relay, resend, send
+bool        netAllReceived(void);              // nothing you sent is still waiting for an answer
 bool        netSend(u8 type, const void* data, u16 len, bool reliable);   // to every other player
 void        netKick(u8 id);                    // host: drop this guest
-void        netGrace(u8 id, int frames);       // don't time this player out for a while (chat keyboard open)
+void        netGrace(u8 id, int frames);       // don't time this player out for a while (their game stands still: chat keyboard, HOME Menu)
+// While a player has that grace, what's sent to them piles up. This says which messages they can do without (true = don't send)
+typedef bool (*NetSkip)(u8 to, u8 type, const void* data);
+void        netSetSkip(NetSkip f);
 NetState    netState(void);
 bool        netIsHost(void);
 u8          netLocalId(void);                  // this console's player id (1 = host, 0 = not linked)

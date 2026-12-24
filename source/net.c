@@ -64,6 +64,7 @@ static udsNetworkStruct scanNets[NET_MAX_HOSTS];
 static int              scanCount;
 static NetHandler       handler;
 static NetPeerHandler   peerHandler;
+static NetSkip          skipFor;
 static char             localName[24] = "Miner";
 static char             lastErr[64];
 
@@ -114,6 +115,21 @@ int netPeerCount(void) {
     return n;
 }
 
+// A 3DS name as the game's font can show it: accents come off, anything else (Japanese...) is one '?' a letter
+static void plainName(char* out, size_t n, const char* in) {
+    static const char LATIN[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";   // U+00C0 .. U+00FF
+    size_t o = 0;
+    for (const u8* p = (const u8*)in; *p && o + 1 < n; p++) {
+        u8 c = *p;
+        if ((c & 0xC0) == 0x80) continue;                                  // the rest of a letter already done
+        if (c == 0xC3 && (p[1] & 0xC0) == 0x80) c = (u8)LATIN[p[1] & 0x3F];
+        else if (c >= 0x7F) c = '?';
+        else if (c < 0x20) c = ' ';
+        out[o++] = (char)c;
+    }
+    out[o] = 0;
+}
+
 static void readLocalName(void) {
     udsConnectionStatus st;
     udsNodeInfo node;
@@ -122,7 +138,8 @@ static void readLocalName(void) {
     if (R_FAILED(udsGetNodeInformation(st.cur_NetworkNodeID, &node))) return;
     memset(buf, 0, sizeof(buf));
     if (R_FAILED(udsGetNodeInfoUsername(&node, buf)) || !buf[0]) return;
-    snprintf(localName, sizeof(localName), "%.23s", buf);
+    buf[sizeof(buf) - 1] = 0;
+    plainName(localName, sizeof(localName), buf);
 }
 
 bool netStart(void) {
@@ -227,7 +244,8 @@ int netScan(NetHostInfo* out, int max) {
         char uname[0x20];
         memset(uname, 0, sizeof(uname));
         if (R_SUCCEEDED(udsGetNodeInfoUsername(&nets[i].nodes[0], uname)) && uname[0]) {
-            snprintf(hi.name, sizeof(hi.name), "%.23s", uname);
+            uname[sizeof(uname) - 1] = 0;
+            plainName(hi.name, sizeof(hi.name), uname);
         }
         scanNets[scanCount] = nets[i].network;
         out[scanCount] = hi;
@@ -260,6 +278,7 @@ bool netJoin(int index) {
 
 void netSetHandler(NetHandler h) { handler = h; }
 void netSetPeerHandler(NetPeerHandler h) { peerHandler = h; }
+void netSetSkip(NetSkip f) { skipFor = f; }
 NetState netState(void) { return state; }
 bool netIsHost(void) { return hosting; }
 u8 netLocalId(void) { return localId; }
@@ -312,12 +331,15 @@ static bool queueUnrel(Peer* p, u8 from, u8 type, const void* data, u16 len) {
     return true;
 }
 
+static bool skipped(const Peer* p, u8 type, const void* data) { return p->graceUntil && skipFor && skipFor(p->id, type, data); }
+
 bool netSend(u8 type, const void* data, u16 len, bool reliable) {
     if (state != NET_CONNECTED) return false;
     bool ok = true, any = false;
     for (int i = 0; i < NET_MAX_PEERS; i++) {
         if (!peers[i].used) continue;
         any = true;
+        if (skipped(&peers[i], type, data)) continue;
         if (!(reliable ? queueRel(&peers[i], localId, type, data, len) : queueUnrel(&peers[i], localId, type, data, len))) ok = false;
     }
     return ok && any;
@@ -327,7 +349,7 @@ bool netSend(u8 type, const void* data, u16 len, bool reliable) {
 static void relay(const Peer* src, u8 from, u8 type, const void* data, u16 len, bool reliable) {
     for (int i = 0; i < NET_MAX_PEERS; i++) {
         Peer* p = &peers[i];
-        if (!p->used || p == src) continue;
+        if (!p->used || p == src || skipped(p, type, data)) continue;
         if (reliable) queueRel(p, from, type, data, len);
         else queueUnrel(p, from, type, data, len);
     }
@@ -342,7 +364,7 @@ static void dropPeer(u8 id, bool kick) {
     if (hosting && state == NET_CONNECTED && netPeerCount() == 0) state = NET_HOSTING;
 }
 
-// That player's console went quiet on purpose (the chat keyboard pauses its game): don't time
+// That player's console went quiet on purpose (the chat keyboard or the HOME Menu pauses its game): don't time
 // it out for this many frames (0 = back to normal). Only links this console has (guests: the host).
 void netGrace(u8 id, int frames) {
     Peer* p = findPeer(id);
@@ -364,6 +386,11 @@ static u16  get16(const u8* p)  { return (u16)(p[0] | (p[1] << 8)); }
 // still the same link after a handler ran? (the handler may stop the network or kick the sender)
 static bool stillLinked(const Peer* p, u8 id) { return state == NET_CONNECTED && p->used && p->id == id; }
 
+// Messages lie one after the other in the frame, so most start at an odd address. The game reads them as
+// structs, and the ARM11 can't load a 64-bit number (or two registers at once) from there: it stops with a
+// data abort. So every message goes through this aligned copy first.
+static u8 msgBuf[NET_FRAME_MAX] __attribute__((aligned(8)));
+
 static void handleFrame(Peer* p, const u8* buf, size_t n) {
     if (n < 5 || get16(buf) != NET_FRAME_MAGIC) return;
     u8  pid = p->id;
@@ -383,7 +410,9 @@ static void handleFrame(Peer* p, const u8* buf, size_t n) {
         u16 rseq = get16(buf + off + 4);
         off += NET_ENTRY_HDR;
         if (off + len > n) return;
-        const u8* payload = buf + off;
+        if (len > sizeof(msgBuf)) return;
+        memcpy(msgBuf, buf + off, len);
+        const u8* payload = msgBuf;
         off += len;
         if (hosting) from = pid;                         // a guest can only speak for itself
         if (!from || from == localId) continue;          // never our own message coming back
@@ -462,6 +491,13 @@ static void hostSyncPeers(void) {
         if (peerHandler) peerHandler((u8)id, true);
         if (state != NET_CONNECTED) return;
     }
+}
+
+// Everything you sent has arrived (a teammate whose game stands still doesn't answer)
+bool netAllReceived(void) {
+    for (int i = 0; i < NET_MAX_PEERS; i++)
+        if (peers[i].used && peers[i].qCount) return false;
+    return true;
 }
 
 void netPump(void) {

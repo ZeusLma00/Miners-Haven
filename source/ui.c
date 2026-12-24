@@ -9,13 +9,15 @@
 // ---- the sheets ----
 #define SHARED 5
 static C3D_Tex tex[6];
-static signed char ready[6];                // 0 not loaded yet, 1 loaded, -1 no memory
+static signed char ready[6];                // 0 not loaded yet, 1 loaded, -1 no memory (tried again after a second)
+static int failedAt[6];
 static int theme, frame;
 
 static bool load(int s) {
-    if (ready[s]) return ready[s] > 0;
+    if (ready[s] > 0) return true;
+    if (ready[s] < 0 && frame - failedAt[s] < 60) return false;
     int W = s == SHARED ? UI_SHARED_W : UI_THEME_W, H = s == SHARED ? UI_SHARED_H : UI_THEME_H;
-    if (!C3D_TexInit(&tex[s], W, H, GPU_RGBA8)) { ready[s] = -1; return false; }
+    if (!C3D_TexInit(&tex[s], W, H, GPU_RGBA8)) { ready[s] = -1; failedAt[s] = frame; return false; }
     u32 pal[256], *dst = (u32*)tex[s].data;
     const UiSheet* S = &UI_SHEET[s];
     for (int i = 0; i < 256; i++) {

@@ -21,6 +21,7 @@ Nothing listed. Ask chase.
 
 | Item | Agent | Merged in |
 |---|---|---|
+| Full code audit (`docs/CODE_AUDIT_2026-12.md` on `claude/code-audit`) and its fixes: 44 of 45 bugs in saves, co-op, menus, low memory and art. M7 (updater wait) is still only a guess | claude | V1.8.3 |
 | V1.8.3 so far (in `3D`, not released yet): Gem Cutter + Perfect gems in every tool recipe, a plaza floor per world, all 45 cave types refreshed, crosshair colors, solid PETS + WARDROBE signs, the 2 FPS in town fix, the lag log | claude | V1.8.3 |
 | V1.8.2: new cave entrances, outside buildings, Shop interiors, Pet Corners, both portals, rebirth explosion, world keys, clothes and hats per world; Cave Map tab, new Bag tab, faster Mine Cart without teleport buttons, own controls + brightness + saturation + head bobbing, working post lights, plaza lag, cart selling after a world switch, Fungal mushroom colors | claude | V1.8.2 |
 | V1.8.1: the UI redesign on the shared menu kit (every menu, top screen, Bag, bottom screen, fishing), in-game updates + patch notes screen, battery meter, seamless cave walls + lead-in floors + finale caves, 7 crack stages, Celestial decorations, smaller town boards, HOME Menu icon / banner / jingle, choppy characters + deco detail + stereo particle fixes, pickaxe skins removed | claude | V1.8.1 |

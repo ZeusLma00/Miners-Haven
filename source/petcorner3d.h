@@ -23,6 +23,8 @@
 #define PC_GATE_Z   (PC_PEN_Z1 - PC_GATE_W * 0.5f)
 
 void petCorner3dBuildStatic(const C3State* s);                       // while the static town layer is baked
+void petCorner3dRetry(int world);                                    // every frame in town: if memory was short, tries again
+unsigned petCorner3dVersion(void);                                   // changes when that worked: bake the town again
 void petCorner3dBuildDynamic(const C3State* s, const float eye[3], float gateOpen);   // every frame (gateOpen 0 shut .. 1 wide)
 bool petCorner3dSolid(int world, float x, float z);
 bool petCorner3dKeepClear(float x, float z);                         // no trees or bushes here

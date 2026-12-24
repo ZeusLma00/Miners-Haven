@@ -1055,7 +1055,8 @@ static void buildDust(void) {
     for (int k = 0; k < 26; k++) {
         float x = (hashf(k * 7 + 1) - 0.5f) * 2 * (W - 0.5f) + 0.4f * sinf(frame * 0.01f + k);
         float z = -hashf(k * 7 + 2) * (LEN - 1) - 0.5f;
-        float y = fmodf(hashf(k * 7 + 3) * 6.0f - frame * 0.004f + 60.0f, 6.0f) + 0.3f;
+        float y = fmodf(hashf(k * 7 + 3) * 6.0f - frame * 0.004f, 6.0f) + 0.3f;
+        if (y < 0.3f) y += 6.0f;                    // (fmodf keeps the minus sign)
         float a = 0.25f + 0.25f * sinf(frame * 0.05f + k * 2.3f);
         float c[3] = { 0.78f * a, 0.7f * a, 0.9f * a };
         spriteFull(R3B_GLOW, T_STAR, x, y, z, k % 4 == 0 ? 0.16f : 0.08f, c);
