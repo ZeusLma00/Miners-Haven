@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Full code audit — bug hunt | claude | `claude/code-audit` | `docs/CODE_AUDIT_2026-12.md` only (no game code yet; fixes wait for chase) | Dec 24 2026 |
 
 ## Up next (unclaimed)
 
