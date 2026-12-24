@@ -1902,23 +1902,35 @@ static void townStaticPass(const C3State* s, int pass) {
     meshStaticEnd();
     ws->outside[0] = keep[0]; ws->outside[1] = keep[1]; ws->outside[2] = keep[2];
 }
+#define BAKE_RETRY     30                       // frames before a bake that failed is tried again (a new world's: the old one's memory is free by then)...
+#define BAKE_RETRY_MAX 600                      // ...twice as long each time, up to this: never every frame, a bake is about 0.4 s
 static void townStaticBake(const C3State* s) {
     static unsigned key, place, next;           // what the layer shows, and what the one being made will show
     static bool have;
     static int step;                            // how much of the next one is done (0 = none)
+    static unsigned failed;                     // the place there was no memory for...
+    static int wait, pause;                     // ...how long until it's tried again, and how long the last wait was
     unsigned k = townKey(s, true), pl = townKey(s, false);
     bool old = have && pl == place && meshStaticQuads() > 0;
-    if (old && k == key) { step = 0; return; }
+    if (old && k == key) { step = wait = pause = 0; return; }
+    if (pl != failed) wait = pause = 0;                    // (another world: right away)
+    if (wait > 0) { wait--; return; }       // (go on showing the old one)
+    bool ok;
     if (!old) {                                 // another world: right now
         townStaticPass(s, 1); townStaticPass(s, 2);
-        have = meshStaticFinish();
-        key = k; place = pl; step = 0;
-        return;
+        ok = have = meshStaticFinish();
+    } else {                                    // nightfall, a new cup...: a step per frame while the old one still shows, so nothing hitches
+        if (step == 0 || next != k) { next = k; step = 1; townStaticPass(s, 1); return; }
+        if (step == 1) { step = 2; townStaticPass(s, 2); return; }
+        ok = meshStaticFinish();
     }
-    // nightfall, a new cup...: a step per frame while the old one still shows, so nothing hitches
-    if (step == 0 || next != k) { next = k; step = 1; townStaticPass(s, 1); }
-    else if (step == 1) { step = 2; townStaticPass(s, 2); }
-    else { step = 0; key = k; have = meshStaticFinish() || meshStaticQuads() > 0; }   // (no memory for the new one: go on showing the old)
+    step = 0;
+    if (ok) { key = k; place = pl; pause = 0; }
+    else {
+        pause = pause ? pause * 2 : BAKE_RETRY;
+        if (pause > BAKE_RETRY_MAX) pause = BAKE_RETRY_MAX;
+        failed = pl; wait = pause;
+    }
 }
 
 void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
