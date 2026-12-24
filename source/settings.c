@@ -21,7 +21,10 @@ static int  flash;                 // frames of the "Back to the defaults" note
 static int  arm;                   // Reset pressed once: frames left to press it again
 static int  openT;                 // frames since the tab opened (rows slide in)
 
-enum { ST_CAMERA, ST_LOOK, ST_INVERT, ST_BOB, ST_SHAKE, ST_BRIGHT, ST_COLOR, ST_DEPTH, ST_DETAIL, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_FPS, ST_LAGAUTO, ST_LAGSAVE, ST_MUSIC, ST_SFX,
+enum { ST_CAMERA, ST_LOOK, ST_INVERT, ST_BOB, ST_SHAKE, ST_BRIGHT, ST_COLOR, ST_DEPTH, ST_DETAIL, ST_CONTROLS, ST_NAMES, ST_POPS, ST_CROSS, ST_FPS, ST_MUSIC, ST_SFX,
+#if DEBUG_CHEATS
+       ST_LAGAUTO, ST_LAGSAVE,
+#endif
        ST_DEFAULTS, ST_BUTTON, NUM_ST };   // ST_BUTTON: any row of the Controls tab (which one is sel)
 static const struct { const char* name; int icon; const char* help; } ROW[NUM_ST] = {
     [ST_CAMERA]   = { "Camera view", UI_IC_CAMERA, "3rd person: camera behind you. 1st person: through your miner's eyes." },

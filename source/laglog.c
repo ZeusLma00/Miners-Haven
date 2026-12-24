@@ -136,7 +136,7 @@ void lagFrameEnd(const LagInfo* in) {
     countPart();
     u64 now = tPart, real = realNs();
     cur.us = ticksUs(now - tFrame);
-    cur.realUs = emu ? (unsigned)((real - tReal) / 1000) : cur.us;
+    cur.realUs = real > tReal && tReal ? (unsigned)((real - tReal) / 1000) : cur.us;   // (a real console, or the PC's clock couldn't be read)
     tFrame = now; tReal = real;
     cur.n = nFrames;
     cur.cmd = clip((unsigned)(C3D_GetCmdBufUsage() * 1000.0f));
