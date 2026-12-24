@@ -745,7 +745,7 @@ const OreArt ORE_ART[ORE_ART_COUNT] = {
 
 const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
     { // Topsoil
-      "Topsoil", { { 22, 14, 8 }, { 34, 22, 13 }, { 44, 30, 18 }, { 58, 40, 24 }, { 74, 52, 32 } }, { 120, 80, 40 }, { 150, 110, 60 }, BWA_WORMS, 0, 2, {
+      "Topsoil", { { 22, 14, 8 }, { 34, 22, 13 }, { 44, 30, 18 }, { 58, 40, 24 }, { 74, 52, 32 } }, { 120, 80, 40 }, { 150, 110, 60 }, BWA_WORMS, {
         "1n11111111111111o11111o11oooopooo1ano2pooooooooooooooooo1111111o",
         "n011111111111111111111211oooooooo1a0no22onoooooopoooooo111111111",
         "1111111111111111o111111112o2oooo1nanoopoooooooooooooooo111111111",
@@ -810,9 +810,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "1o111nn00111o1211111111no1no1nnooo1o11oppooooo2onoooooooo1ooqqp1",
         "01111111nn011111111111oo1aaaaaopoo11anooooooopooooonooooo1o1ppo1",
         "111111nn011111111111112ooooop2ooo1annn2oo2oooooooooooooo111nn001",
-    } },
+    }, 0, 2 },          // halo, glints
     { // Stone Layer
-      "Stone Layer", { { 16, 16, 20 }, { 26, 26, 31 }, { 34, 34, 40 }, { 44, 44, 52 }, { 58, 58, 66 } }, { 90, 150, 190 }, { 170, 220, 255 }, BWA_DRIP, 26, 2, {
+      "Stone Layer", { { 16, 16, 20 }, { 26, 26, 31 }, { 34, 34, 40 }, { 44, 44, 52 }, { 58, 58, 66 } }, { 90, 150, 190 }, { 170, 220, 255 }, BWA_DRIP, {
         "00000000nnnnn0nnnn0nnnn0annnn0n0000000000000000000000000nnnnnnnn",
         "q33p003qq3333nqqq3qq3320aqq33q320qqqq33333320ppppppp210aqqqqqq33",
         "pp2p00ppppp220ppppppp2pnapppp32o0pppppppp222022oooooo10a3pppp3pp",
@@ -877,9 +877,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "0p3333333333p222220o1nnna11o1022ooo1ooooo10p333332p0233333333poo",
         "0ooo111oooooo1o11o011nnna1nn1011nnnnnnnnn10ooo1111o01111111111nn",
         "0222oo0222222o22oo0ooo11aoo110oo1ooo11111102o1222po0opooooooooo1",
-    } },
+    }, 26, 2 },          // halo, glints
     { // Crystal Caverns
-      "Crystal Caverns", { { 8, 6, 20 }, { 16, 12, 32 }, { 24, 18, 44 }, { 34, 28, 60 }, { 46, 40, 80 } }, { 70, 160, 200 }, { 150, 240, 255 }, BWA_TWINKLE, 34, 3, {
+      "Crystal Caverns", { { 8, 6, 20 }, { 16, 12, 32 }, { 24, 18, 44 }, { 34, 28, 60 }, { 46, 40, 80 } }, { 70, 160, 200 }, { 150, 240, 255 }, BWA_TWINKLE, {
         "ooo22111111111nnnnno111111111ooo1Anoo11nnnnnnnnnnn11nnn111121o2o",
         "po21n111111111nnnnn1n11111111ooooooo111nnnnn0n11ppppoooo11111ooo",
         "pooo1no111n11n11nnnnnn11111112oopoo1111nnnAnnnoooooooooo1111nooo",
@@ -944,9 +944,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "ooooo1o1111o1111nnnnnn1111111ooooo11on011nnnnnnn100011nnn1111ooo",
         "oooo11111111111nnnnnn011111112ooo1no111nnnnnnnnnnn1onnnn1112oooo",
         "oooo11111111111nnnn1n111o1111oooooo1111nnn0nnnnnnnn1nnnn11112ooo",
-    } },
+    }, 34, 3 },          // halo, glints
     { // Magma Depths
-      "Magma Depths", { { 14, 6, 4 }, { 24, 10, 8 }, { 34, 16, 12 }, { 46, 22, 16 }, { 58, 30, 22 } }, { 200, 70, 10 }, { 255, 160, 40 }, BWA_FLOW, 36, 1, {
+      "Magma Depths", { { 14, 6, 4 }, { 24, 10, 8 }, { 34, 16, 12 }, { 46, 22, 16 }, { 58, 30, 22 } }, { 200, 70, 10 }, { 255, 160, 40 }, BWA_FLOW, {
         "03222on3p22222n3p2on322222o03222oo03222oo03222o2o032oon322ooo03o",
         "n322oon3p22222ooo11n322222o03222oon322ooo03222o2o0322o111111n0po",
         "11111103p22222p333pn3oo222o0322222o11111n03222ooo032222ppppppo11",
@@ -1011,9 +1011,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "p33ppon3p2222on3pp2n3p2222o03222oon3222oo03222ooo032oo0322222p3p",
         "n3222on3p22222nqp2on3p2222o03222oo03222oo03222ooo0322oo11111nn32",
         "03222on3p22222nqp22n3p2222o03222oo03222oo0322ooAo03222pppppp203o",
-    } },
+    }, 36, 1 },          // halo, glints
     { // Ashen Gate
-      "Ashen Gate", { { 16, 12, 12 }, { 28, 22, 21 }, { 40, 32, 30 }, { 54, 44, 40 }, { 70, 58, 52 } }, { 210, 80, 20 }, { 255, 170, 60 }, BWA_TWINKLE, 30, 1, {
+      "Ashen Gate", { { 16, 12, 12 }, { 28, 22, 21 }, { 40, 32, 30 }, { 54, 44, 40 }, { 70, 58, 52 } }, { 210, 80, 20 }, { 255, 170, 60 }, BWA_TWINKLE, {
         "oo1n000nnn0Abb2221oo100nnn1nn1111111111n111111111n1o1111n111oooo",
         "o1nn000nnanao2222ooo1nnn000000n1111111n1o22222oo1no222111nn1oooo",
         "nnn111n1111o221pp22221nn00011n00n1111nn12222oo1221o2222211nn1oo1",
@@ -1078,9 +1078,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "pp2n1oo111111n11111n1111o2o11222222222111nnnnnn1111nn0n11o22pp3p",
         "22o111111111nno222o1nn111111n1o222222211n111111nnnn1111n11o2pppp",
         "oon11111111nab2222211nn111111111o2222o1nn111111111111111n11o2222",
-    } },
+    }, 30, 1 },          // halo, glints
     { // Crimson Depths
-      "Crimson Depths", { { 14, 2, 4 }, { 24, 4, 6 }, { 34, 8, 10 }, { 48, 12, 16 }, { 64, 20, 24 } }, { 150, 20, 30 }, { 230, 60, 70 }, BWA_PULSE, 22, 1, {
+      "Crimson Depths", { { 14, 2, 4 }, { 24, 4, 6 }, { 34, 8, 10 }, { 48, 12, 16 }, { 64, 20, 24 } }, { 150, 20, 30 }, { 230, 60, 70 }, BWA_PULSE, {
         "0n2nnnnnn1nn1n01o1111oooooooooooooooo1111111111111111111nnnn1onn",
         "nnnnnnnn1p1111n11111n1oooooooooooooo2111111n111111121111nnnnnnnn",
         "nnnnnnnnn1111111o1111oooooooooooo2o1o11o311p111221n11111nabnnnnn",
@@ -1145,9 +1145,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "nnnnnnnnnn1111nn011111o2ooooooooo2oooo3ooo11111111111111111on1nn",
         "nnnnnnnnnnn11o0n1p1111oo3oooooooooooooo11211n111111111111nnn1o2n",
         "nnnnnaAnnnn1110n11111ooooooooooooooo111111111111o2o211111nnn21nn",
-    } },
+    }, 22, 1 },          // halo, glints
     { // Bloodstone Hollow
-      "Bloodstone Hollow", { { 20, 4, 6 }, { 34, 8, 10 }, { 48, 12, 14 }, { 62, 18, 20 }, { 80, 28, 28 } }, { 120, 14, 18 }, { 210, 48, 42 }, BWA_FLOW, 16, 2, {
+      "Bloodstone Hollow", { { 20, 4, 6 }, { 34, 8, 10 }, { 48, 12, 14 }, { 62, 18, 20 }, { 80, 28, 28 } }, { 120, 14, 18 }, { 210, 48, 42 }, BWA_FLOW, {
         "222nqarrr4qbbaaab4aaaaaAabbbbbrraaq1nnaab42o11aarq322abrp2onp222",
         "2222oarpppprr4qbbabaaabbbrrr4rn24aa3nnaabq211aarqp2onbbrp22p22oo",
         "222oabrp222pppprr44aabrrr2o1n22ooqaaaaababpnaarqp2on3ra4po22ooaA",
@@ -1212,9 +1212,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "aaar333aabrp2n33p322aaaaabr3p22abro111na32o1n2o11aabaabr2npppp2q",
         "4qaaa43aabrp23pp2p2aaaaaaab42oaab4o1nnaab42o2o11abbrbabrppp2p22p",
         "pp43aaabbbaabr3222naaaaaaaaaaabbb4o1nnaab4on2o1aarr34abrpp2o2222",
-    } },
+    }, 16, 2 },          // halo, glints
     { // Obsidian Fault
-      "Obsidian Fault", { { 6, 3, 8 }, { 12, 7, 16 }, { 20, 12, 26 }, { 30, 20, 40 }, { 52, 40, 70 } }, { 200, 40, 140 }, { 255, 120, 220 }, BWA_FLOW, 30, 3, {
+      "Obsidian Fault", { { 6, 3, 8 }, { 12, 7, 16 }, { 20, 12, 26 }, { 30, 20, 40 }, { 52, 40, 70 } }, { 200, 40, 140 }, { 255, 120, 220 }, BWA_FLOW, {
         "3321111011111111qq2ab222222Ab222222o44p22222222222q233q334433ab3",
         "32211111110111qq22ab222222ab22222oo44p2222222222o1q2234334433A43",
         "322111111111q44222bb222222bb2222oo44p2222222222o11q223433443ab43",
@@ -1279,9 +1279,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "22102222222224q1111ab11111111ab11111oo44p443433333333322242222a2",
         "22011222222222q0111ab1111111ab01111o44App443433333333222142222ab",
         "22111222222222q1111a11111111a11111o44p2p4443433ppp333211142222ab",
-    } },
+    }, 30, 3 },          // halo, glints
     { // The Void
-      "The Void", { { 3, 1, 8 }, { 7, 3, 15 }, { 12, 6, 24 }, { 18, 10, 34 }, { 26, 16, 46 } }, { 110, 60, 170 }, { 210, 150, 255 }, BWA_TWINKLE, 0, 3, {
+      "The Void", { { 3, 1, 8 }, { 7, 3, 15 }, { 12, 6, 24 }, { 18, 10, 34 }, { 26, 16, 46 } }, { 110, 60, 170 }, { 210, 150, 255 }, BWA_TWINKLE, {
         "zqqq32112n22n010nonn000non1nnnon00001pq4zzzzzzzzzzz4p1n0n0n12p3q",
         "qqq33zzzn0nnn00n1n0001n0n1n000n000001pq4zzzzzzzzzzzqp2n00no12p3q",
         "z33pzz00zz0npnnonn0000000n00000n00001pq44zzzzzzzzzq33p1n1o22ppp3",
@@ -1346,9 +1346,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "3pp211n11onn0n0n0000n01n0000non000n1p3q4zzzzzzzzz43p2n00000n12pp",
         "qz3p21n1on1on0npn0n11non0n00nn0000n1p3q4zzzzzzzzzzq3pnn000n12p33",
         "qqq3pppp10n1100n0n0n00n0n1nnonn0000n1pq4zzzzzzzzzzzqp11000noppqq",
-    } },
+    }, 0, 3 },          // halo, glints
     { // Hellforge Core
-      "Hellforge Core", { { 18, 8, 6 }, { 30, 14, 10 }, { 42, 20, 14 }, { 56, 28, 18 }, { 72, 38, 24 } }, { 240, 110, 20 }, { 255, 220, 90 }, BWA_FLOW, 20, 1, {
+      "Hellforge Core", { { 18, 8, 6 }, { 30, 14, 10 }, { 42, 20, 14 }, { 56, 28, 18 }, { 72, 38, 24 } }, { 240, 110, 20 }, { 255, 220, 90 }, BWA_FLOW, {
         "A22o021Ab4onp22222o21o1Abq1nn0bAo1n0010abr3q333p2qp333pAbr2oo11b",
         "2oo10o1abqon2222oonono1aAq1nnn101n001n0AAqn3n33aA3nqq3pabr2oo1n2",
         "2oooo11AAqo2o222222o211AAb31nn11nn0nn00aAbrqqp33q3q33p3AA421oo22",
@@ -1413,9 +1413,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "11np2qbAAb4po2222o2223bAb4oo1n0nn1nnnn3babr4qq33pnq4r4aAaarrn2o1",
         "o22ooo4ab4p1n22oon2222qAb4o1nn0n11nn00o3ar4q3q333q3qqq4Abrp2o100",
         "b22o1n2abrpo222222o2oooab41nn0ab211n0n0narq3nqq33q33q33abr2oo11a",
-    } },
+    }, 20, 1 },          // halo, glints
     { // Frozen Deep
-      "Frozen Deep", { { 10, 18, 28 }, { 16, 28, 42 }, { 24, 40, 58 }, { 34, 54, 76 }, { 48, 72, 98 } }, { 120, 180, 220 }, { 210, 240, 255 }, BWA_DRIP, 26, 2, {
+      "Frozen Deep", { { 10, 18, 28 }, { 16, 28, 42 }, { 24, 40, 58 }, { 34, 54, 76 }, { 48, 72, 98 } }, { 120, 180, 220 }, { 210, 240, 255 }, BWA_DRIP, {
         "nqoo111100n4p2oooooo2ooooo1300000000000n322o2qo2p2oooo1o3n02n00A",
         "nn0Annn0044422ooooo2q2oooo1o000000000000p22oo2oooooo2oao2p0000na",
         "q3arr4qn03p222oooooo2oooo1Ao000000000000np22oo1ooooooo2oop00044a",
@@ -1480,9 +1480,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "00422oooo11n0n4442ooo222opq00000000000pqq2oooq2p2o2q223nnpoo1nn0",
         "0n32oooo11n0nqp22ooooooooo300000000000n322oo2q2o2oo2ooo3003opn00",
         "0q2oooo1100n4p22ooooooooo3o000000000000p22ooo2oo2ooooo1100p1nn00",
-    } },
+    }, 26, 2 },          // halo, glints
     { // Snowdrift Grotto
-      "Snowdrift Grotto", { { 30, 40, 56 }, { 46, 58, 76 }, { 64, 78, 98 }, { 84, 100, 122 }, { 110, 128, 150 } }, { 150, 210, 255 }, { 240, 250, 255 }, BWA_TWINKLE, 26, 3, {
+      "Snowdrift Grotto", { { 30, 40, 56 }, { 46, 58, 76 }, { 64, 78, 98 }, { 84, 100, 122 }, { 110, 128, 150 } }, { 150, 210, 255 }, { 240, 250, 255 }, BWA_TWINKLE, {
         "4q32o11o1opo1nnn11nnnnnnooooo111oa3q333333333333qq3333333333333q",
         "q44q32o221o1ooo233ooo111111111no3qq33333333333333333333333333333",
         "aq444322p2o23qqq44qq32o1111111oaqq333333333333333333333p33333333",
@@ -1547,9 +1547,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "1o2222p2p22222222o12p2oo222222p22211o23qqqqq321o11oo2qqq444q4q32",
         "21o2222ppp2221nnnnnn1nn1o222222o221o3q4444qq4q33223qqqq33333q443",
         "32ooo22222p22111a1111nn122222ooo1oo3qq333333q4qqqqqqq33333333q44",
-    } },
+    }, 26, 3 },          // halo, glints
     { // Icicle Gallery
-      "Icicle Gallery", { { 8, 16, 30 }, { 14, 26, 46 }, { 24, 40, 64 }, { 40, 62, 90 }, { 70, 100, 130 } }, { 110, 190, 240 }, { 220, 245, 255 }, BWA_DRIP, 26, 3, {
+      "Icicle Gallery", { { 8, 16, 30 }, { 14, 26, 46 }, { 24, 40, 64 }, { 40, 62, 90 }, { 70, 100, 130 } }, { 110, 190, 240 }, { 220, 245, 255 }, BWA_DRIP, {
         "r44a444444a444444444444444444444444444qqqqAqq4444444444444444444",
         "a44444444444444rrr4444444444444444444a4qqqq4444444a44A4444444444",
         "q3qq333333A3q3qqqqq3333333333333333333333p3333333333333333333qqq",
@@ -1614,9 +1614,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "4p3421121342111a11111111111102111a1134211111111113421a1111111113",
         "42oa111111a1111ooo101111111A11211111342111a111A103421121111112n3",
         "aoo1o1n1111ooooooon1n11111111111oA111a111111111111a11ao1oooooooo",
-    } },
+    }, 26, 3 },          // halo, glints
     { // Glacier Heart
-      "Glacier Heart", { { 4, 10, 30 }, { 8, 18, 46 }, { 14, 28, 64 }, { 22, 40, 84 }, { 34, 58, 110 } }, { 80, 150, 230 }, { 170, 230, 255 }, BWA_TWINKLE, 26, 3, {
+      "Glacier Heart", { { 4, 10, 30 }, { 8, 18, 46 }, { 14, 28, 64 }, { 22, 40, 84 }, { 34, 58, 110 } }, { 80, 150, 230 }, { 170, 230, 255 }, BWA_TWINKLE, {
         "1aoooooo22poo11111111111111n00nno2222ppp33q2ooooooooooo111na000n",
         "oooooo22poo11111111111111nn0nno2222222pp323p2oooooooooo11n000n11",
         "oooo22po111111111111111n00nno2222222pp32oo2pp2ooooooo11n00nn1ooo",
@@ -1681,9 +1681,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "na000n1o222222pp3oo11111oooooo111nn0nn22pppppppp322ooo11111a1nnn",
         "b00n1ooo2222p2poo11111111ooo111n00nno2pppppppp322ooooo1aAab1naAa",
         "bn1ooooo2222poo11111111111111n00nno2p3333ppp322oooooooobbbb1nbbb",
-    } },
+    }, 26, 3 },          // halo, glints
     { // Rime Catacombs
-      "Rime Catacombs", { { 14, 18, 24 }, { 24, 30, 38 }, { 34, 42, 52 }, { 48, 58, 70 }, { 66, 78, 92 } }, { 160, 220, 240 }, { 235, 252, 255 }, BWA_TWINKLE, 22, 2, {
+      "Rime Catacombs", { { 14, 18, 24 }, { 24, 30, 38 }, { 34, 42, 52 }, { 48, 58, 70 }, { 66, 78, 92 } }, { 160, 220, 240 }, { 235, 252, 255 }, BWA_TWINKLE, {
         "nnann3nnnn03n0nnnn03nnnnnnn0nnnn03nnnn0000000002n0000nn0nnnnn3nn",
         "33qpn3q33pnq3nqqq3nqqqqqqq3nqqq3nqqqqq33p0ppp2nppppppp2n333pn3q3",
         "p222n3qpoon3pn3pppnq33q3pp3nq3p3nq2popp220ppo10p2oo1ooon3p22n3pp",
@@ -1748,9 +1748,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "paa3nqq333nqqq3333nqqqqqqqqqqqq3nqqqqqq333333pnpppp3ppppppp2n333",
         "23a2nqp222nqppp222nqppppppppppp2nqppppp222222o0pooopoooooooonqp2",
         "ooaonq22oonq22222onqpp2222222221nqp222222opooo0po1111111oo11n322",
-    } },
+    }, 22, 2 },          // halo, glints
     { // Aurora Vault
-      "Aurora Vault", { { 3, 8, 16 }, { 8, 16, 28 }, { 14, 26, 40 }, { 22, 38, 56 }, { 34, 54, 76 } }, { 60, 220, 150 }, { 190, 120, 255 }, BWA_SHIFT, 30, 2, {
+      "Aurora Vault", { { 3, 8, 16 }, { 8, 16, 28 }, { 14, 26, 40 }, { 22, 38, 56 }, { 34, 54, 76 } }, { 60, 220, 150 }, { 190, 120, 255 }, BWA_SHIFT, {
         "bo0000o00000000002pp333ab33aaaaab33322n01000o0nn0n00opaAAp333pAA",
         "Apo000n0n000o0022paaaaaAAaaAAAAAAaab332n00000000n000paAbp22222pb",
         "aapo0000000000233aAAAAAbbAAbbbbbbAAAab320000000n000oaAbp200000op",
@@ -1815,9 +1815,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "00o0000000000o001000000o00000000100000000000000000000000op333po0",
         "00000000000000000n00o00n00000000n00000000000A0n01000000opaaaabpo",
         "o000o00n00000o000000n0122nn222222n1n000000000001000000opaAAAAAap",
-    } },
+    }, 30, 2 },          // halo, glints
     { // Permafrost Tomb
-      "Permafrost Tomb", { { 20, 18, 22 }, { 32, 30, 36 }, { 42, 44, 54 }, { 54, 60, 74 }, { 70, 84, 104 } }, { 140, 200, 230 }, { 220, 245, 255 }, BWA_PULSE, 0, 2, {
+      "Permafrost Tomb", { { 20, 18, 22 }, { 32, 30, 36 }, { 42, 44, 54 }, { 54, 60, 74 }, { 70, 84, 104 } }, { 140, 200, 230 }, { 220, 245, 255 }, BWA_PULSE, {
         "11111111111oaaAaa32nnooo11111o111nn111nn12poo1oooo1opooo11111111",
         "1111111111n1p3ppp2n01112oonnn1nnnnnn1nnn12o1o1111111o1n1nnnn1111",
         "1111111111oo33o1nnnopo1o11n11o1nnnnn11nnn11111111111o1nnnnnn1211",
@@ -1882,9 +1882,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "o22o2o2222a33a3a33Apn0o2o22222ooooo1111n1o2p222222po1o2o1oo11ooo",
         "1o222oo222aa3aaa3a3pnnooo22222o1ooooooono222p33p2p3p122p2oooo22o",
         "o222o212p22aa3333a32no222ppppp22onnoooo123p33p3qq333p332ooooooo2",
-    } },
+    }, 0, 2 },          // halo, glints
     { // Absolute Zero
-      "Absolute Zero", { { 8, 12, 22 }, { 14, 22, 38 }, { 24, 36, 58 }, { 38, 54, 82 }, { 58, 78, 110 } }, { 170, 230, 255 }, { 255, 255, 255 }, BWA_FLOW, 26, 3, {
+      "Absolute Zero", { { 8, 12, 22 }, { 14, 22, 38 }, { 24, 36, 58 }, { 38, 54, 82 }, { 58, 78, 110 } }, { 170, 230, 255 }, { 255, 255, 255 }, BWA_FLOW, {
         "3oooooo110111011p1111111111111113111111111nnn111p111nnonn11111oo",
         "oo2oooo11111111p1111111111101113n111111o11nn111p1111onnnn11111o3",
         "ooooooo11112A1p11111211111111o31110111111111A1p1111nnnnnn1111o3o",
@@ -1949,9 +1949,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "ooo3o11111111111n01A1121111211111113111111nnnnnnnn1Aonnnn1o112oo",
         "oo3ooo111111211111p11111111111101131111111nnnnn1n0ponnnnn1112ooo",
         "o3poo2o11111111o1p1o1111111111111311111111nnnn0o1p1n0n0nn11111oo",
-    } },
+    }, 26, 3 },          // halo, glints
     { // Fungal Hollows
-      "Fungal Hollows", { { 8, 12, 6 }, { 14, 20, 10 }, { 20, 28, 14 }, { 28, 38, 20 }, { 38, 50, 26 } }, { 130, 120, 90 }, { 210, 200, 170 }, BWA_WORMS, 0, 2, {
+      "Fungal Hollows", { { 8, 12, 6 }, { 14, 20, 10 }, { 20, 28, 14 }, { 28, 38, 20 }, { 38, 50, 26 } }, { 130, 120, 90 }, { 210, 200, 170 }, BWA_WORMS, {
         "2o2ooo3oo1ooooo1ooooooooooo1111111111noooo1111nnnnnnnn111111nooo",
         "o2ooooooonooo11noooo2ooooo1no1112211111oo11111nnnonnnnn11111oooo",
         "ooo1ooooo1oooooo3oooo2oo2o1n111pp111n11o111111nnnnnnn11p111o32oo",
@@ -2016,9 +2016,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "ooooooooooooo1111111ooooooo11111aa1111111n1101nnnn0111111no1nooo",
         "2oooooooooooooo1o1ooooo2oo3o11111a111111oo1111nnnnnnn1111111oooo",
         "ooooooooooooooo11noo3oooooo11111111111oo2o1111nnnnnnnn1111111ooo",
-    } },
+    }, 0, 2 },          // halo, glints
     { // Mossy Burrows
-      "Mossy Burrows", { { 10, 12, 6 }, { 18, 22, 10 }, { 26, 36, 14 }, { 36, 52, 18 }, { 50, 70, 24 } }, { 150, 220, 200 }, { 230, 255, 245 }, BWA_TWINKLE, 26, 2, {
+      "Mossy Burrows", { { 10, 12, 6 }, { 18, 22, 10 }, { 26, 36, 14 }, { 36, 52, 18 }, { 50, 70, 24 } }, { 150, 220, 200 }, { 230, 255, 245 }, BWA_TWINKLE, {
         "11111111o1111111o11o1111nnn1111111111121101111nnn01n1n1111111111",
         "11111121111111o1111o1111nn11111111111111110o1101n1n0nn11111n1111",
         "12111111qqqoqqq1n1oo1111n1o11n111n1111111oo11n01110000oo111n1111",
@@ -2083,9 +2083,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "12on11n11111o11oo11n0o1111o111n11111n0110o1111n011o1111111111111",
         "11onnn011111111o111no1o1111111no1111110ooo1111111n11111111111111",
         "11n011o111111111no10o111nnnnnn0o111111o1on1111o11n2n11o111111111",
-    } },
+    }, 26, 2 },          // halo, glints
     { // Spore Caverns
-      "Spore Caverns", { { 14, 8, 14 }, { 24, 14, 22 }, { 34, 20, 30 }, { 46, 28, 40 }, { 60, 38, 52 } }, { 230, 160, 60 }, { 255, 230, 140 }, BWA_PULSE, 26, 1, {
+      "Spore Caverns", { { 14, 8, 14 }, { 24, 14, 22 }, { 34, 20, 30 }, { 46, 28, 40 }, { 60, 38, 52 } }, { 230, 160, 60 }, { 255, 230, 140 }, BWA_PULSE, {
         "0n11111ooo1aAqa1oop111o11naa11nn011nn111112ooo3ooooo11111111nn1n",
         "11n1111111aAAAqaooo1111p111111nn1nnn1o1n10o3oooooooo1111111nnn0n",
         "1n11111111a3Aq3ao111111n1nnnnnnnnnnnn11n111oooo3oo3o1n12111nn011",
@@ -2150,9 +2150,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "n0p111111aAAAqa1111211napAAAppa1nnnnnn1o11poooopooooo1111111n01n",
         "nn1111111aqA33a12n1o1111a33poa11nonnnn1o1111oooooonoo11111p1p1nn",
         "n01111111oa3aao1o1111111aa3paa11np1nnnnn0111oooooooo112111111nnn",
-    } },
+    }, 26, 1 },          // halo, glints
     { // Toxic Bloom
-      "Toxic Bloom", { { 4, 10, 6 }, { 8, 16, 10 }, { 12, 24, 14 }, { 18, 32, 20 }, { 24, 42, 26 } }, { 60, 200, 80 }, { 170, 255, 120 }, BWA_PULSE, 30, 2, {
+      "Toxic Bloom", { { 4, 10, 6 }, { 8, 16, 10 }, { 12, 24, 14 }, { 18, 32, 20 }, { 24, 42, 26 } }, { 60, 200, 80 }, { 170, 255, 120 }, BWA_PULSE, {
         "ooo1ooooooooonoooooA111onnnnnnnnnnnn111o3oooo1o21111111111111A11",
         "2o1n1ooooooooooonooo221nAnnnnnnnnnnn111o3oooo111111111111111111o",
         "ooo1oon1oooooooooo111110nnnnonnnnnnn1111AAboo1111111111o1111111o",
@@ -2217,9 +2217,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "oo111211112oooooooo111111p0nnnnnnnnnn11p111111111111111111111111",
         "o2ooooooo2ooooooooo111111pnnnonnnnnnn113o11111111111111111111111",
         "ooooooooonooooooooo11111n0nnnnnnnnnn1113aoooo1111111111111121111",
-    } },
+    }, 30, 2 },          // halo, glints
     { // Rootwood Tangle
-      "Rootwood Tangle", { { 10, 7, 4 }, { 22, 15, 9 }, { 36, 24, 14 }, { 52, 36, 22 }, { 70, 50, 30 } }, { 230, 190, 60 }, { 255, 240, 150 }, BWA_FLOW, 30, 2, {
+      "Rootwood Tangle", { { 10, 7, 4 }, { 22, 15, 9 }, { 36, 24, 14 }, { 52, 36, 22 }, { 70, 50, 30 } }, { 230, 190, 60 }, { 255, 240, 150 }, BWA_FLOW, {
         "0023n0nq2nqpn0qnnqpn0nnnq334ppnnnnnn0An000nn000n22oqn0n3n0p00000",
         "00npqqp2000000nq43nq3qq3222pnnnnnnnn00000nqqnn0nnnn33qq13qppq3n0",
         "pqqnnp10000000p33n222o22n00n0nnnnnnn000000n34q3qqpn13nn3n0000n3p",
@@ -2284,9 +2284,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "qpn000000pq220000000000000000nn44nnp43nqnnnnnnnn0000000002p00001",
         "23qn000001200000000000aA0000n44qpnnnop3nq334434qnn00000000p00000",
         "02qq000np0nno0n00n000000nnnn4qppnnnnnn2n2222o22pq43n000000p00000",
-    } },
+    }, 30, 2 },          // halo, glints
     { // Glowcap Grotto
-      "Glowcap Grotto", { { 4, 6, 14 }, { 8, 12, 24 }, { 14, 18, 34 }, { 22, 26, 46 }, { 32, 36, 60 } }, { 60, 150, 255 }, { 170, 230, 255 }, BWA_PULSE, 30, 2, {
+      "Glowcap Grotto", { { 4, 6, 14 }, { 8, 12, 24 }, { 14, 18, 34 }, { 22, 26, 46 }, { 32, 36, 60 } }, { 60, 150, 255 }, { 170, 230, 255 }, BWA_PULSE, {
         "oooooo111211101110011111112o11121111o2111111AaaAb0111111oooooooo",
         "oooooo11211111111111111111o2111111111111AaAaabbbaaon111ooooooooo",
         "ooooooo11112111111110111111111111n11111aababbnpnb11111o2oooooooo",
@@ -2351,9 +2351,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "oooooo112n111111111111112111111111121111111111n111111n21112ooooo",
         "oooooo1111111110o1111111111111111111111111111111111111111noooooo",
         "oooooo11110111101111111211111111111121n11n11aAAab1011111oooooooo",
-    } },
+    }, 30, 2 },          // halo, glints
     { // Hive Chambers
-      "Hive Chambers", { { 16, 10, 4 }, { 30, 20, 8 }, { 46, 32, 14 }, { 64, 46, 20 }, { 88, 64, 28 } }, { 220, 140, 20 }, { 255, 210, 80 }, BWA_FLOW, 12, 2, {
+      "Hive Chambers", { { 16, 10, 4 }, { 30, 20, 8 }, { 46, 32, 14 }, { 64, 46, 20 }, { 88, 64, 28 } }, { 220, 140, 20 }, { 255, 210, 80 }, BWA_FLOW, {
         "o00nq3111111143111111o443111111443111111443111111oraaaaaaabqp11o",
         "1nno4qo0nn11o43o11111o44311111o44311111o4431111112raaaaaaabq3111",
         "1112443n111oo4rqo1ooonq43o111oorrqoo11oo4rqo1111o4rbbaaaabq4qoo1",
@@ -2418,9 +2418,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "1o33443o1onpp4431111ppqqpp1113pqq331113334331111p4raaaaaab4q33o1",
         "1ooo4qo0nnn11431111111q43111111443o11111q4311111o3raaaaaaabqp111",
         "1oo1431111n1143111111o443111111443111111q43111111oraaAaaaabqp111",
-    } },
+    }, 12, 2 },          // halo, glints
     { // Lichen Ruins
-      "Lichen Ruins", { { 14, 14, 12 }, { 24, 24, 20 }, { 34, 34, 28 }, { 46, 46, 38 }, { 60, 60, 50 } }, { 230, 130, 40 }, { 120, 240, 210 }, BWA_TWINKLE, 18, 1, {
+      "Lichen Ruins", { { 14, 14, 12 }, { 24, 24, 20 }, { 34, 34, 28 }, { 46, 46, 38 }, { 60, 60, 50 } }, { 230, 130, 40 }, { 120, 240, 210 }, BWA_TWINKLE, {
         "0000000000000nn4Anna00000000000000000000000000000000000000000000",
         "333333pq3q3qqr3qqrq4p03qqq333q3320qqqqqqqqq20qqq3qqqq3qq3320qqq3",
         "pppp220pppopp4arppaa30ppp3ppp3p2203p3pq3ppq20ppop3pppoppp220p2pp",
@@ -2485,9 +2485,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "ooooo11010221212222onp22oooo1oo10222222222o2aqp222p22222ooo0oooo",
         "oooo121010222q2qq2oa022oooooono10p2222222p22on2p322oooooooo0opoo",
         "111111n0o0oooooapqoo02ooooooon110o2ooooooooo10oooooooooooo10oo11",
-    } },
+    }, 18, 1 },          // halo, glints
     { // Rot Marrow
-      "Rot Marrow", { { 16, 6, 14 }, { 28, 10, 24 }, { 42, 16, 34 }, { 58, 24, 46 }, { 78, 34, 60 } }, { 190, 60, 200 }, { 255, 140, 255 }, BWA_PULSE, 16, 1, {
+      "Rot Marrow", { { 16, 6, 14 }, { 28, 10, 24 }, { 42, 16, 34 }, { 58, 24, 46 }, { 78, 34, 60 } }, { 190, 60, 200 }, { 255, 140, 255 }, BWA_PULSE, {
         "23q32101234qbbn1pq4321n123q32n0nopq3bb0nopq32n012pAp2n0n23qbbn01",
         "pqq21001p4qpoba2344poanopqq21001pqqbb001pqq21001pqq21001pqq3ban1",
         "3q32101234321nopq4q2a0a23q3on0no3q3bb0no3q3on0123q32n0123q3bb012",
@@ -2552,9 +2552,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "012qq3onn1bb432nnop4432n012qqpo00nba3po0012qq3on012qq3on0123baon",
         "123q3210123ba21n1234q210123q3on0nopbaon0nopq3210123q3210nopbbo10",
         "12qqp1001pq4bbnnop443onn12qqp100n2qqbb0012qqp10012qqp10012qbb100",
-    } },
+    }, 16, 1 },          // halo, glints
     { // Mother Mycelium
-      "Mother Mycelium", { { 6, 8, 6 }, { 12, 14, 12 }, { 18, 22, 18 }, { 26, 30, 26 }, { 36, 42, 36 } }, { 200, 255, 210 }, { 255, 255, 255 }, BWA_FLOW, 12, 2, {
+      "Mother Mycelium", { { 6, 8, 6 }, { 12, 14, 12 }, { 18, 22, 18 }, { 26, 30, 26 }, { 36, 42, 36 } }, { 200, 255, 210 }, { 255, 255, 255 }, BWA_FLOW, {
         "nnonnbAAabnnnn111n111111na11110abbb1nnnoo0nn0n1110n1nnn0nnnnnnnb",
         "nnnnnnbbbbn0n1o111111211a11111bbo1111n1o1nnnn1111111nnnnnn0nnnno",
         "nnnnnnnnnnann11110111aab111aabb11111111o1n1111o11111nnnnnnnnnnnn",
@@ -2619,9 +2619,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "banabnaaabnnnnnnnn11o11111ab111aAAAb1nnnnnon1n1111111nbbb1aonnnb",
         "1baaaaAAAbnnnnnnnn111111n1a1111aAAAb1nnnnnnnn1111111nnnbnonnaaoo",
         "abbbbaAAAbnnnnn1n0o110111a11111aAAabn0nnnnnnn1111111nnnnnn0nnbba",
-    } },
+    }, 12, 2 },          // halo, glints
     { // Celestial Rift
-      "Celestial Rift", { { 3, 3, 12 }, { 6, 6, 20 }, { 10, 10, 30 }, { 16, 15, 42 }, { 24, 22, 56 } }, { 160, 160, 230 }, { 255, 255, 255 }, BWA_TWINKLE, 0, 3, {
+      "Celestial Rift", { { 3, 3, 12 }, { 6, 6, 20 }, { 10, 10, 30 }, { 16, 15, 42 }, { 24, 22, 56 } }, { 160, 160, 230 }, { 255, 255, 255 }, BWA_TWINKLE, {
         "zz43pp11111111211121221o111111111111111a11111111111111p3344zzzzz",
         "zz43ap1111111221122212o11o111111211121111111111a111n1op33444zzzz",
         "z443ppp11111111o111121111111111n1111111111111111111a1pp33q44444z",
@@ -2686,9 +2686,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "zzzz443pp111111oo1o112221111111111111aon11111111211111pp3aq444zz",
         "zzz433pp11111111112112221111111111111n11111111111a1111p334444zzz",
         "zzz33pp111111111o12122121o111111111111111n11111111112op3344zzzzz",
-    } },
+    }, 0, 3 },          // halo, glints
     { // Moonstone Halls
-      "Moonstone Halls", { { 30, 32, 40 }, { 46, 48, 58 }, { 64, 66, 78 }, { 84, 86, 100 }, { 108, 110, 126 } }, { 150, 190, 255 }, { 230, 240, 255 }, BWA_PULSE, 26, 2, {
+      "Moonstone Halls", { { 30, 32, 40 }, { 46, 48, 58 }, { 64, 66, 78 }, { 84, 86, 100 }, { 108, 110, 126 } }, { 150, 190, 255 }, { 230, 240, 255 }, BWA_PULSE, {
         "o11ooop2oo2pn0noq2o1opo3333ooo22o232222222opo22222o111111111p1o1",
         "pooooo2oo1ppp1oqp2po1oppnnp33ppp22p2223222222oo2222111111111p22o",
         "2222oooo1o22qqqq2222opnn00n34pp32o22o2p2222222222222p1111p112222",
@@ -2753,9 +2753,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "111111n1o2ooppp222pqqpp2o1111o1111ooppoo2222o22222p22222pp111111",
         "111nnn1ooo2ppnnp22222222po1111111111ooo222p2222222222222o1111111",
         "1An111oooo2pn0nqq2po2222oooooooo1ooooo22222oA2222o2o2o2211p1111n",
-    } },
+    }, 26, 2 },          // halo, glints
     { // Comet Trail
-      "Comet Trail", { { 4, 4, 12 }, { 10, 10, 24 }, { 18, 18, 36 }, { 40, 44, 70 }, { 70, 76, 110 } }, { 130, 220, 255 }, { 255, 255, 255 }, BWA_FLOW, 0, 2, {
+      "Comet Trail", { { 4, 4, 12 }, { 10, 10, 24 }, { 18, 18, 36 }, { 40, 44, 70 }, { 70, 76, 110 } }, { 130, 220, 255 }, { 255, 255, 255 }, BWA_FLOW, {
         "nnnn2n000000000000n2n000000n0nbbnnnnnnnnnnnnnnnno2noon000nonnonn",
         "onnnn0n000000000000n00001nn2zzonnnnnnnnnoonnnnnnnnnnn000n0nnnnnn",
         "nnnn0n2n002n0000000000001nzz0nnnonnnnnnnnn000000n000000n1n0nnnnn",
@@ -2820,9 +2820,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "nnn000000000zz000n20000000000n000000aabb000000000000000000nnnnnn",
         "nnnn000010zz000000nn2n00000n000000aabbnn00000000000000000annnnnn",
         "nnn2n00000000000000nn00000n1n0nnbannnnnnnnnnnnnnnnnnn00000nnnnnn",
-    } },
+    }, 0, 2 },          // halo, glints
     { // Starforge
-      "Starforge", { { 8, 4, 16 }, { 16, 8, 30 }, { 26, 12, 44 }, { 38, 20, 58 }, { 54, 30, 76 } }, { 200, 160, 70 }, { 255, 230, 140 }, BWA_TWINKLE, 26, 3, {
+      "Starforge", { { 8, 4, 16 }, { 16, 8, 30 }, { 26, 12, 44 }, { 38, 20, 58 }, { 54, 30, 76 } }, { 200, 160, 70 }, { 255, 230, 140 }, BWA_TWINKLE, {
         "111111111111111111111111111111111111oo2pp3q444444444q33p2o111111",
         "1111111111111ooooooo2oo111111111111o22pp3q4444444444q33p22111111",
         "11111111111oo2222222222222a1111oooo2pp3qq444444444444q3pa2111111",
@@ -2887,9 +2887,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "1111111111111111111111nn0000000000nn11111oo2p3333333p222o1111111",
         "111111111111111111111111nn000000nnn1111oo2pp33qqqq333p22o1111111",
         "111111111111111111111111111111nnn11111oo2p33qq4444qq33p22o111111",
-    } },
+    }, 26, 3 },          // halo, glints
     { // Prism Spire
-      "Prism Spire", { { 12, 10, 24 }, { 22, 18, 40 }, { 34, 28, 58 }, { 48, 42, 78 }, { 66, 60, 100 } }, { 255, 120, 200 }, { 120, 230, 255 }, BWA_SHIFT, 9, 3, {
+      "Prism Spire", { { 12, 10, 24 }, { 22, 18, 40 }, { 34, 28, 58 }, { 48, 42, 78 }, { 66, 60, 100 } }, { 255, 120, 200 }, { 120, 230, 255 }, BWA_SHIFT, {
         "AaaaaaAaaaaaAaabaaAaaaaaAaaaaaAbaaaaAaaaaaAaaaabAaaaaaAaaaaaAaab",
         "ab333233333333ppaAooooooooo11nooabrqqqqqqqqqqp33abo1111110111111",
         "a2a2pp3333333pppA4aoooooo11nooo1a1Aqqqqqqqqq4333a4a11n11111n11o3",
@@ -2954,9 +2954,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "a4qqqqqqqqqqqannaooooooooooooAqqaq333q333333qanna222oo2p242ooa33",
         "aqqqqqq4qqqqqqanAoooooooooooooaqa3333333343343A0a2ooooooooo21oa3",
         "bqpq333q333qq33Abooo1oooqoooo11ab333333333333ppaboooooooo1110ooA",
-    } },
+    }, 9, 3 },          // halo, glints
     { // Gravity Well
-      "Gravity Well", { { 4, 2, 12 }, { 12, 8, 28 }, { 22, 14, 44 }, { 34, 24, 62 }, { 50, 36, 84 } }, { 170, 120, 255 }, { 250, 220, 255 }, BWA_RIPPLE, 18, 2, {
+      "Gravity Well", { { 4, 2, 12 }, { 12, 8, 28 }, { 22, 14, 44 }, { 34, 24, 62 }, { 50, 36, 84 } }, { 170, 120, 255 }, { 250, 220, 255 }, BWA_RIPPLE, {
         "2aa11oo2p2aa1111o2222p333pppppp33p222222o111naa333p22o1oon1111aa",
         "aa11no2paann1oo1o2ppaaaaa111111aaaappp222o11111aaa333222ono1111a",
         "111oo2pa1111o222ppaa11111111n11n1111aap3p2222o111aaa33p22o2oo111",
@@ -3021,9 +3021,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "22pa11o2pann1o2ppaaa11111111n111aaaa333p22222o111aa3322o11n1a3p2",
         "22p3a11o22a1nno22ppaaaaab11aaaaabb3pp22222o11111aa33p221nnna3p22",
         "o12paa11o1oa1nno222pp33bbaabbb3333p2222aA11111aa333p2aA11naap22o",
-    } },
+    }, 18, 2 },          // halo, glints
     { // Constellation Vault
-      "Constellation Vault", { { 2, 3, 10 }, { 6, 8, 20 }, { 12, 14, 32 }, { 30, 34, 60 }, { 60, 64, 100 } }, { 180, 200, 255 }, { 255, 250, 220 }, BWA_TWINKLE, 0, 3, {
+      "Constellation Vault", { { 2, 3, 10 }, { 6, 8, 20 }, { 12, 14, 32 }, { 30, 34, 60 }, { 60, 64, 100 } }, { 180, 200, 255 }, { 255, 250, 220 }, BWA_TWINKLE, {
         "oooooo1nnnonnnnn1oppppp21111nnnnnnnn0n000000n000000nnnnnnn1n111o",
         "ooooo11nn1nnnnn11opppppo1111nnnnnnnn0000000n000000nnnnnnn1n111oo",
         "ooo111nnnnnn1n11ooppppooo111nnnnonnnn0000000n00000nnnnnn11111ooo",
@@ -3088,9 +3088,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "111111nnnnnnnnn11oooooooo11111nnn0000000n000000000000onnnnn11111",
         "11oo111nn11nn1nn1oppppoo11111nnnnnn0a0n0000000000000nnnnnnn11111",
         "ooooo11nnnnnnnnn1oppppp211a11nnnnnnn000na00001000n00nnnnnnn11111",
-    } },
+    }, 0, 3 },          // halo, glints
     { // Solar Furnace
-      "Solar Furnace", { { 24, 10, 4 }, { 46, 20, 6 }, { 72, 36, 10 }, { 100, 56, 14 }, { 128, 78, 22 } }, { 255, 200, 60 }, { 255, 250, 200 }, BWA_FLOW, 18, 2, {
+      "Solar Furnace", { { 24, 10, 4 }, { 46, 20, 6 }, { 72, 36, 10 }, { 100, 56, 14 }, { 128, 78, 22 } }, { 255, 200, 60 }, { 255, 250, 200 }, BWA_FLOW, {
         "a33333q433ppaaaabqq3pp2aaaoobbbqq3aarr44444r4qa4bbaaaaAaqqqqqq3q",
         "aaqq333333ppaAabqq3pp2aabpp222aaq3arr4444444qaarrr4qaAbqq33333pp",
         "3a33333333ppAabqq33p22abpp22222aabrr444q4444qar444qqabqq3333333q",
@@ -3155,9 +3155,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "qq3333p3333paq4qqaaqq33apaqq33a444q33aarr4aa3ppab333333p3pppppaq",
         "33333pAq43qpab4qaaq33ppa22a33ab44q33aarrr4qaaAaab333pppppppaaaaq",
         "333333q3333pabqabqq3pp2Ao1aaAaA4qq3aArrr444r4bababq3pppaaaabbbqa",
-    } },
+    }, 18, 2 },          // halo, glints
     { // Cosmic Reef
-      "Cosmic Reef", { { 4, 6, 18 }, { 8, 14, 32 }, { 14, 24, 48 }, { 30, 50, 80 }, { 50, 80, 110 } }, { 255, 120, 180 }, { 140, 255, 230 }, BWA_PULSE, 26, 2, {
+      "Cosmic Reef", { { 4, 6, 18 }, { 8, 14, 32 }, { 14, 24, 48 }, { 30, 50, 80 }, { 50, 80, 110 } }, { 255, 120, 180 }, { 140, 255, 230 }, BWA_PULSE, {
         "nnnnnnnnnn1111oooooooooo2n11nnnnnnnnnnn1n11111nppooooo11111nn0nn",
         "nnn1nnnnnn1111oooonoooooo11n0nnnnnnnnn0n0111oooooooooo111111on0n",
         "nnnn1nnnnn1z1zoooooooooo11n01onnnn1nnnnnn011oooopoooo111111nnnnn",
@@ -3222,9 +3222,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "nnnnnnnnn111nooooo2oop24p111n01nnnn01111o1n1n1noooaoao111n01n0nn",
         "nnnn1nnnnn1111ooooooooo4p111nn0nnnnnnnn11111oooooo2Aoo111111nnnn",
         "nnnnnnnnnn1111oooooooooo4211nnnnnnnnnnn11101ooooooooo1110111nnnn",
-    } },
+    }, 26, 2 },          // halo, glints
     { // Eclipse Chamber
-      "Eclipse Chamber", { { 2, 2, 4 }, { 8, 6, 12 }, { 16, 12, 22 }, { 40, 30, 30 }, { 80, 60, 40 } }, { 255, 170, 60 }, { 255, 245, 210 }, BWA_RIPPLE, 30, 2, {
+      "Eclipse Chamber", { { 2, 2, 4 }, { 8, 6, 12 }, { 16, 12, 22 }, { 40, 30, 30 }, { 80, 60, 40 } }, { 255, 170, 60 }, { 255, 245, 210 }, BWA_RIPPLE, {
         "000000000n00000n000000000001100000000000000000000n000000000nnn00",
         "000000o00000000n0000100100000000100000000000000000000000n0000000",
         "000000n00000n0000n01010000000000000000000000n000n00000n0000n0000",
@@ -3289,9 +3289,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "000000on00n00000000000000000000000000010100000000000000000000000",
         "0000000000n0n00000000010000001000000100000000n0n000000000000n000",
         "n0000o000000000n000000000000000000000000001000000000000000000000",
-    } },
+    }, 30, 2 },          // halo, glints
     { // Quasar Core
-      "Quasar Core", { { 4, 2, 14 }, { 10, 6, 28 }, { 18, 12, 44 }, { 40, 34, 80 }, { 80, 76, 130 } }, { 120, 200, 255 }, { 255, 255, 255 }, BWA_RIPPLE, 26, 3, {
+      "Quasar Core", { { 4, 2, 14 }, { 10, 6, 28 }, { 18, 12, 44 }, { 40, 34, 80 }, { 80, 76, 130 } }, { 120, 200, 255 }, { 255, 255, 255 }, BWA_RIPPLE, {
         "0001000000000a0yyaaaazzzz01n1nnnnnnnnnnnnnnnnnnnnnnn0000o000000n",
         "00000000o0000yy00a0zz000000000nnnnnnonnnnnnnnnoonnnn0no000oo0001",
         "010000000000y00aa0yy0000000000nnnnnnnnnnnnnpnnnnnnon0000000o0010",
@@ -3356,9 +3356,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "0000000o00000000000z00nb000zz0nnnnnnnn2nnnnnnnnnnonnn00000000000",
         "000000000000000000z00aa00zzn00nnnnnnnn2n2nnnnnpnnnn2n00000000000",
         "00000000000000001z000a00z0n2n0nnnnnnnnnnnn2nnnnnnnnn000000000000",
-    } },
+    }, 26, 3 },          // halo, glints
     { // Event Horizon
-      "Event Horizon", { { 0, 0, 0 }, { 8, 4, 14 }, { 18, 10, 30 }, { 32, 20, 50 }, { 52, 34, 76 } }, { 255, 140, 60 }, { 255, 230, 170 }, BWA_SHIFT, 26, 2, {
+      "Event Horizon", { { 0, 0, 0 }, { 8, 4, 14 }, { 18, 10, 30 }, { 32, 20, 50 }, { 52, 34, 76 } }, { 255, 140, 60 }, { 255, 230, 170 }, BWA_SHIFT, {
         "21a11o222p33qqqqq44q44444444444444444444qq33pp2o1oooooo122pp3qq3",
         "o111o2pp3qq444444444444444444444444444444qq3pa2o11111111o2p3344q",
         "ooo2p33qq44444444444444444qqqqqqyyyyy4444444aAa22oo1111n1o2p3q4q",
@@ -3423,9 +3423,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "q433po1n11111o22p33qq444444yyyyyAqqqq4444444444444444444q33po11o",
         "q4a3p2o11A11111o22op33q4444444444444444444444444444444q33p22o11o",
         "3aAap22ooooooooo222p333qq4444444444444444444qqqqqqqq33po222oooo2",
-    } },
+    }, 26, 2 },          // halo, glints
     { // Heart of the Haven
-      "Heart of the Haven", { { 24, 16, 12 }, { 44, 32, 24 }, { 66, 50, 36 }, { 96, 74, 52 }, { 140, 110, 74 } }, { 226, 150, 34 }, { 255, 228, 130 }, BWA_PULSE, 16, 3, {
+      "Heart of the Haven", { { 24, 16, 12 }, { 44, 32, 24 }, { 66, 50, 36 }, { 96, 74, 52 }, { 140, 110, 74 } }, { 226, 150, 34 }, { 255, 228, 130 }, BWA_PULSE, {
         "0000000000000000000000000000000000000000000000000000000000000000",
         "4444444444444qqqqqqq444444444qqqqqq44444444rrrrrrrrrrrrr44444444",
         "3333A33333o3ApppppppAo333333A3ppop33A3333332AqqqqqqqAq2q3333A333",
@@ -3490,9 +3490,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "2222A2222222A2222222A2222222A2222222A222ppppApppppppApppppppAp22",
         "2222222222222222222222222222222222222222ppppppppppppppppppppppp2",
         "0000000000000000000000000000000000000000000000000000000000000000",
-    } },
+    }, 16, 3 },          // halo, glints
     { // Throne of Cinders
-      "Throne of Cinders", { { 8, 3, 6 }, { 28, 10, 14 }, { 50, 17, 22 }, { 80, 26, 30 }, { 124, 48, 44 } }, { 240, 78, 20 }, { 255, 206, 96 }, BWA_FLOW, 16, 1, {
+      "Throne of Cinders", { { 8, 3, 6 }, { 28, 10, 14 }, { 50, 17, 22 }, { 80, 26, 30 }, { 124, 48, 44 } }, { 240, 78, 20 }, { 255, 206, 96 }, BWA_FLOW, {
         "2233310000000000000000000000000000000000000000000000000000433322",
         "22333103333033110qqqqqqqqqqo00rrqq0033333333333303333op0p0433322",
         "22333102222222210onpppppppp00rrppqq00222222222210322222220433322",
@@ -3557,9 +3557,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "2231222100000000000000000000000000000000000000000000000003224322",
         "2231222102oooooooonooo210ppppppppppp0ppo002oopppopppppoo03224322",
         "2233on110nnnnnnn1111111100oooooooooooooo0poooooooooooooo011q3322",
-    } },
+    }, 16, 1 },          // halo, glints
     { // Crown of Winter
-      "Crown of Winter", { { 26, 50, 92 }, { 52, 88, 138 }, { 88, 132, 180 }, { 130, 174, 214 }, { 188, 220, 244 } }, { 120, 232, 255 }, { 255, 255, 255 }, BWA_RIPPLE, 14, 3, {
+      "Crown of Winter", { { 26, 50, 92 }, { 52, 88, 138 }, { 88, 132, 180 }, { 130, 174, 214 }, { 188, 220, 244 } }, { 120, 232, 255 }, { 255, 255, 255 }, BWA_RIPPLE, {
         "4A441333333q2q33333333q244333144A441p33q23pppppppp3o333333333314",
         "AAA4413333q222q333333q222433144AAA441332223pppppp3oooq333333q144",
         "4A4413333q22222q3333q22222q33144A441p32222o3pppp3ooo22q3333q2214",
@@ -3624,9 +3624,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "212233333322222333333222223333331333332222233ppppooo223333332222",
         "1413333333q22233333333222333333141p33q32223pppppppoo233333333222",
         "44413333333323333333q33233333314441p3333q33ppppppppop33333333321",
-    } },
+    }, 14, 3 },          // halo, glints
     { // The Elder Bloom
-      "The Elder Bloom", { { 12, 8, 22 }, { 30, 20, 48 }, { 58, 34, 84 }, { 98, 54, 126 }, { 150, 88, 172 } }, { 90, 226, 140 }, { 226, 255, 190 }, BWA_PULSE, 16, 3, {
+      "The Elder Bloom", { { 12, 8, 22 }, { 30, 20, 48 }, { 58, 34, 84 }, { 98, 54, 126 }, { 150, 88, 172 } }, { 90, 226, 140 }, { 226, 255, 190 }, BWA_PULSE, {
         "00o111112200111100222021111100o1o0211111111102111002220222222222",
         "0211111111o00o100022002111100o1110211111111021111o02220222222222",
         "02111aa1111o00100022002111n22144441211111110211111022000aa222220",
@@ -3691,9 +3691,9 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "11100000211100211102220021111144441111111111021o00022002002000o1",
         "o110220021100211102222021111110002111111111102110002220222222000",
         "000o112200000211102222021111100o0211111111110211o002220222222200",
-    } },
+    }, 16, 3 },          // halo, glints
     { // Throne of the Cosmos
-      "Throne of the Cosmos", { { 38, 28, 78 }, { 92, 74, 134 }, { 150, 132, 180 }, { 190, 178, 212 }, { 224, 216, 234 } }, { 236, 170, 50 }, { 255, 240, 180 }, BWA_RIPPLE, 10, 3, {
+      "Throne of the Cosmos", { { 38, 28, 78 }, { 92, 74, 134 }, { 150, 132, 180 }, { 190, 178, 212 }, { 224, 216, 234 } }, { 236, 170, 50 }, { 255, 240, 180 }, BWA_RIPPLE, {
         "0nnnnnnnnnnn0000000000000000000000000000000000000000000000nnnnnn",
         "n4444444444444444444444qqqqqqqqqqqqqqqq4444444444444444444444444",
         "n4qarrr4q44433p33333333333332p3p3qq444333333322333333333333qaq3o",
@@ -3758,5 +3758,5 @@ const BackWallArt BACKWALL_ART[NUM_SECTIONS] = {
         "n4pa33qqq333333333333233333333333333233444444444333333333333a331",
         "n43333444433333333223333333ppppppppp2334434444443323333333333331",
         "n4oooooooo11111111111111111111nnnn111111111111111111111111111111",
-    } },
+    }, 10, 3 },          // halo, glints
 };

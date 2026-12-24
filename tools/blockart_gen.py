@@ -889,11 +889,10 @@ def main():
     walls = make_backwalls()
     for (name, pal, a, A, painter, seed, anim), rows in zip(SECTIONS, walls):
         L.append("    { // %s" % name)
-        L.append('      "%s", { %s }, %s, %s, %s, %d, %d, {' % (name, ", ".join(c_rgb(p) for p in pal), c_rgb(a), c_rgb(A), anim,
-                                                                 cavefinish.spec(name)["halo"], cavefinish.spec(name)["glints"]))
+        L.append('      "%s", { %s }, %s, %s, %s, {' % (name, ", ".join(c_rgb(p) for p in pal), c_rgb(a), c_rgb(A), anim))
         for r in rows:
             L.append('        "%s",' % r)
-        L.append("    } },")
+        L.append("    }, %d, %d },          // halo, glints" % (cavefinish.spec(name)["halo"], cavefinish.spec(name)["glints"]))
     L.append("};")
     open(out, "w").write("\n".join(L) + "\n")
     print("wrote", out, len(ORES), "ores,", len(SECTIONS), "sections")

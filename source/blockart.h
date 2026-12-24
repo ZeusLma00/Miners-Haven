@@ -24,9 +24,9 @@ typedef struct {
     unsigned char pal[5][3];  // dark .. light
     unsigned char glow[3], glowHi[3];
     unsigned char anim;       // BWA_*
+    const char* rows[64];     // 64x64, wraps at the edges. Letters: tools/cavefinish.py
     unsigned char halo;       // how much light its still glow throws on the rock round it (%)
     unsigned char glints;     // sparkles wandering over it at once (up to GLINT_MAX in blockart.c)
-    const char* rows[64];     // 64x64, wraps at the edges. Letters: tools/cavefinish.py
 } BackWallArt;
 
 extern const OreArt ORE_ART[ORE_ART_COUNT];
