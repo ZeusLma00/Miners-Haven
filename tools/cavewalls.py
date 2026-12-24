@@ -2,6 +2,9 @@
 band (a new look after every boss). Imported by blockart_gen.py.
 Letters as in blockart_gen.py: 0-4 palette shades, a/A glow (animated in blockart.c)."""
 import math
+import random
+
+from cavefinish import haze
 
 T = 64
 
@@ -64,7 +67,7 @@ def noise(G, rnd, chars, n, on=None):
 
 def branch(G, rnd, x, y, a, n, c, split=0.12, turn=0.35, depth=0):
     for i in range(n):
-        G.set(int(x), int(y), c)
+        G.set(int(x), int(y), "b" if c == "a" and depth and i > n // 3 else c)
         a += rnd.uniform(-turn, turn)
         x += math.cos(a); y += math.sin(a)
         if depth < 3 and rnd.random() < split:
@@ -120,6 +123,7 @@ def bw_obsidian(G, rnd):
         dx = rnd.choice([1, -1])
         for i in range(rnd.randrange(30, 60)):
             G.set(x, y, "a" if i % 7 else "A")
+            if i % 4 < 3: G.set(x + 1, y, "b")
             x += dx if rnd.random() < 0.7 else 0; y += 1
 
 
@@ -215,6 +219,7 @@ def bw_permafrost(G, rnd):
     noise(G, rnd, "0123", 600)
     for _ in range(4):  # ammonite fossils
         cx, cy = rnd.randrange(T), rnd.randrange(T)
+        disc(G, cx + 0.7, cy + 0.7, 6.0, "0")
         disc(G, cx, cy, 5.5, "3")
         for i in range(70):
             a = i * 0.18; r = 0.6 + i * 0.07
@@ -237,7 +242,7 @@ def bw_lattice(G, rnd):
                 if i in (5, 9):
                     for s in (-1, 1):
                         for j in range(1, 5 - i // 5):
-                            G.set(int(x + math.cos(a + s * 1.05) * j), int(y + math.sin(a + s * 1.05) * j), "a")
+                            G.set(int(x + math.cos(a + s * 1.05) * j), int(y + math.sin(a + s * 1.05) * j), "a" if j < 3 else "b")
             G.set(int(cx + math.cos(a) * 14), int(cy + math.sin(a) * 14), "A")
         G.set(cx, cy, "A")
     for y in range(T):  # faint frost grid
@@ -288,11 +293,16 @@ def bw_roots(G, rnd):
             a += rnd.uniform(-0.3, 0.3); x += math.cos(a); y += math.sin(a) * 0.6
     noise(G, rnd, "1", 300, on=("2",))
     noise(G, rnd, "4", 120, on=("3",))
+    for y in range(T):          # the tops of the roots catch the light, bark lines run along them
+        for x in range(T):
+            if G.get(x, y) in "34" and G.get(x, y - 1) in "01" and (x * 5 + y * 3) % 7 < 4: G.set(x, y, "4")
+            elif G.get(x, y) == "2" and (x + y * 2) % 5 == 0: G.set(x, y, "1")
     for _ in range(5):  # glowing sap running along some roots
         x, y = rnd.randrange(T), rnd.randrange(T)
         for i in range(rnd.randrange(8, 20)):
             if G.get(x, y) in ("2", "3"):
                 G.set(x, y, "a" if i % 5 else "A")
+                if G.get(x, y + 1) in "123": G.set(x, y + 1, "b")
             x += 1; y += rnd.choice([0, 0, 1, -1])
 
 
@@ -308,7 +318,8 @@ def bw_glowcap(G, rnd):
                 w = int(r * math.sqrt(1 - (dy / r) ** 2)) if dy else r
                 G.rect(x - w, y - dy, w * 2 + 1, 1, "a")
             G.set(x - 1, y - r + 1, "A"); G.set(x + 1, y - 1, "A")
-            G.rect(x - r, y + 1, r * 2 + 1, 1, "0")
+            if r > 2: G.set(x, y - r + 1, "A"); G.set(x - 2, y - 1, "A")
+            for i in range(-r + 1, r): G.set(x + i, y + 1, "3" if i == 0 else "b" if (i + r) % 2 else "0")
 
 
 def bw_hive(G, rnd):
@@ -353,6 +364,7 @@ def bw_marrow(G, rnd):
         x, y = rnd.randrange(T), rnd.randrange(T)
         for i in range(rnd.randrange(18, 40)):
             G.set(x, y, "a")
+            if G.get(x - 1, y) not in "aA": G.set(x - 1, y, "b")
             x += rnd.choice([0, 1, -1]); y += 1
             if rnd.random() < 0.08:
                 G.set(x + 1, y, "A")
@@ -370,8 +382,12 @@ def bw_mycelweb(G, rnd):
             if abs(by - ay) > T / 2: by += T if by < ay else -T
             mx, my = (ax + bx) / 2 + rnd.uniform(-4, 4), (ay + by) / 2 + rnd.uniform(-4, 4)
             line(G, ax, ay, mx, my, "a"); line(G, mx, my, bx, by, "a")
+            for q in (0.42, 0.5, 0.58): G.set(int(round(mx + (bx - ax) * (q - 0.5))), int(round(my + (by - ay) * (q - 0.5))), "b")
     for (x, y) in nodes:
-        disc(G, x, y, 2.2, "A")
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                m = dx * dx + dy * dy
+                if m <= 5: G.set(x + dx, y + dy, "A" if m <= 2 and dx + dy < 2 else "b" if m >= 4 and dx + dy > 0 else "a")
 
 
 # ----------------------------------------------------------- Celestial World
@@ -405,9 +421,9 @@ def bw_comets(G, rnd):
         x, y = rnd.randrange(T), rnd.randrange(T)
         L = rnd.randrange(10, 22)
         for i in range(L):
-            G.set(x - i, y + i // 2, "a" if i < L * 0.6 else "3")
-            if i < 3:
-                G.set(x - i, y + i // 2 + 1, "a")
+            G.set(x - i, y + i // 2, "a" if i < L * 0.45 else "b" if i < L * 0.7 else "z")
+            if i < 4:
+                G.set(x - i, y + i // 2 + 1, "a" if i < 2 else "b")
         G.set(x, y, "A"); G.set(x + 1, y, "A")
     noise(G, rnd, "a", 18, on=("0", "1"))
 
@@ -441,6 +457,7 @@ def bw_constellations(G, rnd):
     G.rect(0, 0, T, T, "0")
     noise(G, rnd, "1", 400)
     noise(G, rnd, "2", 80)
+    haze(G, random.Random(6), 0.2, "nn1op")
     for _ in range(5):
         pts = [(rnd.randrange(T), rnd.randrange(T))]
         for _ in range(rnd.randrange(3, 6)):
@@ -449,7 +466,7 @@ def bw_constellations(G, rnd):
         for (ax, ay), (bx, by) in zip(pts, pts[1:]):
             line(G, ax, ay, bx, by, "3", every=2)
         for (x, y) in pts:
-            G.set(x, y, "A"); G.set(x + 1, y, "a"); G.set(x - 1, y, "a"); G.set(x, y + 1, "a"); G.set(x, y - 1, "a")
+            G.set(x, y, "A"); G.set(x + 1, y, "b"); G.set(x - 1, y, "a"); G.set(x, y + 1, "b"); G.set(x, y - 1, "a")
     noise(G, rnd, "a", 30, on=("0", "1"))
 
 
@@ -473,9 +490,14 @@ def bw_reef(G, rnd):
         for x in range(T):
             if G.get(x, y) == "3" and G.get(x - 1, y) not in ("3", "4"):
                 G.set(x, y, "4")
+                if G.get(x + 1, y) in "012": G.set(x + 1, y, "2")
+    for y in range(T):          # the ends of the branches catch the light
+        for x in range(T):
+            if G.get(x, y) in ("3", "4") and G.get(x, y - 1) in "012" and G.get(x - 1, y - 1) in "012" and G.get(x + 1, y - 1) in "012":
+                G.set(x, y, "y"); G.set(x, y - 1, "z")
     for _ in range(40):  # glowing polyps on the tips
         x, y = rnd.randrange(T), rnd.randrange(T)
-        if G.get(x, y) in ("3", "4"):
+        if G.get(x, y) in ("3", "4", "y"):
             G.set(x, y, rnd.choice("aaA"))
 
 
@@ -493,9 +515,9 @@ def bw_eclipse(G, rnd):
                 elif d < r + 1:
                     G.set(x, y, "A")
                 elif d < corona:
-                    G.set(x, y, "a" if d < r + 2.2 else "3")
+                    G.set(x, y, "a" if d < r + 1.9 else "b" if d < r + 2.7 else "y")
                 elif d < corona + 1.5:
-                    G.set(x, y, "2")
+                    G.set(x, y, "z")
     noise(G, rnd, "2", 40, on=("0", "1"))
 
 
@@ -508,11 +530,11 @@ def bw_quasar(G, rnd):
             for i in range(30):
                 for w in (-1, 0, 1):
                     G.set(int(cx + math.cos(a) * i - math.sin(a) * w * (1 + i / 15)),
-                          int(cy + math.sin(a) * i + math.cos(a) * w * (1 + i / 15)), "a" if w == 0 else "3")
+                          int(cy + math.sin(a) * i + math.cos(a) * w * (1 + i / 15)), "a" if w == 0 and i < 22 else "b" if w == 0 else "y" if i < 16 else "z")
         disc(G, cx, cy, 2.5, "A")
         for i in range(80):  # accretion disc
             a = i * 0.08; r = 5 + 2 * math.sin(i)
-            G.set(int(cx + math.cos(a) * r * 1.6), int(cy + math.sin(a) * r * 0.6), "4")
+            G.set(int(cx + math.cos(a) * r * 1.6), int(cy + math.sin(a) * r * 0.6), "y" if i % 3 else "4")
     noise(G, rnd, "a", 16, on=("0", "1"))
 
 
@@ -527,7 +549,7 @@ def bw_horizon(G, rnd):
             elif d < 7.2:
                 G.set(x, y, "A")
             else:
-                G.set(x, y, "a" if v > 0.92 and d < 26 else "4" if v > 0.6 else "3" if v > 0.1 else "2" if v > -0.5 else "1")
+                G.set(x, y, "a" if v > 0.92 and d < 26 else "b" if v > 0.86 and d < 20 else "y" if v > 0.78 and d < 30 else "4" if v > 0.6 else "3" if v > 0.1 else "2" if v > -0.5 else "1")
     noise(G, rnd, "0", 300, on=("1", "2"))
     noise(G, rnd, "a", 20, on=("1", "2"))
 
@@ -743,7 +765,7 @@ def bw_fincrimson(G, rnd):        # a black throne hall: pointed windows of burn
                     hw = w * math.sin(math.pi * min(1, (t * 0.86 + 0.14))) ** 0.8 * (1 - t * 0.45)
                     q = abs(x + 0.5 - mid)
                     if q < hw * 0.55 * (1 - (t / 0.66) ** 2): G.set(x, y, "A")
-                    elif q < hw and G.get(x, y) != "A": G.set(x, y, "a")
+                    elif q < hw and G.get(x, y) != "A" and (q < hw - 1.1 or G.get(x, y) != "a"): G.set(x, y, "a" if q < hw - 1.1 else "b")
     for x in range(T):            # pillars where the tiles meet, with spikes and ember slits
         dx = min(x + 0.5, T - x - 0.5)
         if dx < 7:

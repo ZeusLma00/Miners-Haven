@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| V1.8.3: refresh of all 45 cave types (walls, animations, glints) | claude | `claude/project-thread-rhr8be` | `blockart.c`, `blockart_data.c`, `wall3d.c`, `tools/cavefinish.py`, `tools/cavewalls.py`, `tools/blockart_gen.py` | Dec 24 |
 
 ## Up next (unclaimed)
 

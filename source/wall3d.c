@@ -30,7 +30,7 @@ static float hashf(unsigned n) { return (float)(hash32(n) % 10000u) / 10000.0f; 
 //  Per-section look
 // ---------------------------------------------------------------------------
 enum { W_NONE, W_BREATHE, W_FLOW, W_HEART, W_SHIMMER };          // how the glow moves
-enum { P_NONE, P_DUST, P_DRIP, P_EMBER, P_SPORE, P_SNOW, P_BUBBLE };   // what floats in the air
+enum { P_NONE, P_DUST, P_DRIP, P_EMBER, P_SPORE, P_SNOW, P_BUBBLE, P_STAR };   // what floats in the air
 
 typedef struct {
     unsigned char wave;
@@ -55,19 +55,19 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
     // Crystal Caverns: the crystals glint, a cool glow breathes
     [SEC_CRYSTAL]   = { W_BREATHE, 4.0f, 0, 0.16f, { 0.04f, 0.07f, 0.16f }, { 0.08f, 0.02f, 0.12f },
                         14, { 0.9f, 1.6f, 1.9f }, { 1.6f, 1.0f, 1.9f }, 0.30f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_STAR, 5, { 0.8f, 1.5f, 1.8f }, { 1.4f, 1.0f, 1.8f }, 0.060f },
     // Magma Depths: glowing magma flows out along the tunnel, embers rise
     [SEC_MAGMA]     = { W_FLOW, 3.2f, 9.0f, 0.34f, { 0.26f, 0.09f, 0.0f }, { 0 },
-                        0, { 0 }, { 0 }, 0,
+                        3, { 1.9f, 1.1f, 0.4f }, { 1.9f, 1.5f, 0.7f }, 0.16f,
                         P_EMBER, 12, { 1.8f, 0.8f, 0.2f }, { 1.9f, 1.2f, 0.3f }, 0.075f },
     // Crimson Depths: the red veins beat like a heart, a few red embers
     [SEC_CRIMSON]   = { W_HEART, 1.45f, 30.0f, 0.30f, { 0.22f, 0.02f, 0.03f }, { 0 },
-                        0, { 0 }, { 0 }, 0,
+                        3, { 1.9f, 0.6f, 0.6f }, { 1.7f, 0.3f, 0.4f }, 0.16f,
                         P_EMBER, 7, { 1.9f, 0.35f, 0.3f }, { 1.6f, 0.2f, 0.25f }, 0.06f },
     // The Void: the stars in the rock twinkle, a violet glow breathes
     [SEC_VOID]      = { W_BREATHE, 5.5f, 0, 0.14f, { 0.10f, 0.02f, 0.16f }, { 0.02f, 0.02f, 0.08f },
                         16, { 1.7f, 1.7f, 1.9f }, { 1.5f, 1.0f, 1.9f }, 0.22f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_STAR, 6, { 1.5f, 1.0f, 1.9f }, { 1.0f, 0.7f, 1.6f }, 0.060f },
     // Frozen Deep: a frosty shimmer sweeps the ice, snow drifts down
     [SEC_FROST]     = { W_SHIMMER, 3.5f, 11.0f, 0.30f, { 0.06f, 0.12f, 0.18f }, { 0 },
                         5, { 1.4f, 1.7f, 1.9f }, { 1.6f, 1.8f, 1.9f }, 0.2f,
@@ -75,23 +75,23 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
     // Glacier Heart: a brighter shimmer through the deep ice, ice glints
     [SEC_GLACIER]   = { W_SHIMMER, 2.8f, 9.0f, 0.42f, { 0.05f, 0.16f, 0.20f }, { 0 },
                         10, { 1.0f, 1.8f, 1.9f }, { 1.5f, 1.9f, 1.9f }, 0.26f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_SNOW, 5, { 1.3f, 1.6f, 1.8f }, { 1.0f, 1.4f, 1.7f }, 0.045f },
     // Fungal Hollows: bioluminescent breathing, glowing spores drift up
     [SEC_FUNGAL]    = { W_BREATHE, 4.5f, 0, 0.16f, { 0.05f, 0.15f, 0.06f }, { 0.12f, 0.04f, 0.10f },
-                        0, { 0 }, { 0 }, 0,
+                        3, { 1.2f, 1.9f, 1.0f }, { 1.9f, 1.4f, 1.7f }, 0.15f,
                         P_SPORE, 12, { 0.8f, 1.8f, 0.7f }, { 1.8f, 0.9f, 1.6f }, 0.07f },
     // Toxic Bloom: toxic green ooze flows, bubbles rise and pop
     [SEC_TOXIC]     = { W_FLOW, 4.5f, 12.0f, 0.24f, { 0.07f, 0.22f, 0.02f }, { 0 },
-                        0, { 0 }, { 0 }, 0,
+                        4, { 1.2f, 1.9f, 0.6f }, { 1.6f, 1.9f, 0.8f }, 0.16f,
                         P_BUBBLE, 10, { 0.9f, 1.9f, 0.5f }, { 1.2f, 1.9f, 0.4f }, 0.08f },
     // Celestial Rift: the starfield twinkles, the nebula drifts blue <-> violet
     [SEC_RIFT]      = { W_BREATHE, 6.0f, 0, 0.12f, { 0.03f, 0.06f, 0.16f }, { 0.10f, 0.03f, 0.14f },
                         16, { 1.8f, 1.8f, 1.9f }, { 1.3f, 1.5f, 1.9f }, 0.22f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_STAR, 7, { 1.6f, 1.6f, 1.9f }, { 1.3f, 1.0f, 1.9f }, 0.060f },
     // Starforge: a golden forge shimmer runs over the walls, golden sparks glint
     [SEC_STARFORGE] = { W_SHIMMER, 2.6f, 10.0f, 0.36f, { 0.22f, 0.15f, 0.04f }, { 0 },
                         12, { 1.9f, 1.6f, 0.8f }, { 1.6f, 1.2f, 1.9f }, 0.24f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_STAR, 6, { 1.9f, 1.5f, 0.6f }, { 1.6f, 1.2f, 1.9f }, 0.060f },
     // ---- Crimson World's new cave types ----
     // Ashen Gate: smouldering ash, embers drift up out of the cinders
     [SEC_ASHEN]     = { W_BREATHE, 3.5f, 0, 0.12f, { 0.10f, 0.04f, 0.0f }, { 0 },
@@ -99,15 +99,15 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
                         P_EMBER, 10, { 1.9f, 0.7f, 0.2f }, { 1.7f, 0.5f, 0.15f }, 0.06f },
     // Bloodstone Hollow: blood seeps through the mortar in slow waves
     [SEC_BLOODSTONE] = { W_FLOW, 5.0f, 14.0f, 0.26f, { 0.20f, 0.01f, 0.02f }, { 0 },
-                        0, { 0 }, { 0 }, 0,
+                        4, { 1.9f, 0.7f, 0.6f }, { 1.9f, 1.0f, 0.9f }, 0.17f,
                         P_DRIP, 6, { 1.4f, 0.2f, 0.25f }, { 1.2f, 0.1f, 0.15f }, 0.05f },
     // Obsidian Fault: magenta light flickers along the faults, glassy glints
     [SEC_OBSIDIAN]  = { W_SHIMMER, 2.4f, 8.0f, 0.30f, { 0.14f, 0.02f, 0.12f }, { 0 },
                         12, { 1.9f, 0.9f, 1.8f }, { 1.6f, 1.6f, 1.9f }, 0.22f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_EMBER, 5, { 1.7f, 0.6f, 1.4f }, { 1.2f, 0.5f, 1.5f }, 0.045f },
     // Hellforge Core: the cracks between the crust plates churn with molten light
     [SEC_HELLFORGE] = { W_FLOW, 2.6f, 7.0f, 0.40f, { 0.30f, 0.12f, 0.0f }, { 0 },
-                        0, { 0 }, { 0 }, 0,
+                        3, { 1.9f, 1.3f, 0.5f }, { 1.9f, 1.7f, 0.9f }, 0.18f,
                         P_EMBER, 16, { 1.9f, 0.9f, 0.2f }, { 1.9f, 1.4f, 0.4f }, 0.08f },
     // ---- Frost World ----
     // Snowdrift Grotto: soft snow falling, frost sparkles
@@ -125,7 +125,7 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
     // Aurora Vault: green and violet light ripples across the ice
     [SEC_AURORA]    = { W_SHIMMER, 5.0f, 16.0f, 0.36f, { 0.02f, 0.18f, 0.10f }, { 0.10f, 0.04f, 0.16f },
                         6, { 1.2f, 1.9f, 1.5f }, { 1.6f, 1.2f, 1.9f }, 0.2f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_SNOW, 6, { 0.7f, 1.7f, 1.2f }, { 1.4f, 1.0f, 1.8f }, 0.050f },
     // Permafrost Tomb: a slow frozen pulse, dust in the air
     [SEC_PERMAFROST] = { W_BREATHE, 7.0f, 0, 0.12f, { 0.04f, 0.08f, 0.12f }, { 0 },
                         4, { 1.4f, 1.7f, 1.9f }, { 1.7f, 1.8f, 1.9f }, 0.16f,
@@ -141,15 +141,15 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
                         P_SPORE, 8, { 1.2f, 1.6f, 0.8f }, { 1.4f, 1.8f, 1.0f }, 0.05f },
     // Spore Caverns: the pods breathe, golden spores puff out
     [SEC_SPORE]     = { W_BREATHE, 3.0f, 0, 0.18f, { 0.14f, 0.08f, 0.02f }, { 0.06f, 0.02f, 0.06f },
-                        0, { 0 }, { 0 }, 0,
+                        3, { 1.9f, 1.6f, 0.8f }, { 1.9f, 1.3f, 1.5f }, 0.15f,
                         P_SPORE, 16, { 1.9f, 1.4f, 0.5f }, { 1.9f, 1.7f, 0.8f }, 0.07f },
     // Rootwood Tangle: sap glows through the roots, dust sifts down
     [SEC_ROOTWOOD]  = { W_FLOW, 5.5f, 13.0f, 0.18f, { 0.14f, 0.10f, 0.02f }, { 0 },
-                        0, { 0 }, { 0 }, 0,
+                        4, { 1.9f, 1.6f, 0.6f }, { 1.9f, 1.8f, 1.0f }, 0.15f,
                         P_DUST, 8, { 0.8f, 0.65f, 0.4f }, { 0.7f, 0.55f, 0.35f }, 0.05f },
     // Glowcap Grotto: blue bioluminescence breathes, blue spores rise
     [SEC_GLOWCAP]   = { W_BREATHE, 4.0f, 0, 0.18f, { 0.02f, 0.07f, 0.18f }, { 0.04f, 0.02f, 0.10f },
-                        0, { 0 }, { 0 }, 0,
+                        4, { 0.9f, 1.5f, 1.9f }, { 1.4f, 1.8f, 1.9f }, 0.16f,
                         P_SPORE, 12, { 0.6f, 1.2f, 1.9f }, { 0.9f, 1.6f, 1.9f }, 0.065f },
     // Hive Chambers: honey oozes, amber glints
     [SEC_HIVE]      = { W_FLOW, 6.0f, 15.0f, 0.20f, { 0.16f, 0.09f, 0.0f }, { 0 },
@@ -161,7 +161,7 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
                         P_DUST, 6, { 0.8f, 0.8f, 0.7f }, { 0.7f, 0.7f, 0.6f }, 0.045f },
     // Rot Marrow: the ribs beat like a heart, purple motes
     [SEC_MARROW]    = { W_HEART, 1.2f, 26.0f, 0.30f, { 0.16f, 0.03f, 0.16f }, { 0 },
-                        0, { 0 }, { 0 }, 0,
+                        3, { 1.9f, 1.0f, 1.9f }, { 1.7f, 0.7f, 1.8f }, 0.15f,
                         P_SPORE, 10, { 1.6f, 0.6f, 1.8f }, { 1.9f, 0.9f, 1.9f }, 0.06f },
     // Mother Mycelium: light pulses along the threads, glowing spores everywhere
     [SEC_MOTHER]    = { W_FLOW, 2.8f, 10.0f, 0.26f, { 0.10f, 0.16f, 0.12f }, { 0 },
@@ -175,11 +175,11 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
     // Comet Trail: streaks of light race down the tunnel
     [SEC_COMET]     = { W_SHIMMER, 1.6f, 14.0f, 0.36f, { 0.06f, 0.12f, 0.20f }, { 0 },
                         12, { 1.4f, 1.8f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.2f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_STAR, 5, { 1.2f, 1.7f, 1.9f }, { 1.8f, 1.8f, 1.9f }, 0.060f },
     // Prism Spire: rainbow light sweeps over the facets
     [SEC_PRISM]     = { W_SHIMMER, 3.0f, 10.0f, 0.34f, { 0.16f, 0.06f, 0.14f }, { 0.04f, 0.14f, 0.18f },
                         14, { 1.9f, 1.2f, 1.7f }, { 1.2f, 1.8f, 1.9f }, 0.22f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_STAR, 6, { 1.9f, 1.1f, 1.6f }, { 1.0f, 1.7f, 1.9f }, 0.060f },
     // Gravity Well: a slow violet pulse, motes spiral (drift) about
     [SEC_GRAVITY]   = { W_HEART, 2.4f, 40.0f, 0.24f, { 0.10f, 0.05f, 0.18f }, { 0 },
                         8, { 1.6f, 1.2f, 1.9f }, { 1.9f, 1.7f, 1.9f }, 0.18f,
@@ -187,7 +187,7 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
     // Constellation Vault: the stars twinkle
     [SEC_CONSTELLATION] = { W_BREATHE, 7.0f, 0, 0.10f, { 0.03f, 0.04f, 0.10f }, { 0 },
                         16, { 1.8f, 1.8f, 1.9f }, { 1.9f, 1.8f, 1.5f }, 0.2f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_STAR, 7, { 1.7f, 1.7f, 1.9f }, { 1.9f, 1.8f, 1.4f }, 0.060f },
     // Solar Furnace: golden plasma churns, sparks rise
     [SEC_SOLAR]     = { W_FLOW, 2.2f, 8.0f, 0.36f, { 0.26f, 0.18f, 0.04f }, { 0 },
                         6, { 1.9f, 1.8f, 1.2f }, { 1.9f, 1.9f, 1.6f }, 0.2f,
@@ -199,11 +199,11 @@ static const WallAnim ANIM[NUM_SECTIONS] = {
     // Eclipse Chamber: coronas flare in a slow beat
     [SEC_ECLIPSE]   = { W_HEART, 3.0f, 60.0f, 0.22f, { 0.18f, 0.10f, 0.02f }, { 0 },
                         6, { 1.9f, 1.4f, 0.6f }, { 1.9f, 1.8f, 1.4f }, 0.2f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_EMBER, 5, { 1.9f, 1.4f, 0.6f }, { 1.9f, 1.8f, 1.4f }, 0.050f },
     // Quasar Core: blue-white jets flicker, starlight glints
     [SEC_QUASAR]    = { W_SHIMMER, 1.8f, 7.0f, 0.40f, { 0.08f, 0.14f, 0.24f }, { 0 },
                         16, { 1.6f, 1.8f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.22f,
-                        P_NONE, 0, { 0 }, { 0 }, 0 },
+                        P_STAR, 6, { 1.4f, 1.7f, 1.9f }, { 1.9f, 1.9f, 1.9f }, 0.060f },
     // Event Horizon: light bends and swirls inward, orange embers fall in
     [SEC_HORIZON]   = { W_FLOW, 3.6f, 18.0f, 0.30f, { 0.20f, 0.08f, 0.02f }, { 0.04f, 0.02f, 0.10f },
                         8, { 1.9f, 1.3f, 0.6f }, { 1.9f, 1.8f, 1.3f }, 0.18f,
@@ -351,8 +351,9 @@ int wall3dMotes(int frame, const float eye[3], float fwdX, float fwdZ,
             float fade;
             if (!moteSeen(x, z, eye, fwdX, fwdZ, &fade)) continue;
             if (!open(cx, cy, z)) continue;
-            float env = tsin(age * 0.5f);              // 0 -> 1 -> 0
-            env = env * env * env * fade;
+            float env = tsin(age * 0.5f);              // 0 -> 1 -> 0, with a quick second flash as it goes out
+            env = env * env * env + (age > 0.74f && age < 0.9f ? 0.35f * tsin((age - 0.74f) * 3.125f) : 0.0f);
+            env *= fade;
             if (env < 0.12f) continue;
             put(&out[n++], x, y, z, a->glintSize * env, (h & 64) ? a->glintCol : a->glintCol2, 0.6f + 0.5f * env, MT_SPARK);
         }
@@ -362,7 +363,7 @@ int wall3dMotes(int frame, const float eye[3], float fwdX, float fwdZ,
         int np = (int)pq + (hashf(base * 5u + 2u) < pq - (int)pq ? 1 : 0);
         for (int j = 0; j < np && n < WALL3D_MAX_MOTES; j++) {
             unsigned salt = base * 131u + 5000u + (unsigned)j * 131u;
-            static const int LIFE[] = { 0, 260, 80, 170, 320, 280, 150 };
+            static const int LIFE[] = { 0, 260, 80, 170, 320, 280, 150, 300 };
             int per = LIFE[a->part] + (int)(hash32(salt + 1) % 40u);
             int tt = frame + (int)(hash32(salt + 2) % (unsigned)per);
             unsigned cyc = (unsigned)(tt / per);
@@ -383,6 +384,13 @@ int wall3dMotes(int frame, const float eye[3], float fwdX, float fwdZ,
                 break;
             case P_EMBER:  y = 0.1f + age * 2.8f; x += 0.25f * tsin(age * 1.5f + r4); size *= 0.75f + 0.25f * tsin(age * 7.0f + r4); break;
             case P_SPORE:  y = 0.3f + age * 2.4f; x += 0.4f * tsin(age * 1.2f + r4); z += 0.3f * tsin(age * 0.9f + r4 + 0.3f); break;
+            case P_STAR: {                             // stardust: hangs in the air, twinkling
+                float tw = 0.5f + 0.5f * tsin(age * 5.0f + r4);
+                y = 0.5f + r4 * (CEIL_Y - 1.0f) + 0.25f * tsin(age * 0.5f + r1);
+                x += 0.2f * tsin(age * 0.8f + r2);
+                size *= 0.55f + 0.9f * tw * tw;
+                break;
+            }
             default:       y = 0.05f + age * 1.6f; size *= 0.5f + age; if (age > 0.94f) size *= 1.6f; break;   // bubble (pops at the top)
             }
             if (y < 0.02f || y > CEIL_Y - 0.02f) continue;
@@ -391,7 +399,7 @@ int wall3dMotes(int frame, const float eye[3], float fwdX, float fwdZ,
             if (!open(x, y, z)) continue;              // not inside an ore block
             size *= fade * vf;
             if (size < 0.012f) continue;
-            put(&out[n++], x, y, z, size, (h & 128) ? a->partCol : a->partCol2, 1.0f, MT_DOT);
+            put(&out[n++], x, y, z, a->part == P_STAR ? size * 2.2f : size, (h & 128) ? a->partCol : a->partCol2, 1.0f, a->part == P_STAR ? MT_SPARK : MT_DOT);
         }
     }
     return n;

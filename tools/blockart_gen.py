@@ -12,13 +12,16 @@ the ore's host rock color and its accent color):
   m host rock   n host rock dark   o host rock light   k very dark
   b ore color   d ore dark   x ore darkest   l ore light   h ore highlight
   a accent      A accent light
-Back wall letters: 0-4 dark..light shades of the section palette, a/A glow.
+Back wall letters: 0-4 dark..light shades of the section palette, a/A glow
+(cavefinish.py adds half shades and more, its top says which).
 Back walls are 64x64 and wrap at the edges; each dug-out cell shows the
 16x16 piece under it, so the wall flows across neighboring cells.
 """
 import math
 import random
 import sys
+
+import cavefinish
 
 N = 15  # ore texture size (blocks are 16 px with a 1 px gap)
 T = 64  # back wall size: each dug-out cell shows one 16x16 piece of it
@@ -591,12 +594,14 @@ class Tile(Grid):
                 self.set(xx, yy, c)
 
 
-def walk(G, rnd, x, y, n, c, wiggle=0.35, dx=0, dy=1, side=None):
+def walk(G, rnd, x, y, n, c, wiggle=0.35, dx=0, dy=1, side=None, under=None):
     """A wandering 1px line (roots, cracks, veins, threads)."""
     for i in range(n):
         G.set(x, y, c)
         if side:
             G.set(x + 1, y, side)
+        if under and i % 5 < 3 and G.get(x, y + 1) not in "aA":
+            G.set(x, y + 1, under)
         if rnd.random() < wiggle:
             if dy:
                 x += rnd.choice([-1, 1])
@@ -656,19 +661,19 @@ def bw_bricks(G, rnd):
             G.set(x + rnd.randrange(-2, 3), y + rnd.randrange(0, 2), "a")
 
 
+CRYSTALS = (("....A....", "...Aab...", "...aab..A", ".A.aab.Ab", "Aabaab.ab", "aabaabAab", "aabaabaab", "0abaabab0", ".0000000."),
+            ("..A......", ".Aab..A..", ".aab.Aab.", ".aab.aab.", "AaabAaabA", "aaabaaabb", ".aababab.", "000000000"))
+
+
 def bw_crystal(G, rnd):
     G.rect(0, 0, T, T, "1")
     noise_fill(G, rnd, "02", 500)
     for _ in range(10):  # rock lumps
         x, y = rnd.randrange(T), rnd.randrange(T)
         G.rect(x, y, rnd.randrange(4, 9), rnd.randrange(2, 4), "2"); G.rect(x, y, 4, 1, "3")
-    for _ in range(5):  # crystal clusters
+    for k in range(5):  # crystal clusters
         x, y = rnd.randrange(T), rnd.randrange(T)
-        for dx, h in ((-2, 3), (0, 6), (2, 4), (4, 2)):
-            for i in range(h):
-                G.set(x + dx, y - i, "a" if i < h - 1 else "A")
-            G.set(x + dx + 1, y - h + 2, "4")
-        G.rect(x - 3, y + 1, 9, 1, "0")
+        cavefinish.sprite(G, x + 1, y + 1, CRYSTALS[k % 2])
     noise_fill(G, rnd, "A", 10)
 
 
@@ -684,7 +689,7 @@ def bw_basalt(G, rnd):
             y += rnd.randrange(8, 16)
         x += w
     for _ in range(3):  # glowing cracks
-        walk(G, rnd, rnd.randrange(T), rnd.randrange(T), rnd.randrange(14, 30), "a", 0.45, side=None)
+        walk(G, rnd, rnd.randrange(T), rnd.randrange(T), rnd.randrange(14, 30), "a", 0.45, side="b")
     noise_fill(G, rnd, "A", 14)
 
 
@@ -692,11 +697,11 @@ def bw_veins(G, rnd):
     G.rect(0, 0, T, T, "1")
     noise_fill(G, rnd, "023", 420)
     for _ in range(5):
-        x, y = walk(G, rnd, rnd.randrange(T), rnd.randrange(T), rnd.randrange(20, 40), "a", 0.4, dx=1, dy=0)
-        walk(G, rnd, x, y, 8, "a", 0.4)
+        x, y = walk(G, rnd, rnd.randrange(T), rnd.randrange(T), rnd.randrange(20, 40), "a", 0.4, dx=1, dy=0, under="b")
+        walk(G, rnd, x, y, 8, "a", 0.4, side="b")
     for _ in range(4):  # blisters
         x, y = rnd.randrange(T), rnd.randrange(T)
-        G.rect(x, y, 3, 3, "4"); G.set(x + 1, y + 1, "A"); G.rect(x, y + 3, 3, 1, "0")
+        cavefinish.sprite(G, x + 1, y + 4, (".343.", "34r43", "4rA41", "34421", ".110."))
 
 
 def bw_void(G, rnd):
@@ -708,6 +713,9 @@ def bw_void(G, rnd):
             a = i * 0.25
             r = 1 + i * 0.22
             G.set(int(cx + r * math.cos(a)), int(cy + r * math.sin(a)), "3" if i % 4 else "4")
+            G.set(int(cx - r * math.cos(a)), int(cy - r * math.sin(a)), "z" if i < 30 else "2")
+        G.set(cx, cy, "y")
+    cavefinish.haze(G, random.Random(78), 0.25)
     noise_fill(G, rnd, "a", 14)
     noise_fill(G, rnd, "A", 6)
 
@@ -759,7 +767,7 @@ def bw_mycel(G, rnd):
         walk(G, rnd, rnd.randrange(T), rnd.randrange(T), rnd.randrange(12, 30), "a", 0.5)
     for _ in range(7):  # little mushrooms
         x, y = rnd.randrange(T), rnd.randrange(T)
-        G.rect(x - 1, y, 3, 1, "A"); G.set(x, y - 1, "A"); G.set(x, y + 1, "4"); G.set(x, y + 2, "4")
+        cavefinish.sprite(G, x, y + 3, (".AAb.", "AAAAb", "b0r0b", "..43.", ".043."))
 
 
 def bw_glowshroom(G, rnd):
@@ -775,13 +783,14 @@ def bw_glowshroom(G, rnd):
                 x += rnd.choice([-1, 1])
     for _ in range(4):  # glowing toadstools
         x, y = rnd.randrange(T), rnd.randrange(T)
-        G.rect(x - 2, y, 5, 1, "a"); G.rect(x - 1, y - 1, 3, 1, "A"); G.set(x, y + 1, "4"); G.set(x, y + 2, "4")
+        cavefinish.sprite(G, x, y + 3, ("..AAa..", ".AaaAa.", "aaAaaab", "bbbbbbb", "..r3...", "..43...", ".0430.."))
     noise_fill(G, rnd, "A", 24)
 
 
 def bw_starsky(G, rnd):
     G.rect(0, 0, T, T, "1")
     noise_fill(G, rnd, "02", 200)
+    cavefinish.haze(G, random.Random(77))
     for _ in range(4):  # nebula haze
         x, y = rnd.randrange(T), rnd.randrange(T)
         for i in range(40):
@@ -850,6 +859,7 @@ def make_backwalls():
         if name in EXTRAS:
             EXTRAS[name](G, random.Random(seed + 7))
         cavewalls.add_details(G, name, random.Random(seed + 13))   # small moving details (blockart.c FMODE)
+        cavefinish.finish(G, name, random.Random(seed + 29))       # light and shade (V1.8.3)
         out.append(G.rows())
     return out
 
@@ -879,7 +889,8 @@ def main():
     walls = make_backwalls()
     for (name, pal, a, A, painter, seed, anim), rows in zip(SECTIONS, walls):
         L.append("    { // %s" % name)
-        L.append('      "%s", { %s }, %s, %s, %s, {' % (name, ", ".join(c_rgb(p) for p in pal), c_rgb(a), c_rgb(A), anim))
+        L.append('      "%s", { %s }, %s, %s, %s, %d, %d, {' % (name, ", ".join(c_rgb(p) for p in pal), c_rgb(a), c_rgb(A), anim,
+                                                                 cavefinish.spec(name)["halo"], cavefinish.spec(name)["glints"]))
         for r in rows:
             L.append('        "%s",' % r)
         L.append("    } },")
