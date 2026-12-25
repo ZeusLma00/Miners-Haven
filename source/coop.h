@@ -13,7 +13,8 @@
 //   - Block health is synced as a FRACTION of full health, and each console
 //     turns its own damage into that fraction using its own block health. So
 //     every player keeps their own backpack, upgrades, pickaxe, pets, money
-//     and rebirths, and each one's progress really counts.
+//     and rebirths, and each one's progress really counts. All of it is saved
+//     on the HOST's console, the guests' miners too (coopsave.h).
 //   - Only the player who breaks a block gets its ore (with their own lucky
 //     drops, chests and perks). A full backpack still lets you
 //     hit blocks to help ("Assist"), you just don't get the ore.
@@ -48,10 +49,13 @@
 // ---------------------------------------------------------------------------
 void coopTick(void);                       // once per frame (after hidScanInput)
 void coopExit(void);                       // at shutdown
-// Title-menu flow: the lobby runs on the title screen. When the host starts
-// the game, coopTakeStart() turns true once: main.c loads the co-op save file, then
-// calls coopBegin(). coopTakeEnded() turns true once when a co-op game ends
-// (host left, everyone else left, or you left): main.c saves and goes back to the title.
+// Title-menu flow: the lobby (Host / Join) runs on the title screen. Host: coopTakeHostPick() turns
+// true once, main.c shows the co-op saves, loads the picked one and calls coopHostGame(). Join: no save,
+// the host sends your miner (coopsave.h: the whole co-op game is saved on the host's 3DS). When the host
+// starts the game, coopTakeStart() turns true once: main.c calls coopBegin(). coopTakeEnded() turns true
+// once when a co-op game ends (host left, everyone else left, or you left): main.c goes back to the title.
+bool coopTakeHostPick(void);
+void coopHostGame(void);
 bool coopTakeStart(void);
 void coopBegin(void);
 bool coopTakeEnded(void);
@@ -253,8 +257,6 @@ void      mhcPetTake(int pet, int xp);            // traded to you, with its XP
 void      mhcDrawPet(int pet, float cx, float cy);// pet sprite centered at (cx, cy) on the bottom screen
 long long mhcTapRefHp(void);                   // health of the block mhcTapFrac is measured against
 u32       mhcTapFrac(void);                      // one tap on this floor's commonest ore, as a fraction
-void      mhcSoloSave(void);                     // guest joining: remember own world + floor
-void      mhcSoloRestore(void);                  // session over: back to own world + floor
 int       mhcCave(void);
 const char* mhcCaveName(int c);
 void mhcSwitchCaveFor(int cave, const char* who);         // host: a guest picked this world: switch + to the plaza

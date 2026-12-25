@@ -38,7 +38,7 @@ void titleDrawFadeIn(int w);
 // ---- Save picker (3D beta, unlimited saves since V1.2.0). The bottom screen
 // shows a scrolling list: a "New Game" card, then one card per save (most
 // recent first); the top screen's sky switches to the highlighted save's world.
-// Play shows the single-player list, Co-op the co-op list (main.c fills it:
+// Play shows the single-player list, hosting a co-op game the co-op list (main.c fills it:
 // titlePickerCoop() says which). Call titleSetSlots() after titleStart() (and
 // again after a delete/copy). Without it, A goes straight into the game.
 typedef struct {
@@ -67,10 +67,11 @@ enum { TSA_NONE, TSA_DELETE, TSA_COPY };
 int  titleSlotAction(int* idA, int* unused);    // DELETE / COPY save id a (in the list titlePickerCoop() shows)
 void titleNote(const char* s, bool ok);         // a short note under the cards: how that went
 int  titleChosenSlot(void);   // -1 until a single-player save is picked (0 = new game, else its id)
-int  titleChosenCoop(void);   // -1, or once after a co-op save is picked (0 = new): main loads it + opens the lobby
+enum { TITLE_COOP_BACK = -2, TITLE_COOP_NONE = -1 };
+int  titleChosenCoop(void);   // once after a co-op save is picked (its id, 0 = new): main loads it + hosts; once TITLE_COOP_BACK after B; else TITLE_COOP_NONE
 
 // ---- Title menu (between "Press A" and the slot picker) ----
-// Play -> slot picker, Co-op -> main.c shows the co-op lobby (titleInCoop()),
+// Play -> slot picker, Co-op -> main.c shows the co-op lobby (titleInCoop()): Host -> co-op slot picker, or Join,
 // Settings / Quit -> main.c acts on titleMenuChoice().
 enum { TM_NONE = -1, TM_PLAY = 0, TM_COOP, TM_SETTINGS, TM_QUIT, TM_COUNT };
 void titleEnableMenu(bool on);    // call after titleStart(); off = old behavior
@@ -79,7 +80,7 @@ int  titleMenuChoice(void);       // TM_* once after a pick, else TM_NONE
 int  titleSpot(void);             // where the player is, for the update button: UPT_* (update.h)
 bool titleInCoop(void);           // Co-op picked: main.c draws the co-op lobby on the bottom screen
 void titleBackToMenu(void);       // co-op lobby closed without starting (to the menu)
-void titleBackToCoopPicker(void); // co-op lobby closed without starting (to the co-op saves)
+void titleToCoopPicker(void);     // "Host a game" in the lobby: the co-op saves
 void titleEnterCoop(void);        // after titleStart(): skip the intro, show the co-op lobby
 void titleLeave(void (*play)(int sfx));   // fade out into the game (co-op start)
 void titleDrawMenu(void);

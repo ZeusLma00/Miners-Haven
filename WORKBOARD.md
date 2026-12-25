@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Co-op: Host / Join first, only the host picks a save, guests' progress is kept on the host's 3DS | claude | `claude/project-thread-4muzus` | `coopsave.c` (new), `coop.c`, `net.c`, `saveslots.c`, `title.c`, saving in `main.c` | Dec 25 2026 |
 
 ## Up next (unclaimed)
 

@@ -1,6 +1,7 @@
 // Miner's Haven 3D - co-op mining for 2 to 4 players. See coop.h for the rules.
 #include "coop.h"
 #include "net.h"
+#include "coopsave.h"
 #include "font.h"
 #include "ui.h"
 #include "controls.h"
@@ -44,6 +45,7 @@ typedef struct {
     u16  floor;
     s8   look[4];
     char name[24];
+    u32  whoHi, whoLo;                     // which console this is (coopsave.h): the host finds your miner with it
 } MsgHello;
 
 typedef struct { u8 hpMult, players; } MsgStart;
@@ -150,7 +152,8 @@ static u32    heldFrac[COOP_ROWS][COOP_COLS], heldBossFrac;
 static u8     heldFlags[COOP_ROWS][COOP_COLS], heldBossFlags;
 static bool   heldAny;
 static int    floorLoads;
-static bool   startTaken;                  // main.c picked up the start (loads the co-op save first)
+static bool   startTaken;                  // main.c picked up the start
+static bool   hostPick;                    // "Host a game" was pressed: main.c shows the co-op saves
 static bool   sessionEnded;                // a co-op game ended: main.c goes back to the title
 
 // teammates (a slot keeps its player for the whole game)
@@ -340,6 +343,8 @@ static void sendHello(void) {
     mhcGetLook(look);
     for (int i = 0; i < 4; i++) h.look[i] = (s8)look[i];
     snprintf(h.name, sizeof(h.name), "%.23s", netLocalName());
+    unsigned long long who = coopSaveMyId();
+    h.whoHi = (u32)(who >> 32); h.whoLo = (u32)who;
     netSend(M_HELLO, &h, sizeof(h), true);
 }
 
@@ -662,6 +667,7 @@ static void tradeSwap(void) {
     mhcTradeDone();
     mhcSfx(2);
     mhcSaveSoon();
+    if (!host) coopSaveFlush(false);               // both sides are saved at once: neither gets lost or doubled if a 3DS drops out
     tradeReset();
 }
 static void tradeTryFinish(void) {
@@ -773,6 +779,7 @@ static void resetShared(void) {
     dropHeld();
     tandemTold = false;
     tradeReset();
+    coopSaveReset();
     memset(pings, 0, sizeof(pings));
     floorValid = false;
     outHits.n = 0;
@@ -806,7 +813,6 @@ static void beginPlaying(void) {
         floorValid = true;
         sendFloor();
     } else {
-        mhcSoloSave();
         floorValid = false;                   // wait for the host's floor
         netSend(M_REQFLOOR, NULL, 0, true);
     }
@@ -828,17 +834,26 @@ static void endSession(const char* why) {
     }
     netStop();
     phase = CP_OFF;                           // coopActive() is false from here on
-    if (wasPlaying) {
-        if (wasHost) {
-            if (floorScaled) mhcScaleFloorHp(1, hpMult);
-        } else {
-            mhcSoloRestore();
-        }
+    if (wasPlaying && wasHost) {
+        if (floorScaled) mhcScaleFloorHp(1, hpMult);
+        coopSaveStoreAll();                   // the guests' last texts
     }
     floorScaled = false;
     resetShared();
     if (why) showMessage("Co-op ended", why);
-    else lobbyOpen = false;
+    else if (wasPlaying) lobbyOpen = false;
+    else { phase = CP_MENU; sel = 0; }        // left the lobby: back to Host / Join
+}
+
+// You leave on purpose. Everyone's miner is saved on the host's 3DS, so the newest goes there before the
+// link is cut (not called from inside a message: it waits for the other side)
+static void leaveSession(const char* why) {
+    if (phase == CP_PLAYING && netState() == NET_CONNECTED) {
+        if (host) coopSaveCollect();
+        else if (!hostAway()) coopSaveFlush(true);
+        else coopSaveFlush(false);
+    }
+    if (phase != CP_OFF && phase != CP_MENU && phase != CP_MESSAGE) endSession(why);   // (the link can drop while we wait)
 }
 
 // Host: the number of players changed mid-game. Health follows it (x players),
@@ -863,12 +878,13 @@ static void mateLeft(u8 id, bool told) {
     for (int i = 0; i < COOP_PING_MAX; i++) if (pings[i].used && pings[i].who == mateSlot(m)) pings[i].used = false;
     if (trOn && trWith == id) { tradeReset(); if (phase == CP_PLAYING) toastf("Trade closed: %s left", name); }
     m->used = false;
+    if (host && phase != CP_PLAYING) coopSaveGuestGone(id);
     if (host && !told) {                      // tell the others
         MsgLeft l = { id };
         netSend(M_LEFT, &l, sizeof(l), true);
     }
     if (phase == CP_PLAYING) {
-        if (host && mateCount() == 0) { endSession("Everyone else left the game. Your co-op game is saved."); return; }
+        if (host && mateCount() == 0) { endSession("Everyone else left. The co-op game is saved here, with everyone's progress."); return; }
         toastf("%s left co-op", name);
         char line[CHAT_LEN];
         snprintf(line, sizeof(line), "%s left co-op", name);
@@ -1026,6 +1042,7 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
     bool fromHost = from == NET_HOST_ID;
     Mate* m = findMate(from);
     if (m) m->heardAt = frame;
+    if (type & NET_PRIVATE) { coopSaveMessage(from, type, data, len); return; }
     switch (type) {
     case M_HELLO: {
         if (len < sizeof(MsgHello)) return;
@@ -1052,6 +1069,7 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         if (fromHost && !host) hpMult = h->hpMult ? h->hpMult : COOP_HP_MULT_DEF;
         if (isNew) {
             sendHello();                                         // so they know us too (they may have joined after us)
+            if (host) coopSaveGuestJoined(from, ((unsigned long long)h->whoHi << 32) | h->whoLo);   // their miner is in our save
             if (phase == CP_READY || phase == CP_HOSTING || phase == CP_HANDSHAKE) mhcSfx(2);
         }
         if (host) sendColors();
@@ -1245,7 +1263,7 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         break;
     }
     case M_BYE:
-        if (fromHost && !host) endSession("The host closed the game.");
+        if (fromHost && !host) endSession("The host closed the game. Your progress is saved on their 3DS.");
         else if (host) { netKick(from); }                  // net.c tells onPeer, which tells the others
         else mateLeft(from, true);
         break;
@@ -1311,7 +1329,8 @@ bool coopTakeStart(void) {
 }
 void coopBegin(void) { if (phase == CP_STARTING) beginPlaying(); }
 bool coopTakeEnded(void) { bool e = sessionEnded; sessionEnded = false; return e; }
-void coopLeave(void) { if (phase == CP_PLAYING) endSession("You left co-op. Your co-op game is saved."); }
+static const char* leftText(void) { return host ? "You closed the game. Everyone's progress is saved here." : "You left co-op. Your progress is saved on the host's 3DS."; }
+void coopLeave(void) { if (phase == CP_PLAYING) leaveSession(leftText()); }
 bool coopIsHost(void)  { return phase == CP_PLAYING && host; }
 bool coopIsGuest(void) { return phase == CP_PLAYING && !host; }
 int  coopPlayerCount(void) { return phase == CP_PLAYING ? playersInGame() : 1; }
@@ -1428,6 +1447,30 @@ void coopOpenLobby(void) {
     mhcSfx(1);
 }
 
+bool coopTakeHostPick(void) { bool p = hostPick; hostPick = false; return p; }
+
+// The host's co-op save is loaded: open the game for others to join
+void coopHostGame(void) {
+    lobbyOpen = true;
+    sel = 0;
+    NetHostInfo info;
+    memset(&info, 0, sizeof(info));
+    info.cave = (u8)mhcCave(); info.floor = (u16)mhcFloor();
+    info.rebirths = (u8)(mhcRebirths() > 255 ? 255 : mhcRebirths());
+    info.hpMult = 1;
+    info.players = 1;
+    info.open = 1;
+    if (!netStart() || !netHost(&info)) {
+        netStop();
+        showMessage("Can't host", "Turn on the wireless switch, then try again.");
+        return;
+    }
+    host = true;
+    resetShared();
+    phase = CP_HOSTING;
+    netSetPeerHandler(onPeer);
+}
+
 void coopSetLocalPose(float x, float z, float yaw, int anim) { myX = x; myZ = z; myYaw = yaw; myAnim = anim; }
 void coopSetLocalY(float y) { myY = y; }
 float coopMateY(int i) { const Mate* m = slotMate(i); return m && m->poseSeen ? m->pY : 0.0f; }
@@ -1517,23 +1560,10 @@ static void lobbyPress(int i) {
     mhcSfx(1);
     switch (phase) {
     case CP_MENU:
-        if (i == 0) {
-            NetHostInfo info;
-            memset(&info, 0, sizeof(info));
-            info.cave = (u8)mhcCave(); info.floor = (u16)mhcFloor();
-            info.rebirths = (u8)(mhcRebirths() > 255 ? 255 : mhcRebirths());
-            info.hpMult = 1;
-            info.players = 1;
-            info.open = 1;
-            if (!netStart() || !netHost(&info)) {
-                netStop();
-                showMessage("Can't host", "Turn on the wireless switch, then try again.");
-                return;
-            }
-            host = true;
-            resetShared();
-            phase = CP_HOSTING;
-            netSetPeerHandler(onPeer);
+        if (i == 0) {                              // pick the save first (main.c), then coopHostGame()
+            hostPick = true;
+            lobbyOpen = false;
+            phase = CP_OFF;
         } else if (i == 1) {
             if (!netStart()) { netStop(); showMessage("Can't search", "Turn on the wireless switch, then try again."); return; }
             host = false;
@@ -1560,7 +1590,7 @@ static void lobbyPress(int i) {
         break;
     case CP_READY:
         if (host && i == 0) {
-            if (linkedNotIntroduced() > 0 || mateCount() == 0) { mhcSfx(3); return; }   // someone is still connecting
+            if (linkedNotIntroduced() > 0 || mateCount() == 0 || !coopSaveGuestsReady()) { mhcSfx(3); return; }   // someone is still connecting
             hpMult = COOP_SCALE_FOR(playersInGame());
             MsgStart s = { (u8)hpMult, (u8)playersInGame() };
             netSend(M_START, &s, sizeof(s), true);
@@ -1572,7 +1602,7 @@ static void lobbyPress(int i) {
         break;
     case CP_PLAYING:
         if (i == 0) lobbyOpen = false;
-        else endSession("You left co-op. Your own world and floor are back.");
+        else leaveSession(leftText());
         break;
     case CP_MESSAGE:
         phase = CP_MENU;
@@ -1665,6 +1695,7 @@ static bool chatClean(char* s) {
 // This console's game is about to stand still (keyboard, HOME Menu), or runs again. The others are told
 // first, so they don't time us out; a guest asks the host for the floor once it's back.
 static void setAway(int what) {
+    if (what == AWAY_HOME && !host && !hostAway()) coopSaveFlush(false);   // the game might not come back (closed from the HOME Menu, battery)
     MsgTyping t = { (u8)what };
     netSend(M_TYPING, &t, sizeof(t), true);
     if (!what) {
@@ -1748,6 +1779,8 @@ void coopTick(void) {
             if (netJoin(joinIdx)) {
                 phase = CP_HANDSHAKE;
                 netSetHandler(onMessage);
+                mhcGuestStart();                  // no save needed: the host sends your miner
+                coopSaveGuestBegin();
                 sendHello();
             } else {
                 netStop();
@@ -1763,10 +1796,18 @@ void coopTick(void) {
     NetState ns = netState();
 
     if ((phase == CP_HANDSHAKE || phase == CP_READY || phase == CP_STARTING || phase == CP_PLAYING) && ns == NET_LOST) {
-        if (phase == CP_PLAYING) endSession(host ? "Lost the wireless link." : "Lost the wireless link to the host.");
+        if (phase == CP_PLAYING) endSession(host ? "Lost the wireless link." : coopSaveHostClosing() ? "The host closed the game. Your progress is saved on their 3DS." : "Lost the wireless link. The host's 3DS has your progress from a moment ago.");
         else endSession("The connection dropped.");
     }
     if (host && phase == CP_STARTING && mateCount() == 0) endSession("Everyone else left before the game started.");
+
+    if (ns == NET_CONNECTED && netState() == NET_CONNECTED) {
+        static CoopSaveGuest was;
+        coopSaveTick();
+        CoopSaveGuest now = coopSaveGuestState();
+        if (!host && was == CSG_WAIT && (now == CSG_FRESH || now == CSG_BACK)) sendHello();   // your look and rebirths, for the cards
+        was = now;
+    }
 
     if (lobbyOpen) lobbyInput();
     if (phase != CP_PLAYING) return;
@@ -1837,7 +1878,7 @@ void coopTick(void) {
 }
 
 void coopExit(void) {
-    if (phase != CP_OFF && phase != CP_MESSAGE && phase != CP_MENU) endSession(NULL);
+    if (phase != CP_OFF && phase != CP_MESSAGE && phase != CP_MENU) leaveSession(NULL);
     netStop();
 }
 
@@ -2080,7 +2121,7 @@ static void playerCards(void) {                                            // in
         }
         for (int i = 0; i < COOP_MATES; i++)
             if (mates[i].used && mates[i].color == c)
-                playerCardLobby(slot++, mates[i].name, mates[i].id == NET_HOST_ID ? "The host" : "Teammate", coopMateColor(i), mates[i].rebirths, mates[i].look);
+                playerCardLobby(slot++, mates[i].name, mates[i].id == NET_HOST_ID ? "The host" : !host ? "Teammate" : coopSaveGuestKnown(mates[i].id) ? "Back again" : "New here", coopMateColor(i), mates[i].rebirths, mates[i].look);
     }
     for (; slot < COOP_MAX_PLAYERS; slot++) playerCardLobby(slot, NULL, NULL, 0, 0, NULL);
 }
@@ -2118,8 +2159,8 @@ void coopDrawLobby(void) {
 
     switch (phase) {
     case CP_MENU:
-        uiTile(b[0].x - in, b[0].y, b[0].w, b[0].h, "Host a game", "Others join you", UI_IC_HOST, sel == 0 ? UIB_ON : UIB_IDLE);
-        uiTile(b[1].x + in, b[1].y, b[1].w, b[1].h, "Join a game", "Look nearby", UI_IC_JOIN, sel == 1 ? UIB_ON : UIB_IDLE);
+        uiTile(b[0].x - in, b[0].y, b[0].w, b[0].h, "Host a game", "Pick a co-op save", UI_IC_HOST, sel == 0 ? UIB_ON : UIB_IDLE);
+        uiTile(b[1].x + in, b[1].y, b[1].w, b[1].h, "Join a game", "No save needed", UI_IC_JOIN, sel == 1 ? UIB_ON : UIB_IDLE);
         uiWell(22, 122, 276, 66);
         line(125, 0.42f, textCol(), "2 to 4 consoles, local wireless");
         for (int p = 2; p <= COOP_MAX_PLAYERS; p++) {                      // the rock gets tougher with every miner
@@ -2145,7 +2186,7 @@ void coopDrawLobby(void) {
         break;
     case CP_SCAN_PENDING: waiting("Looking for games"); lobbyButton(&b[0], true, UI_KEY_B); break;
     case CP_HANDSHAKE:    waiting("Connecting");        lobbyButton(&b[0], true, UI_KEY_B); break;
-    case CP_STARTING:     waiting("Loading your co-op game"); break;
+    case CP_STARTING:     waiting("Starting the co-op game"); break;
     case CP_JOIN_PENDING:
         snprintf(buf, sizeof(buf), "Joining %.24s", hosts[joinIdx].name);
         waiting(buf);
@@ -2180,7 +2221,7 @@ void coopDrawLobby(void) {
         int players = playersInGame();
         playerCards();
         if (host) {
-            if (linkedNotIntroduced() > 0) { dots(buf, "Someone is connecting"); line(134, 0.42f, uiCol(UIC_TITLE), buf); }
+            if (linkedNotIntroduced() > 0 || !coopSaveGuestsReady()) { dots(buf, "Someone is connecting"); line(134, 0.42f, uiCol(UIC_TITLE), buf); }
             else {
                 snprintf(buf, sizeof buf, players < COOP_MAX_PLAYERS ? "x%d rock health. More can still join." : "x%d rock health. The crew is full!", COOP_SCALE_FOR(players));
                 line(134, 0.42f, uiCol(UIC_GOOD), buf);
@@ -2190,8 +2231,8 @@ void coopDrawLobby(void) {
         } else {
             uiWait(160, 136);
             line(160, 0.46f, uiCol(UIC_TITLE), "Waiting for the host to start");
-            snprintf(buf, sizeof buf, "x%d rock health", COOP_SCALE_FOR(players));
-            line(176, 0.38f, dimCol(), buf);
+            CoopSaveGuest g = coopSaveGuestState();
+            line(176, 0.38f, dimCol(), g == CSG_BACK ? "The host kept your miner from last time." : g == CSG_FRESH ? "You start fresh. The host's 3DS saves your progress." : "Getting your miner from the host...");
             lobbyButton(&b[0], true, UI_KEY_B);
         }
         break;

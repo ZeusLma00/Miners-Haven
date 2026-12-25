@@ -16,6 +16,7 @@ static const char* const KIND_DIR[2] = { SAVE_DIR "/saves", SAVE_DIR "/coop" };
 static int  lastId[2];             // last played id per kind (0 = none)
 static char pathBuf[128];
 static bool coopMode;              // playing a co-op save
+static bool noSave;                // a guest in someone else's co-op game: nothing here is ours to write
 
 static int kindOk(int k) { return k == SAVE_COOP ? SAVE_COOP : SAVE_SOLO; }
 static void idFile(int kind, int id, const char* suffix, char* out, size_t n) {
@@ -86,22 +87,73 @@ int saveSlotActive(void) { return lastId[SAVE_SOLO]; }
 int saveSlotActiveCoop(void) { return lastId[SAVE_COOP]; }
 bool saveSlotIsCoop(void) { return coopMode; }
 
+// ---- The guests of a co-op save: <id>.guest-<who>.sav next to <id>.sav (+ .tmp / .bad like every save)
+#define GUEST_TAG  "guest-"
+#define GUEST_NAME 40
+#define GUESTS_MAX 64                    // files looked at in one go
+static char guestNames[GUESTS_MAX][GUEST_NAME];
+
+static void guestFile(int id, const char* tail, char* out, size_t n) {
+    snprintf(out, n, "%s/%d.%.39s", KIND_DIR[SAVE_COOP], id, tail);
+}
+// The names after "<id>." of the guest files this save has
+static int listGuests(int id) {
+    int n = 0;
+    DIR* d = opendir(KIND_DIR[SAVE_COOP]);
+    if (!d) return 0;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL && n < GUESTS_MAX) {
+        char* end = NULL;
+        if (strtol(e->d_name, &end, 10) != id || !end || end == e->d_name || *end != '.') continue;
+        if (strncmp(end + 1, GUEST_TAG, strlen(GUEST_TAG)) != 0 || strlen(end + 1) >= GUEST_NAME) continue;
+        strcpy(guestNames[n++], end + 1);
+    }
+    closedir(d);
+    return n;
+}
+static void removeGuests(int id) {
+    for (;;) {
+        int n = listGuests(id), gone = 0;
+        for (int i = 0; i < n; i++) {
+            char p[160];
+            guestFile(id, guestNames[i], p, sizeof p);
+            if (remove(p) == 0) gone++;
+        }
+        if (n < GUESTS_MAX || !gone) return;
+    }
+}
+
 void saveSlotSelect(int id) {
     if (id <= 0) id = saveSlotNewId(SAVE_SOLO);
-    coopMode = false;
+    coopMode = noSave = false;
     lastId[SAVE_SOLO] = id;
     idFile(SAVE_SOLO, id, "", pathBuf, sizeof pathBuf);
     writeCfg();
 }
 void saveSlotSelectCoop(int id) {
-    if (id <= 0) id = saveSlotNewId(SAVE_COOP);
+    if (id <= 0) {
+        id = saveSlotNewId(SAVE_COOP);
+        removeGuests(id);           // (left over from a save with this number that was deleted by hand)
+    }
     coopMode = true;
+    noSave = false;
     lastId[SAVE_COOP] = id;
     idFile(SAVE_COOP, id, "", pathBuf, sizeof pathBuf);
     writeCfg();
 }
 
+void saveSlotSelectNone(void) { coopMode = false; noSave = true; }
+
+bool saveSlotGuestPath(unsigned long long who, char* out, int n) {
+    if (!coopMode || noSave || lastId[SAVE_COOP] <= 0) return false;
+    char tail[GUEST_NAME];
+    snprintf(tail, sizeof tail, "%s%08lx%08lx.sav", GUEST_TAG, (unsigned long)(who >> 32), (unsigned long)(who & 0xFFFFFFFFu));
+    guestFile(lastId[SAVE_COOP], tail, out, (size_t)n);
+    return true;
+}
+
 const char* saveSlotPath(void) {
+    if (noSave) return "";
     if (!pathBuf[0]) saveSlotSelect(lastId[SAVE_SOLO]);
     return pathBuf;
 }
@@ -113,6 +165,14 @@ static unsigned textChecksum(const char* p, int n) {
     return sum;
 }
 
+// Is this text a whole save (its header and its checksum)?
+bool saveTextOk(const char* text, int len) {
+    if (len <= 0 || text[len] != '\0' || strncmp(text, SLOT_HEADER, strlen(SLOT_HEADER)) != 0) return false;
+    const char* end = NULL;
+    for (const char* p = strstr(text, "\nend="); p; p = strstr(p + 1, "\nend=")) end = p;
+    return end && textChecksum(text, (int)(end + 1 - text)) == (unsigned)strtoul(end + 5, NULL, 10);
+}
+
 static char  readBuf[65536];
 
 // Reads one file; 0 = missing, 1 = good, -1 = there but damaged
@@ -122,12 +182,7 @@ static int readSlotFile(const char* path) {
     size_t n = fread(readBuf, 1, sizeof readBuf - 1, f);
     fclose(f);
     readBuf[n] = '\0';
-    if (n == 0 || strncmp(readBuf, SLOT_HEADER, strlen(SLOT_HEADER)) != 0) return -1;
-    char* end = NULL;
-    for (char* p = strstr(readBuf, "\nend="); p; p = strstr(p + 1, "\nend=")) end = p;
-    if (!end) return -1;
-    unsigned long want = strtoul(end + 5, NULL, 10);
-    return textChecksum(readBuf, (int)(end + 1 - readBuf)) == (unsigned)want ? 1 : -1;
+    return saveTextOk(readBuf, (int)n) ? 1 : -1;
 }
 
 // Value of "key=" at the start of a line, or NULL
@@ -245,6 +300,7 @@ bool saveSlotDelete(int kind, int id) {
     idFile(kind, id, ".v42-backup", p, sizeof p);  remove(p);
     idFile(kind, id, "", p, sizeof p);             remove(p);
     if (lastId[kindOk(kind)] == id) { lastId[kindOk(kind)] = 0; writeCfg(); }
+    if (kind == SAVE_COOP && !exists(p)) removeGuests(id);    // its guests' miners go with it
     return !exists(p);
 }
 
@@ -268,8 +324,21 @@ int saveSlotCopy(int kind, int from) {
     int to = saveSlotNewId(kind);
     idFile(kind, to, "", dst, sizeof dst);
     idFile(kind, to, ".tmp", dtmp, sizeof dtmp);
+    if (kind == SAVE_COOP) {                    // its guests' miners first: the save only shows up once all of it is there
+        removeGuests(to);
+        int n = listGuests(from);
+        for (int i = 0; i < n; i++) {
+            char a[160], b[160];
+            guestFile(from, guestNames[i], a, sizeof a);
+            guestFile(to, guestNames[i], b, sizeof b);
+            if (!copyFile(a, b)) { removeGuests(to); return 0; }
+        }
+    }
     // write to "to".tmp first, then swap it in, so a failed copy never leaves half a file
-    if (!copyFile(src, dtmp)) { remove(dtmp); return 0; }
-    if (rename(dtmp, dst) != 0) return 0;
+    if (!copyFile(src, dtmp) || rename(dtmp, dst) != 0) {
+        remove(dtmp);
+        if (kind == SAVE_COOP) removeGuests(to);
+        return 0;
+    }
     return to;
 }
