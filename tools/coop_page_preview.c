@@ -112,6 +112,7 @@ const char* mhcCaveName(int c) { (void)c; return "Haven"; }
 int  mhcFloor(void) { return 23; }
 int  mhcRebirths(void) { return 1; }
 void mhcToast(const char* t) { printf("toast: %s\n", t); }
+void mhcChatNote(const char* name, u32 color, const char* text) { (void)color; printf("chat card: %s: %s\n", name, text); }
 void mhcSfx(int which) { (void)which; }
 void mhcSaveSoon(void) {}
 u8   mhcCartState(void) { return 0; }

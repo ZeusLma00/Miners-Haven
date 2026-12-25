@@ -262,6 +262,7 @@ void mhcWorldMoved(int cave, const char* who, bool me);    // guest: the host mo
 int       mhcFloor(void);
 int       mhcRebirths(void);
 void      mhcToast(const char* text);
+void      mhcChatNote(const char* name, u32 color, const char* text);   // a teammate wrote: a small card on the top screen
 void      mhcSfx(int which);                     // 0 cursor, 1 tab, 2 buy, 3 deny, 4 portal, 5 sell
 void      mhcSaveSoon(void);
 void      mhcTradeDone(void);                    // a trade went through (stats / achievements)

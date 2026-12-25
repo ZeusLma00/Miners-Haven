@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Small top screen card when a co-op chat message comes in | claude | `claude/project-thread-u412xo` | `hud.c`, small hooks in `coop.c` + `main.c` | Dec 25 |
 
 ## Up next (unclaimed)
 
