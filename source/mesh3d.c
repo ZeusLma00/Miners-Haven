@@ -748,7 +748,7 @@ static void layCapture(int tex, const float p[4][3], const float uv[4][2], const
         o->x = packS(p[i][0], 1.0f / ROOMV_POS); o->y = packS(p[i][1], 1.0f / ROOMV_POS); o->z = packS(p[i][2] - layOz, 1.0f / ROOMV_POS);
         o->u = packS(uv[i][0] - u0, 1.0f / ROOMV_UV); o->v = packS(uv[i][1] - v0, 1.0f / ROOMV_UV);
         o->r = packC(c[i][0]); o->g = packC(c[i][1]); o->b = packC(c[i][2]);
-        memset(o->pad, 0, sizeof o->pad);
+        o->w = 0; o->a = 0;
     }
     q->tex = tex;
 }

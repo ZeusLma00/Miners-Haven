@@ -102,7 +102,9 @@ typedef struct { float x, y, z, u, v; unsigned char c[4]; } VtxS;
 // meshLayerBegin captures every quad built from then on (no limit per batch, nothing culled);
 // meshLayerEnd sorts them by texture and place into L and hands them to the GPU. meshLayerShow(L) then
 // draws what's in view this frame without the CPU touching a single vertex, however much there is.
-typedef struct { int16_t x, y, z, u, v; uint8_t r, g, b, pad[3]; } RoomVtx;   // half a Vtx3: whole steps of...
+// Every byte of a vertex must belong to an attribute the GPU is told about (w and a are never used, but they're loaded):
+// a real 3DS freezes when the attributes add up to less than the stride. Emulators don't show it.
+typedef struct { int16_t x, y, z, w, u, v; uint8_t r, g, b, a; } RoomVtx;   // half a Vtx3: whole steps of...
 #define ROOMV_POS (1.0f / 1024.0f)            // ...a unit (reaches 32 units from oz)
 #define ROOMV_UV  (1.0f / 16384.0f)           // ...a texture
 #define ROOMV_RGB (2.0f / 255.0f)             // ...the light

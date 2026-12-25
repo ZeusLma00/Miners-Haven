@@ -126,9 +126,11 @@ void gfx3dInit(void) {
     AttrInfo_AddLoader(&attrS, 1, GPU_FLOAT, 2);
     AttrInfo_AddLoader(&attrS, 2, GPU_UNSIGNED_BYTE, 4);
     AttrInfo_Init(&attrRoom);
-    AttrInfo_AddLoader(&attrRoom, 0, GPU_SHORT, 3);
+    AttrInfo_AddLoader(&attrRoom, 0, GPU_SHORT, 4);
     AttrInfo_AddLoader(&attrRoom, 1, GPU_SHORT, 2);
-    AttrInfo_AddLoader(&attrRoom, 2, GPU_UNSIGNED_BYTE, 3);
+    AttrInfo_AddLoader(&attrRoom, 2, GPU_UNSIGNED_BYTE, 4);
+    // what the loaders read must be the whole vertex, or a real 3DS freezes at the first draw (3dbrew: GPU/Pitfalls)
+    _Static_assert(sizeof(Vtx3) == 3 * 4 + 2 * 4 + 3 * 4 && sizeof(VtxS) == 3 * 4 + 2 * 4 + 4 && sizeof(RoomVtx) == 4 * 2 + 2 * 2 + 4, "no gaps in a vertex");
 
     if (!allocAll()) { gfx3dExit(); return; }     // (gives back what it did get)
     for (int q = 0; q < MESH_MAX_QUADS; q++) {
