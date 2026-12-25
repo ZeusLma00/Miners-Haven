@@ -91,7 +91,7 @@ typedef struct { u8 cave, by, req, pad; } MsgWorld;   // by = the player who pic
 
 typedef struct { s8 cx, cy; u8 kind; } MsgPing;
 
-// chat (#30, proto 8): one Chat button on the Co-op tab; new messages only light its badge
+// chat (#30, proto 8): one Chat button on the Co-op tab; new messages light its badge and show a small card on the top screen (hudChat)
 #define CHAT_LEN    64                     // characters in one message (incl. the end)
 #define CHAT_LOG    40                     // messages kept
 #define CHAT_GRACE  (60 * 180)             // a teammate at the keyboard isn't timed out for 3 minutes
@@ -224,6 +224,7 @@ static bool   chatWantType;                // open the keyboard at the start of 
 static bool   floorOld;                    // guest: back from a pause, the floor here may be out of date: no mining yet
 static int    chatResync;                  // guest: frames until asking the host for the floor after a pause
 static void chatAdd(int kind, u32 color, const char* name, const char* text, bool fromOther);
+static bool chatReading(void) { return chatOpen && frame - chatSeenAt < 3; }   // the chat window is on the screen right now
 
 static const char* const EMOTES[] = { "Over here!", "Nice!", "Thanks!", "Sell run!" };
 // Player tag colors (lobby squares, strip, name tags, maps). Fixed per player and
@@ -1215,7 +1216,8 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         c.text[CHAT_LEN - 1] = 0;
         m->away = AWAY_NO;
         chatAdd(CHAT_PLAYER, coopMateColor(mateSlot(m)), m->name, c.text, true);
-        mhcSfx(0);                                // a soft blip; the Chat button's badge does the rest
+        if (!chatReading()) mhcChatNote(m->name, coopMateColor(mateSlot(m)), c.text);   // a small card on the top screen
+        mhcSfx(0);                                // a soft blip; the Chat button's badge stays until you look
         break;
     }
     case M_TYPING: {
@@ -1641,7 +1643,7 @@ static void chatAdd(int kind, u32 color, const char* name, const char* text, boo
     snprintf(l->name, sizeof(l->name), "%s", name ? name : "");
     snprintf(l->text, sizeof(l->text), "%s", text ? text : "");
     if (chatScroll > 0) chatScroll++;                 // scrolled back: keep the same lines in view
-    if (fromOther && !(chatOpen && frame - chatSeenAt < 3)) chatUnread++;   // not looking at the chat right now
+    if (fromOther && !chatReading()) chatUnread++;
 }
 
 // Keep what the font can draw: printable ASCII; anything else (accents, emoji) becomes '?'.

@@ -19,6 +19,11 @@ void hudDrawNotes(float cx, float y, int most);    // most = 1 over menus
 
 float hudNotesRight(float cx);                      // how far right the cards reach (0 = none)
 
+// ---- co-op chat: a small card per message (who in their player color, how it starts), gone after a few seconds ----
+void hudChat(const char* name, u32 color, const char* text);
+void hudDrawChat(float bottom);                     // while you play: bottom left, the newest lowest
+void hudDrawChatTop(float cx, float y);             // over a menu: just the newest, under the note card at y
+
 // ---- ore pickups ----
 void hudGot(int ore, const char* name, int n, u32 color);   // a line in the list under the Bag meter (the same ore adds up)
 void hudDrawGot(float right, float y);
