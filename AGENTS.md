@@ -150,6 +150,8 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 - **Trades:** ore on your side of an open trade is locked (`coopTradeLocked`,
   `invFree()` in main.c). Anything new that sells or spends ore must use
   `invFree()`, not `inventory[]` directly.
+- **GPU vertex formats:** the attributes (`AttrInfo_AddLoader`) must add up to exactly the vertex struct's size, no
+  unused bytes. A real 3DS freezes at the first draw otherwise, and emulators don't show it (this froze every Shop in V1.8.2).
 - **Performance:** Old 3DS is slow. The Shop rooms and town must stay near
   60 FPS. There's a Graphics detail setting; new decorations should respect it.
 - **Art detail:** new models must match the detail of the Wardrobe
