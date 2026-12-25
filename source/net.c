@@ -345,6 +345,14 @@ bool netSend(u8 type, const void* data, u16 len, bool reliable) {
     return ok && any;
 }
 
+bool netLinked(u8 id) { return state == NET_CONNECTED && findPeer(id) != NULL; }
+
+bool netSendTo(u8 id, u8 type, const void* data, u16 len) {
+    if (state != NET_CONNECTED || !(type & NET_PRIVATE)) return false;
+    Peer* p = findPeer(id);
+    return p && queueRel(p, localId, type, data, len);
+}
+
 // Host: pass a guest's message on to every other guest
 static void relay(const Peer* src, u8 from, u8 type, const void* data, u16 len, bool reliable) {
     for (int i = 0; i < NET_MAX_PEERS; i++) {
@@ -417,13 +425,13 @@ static void handleFrame(Peer* p, const u8* buf, size_t n) {
         if (hosting) from = pid;                         // a guest can only speak for itself
         if (!from || from == localId) continue;          // never our own message coming back
         if (rseq == 0) {
-            if (hosting) relay(p, from, type, payload, len, false);
+            if (hosting && !(type & NET_PRIVATE)) relay(p, from, type, payload, len, false);
             if (handler) handler(from, type, payload, len);
         } else {
             p->ackDirty = true;
             if (rseq == (u16)(p->inSeq + 1)) {
                 p->inSeq = rseq;
-                if (hosting) relay(p, from, type, payload, len, true);
+                if (hosting && !(type & NET_PRIVATE)) relay(p, from, type, payload, len, true);
                 if (handler) handler(from, type, payload, len);
             }
             // older = duplicate, newer = a gap (it will be resent in order): skip both
@@ -509,6 +517,12 @@ void netPump(void) {
     if (hosting) {
         if (ev || (frame & 31) == 0) hostSyncPeers();
         if (state != NET_HOSTING && state != NET_CONNECTED) return;
+        // nobody linked: what still comes in is from someone who left. Left in the buffer, their goodbye
+        // would throw out the next player who gets the same node id
+        size_t got = 0;
+        u16 src = 0;
+        for (int guard = 0; state == NET_HOSTING && guard < 48; guard++)
+            if (R_FAILED(udsPullPacket(&bindCtx, frameBuf, sizeof(frameBuf), &got, &src)) || got == 0) break;
     } else if (ev) {
         udsConnectionStatus st;
         if (R_SUCCEEDED(udsGetConnectionStatus(&st)) && (st.total_nodes < 2 || st.cur_NetworkNodeID == 0)) {

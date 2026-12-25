@@ -915,7 +915,7 @@ int titleSlotAction(int* a, int* b) {
 }
 
 int titleChosenSlot(void) { return chosenSlot; }
-int titleChosenCoop(void) { int c = chosenCoop; chosenCoop = -1; return c; }
+int titleChosenCoop(void) { int c = chosenCoop; chosenCoop = TITLE_COOP_NONE; return c; }
 
 static void setMsg(const char* m) {
     strncpy(msg, m, sizeof msg - 1);
@@ -932,7 +932,7 @@ static void chooseSlot(void (*play)(int)) {
         float a = frand(&rng) * 6.2832f, sp = 1.0f + frand(&rng) * 2.5f;
         spawn(160 + cosf(a) * 120, cy + sinf(a) * 18, cosf(a) * sp, sinf(a) * sp, 0.05f, 30, 255, 236, 140, 2, true);
     }
-    if (pickerCoop) {                             // co-op: main.c loads it and opens the lobby
+    if (pickerCoop) {                             // co-op: main.c loads it and hosts the game
         chosenCoop = id;
         phase = PH_COOP;
         menuT = 0;
@@ -989,7 +989,12 @@ void titleSlotInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
         else if (keys & TK_DOWN) { slotSel = (slotSel + 1) % nRows(); keepVisible(); if (play) play(SFX_CURSOR); }
         else if (tapped >= 0 && tapped != slotSel) { slotSel = tapped; keepVisible(); if (play) play(SFX_CURSOR); }
         else if ((keys & TK_A) || tapped == slotSel) chooseSlot(play);
-        else if (keys & TK_B) { phase = menuOn ? PH_MENU : PH_IDLE; menuT = 0; if (play) play(SFX_CURSOR); }
+        else if (keys & TK_B) {
+            if (pickerCoop) { chosenCoop = TITLE_COOP_BACK; phase = PH_COOP; }      // back to Host / Join
+            else phase = menuOn ? PH_MENU : PH_IDLE;
+            menuT = 0;
+            if (play) play(SFX_CURSOR);
+        }
         else if (keys & TK_X) {
             if (S && S->used) { slotMode = SS_DELETE_ASK; if (play) play(SFX_TAB); }
             else if (play) play(SFX_DENY);
@@ -1037,7 +1042,7 @@ static void drawCard(int row, float x, float y, float w) {
     u32 text = sel ? C2D_Color32(255, 255, 255, 255) : uiCol(UIC_TEXT), dim = uiCol(UIC_DIM);
     if (!S) {
         uiTitle(UI_LEFT, tx, y + 3, 0, pickerCoop ? "New Co-op Game" : "New Game");
-        uiTextFit(UI_LEFT, tx, y + 30, 0.42f, w - 64, dim, pickerCoop ? "A fresh co-op miner, its own save" : "Start a fresh miner in a new save");
+        uiTextFit(UI_LEFT, tx, y + 30, 0.42f, w - 64, dim, pickerCoop ? "Saved here, for everyone who joins" : "Start a fresh miner in a new save");
     } else if (S->damaged) {
         uiTitleCol(UI_LEFT, tx, y + 3, 0, uiCol(UIC_BAD), "Damaged save");
         uiTextFit(UI_LEFT, tx, y + 30, 0.42f, w - 64, dim, "Can't be read. Playing starts fresh.");
@@ -1072,7 +1077,7 @@ static void arrowTri(float cx, float cy, int dir, int a) {
 static void drawSlotPicker(void) {
     bool bar = nRows() > CARD_ROWS;
     int bob = (idleT / 12) % 2;
-    uiSign(160, 0, pickerCoop ? "Co-op Saves" : "Choose a Save", pickerCoop ? UI_IC_COOP : UI_IC_NONE);
+    uiSign(160, 0, pickerCoop ? "Host which save?" : "Choose a Save", pickerCoop ? UI_IC_COOP : UI_IC_NONE);
     if (canUp()) arrowTri(ARROW_X + 20, 21 - bob, -1, 255);
     for (int i = 0; i < CARD_ROWS && scrollTop + i < nRows(); i++) {
         // cards slide in from the right, one after another, when the picker opens
@@ -1088,7 +1093,7 @@ static void drawSlotPicker(void) {
         uiIcon(msgBad ? UI_IC_CROSS : UI_IC_CHECK, 160 - w / 2 + 8, 206, 1.0f, 1.0f);
         uiText(UI_LEFT, 160 - w / 2 + 28, 206, 0.46f, uiCol(msgBad ? UIC_BAD : UIC_GOOD), "%s", msg);
     } else {
-        uiHint(bar ? 146 : 160, 208, UI_CENTER, pickerCoop ? "{A} Pick   {X} Delete   {Y} Copy   {B} Back" : "{A} Play   {X} Delete   {Y} Copy   {B} Back");
+        uiHint(bar ? 146 : 160, 208, UI_CENTER, pickerCoop ? "{A} Host   {X} Delete   {Y} Copy   {B} Back" : "{A} Play   {X} Delete   {Y} Copy   {B} Back");
     }
 
     const TitleSlot* S = rowSlot(slotSel);
@@ -1218,10 +1223,8 @@ void titleMenuInput(unsigned keys, int tx, int ty, void (*play)(int sfx)) {
     if (pick == TM_PLAY) {
         if (slotsOn) { pickerCoop = false; phase = PH_SLOTS; slotMode = SS_PICK; slotT = 0; if (play) play(SFX_TAB); }
         else titleLeave(play);
-    } else if (pick == TM_COOP) {        // the co-op saves first (main.c fills the list), then the lobby
-        pickerCoop = true; chosenCoop = -1;
-        phase = PH_SLOTS; slotMode = SS_PICK; slotT = 0;
-        if (play) play(SFX_TAB);
+    } else if (pick == TM_COOP) {        // Host / Join first (main.c opens the lobby); only a host picks a save
+        phase = PH_COOP;
     } else {
         if (play) play(pick == TM_QUIT ? SFX_CURSOR : SFX_TAB);
     }
@@ -1237,9 +1240,9 @@ void titleEnterCoop(void) {           // back from a co-op game: straight to the
     menuT = 0;
 }
 void titleBackToMenu(void) { if (phase == PH_COOP) { phase = PH_MENU; menuT = 0; } }
-void titleBackToCoopPicker(void) {    // co-op lobby closed without starting: pick another co-op save
+void titleToCoopPicker(void) {        // "Host a game": which co-op save?
     if (phase != PH_COOP) return;
-    pickerCoop = true; chosenCoop = -1;
+    pickerCoop = true; chosenCoop = TITLE_COOP_NONE;
     phase = PH_SLOTS; slotMode = SS_PICK; slotT = 0;
 }
 

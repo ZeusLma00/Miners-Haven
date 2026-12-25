@@ -28,6 +28,7 @@
 #include "update.h"
 #include "saveslots.h"
 #include "coop.h"
+#include "coopsave.h"
 #if defined(__has_include)
 #if __has_include("settings.h")
 #include "settings.h"
@@ -2002,24 +2003,19 @@ static int trophyAt(int kind, int idx) {        // the pedestal it stands on, -1
     return -1;
 }
 
-// Co-op guest: curCave and floorNum are the host's. This is your own place, and it's what gets saved
-static bool mhcSoloSaved;                       // you're away from it
-static int  mhcSoloCave, mhcSoloFloor, mhcSoloFloors[NUM_CAVES];
-static int  mhcSoloBackCave, mhcSoloBackFloor;  // your own Boss Gong
-static bool mhcSoloRedig;                       // your floor's boss is beaten
+// Co-op guest: your miner is saved on the host's 3DS (coopsave.h), and nothing on this one. The save text
+// leaves out what belongs to the host's save: the floor, its boss and the Boss Gong.
+static bool guestGame;
 static bool bossBeatenHere(void) { return isBossFloor(floorNum) && !bossActive; }
 
 static bool buildSave(void) {
-    const bool away = mhcSoloSaved;
-    if (!away) caveFloor[curCave] = floorNum;
-    const int* floors = away ? mhcSoloFloors : caveFloor;
-    int backCave = away ? mhcSoloBackCave : bossBackCave, backFloor = away ? mhcSoloBackFloor : bossBackFloor;
+    caveFloor[curCave] = floorNum;
     saveLen = 0;
     saveOverflow = false;
     putLine("%s\n", SAVE_HEADER);
 
-    putInt("floorNum", away ? mhcSoloFloor : floorNum);
-    putLine("curCave=%s\n", CAVES[away ? mhcSoloCave : curCave].name);
+    putInt("floorNum", floorNum);
+    putLine("curCave=%s\n", CAVES[curCave].name);
     putInt("money", money);
     putInt("savedAt", (long long)time(NULL));   // for idle money when you come back
     putInt("clockBack", clockBack);
@@ -2053,7 +2049,7 @@ static bool buildSave(void) {
     putInt("merchant.bait", bossBait);        // V1.7: Boss Bait charges survive nights and saves
     putInt("fish.charm", dripCharm);
     for (int c = 0; c < NUM_CAVES; c++) {
-        putNamed("caveFloor", CAVES[c].name, floors[c]);
+        putNamed("caveFloor", CAVES[c].name, caveFloor[c]);
         putNamed("deepest", CAVES[c].name, deepest[c]);
         if (worldKey[c]) putNamed("key", CAVES[c].name, worldKey[c]);
     }
@@ -2081,7 +2077,7 @@ static bool buildSave(void) {
     putInt("petSlot2", petSlot2 ? 1 : 0);
     putInt("petMode", petMode);
     for (int i = 0; i < NUM_PETS; i++) if (petXp[i]) putNamed("petxp", PETS[i].name, petXp[i]);
-    if (!away) putInt("chestX", chestX);
+    if (!guestGame) putInt("chestX", chestX);
     putInt("chestY", chestY);
     putLine("chestRarity=%s\n", CHEST_RARITY[chestRarity].name);
     for (int i = 0; i < NUM_ACH; i++) if (achDone[i]) putNamed("ach", ACHS[i].id, 1);
@@ -2126,20 +2122,20 @@ static bool buildSave(void) {
     putInt("stat.trades", statTrades);
     putInt("cartOn", cartOn);
     putInt("depthAuto", depthAuto);
-    if (goldenFloor && !away) putLine("goldenOre=%s\n", BLOCKS[goldenOre].name);
+    if (goldenFloor && !guestGame) putLine("goldenOre=%s\n", BLOCKS[goldenOre].name);
 
     // Boss on the current floor (only while it's standing)
-    if (away ? mhcSoloRedig : bossBeatenHere()) putInt("floor.redig", 1);   // its boss is beaten: it doesn't come back when you load
-    if (bossActive && !away) {
+    if (!guestGame && bossBeatenHere()) putInt("floor.redig", 1);   // its boss is beaten: it doesn't come back when you load
+    if (bossActive && !guestGame) {
         putLine("boss.type=%s\n", BLOCKS[bossType].name);
         long long cs = coopScale();          // co-op: save solo health (the scale goes back on when co-op starts)
         putInt("boss.hp", bossHp > 0 && bossHp / cs < 1 ? 1 : bossHp / cs);
         putInt("boss.max", bossMaxHp / cs < 1 ? 1 : bossMaxHp / cs);
         putInt("boss.clock", bossClock);     // frames left (it waits again after loading)
     }
-    if (backFloor > 0) {                     // knocked back by a boss: the gong stays out
-        putInt("bossBack.cave", backCave);
-        putInt("bossBack.floor", backFloor);
+    if (bossBackFloor > 0 && !guestGame) {   // knocked back by a boss: the gong stays out
+        putInt("bossBack.cave", bossBackCave);
+        putInt("bossBack.floor", bossBackFloor);
     }
     // The Quest Board: three daily quests + the Big Job
     putInt("quest.day", questDay);
@@ -2156,7 +2152,7 @@ static bool buildSave(void) {
         snprintf(k, sizeof(k), "quest%d.claimed", i); putInt(k, quests[i].claimed);
     }
 
-    if (away) goto done;                           // the host's floor isn't yours: loading digs yours anew
+    if (guestGame) goto done;                      // the floor is in the host's own save
     // The floor you're on (thrown away and re-dug if the ore list changes)
     putInt("numTypes", NUM_TYPES);
     putInt("gridRows", ROWS);                      // 32 since floors got 6-8 long (chase #63)
@@ -2181,12 +2177,12 @@ done:
 
 // Writes finished save text to the SD card. This is the slow part
 // (tens to hundreds of ms), so during play it runs on a background thread.
-static bool writeSaveFile(const char* data, int len) {
+static bool writeSaveFile(const char* path, const char* data, int len) {
     char tmp[160];
-    snprintf(tmp, sizeof(tmp), "%s%s", SAVE_PATH, SAVE_TMP_SUFFIX);
+    snprintf(tmp, sizeof(tmp), "%s%s", path, SAVE_TMP_SUFFIX);
     if (!writeFile(tmp, data, len)) return false;
-    remove(SAVE_PATH);
-    if (rename(tmp, SAVE_PATH) != 0) return false;   // if this fails the .tmp copy is still loadable
+    remove(path);
+    if (rename(tmp, path) != 0) return false;   // if this fails the .tmp copy is still loadable
     return true;
 }
 
@@ -2198,6 +2194,7 @@ static bool writeSaveFile(const char* data, int len) {
 
 static char           saveOut[SAVE_BUF];  // the copy the worker is writing
 static int            saveOutLen;
+static char           saveOutPath[140];  // where it goes: your save, or a co-op guest's next to it
 static volatile bool  saveBusy;           // worker is writing saveOut
 static volatile bool  saveQuit;
 static volatile bool  saveFailed;         // the last write didn't work (SD card full, locked or taken out)
@@ -2210,7 +2207,7 @@ static void saveWorker(void* arg) {
     (void)arg;
     for (;;) {
         LightEvent_Wait(&saveEvent);
-        if (saveBusy) { saveFailed = !writeSaveFile(saveOut, saveOutLen); saveBusy = false; }
+        if (saveBusy) { saveFailed = !writeSaveFile(saveOutPath, saveOut, saveOutLen); saveBusy = false; }
         if (saveQuit) break;
     }
 }
@@ -2241,7 +2238,18 @@ static void saveWorkerStop(void) {
 static bool saveGame(void) {
     saveWorkerWait();
     savePending = false;
-    return buildSave() && writeSaveFile(saveBuf, saveLen);
+    if (guestGame) return true;            // (the host has it: coop.c sent it)
+    return buildSave() && writeSaveFile(SAVE_PATH, saveBuf, saveLen);
+}
+
+static void saveInBackground(const char* path, const char* text, int len) {   // (only while !saveBusy)
+    if (!saveThread) { saveFailed = !writeSaveFile(path, text, len); return; }  // no thread: write it now
+    memcpy(saveOut, text, len);
+    saveOutLen = len;
+    snprintf(saveOutPath, sizeof saveOutPath, "%s", path);
+    lagMark(LAG_M_SAVE);
+    saveBusy = true;
+    LightEvent_Signal(&saveEvent);
 }
 
 // Call once per frame: starts a background save when something changed
@@ -2252,17 +2260,15 @@ static void saveTick(void) {
         if (told) { setToast("Couldn't save! Is the SD card full or locked?"); playSfx(SFX_DENY); }
     }
     if (saveDirty) { savePending = true; saveDirty = false; }
+    if (guestGame) {                      // co-op guest: the text goes to the host
+        if (savePending && coopActive() && coopSaveCanSend() && buildSave()) { savePending = false; coopSaveSend(saveBuf, saveLen); }
+        return;
+    }
     if (saveCooldown > 0) saveCooldown--;
     if (!savePending || saveCooldown > 0 || saveBusy) return;
     savePending = false;
     saveCooldown = SAVE_MIN_GAP;
-    if (!buildSave()) return;
-    if (!saveThread) { saveFailed = !writeSaveFile(saveBuf, saveLen); return; }   // no thread: old behaviour
-    memcpy(saveOut, saveBuf, saveLen);
-    saveOutLen = saveLen;
-    lagMark(LAG_M_SAVE);
-    saveBusy = true;
-    LightEvent_Signal(&saveEvent);
+    if (buildSave()) saveInBackground(SAVE_PATH, saveBuf, saveLen);
 }
 
 // Checks the checksum and splits saveBuf (n bytes) into key/value pairs
@@ -2663,6 +2669,7 @@ static void grantIdleMoney(long long secsAway) {
     saveDirty = true;
 }
 
+static void loadedGame(bool converted);
 static bool loadGame(void) {
     char tmp[160];
     snprintf(tmp, sizeof(tmp), "%s%s", SAVE_PATH, SAVE_TMP_SUFFIX);
@@ -2671,6 +2678,10 @@ static bool loadGame(void) {
         if (!convertOldSave(SAVE_PATH) && !convertOldSave(tmp)) return false;
         converted = true;
     }
+    loadedGame(converted);
+    return true;
+}
+static void loadedGame(bool converted) {     // saveBuf is read and parsed: it becomes the game
     applySave();
 
     targetsLeft = 0;
@@ -2686,7 +2697,6 @@ static bool loadGame(void) {
     invOpen = false;
     if (converted) saveDirty = true;     // rewrite it in the new format right away
     if (savedAt > 0) grantIdleMoney((long long)time(NULL) - savedAt);
-    return true;
 }
 
 // Stats Board > X > Y: deletes the save file and starts a brand new game.
@@ -2732,7 +2742,6 @@ static void resetToNewGame(void) {
     scene = SCENE_TOWN;
     invOpen = false;
     resetConfirm = false;
-    mhcSoloSaved = false;
     jumpH = jumpV = 0.0f;
     hudClear();
 }
@@ -2795,6 +2804,7 @@ static void loadOrStart(void) {
 static void startSlot(int id) {
     saveWorkerWait();
     saveDirty = savePending = false;
+    guestGame = false;
     saveSlotSelect(id);
     resetToNewGame();                 // nothing from the last save leaks into this one
     loadOrStart();
@@ -2819,13 +2829,68 @@ static void doTitleSlotAction(void) {
 }
 
 // Co-op saves are their own list (coop/<id>.sav, never mixed with single-player):
-// the picked one loads before the lobby opens, so the lobby already shows its world and floor
+// the picked one loads before the game opens for others, so the lobby already shows its world and floor
 static void startCoopSave(int id) {
     saveWorkerWait();
     saveDirty = savePending = false;
+    guestGame = false;
     saveSlotSelectCoop(id);
     resetToNewGame();
     loadOrStart();
+}
+
+// ---- Co-op guests' miners in the host's save (coopsave.h) ----
+int mhcGuestRead(unsigned long long who, char* buf, int cap) {
+    char path[140], from[160];
+    if (!saveSlotGuestPath(who, path, sizeof path)) return 0;
+    saveWorkerWait();
+    for (int i = 0; i < 2; i++) {                 // the save, or the .tmp copy if it isn't whole
+        snprintf(from, sizeof from, "%s%s", path, i ? SAVE_TMP_SUFFIX : "");
+        FILE* f = fopen(from, "rb");
+        if (!f) continue;
+        int n = (int)fread(buf, 1, cap - 1, f);
+        fclose(f);
+        buf[n] = '\0';
+        if (saveTextOk(buf, n)) return n;
+        char bad[160];                            // damaged: they start fresh, and the file stays for a look
+        snprintf(bad, sizeof bad, "%s.bad", path);
+        remove(bad);
+        rename(from, bad);
+    }
+    return 0;
+}
+bool mhcGuestStore(unsigned long long who, const char* text, int len, bool now) {
+    char path[140];
+    if (!saveSlotGuestPath(who, path, sizeof path)) return true;
+    if (now) {
+        saveWorkerWait();
+        if (!writeSaveFile(path, text, len)) saveFailed = true;
+        return true;
+    }
+    if (saveBusy) return false;
+    saveInBackground(path, text, len);
+    return true;
+}
+static bool guestArriving;                        // guest: the host's first floor isn't here yet
+void mhcGuestStart(void) {
+    saveWorkerWait();
+    saveDirty = savePending = false;
+    guestGame = guestArriving = true;
+    saveSlotSelectNone();
+    resetToNewGame();
+}
+bool mhcGuestApply(const char* text, int len) {
+    if (!guestGame || len <= 0 || len >= SAVE_BUF) return false;
+    memcpy(saveBuf, text, len);
+    if (!parseSave(len)) return false;
+    loadedGame(false);
+    return true;
+}
+const char* mhcGuestText(int* len) {
+    if (!guestGame || !buildSave()) return NULL;
+    savePending = saveDirty = false;
+    *len = saveLen;
+    return saveBuf;
 }
 
 // The title screen (intro, Play / Co-op / Settings / Quit, save slots)
@@ -3908,6 +3973,10 @@ void mhcFillFloor(CoopFloor* f) {
     f->nextSeed = nextReady() ? nextSeed : 0;
 }
 void mhcLoadFloor(const CoopFloor* f) {
+    if (guestArriving) {                         // you stood in the cave where the team hasn't dug (yet), or it's your first time
+        guestArriving = false;
+        if (f->cave != curCave || f->floor < floorNum || (c3p.x == 0.0f && c3p.z == 22.0f)) worldMoveToPlaza();
+    }
     int mult = f->hpMult ? f->hpMult : COOP_HP_MULT_DEF;
     curCave = f->cave < NUM_CAVES ? f->cave : 0;
     floorNum = f->floor;
@@ -4032,29 +4101,6 @@ u32 mhcTapFrac(void) {
     unsigned long long f = (unsigned long long)tapDamage() * COOP_FRAC_ONE / (unsigned long long)h;
     return f > COOP_FRAC_ONE ? COOP_FRAC_ONE : (u32)f;
 }
-void mhcSoloSave(void) {
-    caveFloor[curCave] = floorNum;
-    mhcSoloSaved = true;
-    mhcSoloCave = curCave;
-    mhcSoloFloor = floorNum;
-    memcpy(mhcSoloFloors, caveFloor, sizeof mhcSoloFloors);
-    mhcSoloBackCave = bossBackCave;
-    mhcSoloBackFloor = bossBackFloor;
-    mhcSoloRedig = bossBeatenHere();
-}
-void mhcSoloRestore(void) {
-    if (!mhcSoloSaved) { generateFloor(); return; }
-    mhcSoloSaved = false;
-    curCave = mhcSoloCave;
-    floorNum = mhcSoloFloor;
-    memcpy(caveFloor, mhcSoloFloors, sizeof caveFloor);
-    bossBackCave = mhcSoloBackCave;
-    bossBackFloor = mhcSoloBackFloor;
-    bossRedig = mhcSoloRedig;
-    generateFloor();
-    bossRedig = false;
-    saveDirty = true;
-}
 // Co-op world switch (coop.c M_WORLD): host = a guest asked for this world; guest = the host moved everyone
 void mhcSwitchCaveFor(int c, const char* who) {
     if (c < 0 || c >= NUM_CAVES || fxTimer > 0) return;
@@ -4079,7 +4125,7 @@ void mhcSfx(int which) {
     if (which >= 0 && which < 6) playSfx(MAP[which]);
 }
 void mhcSaveSoon(void) { saveDirty = true; }
-void mhcTradeDone(void) { statTrades++; saveDirty = true; }      // achievements: Fair Trade / Trading Post
+void mhcTradeDone(void) { statTrades++; saveDirty = true; saveCooldown = 0; }      // achievements: Fair Trade / Trading Post
 void mhcLeaveWorld(int c) { if (c >= 0 && c < NUM_CAVES) cartLeaveWorld(c); }
 u8 mhcCartState(void) {                          // the one shared 3D Mine Cart (cart3d.c): your side of it
     if (upgradeLevel[UP_CART] <= 0) return 0;
@@ -4483,7 +4529,6 @@ static void doRebirth(void) {
     runMod = pendingMod;                           // the modifier picked at the guide lasts this whole run (the first floor included)
     pendingMod = -1;
     bossActive = false;
-    if (mhcSoloSaved) mhcSoloSave();               // co-op guest: this fresh start is your own place now
     generateFloor();
     questRefresh();
     if (runMod == MOD_START) money = paid * modValue(MOD_START, modLevel[MOD_START]) / 100;
@@ -11241,7 +11286,7 @@ static void drawPauseBottom(void) {
         uiSign(160, 0, "Are you sure?", UI_IC_NONE);
         uiIcon(pauseAsk == PA_QUIT ? UI_IC_DOOR : coopActive() ? UI_IC_COOP : UI_IC_HOUSE, 144, 40, 2.0f, 1.0f);
         uiText(UI_CENTER, 160, 78, 0.48f, uiCol(UIC_TEXT), "%s", pauseAsk == PA_QUIT ? "This closes the game." : coopActive() ? "You'll leave your team." : "You'll go back to the title screen.");
-        uiText(UI_CENTER, 160, 97, 0.44f, uiCol(UIC_GOOD), "Your progress gets saved first.");
+        uiText(UI_CENTER, 160, 97, 0.44f, uiCol(UIC_GOOD), coopIsGuest() ? "Your progress is saved on the host's 3DS." : "Your progress gets saved first.");
         uiButton(ASK_X, ASK_NO_Y, ASK_W, ASK_H, "No, keep playing", UI_IC_PICK, pauseYes ? UIB_IDLE : UIB_ON);
         uiButton(ASK_X, ASK_YES_Y, ASK_W, ASK_H, pauseLabel(pauseAsk), UI_IC_NONE, pauseYes ? UIB_ON : UIB_IDLE);
         uiHint(160, 169, UI_CENTER, "{UD} Choose   {A} Select   {B} Go back");
@@ -11424,14 +11469,14 @@ int main(void) {
                 updateInput(kDown, touch, playSfx);
                 if (updateRestart()) break;            // installed: close, and the new version starts
             } else if (titleInCoop()) {    // co-op lobby: it reads the buttons itself
-                if (coopTakeStart()) {     // everyone in: the picked co-op save is already loaded
+                if (coopTakeStart()) {     // everyone in: the host's save is loaded, and the guests have their miners
                     slotLoaded = true;
                     coopBegin();
                     titleLeave(playSfx);
-                } else if (!coopLobbyOpen()) {   // lobby closed: back to the co-op saves
-                    refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : -1);
-                    titleBackToCoopPicker();
-                }
+                } else if (coopTakeHostPick()) {   // hosting: which co-op save?
+                    refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : 0);
+                    titleToCoopPicker();
+                } else if (!coopLobbyOpen()) titleBackToMenu();
             } else {   // title menu + save slot picker
                 unsigned tk = 0;
                 if (kDown & (KEY_UP | KEY_CPAD_UP))     tk |= TK_UP;
@@ -11449,8 +11494,7 @@ int main(void) {
             }
             {   // Play / Co-op / Settings / Quit
                 int pick = titleMenuChoice();
-                if (pick == TM_COOP) updateNetPause();   // co-op will want the wireless
-                if (pick == TM_COOP) refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : 0);   // co-op saves first
+                if (pick == TM_COOP) { updateNetPause(); coopOpenLobby(); }   // Host / Join (co-op will want the wireless)
                 else if (pick == TM_PLAY) refreshTitleSlots(SAVE_SOLO, saveSlotActive() > 0 ? saveSlotActive() : -1);
 #ifdef HAVE_SETTINGS
                 else if (pick == TM_SETTINGS) settingsOpen();
@@ -11461,9 +11505,10 @@ int main(void) {
             titleUpdate(!lobby && (kDown & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_TOUCH)),
                         !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playSfx);
             if (!slotLoaded && titleChosenSlot() >= 0) { startSlot(titleChosenSlot()); slotLoaded = true; }
-            {   // a co-op save was picked: load it, then the lobby
+            {   // a co-op save was picked: load it, then host it
                 int cs = titleChosenCoop();
-                if (cs >= 0) { startCoopSave(cs); coopOpenLobby(); }
+                if (cs >= 0) { startCoopSave(cs); coopHostGame(); }
+                else if (cs == TITLE_COOP_BACK) coopOpenLobby();
             }
             audioUpdate(titleMusic());
             C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
@@ -11522,7 +11567,7 @@ int main(void) {
         bool frozen = paused && !coopActive();          // solo: the world stops; co-op: soft pause
 
         coopTick();                     // co-op link (does nothing when solo)
-        if (coopTakeEnded()) {          // co-op game over (you or your partner left): save coop.sav, back to the title
+        if (coopTakeEnded()) {          // co-op game over (you or your partner left): the host saves, back to the title
             saveGame();
             saveWorkerWait();
             paused = false;             // (the session can end while you're in the pause menu)
@@ -11614,12 +11659,12 @@ int main(void) {
 
     updateExit();
     if (settingsActive()) settingsSave();   // closed from the HOME Menu with Settings still open
+    coopExit();                          // (first: it brings in the guests' last progress, or sends yours)
     if (slotLoaded) saveGame();          // resume exactly where you left off (never over a slot that wasn't opened)
     saveWorkerStop();
 #if DEBUG_CHEATS
     lagExit();
 #endif
-    coopExit();
     audioExit();
     batteryExit();
     C2D_TextBufDelete(textBuf);

@@ -51,6 +51,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 |---|---|
 | `main.c` | Game state and logic: floors, mining, money, Shop/upgrades, tools (PICKS), pets, quests, rebirth, saving, menus, bottom-screen UI, debug cheats |
 | `coop.c/.h`, `net.c/.h` | Co-op: lobby, floor sync, trading, chat, boss votes (`coop.c`); UDS wireless transport with reliable queue (`net.c`). `coop.h` lists the `mhc*` bridge functions main.c exposes to coop.c |
+| `coopsave.c/.h` | Where a co-op game is saved: on the host's 3DS, for everyone. The host sends a guest their miner in the lobby, guests send their save text to the host while they play. How it works is at the top of `coopsave.h` |
 | `cave3d.c`, `wall3d.c`, `blockart*.c` | Cave floors, living walls, block textures |
 | `blockart_data.c` | GENERATED: every cave type's wall, `python3 tools/blockart_gen.py source/blockart_data.c`. The painters are in `tools/blockart_gen.py` + `tools/cavewalls.py`, light and shade + how many glints in `tools/cavefinish.py`; how a wall moves: `FMODE` in `blockart.c`, what floats in the air: `ANIM` in `wall3d.c` |
 | `world3d` (`gfx3d.c`, `mesh3d.c`, `tex3d.c`, `vox3d.c`, `*.v.pica`) | 3D renderer, meshes, textures, voxel models, GPU shaders. Town things that never move are baked once: static layer (`buildTownStatic`) and placed models (`deco3dPlaceAll`, `meshModels*`); the lamp posts light both at night by themselves |
@@ -158,6 +159,11 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
   characters (`wardrobe3d.c`, 1/28-scale voxels). No flat billboards.
 - **Saves:** save compatibility isn't needed yet (chase resets saves each
   build), but co-op saves must stay separate from single-player saves.
+- **Co-op guests have no save:** only the host picks one. A guest writes nothing on their own SD card
+  (`guestGame` in main.c, `saveSlotPath()` is empty): their save text goes to the host, who keeps it as
+  `coop/<save>.guest-<console>.sav`. Something new in `buildSave` works for guests by itself; anything else you
+  write to the SD card while playing must skip guests. Message types with bit 0x80 (`NET_PRIVATE`) go to one
+  console only and are never passed on.
 - **No balance simulations** (bot playthroughs, economy sims) unless chase
   asks for one.
 - **Don't edit the README** (chase's rule).
