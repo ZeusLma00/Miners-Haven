@@ -14,6 +14,7 @@ with a local model, branches `hermes/*`).
 |---|---|---|---|---|
 | Co-op: Host / Join first, only the host picks a save, guests' progress is kept on the host's 3DS | claude | `claude/project-thread-4muzus` | `coopsave.c` (new), `coop.c`, `net.c`, `saveslots.c`, `title.c`, saving in `main.c` | Dec 25 2026 |
 | Small top screen card when a co-op chat message comes in | claude | `claude/project-thread-u412xo` | `hud.c`, small hooks in `coop.c` + `main.c` | Dec 25 |
+| New player tutorial: a fresh save offers a tour (Shop, mine, sell, Alchemist, Gem Cutter, then a look around town); Fizzwick the Alchemist to talk to | claude | `claude/project-thread-9yn33l` | `tutorial.h` (new), `main.c`, `shopkeep3d.c`, `places3d.c`, `npcui.c`, `hud.c` | Dec 26 2026 |
 
 ## Up next (unclaimed)
 

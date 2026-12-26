@@ -76,10 +76,14 @@ static int townWorld;                      // the world the town is in: picks th
 static const Rect2 KEEP_CLEAR[] = {
     { 10.8f, 23.0f, 15.2f, 28.2f },
     { -21.0f, 30.5f, -11.0f, 39.0f },                                  // the Gem Cutter
+    { -12.2f, 26.9f, -10.3f, 28.6f },                                  // Fizzwick
 };
 #define OPAL_X (-16.2f)                    // behind the Gem Cutter's counter
 #define OPAL_Y 0.30f
 #define OPAL_Z 33.35f
+#define ALCH_X (-11.35f)                   // Fizzwick, on the path side of the Alchemist's tower, by the porch steps
+#define ALCH_Z 27.75f
+#define ALCH_R 0.42f
 
 bool places3dKeepClear(float x, float z) {
     for (unsigned i = 0; i < sizeof KEEP_CLEAR / sizeof KEEP_CLEAR[0]; i++) if (inR(&KEEP_CLEAR[i], x, z)) return true;
@@ -87,6 +91,7 @@ bool places3dKeepClear(float x, float z) {
 }
 bool places3dTownSolid(const C3State* s, float x, float z) {
     if (z > 40.0f || x > 16.0f || x < -24.0f) return false;
+    if (fabsf(x - ALCH_X) < ALCH_R && fabsf(z - ALCH_Z) < ALCH_R) return true;
     if (s && shops3dOutsideSolid(s->cave, x, z)) return true;     // the props around a rebirth world's Shop
     for (unsigned i = 0; i < sizeof TOWN_SOLID / sizeof TOWN_SOLID[0]; i++) if (inR(&TOWN_SOLID[i], x, z)) return true;
     return petCorner3dSolid(townWorld, x, z) || bigJob3dSolid(x, z);
@@ -515,6 +520,12 @@ static const char* const OPAL_LINES[] = {
     "Fresh wheel, sharp edge. Shall we cut?",
     "The Shop forges, but I make it sparkle!",
 };
+static const char* const ALCH_LINES[] = {
+    "Careful, that one's still fizzing!",
+    "Tin, lead, ardite... and a good stir!",
+    "One sip and your luck doubles!",
+    "Something's brewing. Come and see!",
+};
 void places3dSay(int who, const char* text) {
     if (who < 0 || who >= NUM_NPCS || !text) return;
     snprintf(npc[who].bubble, sizeof npc[who].bubble, "%s", text);
@@ -670,6 +681,15 @@ void places3dTick(const C3State* s) {
             places3dSay(NPC_OPAL, OPAL_LINES[(hsh((unsigned)s->frame) >> 3) % 4]);
         }
         o->near = near;
+        Npc* a = &npc[NPC_ALCH];                               // and Fizzwick at the Alchemist
+        npcLook(a, ALCH_X, ALCH_Z, yaw, 1.0f);
+        d2 = (c3p.x - ALCH_X) * (c3p.x - ALCH_X) + (c3p.z - ALCH_Z) * (c3p.z - ALCH_Z);
+        near = d2 < 30.0f;
+        if (near && !a->near && a->bubbleAge > 600) {
+            a->wave = 80;
+            places3dSay(NPC_ALCH, ALCH_LINES[(hsh((unsigned)s->frame) >> 3) % 4]);
+        }
+        a->near = near;
         {   // the merchant: looks at you and waves when you come over
             float want = atan2f(-(c3p.x - MERCH_X), -(c3p.z - MERCH_Z)) - (float)M_PI * 0.5f;
             want = angWrap(want);
@@ -722,6 +742,7 @@ bool places3dBubble(int who, float pos[3], const char** text, int* age) {
     if (who < 0 || who >= NUM_NPCS || !npc[who].bubble[0] || npc[who].bubbleAge > 240) return false;
     if (who == NPC_BARNABY) { pos[0] = 0; pos[1] = 2.75f; pos[2] = BARNABY_Z; }
     else if (who == NPC_OPAL) { pos[0] = OPAL_X + 0.4f; pos[1] = OPAL_Y + 2.1f; pos[2] = OPAL_Z; }
+    else if (who == NPC_ALCH) { pos[0] = ALCH_X; pos[1] = 2.35f; pos[2] = ALCH_Z; }
     else                    { pos[0] = WILLOW_X; pos[1] = 2.55f; pos[2] = ALLEY_Z; }
     *text = npc[who].bubble;
     *age = npc[who].bubbleAge;
@@ -730,11 +751,13 @@ bool places3dBubble(int who, float pos[3], const char** text, int* age) {
 void places3dSetWorld(int world) { townWorld = world < 0 || world > 4 ? 0 : world; }
 const char* const* places3dFace(int who) {
     if (who == NPC_OPAL) return shopkeep3dFace(SK_OPAL + townWorld);
+    if (who == NPC_ALCH) return shopkeep3dFace(SK_ALCH + townWorld);
     if (who == NPC_BARNABY && townWorld > 0) return shopkeep3dFace(townWorld);
     return who == NPC_WILLOW ? FACE_W : FACE_B;
 }
 bool places3dFaceColor(int who, char c, unsigned char rgb[3]) {
     if (who == NPC_OPAL) return shopkeep3dFaceColor(SK_OPAL + townWorld, c, rgb);
+    if (who == NPC_ALCH) return shopkeep3dFaceColor(SK_ALCH + townWorld, c, rgb);
     if (who == NPC_BARNABY && townWorld > 0) return shopkeep3dFaceColor(townWorld, c, rgb);
     int p = palOf(c);
     if (c == '.') p = PC_SKIN;
@@ -745,6 +768,7 @@ bool places3dFaceColor(int who, char c, unsigned char rgb[3]) {
 }
 const char* places3dNpcName(int who) {
     if (who == NPC_BARNABY) return shopkeep3dName(townWorld);
+    if (who == NPC_ALCH) return shopkeep3dName(SK_ALCH + townWorld);
     return who == NPC_OPAL ? shopkeep3dName(SK_OPAL + townWorld) : "Willow";
 }
 
@@ -924,6 +948,17 @@ static void drawOpal(const float eye[3]) {
     c3pLight(OPAL_X + 0.6f, 1.2f, OPAL_Z, 1.0f, light);
     for (int i = 0; i < 3; i++) if (light[i] < 0.42f) light[i] = 0.42f;      // the lanterns under the roof
     shopkeep3dDraw(SK_OPAL + townWorld, OPAL_X, OPAL_Y, OPAL_Z, -(float)M_PI * 0.5f, n->headYaw, n->wave > 0, n->talking, frameNow, light);
+}
+
+// Fizzwick stands in the open, so he shows from a little further off than Opal does
+static void drawAlch(const float eye[3]) {
+    float dx = eye[0] - ALCH_X, dz = eye[2] - ALCH_Z, far = c3Detail == C3_DETAIL_LOW ? 13.0f : c3Detail == C3_DETAIL_MED ? 18.0f : 23.0f;
+    if (dx * dx + dz * dz > far * far || !meshBoxView(ALCH_X - 0.6f, 0, ALCH_Z - 0.6f, ALCH_X + 0.6f, 2.2f, ALCH_Z + 0.6f)) return;
+    const Npc* n = &npc[NPC_ALCH];
+    float light[3];
+    c3pLight(ALCH_X + 0.6f, 1.2f, ALCH_Z, 1.0f, light);
+    for (int i = 0; i < 3; i++) if (light[i] < 0.36f) light[i] = 0.36f;      // the lab's lanterns and the fire
+    shopkeep3dDraw(SK_ALCH + townWorld, ALCH_X, 0, ALCH_Z, -(float)M_PI * 0.5f, n->headYaw, n->wave > 0, n->talking, frameNow, light);
 }
 
 // ===================================================================
@@ -1224,6 +1259,7 @@ void places3dBuildTownPart(const C3State* s, int part) {
     float dm = (eye[0] - 18.4f) * (eye[0] - 18.4f) + (eye[2] - 30.0f) * (eye[2] - 30.0f);
     if (dm < 60.0f * 60.0f) buildWagon(s);
     drawOpal(eye);                                                  // at the Gem Cutter
+    drawAlch(eye);                                                  // at the Alchemist
 }
 
 // ===================================================================
