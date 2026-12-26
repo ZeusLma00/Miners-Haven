@@ -94,6 +94,7 @@ static bool inBossVox(const C3State* s, int x, int z) {
 static bool vox(const C3State* s, int x, int y, int z) {
     if (x < 0 || x >= CHUNK_W || y < 0 || y >= CHUNK_H || z < 0 || z >= curD(s)) return false;
     if (inBossVox(s, x, z)) return true;
+    if (!s->grid) return false;                    // (nothing filled in yet)
     int row = c3Row(y, z);
     return s->grid[row * C3_COLS + x] != 0;
 }

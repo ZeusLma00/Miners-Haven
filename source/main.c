@@ -2424,7 +2424,9 @@ static bool convertOldSave(const char* path) {
 }
 
 // Copies the parsed key/value pairs into the game
+static bool g3Old = true;                     // g3 (what the 3D world reads) isn't about this save yet: fill3d() first
 static void applySave(void) {
+    g3Old = true;
     wxFrames = wxGap = 0;                     // the weather isn't saved: a loaded game starts under a clear sky
     earnHistN = 0; saleBoostExtra = 0;        // nor what the last game earned per minute (it sets fish cash and Merchant prices)
     nextCave = nextFloorN = -1;               // nor is the next floor's preview: it belonged to the last game
@@ -5927,6 +5929,7 @@ static void caveTint(int* r, int* g, int* b);
 // Copies the game state cave3d.c draws from (cheap: pointers + a few numbers)
 static void fill3d(void) {
     C3State* s = &g3;
+    g3Old = false;
     s->cave = curCave;
     s->floor = floorNum;
     s->minFloor = cave()->minFloor;
@@ -6585,6 +6588,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     if (gSettings.invertY) dPitch = -dPitch;
     c3p.thirdPerson = gSettings.thirdPerson;         // camera view: Settings (START > Settings)
     c3Look(dYaw, dPitch);
+    if (g3Old) fill3d();                             // first frame of a loaded save: you may stand in the cave, against its blocks
     c3Move(&g3, fwd, strafe, (kDown & KEY_B) != 0, lHeld);
 
     if (kDown & KEY_R) invOpen = !invOpen;
@@ -7003,6 +7007,7 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
     if (gSettings.invertY) dPitch = -dPitch;
     c3p.thirdPerson = gSettings.thirdPerson;         // camera view: Settings (START > Settings)
     c3Look(dYaw, dPitch);
+    if (g3Old) fill3d();                             // first frame of a loaded save: you may stand in the cave, against its blocks
     c3Move(&g3, fwd, strafe, (kDown & KEY_B) != 0, lHeld);
 
     int sp = r3Spot(c3p.x, c3p.z);
