@@ -35,6 +35,7 @@ static const struct { const char* key; short icon; char kind; } NOTES[] = {
     { "GOLD RUSH", UI_IC_COIN, N_BIG }, { "METEOR", UI_IC_METEOR, N_BIG }, { "EMBER", UI_IC_FLAME, N_BIG }, { "AURORA", UI_IC_AURORA, N_BIG },
     { "SPORE", UI_IC_SPORE, N_BIG }, { "STARFALL", UI_IC_STARFALL, N_BIG }, { "MARKET DAY", UI_IC_TENT, N_BIG }, { "*has passed", UI_IC_CLOCK, N_PLAIN },
     { "Forged", UI_IC_PICK, N_BIG }, { "New look", UI_IC_SHIRT, N_BIG }, { "New for your pets", UI_IC_PAW, N_BIG }, { "You adopted", UI_IC_PAW, N_BIG },
+    { "Tour complete", UI_IC_STAR, N_BIG }, { "Tour skipped", UI_IC_PICK, N_PLAIN },
     { "*and learned", UI_IC_PAW, N_BIG }, { "*chest", UI_IC_CHEST, N_BIG },
     { "Sold", UI_IC_COIN, N_PLAIN }, { "Mine cart", UI_IC_CART, N_PLAIN }, { "Cart", UI_IC_CART, N_PLAIN }, { "All aboard", UI_IC_CART, N_PLAIN },
     { "*the cart", UI_IC_CART, N_PLAIN }, { "*Mine Cart", UI_IC_CART, N_PLAIN }, { "Waiting for", UI_IC_COOP, N_PLAIN },

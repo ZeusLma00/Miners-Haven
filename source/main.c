@@ -526,7 +526,7 @@ static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current flo
 
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
        MENU_WARDROBE, MENU_PETS, MENU_TALK, MENU_FORGE,
-      MENU_TROPHY, MENU_GEMS };   // GEMS = the Gem Cutter. Wardrobe coat stand, Willow's Pet Corner, talking to an NPC; touch GUIs: the Shop's tool wall, the Trophy Walk (Y at the Hall of Fame)
+      MENU_TROPHY, MENU_GEMS, MENU_WELCOME };   // GEMS = the Gem Cutter. WELCOME = a fresh save: take the tour or not (tutorial.h). Wardrobe coat stand, Willow's Pet Corner, talking to an NPC; touch GUIs: the Shop's tool wall, the Trophy Walk (Y at the Hall of Fame)
 enum { SCENE_TOWN, SCENE_ROOM };
 enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
@@ -900,6 +900,12 @@ static int  gemsCut[NUM_TYPES];        // the gem pouch: Perfect gems by ore (ge
 static int  gemTry[NUM_TYPES];         // cuts since the last Perfect one (gemTry.<ore>): the bright line widens
 static int  statGems;                  // Perfect gems cut so far
 static bool gemIntroSeen;              // Opal explained the Gem Cutter once
+static bool alchIntroSeen;             // so did Fizzwick with the potions
+// A fresh save's tour of the town (tutorial.h). Saved as "tut"; a save from before the tour has none and counts as done
+enum { TUT_ASK, TUT_SHOP, TUT_MINE, TUT_SELL, TUT_ALCH, TUT_GEMS, TUT_TOUR, TUT_DONE };
+static int  tutStep = TUT_DONE;
+static bool tutSold;                   // sold some ore since the game started
+static void tutReset(void);
 static bool gemTipSeen;                // the one-time "you can cut this" note
 static bool petOwned[NUM_PETS];
 static int  petActive = -1;            // -1 = no pet out
@@ -2037,6 +2043,8 @@ static bool buildSave(void) {
     putInt("shopIntroW", shopIntroWorlds);
     putInt("petIntro", petIntroSeen ? 1 : 0);
     putInt("gemIntro", gemIntroSeen ? 1 : 0);
+    putInt("alchIntro", alchIntroSeen ? 1 : 0);
+    putInt("tut", tutStep);
     putInt("gemTip", gemTipSeen ? 1 : 0);
     putInt("fish.caught", statFish);
     putInt("fish.lure", fishLure);
@@ -2468,6 +2476,9 @@ static void applySave(void) {
     shopIntroWorlds = (int)getInt("shopIntroW", 0) & 0x1e;
     petIntroSeen = getInt("petIntro", 0) != 0;
     gemIntroSeen = getInt("gemIntro", 0) != 0;
+    alchIntroSeen = getInt("alchIntro", keyCount > 0) != 0;         // (no keys at all = a new game)
+    tutStep = (int)clampLL(getInt("tut", keyCount > 0 ? TUT_DONE : TUT_ASK), TUT_ASK, TUT_DONE);
+    tutReset();
     gemTipSeen = getInt("gemTip", 0) != 0;
     statFish = (int)clampLL(getInt("fish.caught", 0), 0, 2000000000);
     fishLure = (int)clampLL(getInt("fish.lure", 0), 0, 100000);
@@ -4202,6 +4213,7 @@ static void sellAll(void) {
         statEarned += total;
         noteSale(total);
         questEvent(Q_EARN, -1, total);
+        tutSold = true;
         playSfx(SFX_SELL);
         setToast("Sold everything for $%s", moneyStr(total));
     } else {
@@ -4253,6 +4265,7 @@ static bool cartSell(void) {
     statEarned += total;
     noteSale(total);
     questEvent(Q_EARN, -1, total);
+    tutSold = true;
     playSfx(SFX_SELL);
     cartTimer = 1;
     cartTrips++;                                  // the 3D cart makes its trip (cart3d.c)
@@ -4311,6 +4324,7 @@ static void sellSome(int type, int count) {
     statEarned += total;
     noteSale(total);
     questEvent(Q_EARN, -1, total);
+    tutSold = true;
     playSfx(SFX_SELL);
     setToast("Sold %d %s for $%s", count, BLOCKS[type].name, moneyStr(total));
     saveDirty = true;
@@ -5568,7 +5582,7 @@ static void startFishing(void) {
 static bool plazaMoved;                         // you were just put in the plaza: closing the Wardrobe doesn't put you back
 static void worldMoveToPlaza(void) {
     if (fxTimer > 0) return;                    // mid-rebirth: the rebirth puts you somewhere anyway
-    places3dSetTalking(NPC_BARNABY, false); places3dSetTalking(NPC_WILLOW, false); places3dSetTalking(NPC_OPAL, false);
+    places3dSetTalking(NPC_BARNABY, false); places3dSetTalking(NPC_WILLOW, false); places3dSetTalking(NPC_OPAL, false); places3dSetTalking(NPC_ALCH, false);
     menu = MENU_NONE; invOpen = false;
     fishState = FS_READY; fishLogFromFishing = false;
     if (scene == SCENE_ROOM) { roomPrompt = PROMPT_NONE; scene = SCENE_TOWN; }
@@ -5875,6 +5889,7 @@ static const int ALCH_FIRST[3] = { 0, NUM_CLASSICS, NUM_CRAFTABLE }, ALCH_ROWS[3
 static int worldsShown(void);                                                // progress_menus.h
 static int menuRowCount(void) {
     if (menu == MENU_CAVES) return worldsShown();
+    if (menu == MENU_WELCOME) return 2;                              // the tour, or not
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : NUM_TYPES - STONE;     // medals / ores
     if (menu == MENU_PETS) return PETS_PER_WORLD + 1;                // this world's pets + the Second Pet Slot row
     if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
@@ -6441,6 +6456,12 @@ static bool infoRailTouch(touchPosition t) {
 }
 
 static bool petsPageTouch(touchPosition t);
+static bool tutHere(void);                     // tutorial.h
+static void tutTick(u32 kDown, touchPosition t);
+static bool tutTalked(int who);
+static void tutCam3d(void);
+static bool tutGuideUp(void);
+static void drawWelcomeTop(void);
 static void openGemMenu(void);                 // gemcut_menu.h
 static void gemTick(u32 kDown, touchPosition t);
 static void drawGemMenu(void);
@@ -6476,6 +6497,13 @@ static const char* const GEM_INTRO[] = {
     "Bring me three ore of one kind and we'll cut a gem. A light runs across it: stop the light on the bright line, three times.",
     "Three clean strokes make a PERFECT gem, and those are what the Shop forges tools with. It goes in your gem pouch, safe even through a Rebirth.",
     "A slip is no shame. I'll buy the gem anyway, and your next one gets easier every time. Shall we?",
+};
+// Fizzwick by the Alchemist's porch
+static const char* const ALCH_INTRO[] = {
+    "Ho there! Mind the puddle, it bites. I'm Fizzwick, the ALCHEMIST. If it bubbles, I brewed it!",
+    "Bring me ore and I'll turn it into POTIONS. One makes your clicks faster, one makes your ore worth more, and one brings you luck.",
+    "Drink one before a big dig! It works for 15 minutes, and another one on top makes it last even longer.",
+    "My first recipes take tin, lead and ardite. You'll find those from floor 26 on, so keep some instead of selling it all. Here, have a look at my shelf!",
 };
 // Every rebirth world's Shop has its own keeper (shopkeep3d.c), who says hello once
 static const char* const KEEPER_INTRO[NUM_CAVES][3] = {
@@ -6635,7 +6663,14 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         }
         else if (nearPortal()) { menu = MENU_CAVES; menuSel = curCave; invOpen = false; playSfx(SFX_SHOP_OPEN); }
         else if (nearDoor())  enterRoom();             // the Rebirth Room
-        else if (nearAlch())  { menu = MENU_ALCH;  menuSel = 0; invOpen = false; playSfx(SFX_ALCH_OPEN); }
+        else if (nearAlch()) {
+            invOpen = false;
+            if (!alchIntroSeen) {                      // first visit: Fizzwick explains potions
+                menu = MENU_TALK;
+                npcuiOpen(NPC_ALCH, ALCH_INTRO, (int)(sizeof ALCH_INTRO / sizeof ALCH_INTRO[0]));
+                playSfx(SFX_TAB);
+            } else { menu = MENU_ALCH; menuSel = 0; playSfx(SFX_ALCH_OPEN); }
+        }
         else if (nearBoard())    { menu = MENU_STATS; statsTab = 0; menuSel = 0; invOpen = false; resetConfirm = false; }
         else if (nearTrophies()) { menu = MENU_STATS; statsTab = 1; menuSel = 0; invOpen = false; }
         else if (nearQuestBoard()) { questCheckDay(false); menu = MENU_QUEST; menuSel = fabsf(c3p.x - BIGJOB_X) < 1.8f ? QUEST_BIG : 0; invOpen = false; playSfx(SFX_TAB); }
@@ -6851,6 +6886,7 @@ static void update3dWorld(void) {
     fishCam3d();
     trophyCam3d();
     wardCam3d();
+    tutCam3d();
     trophySync();
     look3d();
     places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
@@ -7135,10 +7171,16 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (coopLobbyOpen()) goto done;               // the co-op lobby uses the buttons itself
 
     // ---- Menus ----
-    if (menu == MENU_TALK) {                      // talking to Barnaby / Willow: A / B turn the pages
+    tutTick(kDown, touch);                        // a fresh save: the tour (tutorial.h)
+    if (menu == MENU_WELCOME) goto done;
+    if (menu == MENU_TALK) {                      // talking to Barnaby / Willow / Opal / Fizzwick: A / B turn the pages
         int who = npcuiSpeaker();
         if (npcuiInput(kDown)) {
-            if (who == NPC_OPAL) {
+            if (tutTalked(who)) menu = MENU_NONE;     // the look around town at the end of the tour
+            else if (who == NPC_ALCH) {
+                if (!alchIntroSeen) { alchIntroSeen = true; saveDirty = true; }
+                menu = MENU_ALCH; menuSel = 0; playSfx(SFX_ALCH_OPEN);
+            } else if (who == NPC_OPAL) {
                 if (!gemIntroSeen) { gemIntroSeen = true; saveDirty = true; }
                 openGemMenu();
             } else if (who == NPC_WILLOW) {       // Willow's intro ends at her pet menu
@@ -9161,6 +9203,7 @@ static void drawTownHud(void) {
     if (menu == MENU_FORGE)  drawToolWallTop();
     if (menu == MENU_GEMS)   drawGemTop();
     if (menu == MENU_TALK)   npcuiDraw();
+    if (menu == MENU_WELCOME) drawWelcomeTop();
     if (menu == MENU_ALCH)   drawAlchemy();
     if (menu == MENU_SELL)   drawSellMenu();
     if (menu == MENU_TROPHY) drawTrophyTop();
@@ -9169,7 +9212,7 @@ static void drawTownHud(void) {
     if (menu == MENU_FISHLOG)  drawFishLogTop();
 
     if (!playing || invOpen) hudDrawNotes(200, 3, 1);  // over a menu: just the newest card
-    if ((playing && !invOpen) || menu == MENU_FISH) hudDrawChat(noticeTimer > 0 ? 186 : 212);   // above the button hints
+    if ((playing && !invOpen) || menu == MENU_FISH) hudDrawChat(noticeTimer > 0 || tutGuideUp() ? 178 : 212);   // above the button hints
     else hudDrawChatTop(200, 3);
 }
 
@@ -9227,7 +9270,7 @@ static void hint3d(char* out, size_t n) {
     else if (spot3 == SPOT_TOOLWALL) snprintf(out, n, "{A}Look at the %s", PICKS[pickWorldFirst(curCave)].drill ? "drills" : "pickaxes");
     else if (spot3 == SPOT_WARDROBE) snprintf(out, n, "{A}Change your look");
     else if (spot3 == SPOT_PETS)     snprintf(out, n, petIntroSeen ? "{A}See Willow's pets" : "{A}Talk to Willow");
-    else if (nearAlch())   snprintf(out, n, "{A}Alchemist");
+    else if (nearAlch())   snprintf(out, n, alchIntroSeen ? "{A}Brew potions" : "{A}Talk to %s", places3dNpcName(NPC_ALCH));
     else if (spot3 == SPOT_GEMS) snprintf(out, n, gemIntroSeen ? "{A}Cut gems" : "{A}Talk to Opal");
     else if (nearPortal()) snprintf(out, n, "{A}Choose a world");
     else if (nearDoor())   snprintf(out, n, "{A}Enter the Rebirth Room");
@@ -9258,56 +9301,7 @@ static void hint3d(char* out, size_t n) {
     else snprintf(out, n, "{STICK}Walk   {DPAD}Look   {B}Jump   {START}Menu");
 }
 
-// Fresh save: until Barnaby's one-time intro is seen, the top screen says where to go and an
-// arrow points at the Shop (bobbing over it when it's in view, at the screen edge when it's not).
-static void arrowDown3(float x, float y, u8 a) {          // tip at (x, y)
-    for (int i = 0; i < 9; i++) {
-        float w = 2 + i * 2;
-        rect(x - w / 2 - 1, y - i * 1.5f - 2.5f, w + 2, 2.5f, 40, 26, 16, a);      // dark rim
-        rect(x - w / 2, y - i * 1.5f - 2, w, 1.5f, 255, 210, 90, a);
-    }
-    rect(x - 4, y - 24, 8, 11, 40, 26, 16, a);
-    rect(x - 3, y - 23, 6, 10, 255, 210, 90, a);
-}
-static void arrowSide3(float x, float y, int dir, u8 a) {  // tip at (x, y), dir -1 = points left
-    for (int i = 0; i < 9; i++) {
-        float h = 2 + i * 2;
-        float cx = x - dir * (i * 1.5f + 2);
-        rect(cx - 1.25f, y - h / 2 - 1, 2.5f, h + 2, 40, 26, 16, a);
-        rect(cx - 0.75f, y - h / 2, 1.5f, h, 255, 210, 90, a);
-    }
-    float bx = dir < 0 ? x + 13 : x - 24;
-    rect(bx, y - 4, 11, 8, 40, 26, 16, a);
-    rect(bx + 1, y - 3, 10, 6, 255, 210, 90, a);
-}
-static void drawShopGuide3(float iod) {
-    if (shopIntroSeen || menu != MENU_NONE || fishView3 || c3InCave() || c3Room() != ROOM_NONE) return;
-    float p[3], sx, sy;
-    c3SpotLabel(SPOT_SHOP, p);
-    float bob = sinf(frameCount * 0.12f) * 4.0f;
-    u8 a = 240;
-    const char* msg = "New here? Head to the Shop - Barnaby will show you the ropes!";
-    float sc = 0.46f;
-    while (sc > 0.3f && fontWidthInk(msg, sc) + 16 > 392) sc -= 0.02f;   // always fits the screen
-    float w = fontWidthInk(msg, sc) + 16, by = 194;                      // just above the hint line
-    rect(200 - w / 2 - 2, by - 2, w + 4, 22, 40, 26, 16, 225);          // same parchment as the NPC bubbles
-    rect(200 - w / 2, by, w, 18, 250, 240, 214, 235);
-    rect(200 - w / 2, by, w, 1, 205, 160, 80, 235);
-    rect(200 - w / 2, by + 17, w, 1, 205, 160, 80, 235);
-    fontDrawInk(msg, 200 - fontWidthInk(msg, sc) / 2, by + 1, sc, C2D_Color32(46, 28, 16, 255));
-    if (spot3 == SPOT_SHOP) return;                                  // already at the door ("A: Go into the Shop")
-    if (gfx3dProjectEye(&cam3, p, iod, &sx, &sy) && sx > 16 && sx < 384 && sy > 60 && sy < 186) {
-        arrowDown3(sx, sy - 18 + bob, a);                            // over the Shop's name
-        return;
-    }
-    // off screen or behind you: which side to turn to (camera space x, like gfx3dProjectEye)
-    float dx = p[0] - cam3.eye[0], dz = p[2] - cam3.eye[2];
-    float x1 = cosf(-cam3.yaw) * dx + sinf(-cam3.yaw) * dz;
-    int dir = x1 >= 0 ? 1 : -1;
-    float ax = dir > 0 ? 392 + bob * 0.5f : 8 - bob * 0.5f;
-    arrowSide3(ax, 120, dir, a);
-    drawTextf(dir > 0 ? AL_RIGHT : AL_LEFT, dir > 0 ? 364 : 36, 113, 0.42f, gold(), "SHOP");
-}
+#include "tutorial.h"                  // a fresh save's tour: Barnaby, the first ore, the Marketplace, Fizzwick, Opal, a look around
 
 static void drawWorldOverlay3(float iod) {
     uiSetTheme(curCave);
@@ -9341,7 +9335,7 @@ static void drawWorldOverlay3(float iod) {
         }
     }
 
-    // NPC speech bubbles (Barnaby, Willow)
+    // NPC speech bubbles (Barnaby, Willow, Opal, Fizzwick)
     for (int who = 0; who < NUM_NPCS && !fishView3; who++) {
         float p[3]; const char* text; int age;
         if (menu == MENU_TALK || !places3dBubble(who, p, &text, &age) || age > 180) continue;
@@ -9521,7 +9515,7 @@ static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
         gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
         lagPart(was);
         if (menu != MENU_WARDROBE) drawWorldOverlay3(iod);
-        if (menu != MENU_WARDROBE) drawShopGuide3(iod); // fresh save: arrow to the Shop
+        if (menu != MENU_WARDROBE) drawTutGuide(iod); // a fresh save's tour: what's next, and an arrow to it
     }
     if (roomFade > 0) rect(0, 0, 400, 240, 0, 0, 0, roomFade * 15);   // walking in / out of the Shop
     drawTownHud();
@@ -10994,6 +10988,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     if (menu == MENU_GEMS)    { drawGemMenu(); return; }    // the Gem Cutter's list and cutting game
     if (menu == MENU_FORGE)   { drawToolWall(); return; }   // the Shop's tool wall: its own touch GUI
     if (menu == MENU_TROPHY)  { drawTrophyMenu(); return; } // the Trophy Walk: pedestals, trophies
+    if (menu == MENU_WELCOME) { drawWelcomeBottom(); return; }   // a fresh save: the tour, or not
     if (drawProgressBottom()) return;                      // Worlds, Stats Board, Trophy Hall, Wardrobe
 
     drawInfoPage();                                        // Home, Bag, Map, Quests, Pets, Co-op
@@ -11046,6 +11041,10 @@ static const struct { s16 x, y, w, h; } PAUSE_BTN[NUM_PAUSE - 1] = { { 22, 40, 2
 #define ASK_H     36
 #define ASK_NO_Y 128
 #define ASK_YES_Y 189
+#define SKIP_X    84                     // "Skip the tour", under the tiles while there is one
+#define SKIP_Y   210
+#define SKIP_W   152
+#define SKIP_H    26
 static int pauseT;                       // frames since the menu opened (it slides in)
 // Returns PA_TITLE / PA_QUIT when main() has to act (after "Are you sure?"), else PA_NONE
 static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
@@ -11068,6 +11067,11 @@ static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
     }
     int pick = PA_NONE, was = pauseSel;
     if (kDown & (KEY_START | KEY_B)) { paused = false; playSfx(SFX_CURSOR); return PA_NONE; }
+    if (tutHere() && ((kDown & KEY_X) || ((kDown & KEY_TOUCH) && inRect(touch, SKIP_X, SKIP_Y, SKIP_W, SKIP_H)))) {
+        tutSkip();
+        paused = false;
+        return PA_NONE;
+    }
     if (kDown & (up | down)) pauseSel = pauseSel ? 0 : 2;        // Resume <-> the tiles
     else if (kDown & left)   pauseSel = pauseSel <= 1 ? NUM_PAUSE - 2 : pauseSel - 1;
     else if (kDown & right)  pauseSel = pauseSel >= NUM_PAUSE - 2 ? 1 : pauseSel + 1;
@@ -11126,7 +11130,8 @@ static void drawPauseBottom(void) {
         uiTile(PAUSE_BTN[i].x, PAUSE_BTN[i].y + d2, PAUSE_BTN[i].w, PAUSE_BTN[i].h, a, b, i == 1 ? UI_IC_GEAR : co ? UI_IC_COOP : i == 2 ? UI_IC_HOUSE : UI_IC_DOOR, PST(i));
     }
 #undef PST
-    uiHint(160, 202, UI_CENTER, "{DPAD} Choose   {A} Select   {B} Resume");
+    uiHint(160, tutHere() ? 190 : 202, UI_CENTER, "{DPAD} Choose   {A} Select   {B} Resume");
+    if (tutHere()) uiButton(SKIP_X, SKIP_Y, SKIP_W, SKIP_H, "Skip the tour", UI_KEY_X, UIB_IDLE);
 }
 
 // ===================================================================

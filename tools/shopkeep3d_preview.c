@@ -1,4 +1,4 @@
-// PC preview of the rebirth worlds' shopkeepers (shopkeep3d.c) in a plain studio:
+// PC preview of the rebirth worlds' shopkeepers, Opal and the Alchemist (shopkeep3d.c) in a plain studio:
 // front 3/4, back 3/4, face close-up, waving and talking. Reuses world3d_preview.c's rasterizer.
 // Build like wardrobe3d_preview.c plus source/shopkeep3d.c:
 //   ./shopkeep3d_preview outdir   (writes .ppm files + quads.txt)
@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
     fakeMs = 300ull * 1000;
     setupWorld(0, &s); fixTex();
     char nm[96];
-    for (int w = 1; w <= 4; w++) {
+    for (int w = 1; w <= SK_ALCH + 4; w++) {
         Kp k = { w, 0, 0, false, false, 40 };
         snprintf(nm, sizeof nm, "keeper_%d_front", w); look(dir, nm, &k, 1.0f, 2.3f, 0.45f, 0.25f);
         snprintf(nm, sizeof nm, "keeper_%d_back", w);  look(dir, nm, &k, 1.0f, 2.3f, 3.14159f - 0.6f, 0.2f);

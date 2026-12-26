@@ -6,6 +6,7 @@
 //   3 Fungal    Granny Morel, the herbalist of Spore & Sprout
 //   4 Celestial Astra, the stargazer of the Starfall Emporium
 // Opal, who runs the Gem Cutter in every world's plaza, is built here too (SK_OPAL).
+// So is Fizzwick, the Alchemist (SK_ALCH), who stands by the lab's door.
 // Plain C (vox3d.h), no 3DS headers.
 #pragma once
 #include <stdbool.h>
@@ -13,6 +14,7 @@
 
 #define SK_PX (1.0f / 28.0f)
 #define SK_OPAL 5                 // SK_OPAL + world (0..4): Opal of the plaza's Gem Cutter, dressed for that world. Same functions.
+#define SK_ALCH 10                // SK_ALCH + world (0..4): Fizzwick, the Alchemist, the same way.
 
 // Name ("Cinda") and the 8 x 8 dialogue portrait (rows of palette letters) of world w's keeper.
 // World 0 is Barnaby: places3d.c answers for him.
