@@ -66,7 +66,7 @@ typedef struct {
     u16 used, cap;
     u8  eligible, ready, rebirths, cart;   // cart: Mine Cart byte (COOP_CART_*, coop.h)
     s8  look[4];
-    u8  bossVote, pad0;
+    u8  bossVote, cartSpot;                // cartSpot: where the shared Mine Cart was left (cart3dSpot, proto 17)
     u16 petMask;                           // pets owned (bit = PETS[] index in main.c; proto 9: 16 bits, 15 pets)
     s8  petOut[2];                         // pets following (-1 = none)
     u8  petLv[COOP_PETS];
@@ -393,6 +393,7 @@ static void sendStatus(void) {
     s.ready = myReady;
     s.rebirths = (u8)(mhcRebirths() > 255 ? 255 : mhcRebirths());
     s.cart = mhcCartState();
+    s.cartSpot = mhcCartSpot();
     s.bossVote = myBossVote;
     int look[4];
     mhcGetLook(look);
@@ -1192,6 +1193,7 @@ static void onMessage(u8 from, u8 type, const void* data, u16 len) {
         m->tap = s->tapFrac;
         m->packUsed = s->used; m->packCap = s->cap;
         m->cart = s->cart;
+        mhcCartHeard(s->cartSpot);
         if (m->cart & COOP_CART_OWNED) {          // their auto-sells move the one shared cart
             int t = COOP_CART_TRIPS(m->cart);
             if (!m->cartTripsInit) { m->cartTripsInit = true; m->cartTripsSeen = t; }

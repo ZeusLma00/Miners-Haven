@@ -3,10 +3,12 @@
 // faster every 25 floors. The Shop's Mine Cart upgrade makes it auto-sell.
 // One little voxel cart on a
 // rail track down the right-hand side of the tunnel, like the 2D depth view.
-// It waits on the rails at the floor you're digging and fills up as your
-// backpack does. Every time a backpack is auto-sold it rolls up to town
-// loaded, tips the ore out just outside the cave mouth (coins sparkle) and
-// rolls back down empty (the sale itself is main.c cartTick, as in 2D).
+// It stays where the last ride ended (chase, Dec 26): in town just outside the
+// cave mouth, or on the rails at the floor you're digging, where it fills up as
+// your backpack does. Every time a backpack is auto-sold it rolls up to town
+// loaded (from town it fetches the load first), tips the ore out just outside
+// the cave mouth (coins sparkle) and goes back to where it was parked
+// (the sale itself is main.c cartTick, as in 2D).
 // X on the rails rides it (it rolls over to you first).
 //
 // Co-op: there is still only ONE cart (chase's rule). It makes the
@@ -22,7 +24,12 @@
 #define CART3D_RAIL_END 4.0f      // the rails end here in town (buffer stop)
 
 float cart3dTopSpeed(const C3State* s);                      // blocks a frame: faster every 25 floors
-float cart3dHomeZ(const C3State* s);                         // where it waits: on the rails at the dig face
+float cart3dHomeZ(const C3State* s);                         // its spot at the dig: on the rails in front of the face
+float cart3dParkZ(const C3State* s);                         // where it stands now when nobody uses it: at the dig or in town
+bool  cart3dInTown(void);                                    // ... in town? (saved)
+void  cart3dPark(bool inTown);                               // a save was loaded: put it there
+unsigned char cart3dSpot(bool host);                         // co-op status message: where it's parked + how new that is
+void  cart3dHeard(unsigned char spot);                       // a teammate's: taken over when it's newer
 void  cart3dTick(const C3State* s);                          // once a frame (c3Tick)
 void  cart3dBuild(const C3State* s, const C3Camera* cam);   // per frame (c3Build): the cart + coin sparkles
 int   cart3dRideSecs(const C3State* s);                      // town <-> the dig, in seconds
