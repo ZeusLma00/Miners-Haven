@@ -780,6 +780,7 @@ static bool drawProgressTop(void) {
     else if (menu == MENU_STATS) drawStatsTop();
     else return false;
     hudDrawNotes(200, 36, 1);                       // (under the sign)
+    hudDrawChatTop(200, 36);
     return true;
 }
 static bool drawProgressBottom(void) {

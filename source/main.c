@@ -4120,6 +4120,7 @@ const char* mhcCaveName(int c) { return CAVES[c >= 0 && c < NUM_CAVES ? c : 0].n
 int mhcFloor(void) { return floorNum; }
 int mhcRebirths(void) { return rebirths; }
 void mhcToast(const char* text) { setToast("%s", text); }
+void mhcChatNote(const char* name, u32 color, const char* text) { hudChat(name, color, text); }
 void mhcSfx(int which) {
     static const int MAP[6] = { SFX_CURSOR, SFX_TAB, SFX_BUY, SFX_DENY, SFX_PORTAL, SFX_SELL };
     if (which >= 0 && which < 6) playSfx(MAP[which]);
@@ -9355,6 +9356,8 @@ static void drawTownHud(void) {
     if (menu == MENU_FISHLOG)  drawFishLogTop();
 
     if (!playing || invOpen) hudDrawNotes(200, 3, 1);  // over a menu: just the newest card
+    if ((playing && !invOpen) || menu == MENU_FISH) hudDrawChat(noticeTimer > 0 ? 186 : 212);   // above the button hints
+    else hudDrawChatTop(200, 3);
 }
 
 static void drawFx(float cx, float cy);
@@ -9662,6 +9665,7 @@ static void drawRoomHud3(float iod) {
         if (c < 0) drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "At its best. Star Shards: %d       B: Close", starShards);
         else drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Next level: %d shards (you have %d)    A: Buy   B: Close", c, starShards);
         hudDrawNotes(200, 26, 1);
+        hudDrawChatTop(200, 26);
         return;
     }
     int wasTheme = uiTheme();
@@ -9676,6 +9680,8 @@ static void drawRoomHud3(float iod) {
         uiHint(200, 218, UI_CENTER, h);
     }
     hudDrawNotes(200, 36, 3);
+    if (roomPrompt != PROMPT_NONE || roomTalkState() == R3_TALK_WAIT) hudDrawChatTop(200, 36);   // (the guide's words are at the bottom)
+    else hudDrawChat(212);
     uiSetTheme(wasTheme);
 }
 
