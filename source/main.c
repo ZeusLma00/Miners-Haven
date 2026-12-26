@@ -6158,7 +6158,7 @@ static C3Player introP;
 static C3Camera introCam;
 static bool     introOn;                   // the world is set up for it
 static int      introT, introBuilt = -1;   // the last frame it moved to / built
-static void introSwap(void) { C3Player p = c3p; c3p = introP; introP = p; }
+static void introSwap(void) { C3Player p = c3p; c3p = introP; introP = p; cart3dSwap(); }   // (the Mine Cart too: a picked save has parked it already)
 
 // draw(0) = the sky, or ready for a 2D one; draw(1) = the world (title.c calls it, once per eye)
 static void title3dDraw(int stage, float eye) {
@@ -6198,7 +6198,9 @@ static void title3dStart(const TitleInfo* ti) {
 static void title3dEnd(void) {
     if (!introOn) return;
     introOn = false;
+    introSwap();
     intro3dEnd();
+    introSwap();
 }
 
 // Once a frame: moves the world to the title's clock and builds it

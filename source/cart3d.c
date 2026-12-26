@@ -143,7 +143,7 @@ static void buildCart(void) {
 // ===================================================================
 // CS_HOME: parked, CS_FETCH: parked in town, off to the dig for a load, CS_DOWN: back to where it's parked
 enum { CS_HOME, CS_FETCH, CS_UP, CS_UNLOAD, CS_DOWN, CS_CALL, CS_RIDE };
-static struct {
+typedef struct {
     bool  init;
     int   state, t, legT;
     float z, z0, z1, lastZ;
@@ -155,7 +155,8 @@ static struct {
     float fill;                  // heap shown while it waits (smoothed)
     bool  inTown;                // where the last ride left it: outside the cave mouth, or at the dig
     int   rides;                 // co-op: counts everyone's rides, 1..127 (0 = no word from the team yet)
-} C;
+} Cart;
+static Cart C;
 
 // Every 25 floors deeper it rolls faster (chase, Dec 23), so a ride stays a few
 // seconds however long the tunnel gets: blocks per frame on the open stretch
@@ -196,6 +197,7 @@ bool cart3dHit(const C3State* s, float x, float z, float r) {
 }
 float cart3dIntroLoad;
 void cart3dReset(void) { memset(&C, 0, sizeof C); }
+void cart3dSwap(void) { static Cart other; Cart c = C; C = other; other = c; }
 float cart3dZ(void) { return C.z; }
 float cart3dLift(int who) { return (who == 0 || who == 1) ? C.lift[who] : 0.0f; }
 
