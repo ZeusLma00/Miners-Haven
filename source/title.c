@@ -1,23 +1,14 @@
-// Miner's Haven 3D - title screen with an animated intro (see title.h).
+// Miner's Haven 3D - the opening intro and the title screen (see title.h).
 //
-// Intro timeline (frames at 60 fps, about 4.3 s, any button skips):
-//   0-24     fade in on a rock wall lit by a lantern
-//   30/62/94 three pickaxe strikes: sparks, shake, cracks that leak light
-//   122      the wall shatters: the middle bursts out toward you (the chunks
-//            grow as they come closer and fly past), the rest rains into the
-//            cave below, revealing your world's sky
-//   142-190  the letters of MINER'S drop in one by one (a clink each), flat
-//            like the 2D game's logo
-//   196-206  HAVEN slams down (boom + shimmer chord), dust bursts out
-//   212-226  a crystal "3D" flies out of the screen next to HAVEN; when it
-//            lands every letter pops out into a solid extruded block
-//   238      a shine sweeps across the gold
-//   236      the title song starts; at 256 the prompt appears
-//
-// With the 3D slider up the top screen is drawn once per eye
-// (titleDrawTopEye): the world sits on the screen, the gold logo floats a
-// little in front of it and the crystal 3D further out.
+// The top screen is the game's own 3D world: intro3d.c has the scenes and the timeline (I3_*, 60 a
+// second), main.c's title3d* load the world and draw it when this file asks (titleSetWorld3D). Here:
+// the clock, the sounds, the bottom screen, the menus. The bottom screen's side of the intro:
+//   the dig   the mine chamber; each strike wakes some of the five worlds' ores, dust falls
+//   the ride  the rock of all five worlds flies past the Mine Cart, faster and faster
+//   daylight  the chamber again, gold raining in, and "Press A" on the song's eighth beat
+// The save picker shows a save from another world over that world's 2D sky (nothing has to load).
 #include "title.h"
+#include "intro3d.h"
 #include "sound.h"
 #include "ui.h"
 #include <math.h>
@@ -25,29 +16,11 @@
 #include <stdio.h>
 #include "font.h"
 
-#define T_FADEIN     24
-#define T_HIT1       30
-#define T_HIT2       62
-#define T_HIT3       94
-#define T_SHATTER   122
-#define T_LETTERS   142
-#define LETTER_GAP    8
-#define LETTER_FALL  16
-#define T_HAVEN     196
-#define HAVEN_FALL   10
-#define T_3D        212      // the crystal 3D starts flying out of the screen
-#define FLY_3D       14
-#define T_EXTRUDE   (T_3D + FLY_3D)   // it lands: the letters pop out into solid blocks
-#define EXTRUDE_LEN   8
-#define T_SHINE     238
+#define MUSIC_LEAD   22       // the song is queued this many frames ahead (main.c MUSIC_BUFS): asked for early, it starts on time
+#define SKIP_HINT    48       // "A Skip" shows from here on
 #define SHINE_LEN    34
-#define T_MUSIC     236
-#define T_DONE      256
 #define LEAVE_LEN    40       // A pressed: flash, then fade to black
 #define FADEIN_LEN   24       // the game fades in from black
-
-#define IMPACT_X    200
-#define IMPACT_Y    112
 
 // ---- palette (same as assets/tools/logo_art.py) ----
 #define GOLD_HI   255, 236, 140
@@ -73,6 +46,8 @@ static unsigned hash2(int x, int y, int s) {
     n = (n ^ (n >> 13)) * 1274126177u;
     return (n ^ (n >> 16)) & 0xFFFF;
 }
+static float h01(unsigned n) { return hash2((int)n, (int)n * 31 + 7, 91) / 65536.0f; }   // 0..1, always the same for n
+static float span(int t, int a, int b) { float k = (float)(t - a) / (b - a); return k < 0 ? 0 : k > 1 ? 1 : k; }
 static float frand(unsigned* s) {                 // 0..1
     *s = *s * 1664525u + 1013904223u;
     return (*s >> 8) / 16777216.0f;
@@ -88,28 +63,11 @@ static const unsigned char WORLD_ORE[5][3][3] = {
 };
 
 // ===================================================================
-//  Logo letters: the 5x7 pixel font from the logo, drawn as merged
-//  runs of cells. For Miner's Haven 3D they are extruded: every run is
-//  pushed back a few pixels (down and to the right) into a solid block.
+//  The flat logo, for when there's no 3D world to put it in (gfx3dInit
+//  ran out of memory): the 5x7 pixel letters of intro3dGlyph as merged
+//  runs of cells, pushed back a few pixels into solid blocks.
 // ===================================================================
-static const char* glyphRows(char c) {
-    switch (c) {   // 7 rows of 5 (apostrophe: 1 column, D: 6 so the big "3D" can't read as "30")
-    case 'M': return "10001" "11011" "11111" "10101" "10001" "10001" "10001";
-    case 'I': return "11111" "00100" "00100" "00100" "00100" "00100" "11111";
-    case 'N': return "10001" "11001" "10101" "10011" "10001" "10001" "10001";
-    case 'E': return "11111" "10000" "10000" "11110" "10000" "10000" "11111";
-    case 'R': return "11110" "10001" "10001" "11110" "10100" "10010" "10001";
-    case 'S': return "01111" "10000" "10000" "01110" "00001" "00001" "11110";
-    case 'H': return "10001" "10001" "10001" "11111" "10001" "10001" "10001";
-    case 'A': return "01110" "10001" "10001" "11111" "10001" "10001" "10001";
-    case 'V': return "10001" "10001" "10001" "10001" "10001" "01010" "00100";
-    case '3': return "11110" "00001" "00001" "01110" "00001" "00001" "11110";
-    case 'D': return "111100" "100010" "100001" "100001" "100001" "100010" "111100";
-    case '\'': return "1" "1" "0" "0" "0" "0" "0";
-    default:  return "00000" "00000" "00000" "00000" "00000" "00000" "00000";
-    }
-}
-static int glyphCols(char c) { return c == '\'' ? 1 : c == 'D' ? 6 : 5; }
+static int glyphCols(char c) { int n; intro3dGlyph(c, &n); return n; }
 
 typedef struct {
     char c;
@@ -153,7 +111,8 @@ static void placeLine(const char* s, int line, float x, float y, int scale) {
 
 static bool cellOn(const Letter* L, int i, int j) {
     if (i < 0 || j < 0 || i >= L->cols || j >= 7) return false;
-    return glyphRows(L->c)[j * L->cols + i] == '1';
+    int cols;
+    return intro3dGlyph(L->c, &cols)[j * L->cols + i] == '1';
 }
 
 // Shine: a diagonal band moving left to right (sx = its x at y = 0)
@@ -238,6 +197,7 @@ static TitleSlot slots[TITLE_MAX_SLOTS];
 static int  nSlots, slotSel, slotMode, chosenSlot = -1, chosenCoop = -1, scrollTop;
 static bool slotsOn;          // titleSetSlots() was called: Play opens the picker
 static bool pickerCoop;       // the picker shows the co-op list
+static int  homeWorld;        // the 3D world that's loaded (titleStart's)
 static int  pendAct, pendA, pendB;
 static int  slotT;            // frames since the picker opened (cards slide in)
 static int  skyWorld = -1, skyFade;   // top screen: world being shown, and a quick dip to black on change
@@ -248,45 +208,22 @@ static int  phase, t, idleT, leaveT, fadeIn;
 static int  shakeT;
 static float shakeAmp;
 
-// sparks, dust, glitter (top or bottom screen)
-typedef struct { float x, y, vx, vy, g; int life, max; unsigned char r, gg, b, size, bottom; } Part;
-#define MAX_PARTS 200
+// sparks (bottom screen)
+typedef struct { float x, y, vx, vy, g; int life, max; unsigned char r, gg, b, size; } Part;
+#define MAX_PARTS 64
 static Part parts[MAX_PARTS];
-
-// rock wall chunks after the shatter (top-screen coordinates; they fall on into the cave below)
-typedef struct { float x, y, vx, vy, s, ds; unsigned char w, h, shade; bool on, fly; } Chunk;   // fly: comes at you, s = size
-#define WALL_TW   24
-#define WALL_TH   16
-#define WALL_COLS (400 / WALL_TW + 2)
-#define WALL_ROWS (240 / WALL_TH)
-static Chunk chunks[WALL_COLS * WALL_ROWS];
-
-// cracks from the pickaxe strikes
-#define CRACK_BRANCHES 9
-#define CRACK_STEPS   36
-static float crackX[CRACK_BRANCHES][CRACK_STEPS], crackY[CRACK_BRANCHES][CRACK_STEPS];
 
 static unsigned rng = 0x51C0FFEEu;
 
 static void spawn(float x, float y, float vx, float vy, float g, int life,
-                  int r, int gg, int b, int size, bool bottom) {
+                  int r, int gg, int b, int size) {
     for (int i = 0; i < MAX_PARTS; i++) {
         if (parts[i].life > 0) continue;
         Part* p = &parts[i];
         p->x = x; p->y = y; p->vx = vx; p->vy = vy; p->g = g;
         p->life = p->max = life;
-        p->r = r; p->gg = gg; p->b = b; p->size = size; p->bottom = bottom;
+        p->r = r; p->gg = gg; p->b = b; p->size = size;
         return;
-    }
-}
-
-static void sparks(float x, float y, int n, float speed) {
-    for (int k = 0; k < n; k++) {
-        float a = frand(&rng) * 6.2832f, s = speed * (0.35f + frand(&rng));
-        int c = k % 3;
-        spawn(x, y, cosf(a) * s, sinf(a) * s - 1.0f, 0.18f, 16 + (int)(frand(&rng) * 20),
-              c == 0 ? 255 : 255, c == 0 ? 255 : c == 1 ? 220 : 160, c == 0 ? 220 : c == 1 ? 90 : 40,
-              k % 4 == 0 ? 3 : 2, false);
     }
 }
 
@@ -294,23 +231,15 @@ static void shake(float amp, int frames) { shakeAmp = amp; shakeT = frames; }
 static float shakeX(void) { return shakeT > 0 ? shakeAmp * shakeT / 12.0f * ((int)(hash2(t, 1, 7) % 3) - 1) : 0; }
 static float shakeY(void) { return shakeT > 0 ? shakeAmp * shakeT / 12.0f * ((int)(hash2(t, 2, 7) % 3) - 1) : 0; }
 
-static void buildCracks(void) {
-    unsigned s = 0xC4AC4u;
-    for (int b = 0; b < CRACK_BRANCHES; b++) {
-        float a = b * 6.2832f / CRACK_BRANCHES + (frand(&s) - 0.5f) * 0.6f;
-        float x = IMPACT_X, y = IMPACT_Y;
-        for (int k = 0; k < CRACK_STEPS; k++) {
-            a += (frand(&s) - 0.5f) * 0.8f;
-            float len = 3.0f + frand(&s) * 2.5f;
-            x += cosf(a) * len; y += sinf(a) * len * 0.8f;
-            crackX[b][k] = x; crackY[b][k] = y;
-        }
-    }
-}
+static void (*world3d)(int stage, float eye);   // main.c's 3D world (NULL: none, the title is flat and has no intro)
+static bool canSkip;
+void titleSetWorld3D(void (*draw)(int stage, float eye)) { world3d = draw; }
+void titleAllowSkip(bool on) { canSkip = on; }
 
-void titleStart(const TitleInfo* in) {
+void titleStart(const TitleInfo* in, bool intro) {
     info = *in;
     if (info.world < 0 || info.world > 4) info.world = 0;
+    homeWorld = info.world;
     numLetters = 0;
     placeLine("MINER'S", 0, 200 - lineWidth("MINER'S", LOGO_SCALE) / 2 - GOLD_DEPTH / 2, LINE1_Y, LOGO_SCALE);
     numLine1 = numLetters;
@@ -319,10 +248,8 @@ void titleStart(const TitleInfo* in) {
     placeLine("HAVEN", 1, x2, LINE2_Y, LOGO_SCALE);
     numLine2 = numLetters;
     placeLine("3D", 2, x2 + wh + LINE2_GAP, LINE2_Y + 7 * LOGO_SCALE - 7 * BIG3D_SCALE, BIG3D_SCALE);
-    buildCracks();
     memset(parts, 0, sizeof parts);
-    memset(chunks, 0, sizeof chunks);
-    phase = PH_INTRO;
+    phase = world3d && intro ? PH_INTRO : PH_IDLE;
     t = idleT = leaveT = fadeIn = shakeT = 0;
     nSlots = 0;
     slotsOn = false;
@@ -341,48 +268,47 @@ bool titleIntroDone(void) { return phase != PH_INTRO; }
 
 int titleMusic(void) {
     if (phase == PH_IDLE || phase == PH_SLOTS || phase == PH_MENU || phase == PH_COOP) return MUS_TITLE;
-    if (phase == PH_INTRO && t >= T_MUSIC) return MUS_TITLE;
+    if (phase == PH_INTRO && t >= I3_OUT - MUSIC_LEAD) return MUS_TITLE;
     return MUS_NONE;
 }
 
-// When each letter lands (frame of the intro)
-static int letterLand(int i) {
-    if (i < numLine1) return T_LETTERS + i * LETTER_GAP + LETTER_FALL;
-    if (i < numLine2) return T_HAVEN + HAVEN_FALL;
-    return T_EXTRUDE;
+int  titleClock(void) { return phase == PH_INTRO ? t : I3_DONE + idleT; }
+bool titleShown(int look[4], int* pet) {      // whose miner and world the top screen shows
+    int world = info.world, p = info.pet;
+    const int* l = info.look;
+    if (slotsOn && slotSel > 0 && slotSel <= nSlots && (phase == PH_SLOTS || phase == PH_LEAVE)) {
+        const TitleSlot* k = &slots[slotSel - 1];
+        if (k->used && !k->damaged) { world = k->world; l = k->look; p = k->pet; }
+    }
+    if (world != skyWorld) { skyWorld = world; skyFade = 10; }
+    memcpy(look, l, 4 * sizeof *look);
+    *pet = p;
+    return world == homeWorld;
 }
 
-static void shatterWall(void) {
-    int n = 0;
-    for (int row = 0; row < WALL_ROWS; row++)
-        for (int col = 0; col < WALL_COLS; col++) {
-            Chunk* c = &chunks[n++];
-            float x0 = col * WALL_TW - (row % 2 ? WALL_TW / 2 : 0) - WALL_TW / 2;
-            float cx = x0 + WALL_TW / 2, cy = row * WALL_TH + WALL_TH / 2;
-            float dx = cx - IMPACT_X, dy = cy - IMPACT_Y;
-            float d = sqrtf(dx * dx + dy * dy) + 1;
-            float push = 9.0f * expf(-d / 160.0f) + 1.0f;
-            c->on = true;
-            c->w = WALL_TW - 2 - (int)(frand(&rng) * 8);
-            c->h = WALL_TH - 2 - (int)(frand(&rng) * 6);
-            c->x = cx - c->w / 2; c->y = cy - c->h / 2;
-            c->vx = dx / d * push + (frand(&rng) - 0.5f) * 2;
-            c->vy = dy / d * push - 2.5f - frand(&rng) * 2;
-            c->shade = hash2(col, row, 3) % 3;
-            // the middle of the wall bursts out toward you (growing as it comes closer),
-            // the rest tumbles down into the cave
-            c->s = 1.0f;
-            c->fly = d < 170 && hash2(col, row, 5) % 4 != 0;
-            c->ds = c->fly ? 0.02f + frand(&rng) * 0.04f + 0.03f * expf(-d / 80.0f) : 0.0f;
-            if (c->fly) { c->vx *= 0.3f; c->vy *= 0.15f; }
-        }
+// The intro's sounds and shakes, each on its frame (the letters: below)
+static const struct { short at, sfx, amp; } CUES[] = {
+    { 4, SFX_INTRO_CAVE, 0 },
+    { I3_HIT1, SFX_INTRO_STRIKE, 3 }, { I3_HIT2, SFX_INTRO_STRIKE, 3 }, { I3_HIT3, SFX_INTRO_STRIKE, 6 },
+    { I3_HIT3, SFX_INTRO_SHATTER, 0 }, { I3_HIT3 + 9, SFX_GEM_PERFECT, 0 },
+    { I3_RIDE - 2, SFX_INTRO_CART, 0 }, { I3_STOP, SFX_INTRO_CRASH, 5 }, { I3_LAND, SFX_INTRO_LAND, 3 },
+    { I3_HAVEN, SFX_INTRO_LOGO, 5 }, { I3_3D - 14, SFX_INTRO_3D, 0 }, { I3_3D, -1, 3 }, { I3_SHINE, SFX_INTRO_SHINE, 0 },
+    { I3_DONE - 2, SFX_TAB, 0 },
+};
+static void introCues(void (*play)(int sfx)) {
+    for (unsigned i = 0; i < sizeof CUES / sizeof CUES[0]; i++) {
+        if (CUES[i].at != t) continue;
+        if (CUES[i].sfx >= 0 && play) play(CUES[i].sfx);
+        if (CUES[i].amp) shake(CUES[i].amp, 14);
+    }
+    int d = t - I3_LETTERS;
+    if (d >= 0 && d < 7 * I3_LETTER_GAP && d % I3_LETTER_GAP == 0 && play) play(SFX_INTRO_LETTER);
 }
 
 static void endIntro(void) {        // skip or intro finished: jump to the finished logo
     phase = PH_IDLE;
-    t = T_DONE;
+    t = I3_DONE;
     idleT = 0;
-    for (unsigned i = 0; i < sizeof chunks / sizeof chunks[0]; i++) chunks[i].on = false;
     for (int i = 0; i < MAX_PARTS; i++) parts[i].life = 0;
     shakeT = 0;
 }
@@ -391,57 +317,14 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
     if (phase == PH_DONE) return;
 
     if (phase == PH_INTRO) {
-        if (skip && t > 4) { endIntro(); if (play) play(SFX_INTRO_LOGO); }
-        else {
+        if (skip && canSkip && t > 4) {
+            if (play) play(TITLE_HUSH);
+            endIntro();
+            if (play) play(SFX_INTRO_LOGO);
+        } else {
             t++;
-            if (t == T_HIT1 || t == T_HIT2 || t == T_HIT3) {
-                if (play) play(SFX_INTRO_STRIKE);
-                float k = t == T_HIT3 ? 1.5f : 1.0f;
-                sparks(IMPACT_X, IMPACT_Y, (int)(20 * k), 3.2f * k);
-                shake(3.0f * k, 10);
-                for (int d = 0; d < 6; d++)          // dust falls from the ceiling below
-                    spawn(40 + frand(&rng) * 240, -2, 0, 0.5f + frand(&rng), 0.06f, 70, 120, 100, 90, 2, true);
-            }
-            if (t == T_SHATTER) {
-                if (play) play(SFX_INTRO_SHATTER);
-                shatterWall();
-                sparks(IMPACT_X, IMPACT_Y, 40, 5.5f);
-                shake(5.0f, 14);
-            }
-            if (t == T_3D && play) play(SFX_INTRO_3D);
-            if (t == T_EXTRUDE && numLetters > numLine2) {   // the 3D lands: crystal shards, a big shake
-                shake(5.0f, 16);
-                const Letter* L = &letters[numLine2];
-                float cx = L->x + lineWidth("3D", BIG3D_SCALE) * 0.5f, cy = L->y + 3.5f * BIG3D_SCALE;
-                for (int k = 0; k < 40; k++) {
-                    float a = frand(&rng) * 6.2832f, sp = 1.5f + frand(&rng) * 4.0f;
-                    int c = k % 3;
-                    spawn(cx + cosf(a) * 22, cy + sinf(a) * 16, cosf(a) * sp, sinf(a) * sp - 1.2f, 0.12f, 22 + (int)(frand(&rng) * 22),
-                          c == 0 ? 236 : c == 1 ? 150 : 96, c == 0 ? 252 : c == 1 ? 230 : 200, 255, k % 4 == 0 ? 3 : 2, false);
-                }
-            }
-            for (int i = 0; i < numLetters; i++) {
-                if (t != letterLand(i)) continue;
-                const Letter* L = &letters[i];
-                if (L->line == 2) continue;
-                if (L->line == 0) {
-                    if (play) play(SFX_INTRO_LETTER);
-                    for (int k = 0; k < 6; k++)
-                        spawn(L->x + frand(&rng) * L->cols * L->scale, L->y + 42, (frand(&rng) - 0.5f) * 2, -frand(&rng) * 1.5f,
-                              0.08f, 18, 255, 236, 140, 2, false);
-                } else if (i == numLine1) {               // HAVEN lands as one piece
-                    if (play) play(SFX_INTRO_LOGO);
-                    shake(4.0f, 14);
-                    for (int k = 0; k < 36; k++) {
-                        float x = 110 + frand(&rng) * 180;
-                        float dir = x < 200 ? -1.0f : 1.0f;
-                        spawn(x, LINE2_Y + 44, dir * (0.8f + frand(&rng) * 2.4f), -frand(&rng) * 1.2f, 0.02f,
-                              26 + (int)(frand(&rng) * 20), k % 3 ? 210 : 255, k % 3 ? 190 : 236, k % 3 ? 160 : 140, 3, false);
-                    }
-                }
-            }
-            if (t == T_SHINE && play) play(SFX_INTRO_SHINE);
-            if (t >= T_DONE) endIntro();
+            introCues(play);
+            if (t >= I3_DONE) endIntro();
         }
     } else if (phase == PH_IDLE) {
         idleT++;
@@ -462,7 +345,7 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
             for (int k = 0; k < 24; k++) {
                 float a = frand(&rng) * 6.2832f, s = 1.0f + frand(&rng) * 2.5f;
                 spawn(160 + cosf(a) * 60, 74 + sinf(a) * 10, cosf(a) * s, sinf(a) * s, 0.05f, 30,
-                      255, 236, 140, 2, true);
+                      255, 236, 140, 2);
             }
         }
     } else if (phase == PH_MENU || phase == PH_COOP) {
@@ -488,21 +371,6 @@ void titleUpdate(bool skip, bool confirm, void (*play)(int sfx)) {
         p->x += p->vx; p->y += p->vy;
     }
     if (skyFade > 0) skyFade--;
-    for (unsigned i = 0; i < sizeof chunks / sizeof chunks[0]; i++) {
-        Chunk* c = &chunks[i];
-        if (!c->on) continue;
-        if (c->fly) {                               // coming at you: grows faster and faster, then it's past
-            c->s += c->ds; c->ds *= 1.07f;
-            c->x += c->vx; c->y += c->vy; c->vy += 0.05f;
-            float sx = IMPACT_X + (c->x + c->w * 0.5f - IMPACT_X) * c->s, sy = IMPACT_Y + (c->y + c->h * 0.5f - IMPACT_Y) * c->s;
-            float hw = c->w * c->s * 0.5f, hh = c->h * c->s * 0.5f;
-            if (c->s > 7 || sx - hw > 420 || sx + hw < -20 || sy - hh > 260 || sy + hh < -20) c->on = false;
-            continue;
-        }
-        c->vy += 0.42f;
-        c->x += c->vx; c->y += c->vy;
-        if (c->y > 520 || c->x < -60 || c->x > 460) c->on = false;
-    }
 }
 
 // ===================================================================
@@ -519,19 +387,6 @@ static void rockTile(float x, float y, float w, float h, int shade, int light) {
     R(x + w - 1, y, 1, h, c[0] / 2 * light / 256, c[1] / 2 * light / 256, c[2] / 2 * light / 256, 255);
 }
 
-// Dithered round glow made of horizontal spans
-static void glow(float cx, float cy, float rad, int r, int g, int b, int a) {
-    for (int ring = 0; ring < 3; ring++) {
-        float rr = rad * (1.0f - ring * 0.3f);
-        for (float dy = -rr; dy < rr; dy += 4) {
-            float hw = sqrtf(rr * rr - (dy + 2) * (dy + 2));
-            if (hw < 1) continue;
-            hw = floorf(hw / 2) * 2;
-            R(cx - hw, cy + dy, hw * 2, 4, r, g, b, a);
-        }
-    }
-}
-
 static void sparkle(float x, float y, int a, int size) {
     R(x, y, 1, 1, 255, 255, 230, a);
     R(x - size, y, size, 1, 255, 255, 230, a * 2 / 3);
@@ -540,101 +395,11 @@ static void sparkle(float x, float y, int a, int size) {
     R(x, y + 1, 1, size, 255, 255, 230, a * 2 / 3);
 }
 
-static void drawParts(bool bottom, float ox, float oy) {
+static void drawParts(void) {
     for (int i = 0; i < MAX_PARTS; i++) {
         const Part* p = &parts[i];
-        if (p->life <= 0) continue;
-        float x = p->x, y = p->y;
-        if (bottom != (bool)p->bottom) {
-            if (bottom && !p->bottom && y > 240) { x -= 40; y -= 240; }   // a top-screen spark falling into the cave
-            else continue;
-        }
-        int a = 255 * p->life / (p->max > 0 ? p->max : 1);
-        R(x + ox, y + oy, p->size, p->size, p->r, p->gg, p->b, a);
+        if (p->life > 0) R(p->x, p->y, p->size, p->size, p->r, p->gg, p->b, 255 * p->life / (p->max > 0 ? p->max : 1));
     }
-}
-
-// The rock wall over the whole top screen (before it shatters)
-static void drawWall(float ox, float oy) {
-    int light = 150 + (t > T_HIT2 ? 30 : 0);
-    for (int row = 0; row < WALL_ROWS; row++)
-        for (int col = 0; col < WALL_COLS; col++) {
-            float x = col * WALL_TW - (row % 2 ? WALL_TW / 2 : 0) - WALL_TW / 2 + ox;
-            float y = row * WALL_TH + oy;
-            rockTile(x, y, WALL_TW, WALL_TH, hash2(col, row, 3) % 3, light);
-            unsigned h = hash2(col, row, 11);
-            if (h % 7 == 0) {                     // a fleck of ore from one of the worlds
-                const unsigned char* c = WORLD_ORE[h % 5][0];
-                float fx = x + 4 + h % 12, fy = y + 4 + (h >> 4) % 6;
-                R(fx, fy, 3, 2, c[0] * light / 256, c[1] * light / 256, c[2] * light / 256, 255);
-                R(fx, fy, 1, 1, 255, 255, 230, 120);
-            }
-        }
-    // lantern light from the cave below
-    for (int k = 0; k < 6; k++) R(0, 240 - (k + 1) * 14, 400, 14, 255, 190, 110, 6);
-    glow(200, 260, 150, 255, 170, 80, 12);
-
-    // cracks: grow for a few frames after each strike
-    int vis = 0;
-    if (t >= T_HIT3)      vis = 22 + (t - T_HIT3) * 3;
-    else if (t >= T_HIT2) vis = 11 + (t - T_HIT2) * 2;
-    else if (t >= T_HIT1) vis = (t - T_HIT1) * 2;
-    int cap = t >= T_HIT3 ? CRACK_STEPS : t >= T_HIT2 ? 22 : t >= T_HIT1 ? 11 : 0;
-    if (vis > cap) vis = cap;
-    if (vis > 0) {
-        R(IMPACT_X - 6 + ox, IMPACT_Y - 5 + oy, 12, 10, 20, 14, 16, 255);    // the dent
-        R(IMPACT_X - 4 + ox, IMPACT_Y - 7 + oy, 8, 14, 20, 14, 16, 255);
-    }
-    int leak = t >= T_HIT2 ? (t >= T_HIT3 ? 255 : 150) : 0;
-    float pulse = 0.75f + 0.25f * sinf(t * 0.35f);
-    for (int b = 0; b < CRACK_BRANCHES; b++) {
-        int n = vis - (b % 3) * 2;               // some branches lag behind
-        float px = IMPACT_X, py = IMPACT_Y;
-        for (int k = 0; k < n && k < CRACK_STEPS; k++) {
-            float x = crackX[b][k], y = crackY[b][k];
-            int w = k < 12 ? 3 : 2;                  // thinner toward the tips
-            for (int q = 0; q < 3; q++) {            // fill the gap from the last point: one unbroken crack
-                float u = (q + 1) / 3.0f;
-                R(floorf(px + (x - px) * u) - 1 + ox, floorf(py + (y - py) * u) - 1 + oy, w, w, 22, 14, 18, 255);
-            }
-            if (leak && k % 2 == 0) R(floorf(x) + ox, floorf(y) + oy, 1, 1, 255, 226, 150, (int)(leak * pulse));
-            px = x; py = y;
-        }
-    }
-    if (leak) {
-        glow(IMPACT_X + ox, IMPACT_Y + oy, t >= T_HIT3 ? 26 + (t - T_HIT3) * 0.5f : 16, 255, 220, 140, (int)(30 * pulse));
-        R(IMPACT_X - 2 + ox, IMPACT_Y - 2 + oy, 4, 4, 255, 240, 190, (int)(leak * pulse));
-    }
-}
-
-static void drawChunks(bool bottom) {
-    // pass 0: chunks falling into the cave; passes 1-4: the ones flying at you, farthest first
-    for (int pass = 0; pass < 5; pass++) {
-        if (pass > 0 && bottom) break;
-        for (unsigned i = 0; i < sizeof chunks / sizeof chunks[0]; i++) {
-            const Chunk* c = &chunks[i];
-            if (!c->on) continue;
-            if (pass == 0) {
-                if (c->fly) continue;
-                float x = c->x, y = c->y;
-                if (bottom) { x -= 40; y -= 250; if (y < -20 || y > 240) continue; }
-                else if (y > 240) continue;
-                rockTile(x, y, c->w, c->h, c->shade, 190);
-                continue;
-            }
-            if (!c->fly) continue;
-            int bin = c->s < 1.6f ? 1 : c->s < 2.4f ? 2 : c->s < 3.6f ? 3 : 4;
-            if (bin != pass) continue;
-            float w = c->w * c->s, h = c->h * c->s;
-            float cx = IMPACT_X + (c->x + c->w * 0.5f - IMPACT_X) * c->s;
-            float cy = IMPACT_Y + (c->y + c->h * 0.5f - IMPACT_Y) * c->s;
-            int light = 190 + (int)((c->s - 1.0f) * 16);
-            if (light > 250) light = 250;
-            layer(-(c->s - 1.0f) * 2.5f);           // stereo: it really comes out of the screen
-            rockTile(floorf(cx - w / 2), floorf(cy - h / 2), floorf(w), floorf(h), c->shade, light);
-        }
-    }
-    if (!bottom) layer(0);
 }
 
 // A stone block with ore chunks in a world's color (like logo_art.py's ore_block)
@@ -655,93 +420,15 @@ static void oreBlock(float x, float y, int world, int size, int seed) {
     }
 }
 
-static float shineNow(void) {
-    int s = -1;
-    if (t >= T_SHINE && t < T_SHINE + SHINE_LEN && phase == PH_INTRO) s = t - T_SHINE;
-    else if (phase != PH_INTRO && idleT % 300 >= 150 && idleT % 300 < 150 + SHINE_LEN) s = idleT % 300 - 150;
-    if (s < 0) return -1000;
-    return -120 + s * (480.0f / SHINE_LEN);
-}
-
-// 0 = flat letters (the 2D logo) .. 1 = solid 3D blocks. Pops out a bit past full when the 3D lands.
-static float extrudeK(void) {
-    if (phase != PH_INTRO) return 1.0f;
-    if (t < T_EXTRUDE) return 0.0f;
-    float u = (t - T_EXTRUDE) / (float)EXTRUDE_LEN;
-    if (u >= 1.0f) return 1.0f;
-    return u + 0.4f * sinf(u * 3.14159f);
-}
-
-static void drawLogo(float ox, float oy) {
-    float sh = shineNow(), ek = extrudeK();
-    // the crystal 3D: its two letters zoom about their shared middle
-    float pcx = 0, pcy = 0;
-    if (numLetters > numLine2) {
-        pcx = letters[numLine2].x + lineWidth("3D", BIG3D_SCALE) * 0.5f;
-        pcy = letters[numLine2].y + 3.5f * BIG3D_SCALE;
-        if (phase != PH_INTRO || t >= T_EXTRUDE) {                 // cyan glow behind it once it's landed
-            int a = 12 + (int)(4 * sinf(idleT * 0.06f));
-            if (phase == PH_INTRO) a += (int)(46 * expf(-(t - T_EXTRUDE) * 0.12f));
-            layer(-2.0f);
-            glow(pcx + ox, pcy + oy, 64, 120, 210, 255, a);
-        }
-    }
+// The flat logo, resting: the letters ripple, the crystal 3D floats, a shine now and then
+static void drawLogo(void) {
+    int sc = idleT % 300 - 150;
+    float sh = sc >= 0 && sc < SHINE_LEN ? -120 + sc * (480.0f / SHINE_LEN) : -1000;
     for (int i = 0; i < numLetters; i++) {
         const Letter* L = &letters[i];
-        float x = L->x, y = L->y, sc = (float)L->scale;
-        int depth = (int)((L->line == 2 ? CRYSTAL_DEPTH : GOLD_DEPTH) * ek + 0.5f);
-        float pop = L->line == 2 ? -7.0f : -3.0f;                  // stereo: how far it floats out of the screen
-        if (L->line == 2) {
-            float z = 1.0f, by = 0.0f;
-            if (phase == PH_INTRO) {
-                if (t < T_3D) continue;
-                if (t < T_EXTRUDE) { float u = (float)(t - T_3D) / FLY_3D; z = 0.08f + 1.27f * u * u; }   // out of the screen at you
-                else { int d = t - T_EXTRUDE; z = 1.0f + 0.35f * expf(-d * 0.22f) * cosf(d * 0.55f); }   // overshoots, settles
-                depth = (int)(CRYSTAL_DEPTH * (z < 1.5f ? z : 1.5f) + 0.5f);                            // solid all the way in
-                pop *= z;
-            } else {
-                by = 1.4f * sinf(idleT * 0.04f + 1.0f);                   // floats gently...
-                pop += 1.5f * sinf(idleT * 0.03f);                          // ...and breathes in and out of the screen
-            }
-            x = pcx + (L->x - pcx) * z; y = pcy + (L->y - pcy) * z + by; sc = L->scale * z;
-        } else if (phase == PH_INTRO) {
-            int land = letterLand(i);
-            int fall = L->line == 0 ? LETTER_FALL : HAVEN_FALL;
-            int start = land - fall;
-            if (t < start) continue;
-            if (t < land) {
-                float u = (float)(t - start) / fall;
-                y = -60 + (L->y + 60) * u * u;
-            } else {
-                int d = t - land;
-                y = L->y - (L->line == 0 ? 7.0f : 4.0f) * expf(-d * 0.18f) * fabsf(sinf(d * 0.42f));
-            }
-        } else {
-            // idle: the letters ripple gently
-            y += 1.6f * sinf(idleT * 0.05f - i * 0.55f);
-        }
-        layer(pop);
-        drawLetter(L, x + ox, y + oy, sc, depth, sh);
-    }
-    layer(0);
-}
-
-// Glitter that twinkles on the gold now and then
-static void drawLogoSparkles(void) {
-    if (phase == PH_INTRO && t < T_SHINE) return;
-    int f = phase == PH_INTRO ? t : idleT + 1000;
-    for (int k = 0; k < 4; k++) {
-        int cyc = (f + k * 23) / 46;
-        int ph = (f + k * 23) % 46;
-        unsigned h = hash2(cyc, k, 5);
-        const Letter* L = &letters[h % numLetters];
-        int cell = (h >> 4) % (L->cols * 7);
-        if (!cellOn(L, cell % L->cols, cell / L->cols)) continue;
-        float x = L->x + (cell % L->cols) * L->scale + L->scale / 2;
-        float y = L->y + (cell / L->cols) * L->scale + 1;
-        int a = ph < 23 ? ph * 11 : (46 - ph) * 11;
-        layer(L->line == 2 ? -7.0f : -3.0f);
-        sparkle(x, y, a, ph > 10 && ph < 36 ? 3 : 2);
+        bool cr = L->line == 2;
+        layer(cr ? -7.0f + 1.5f * sinf(idleT * 0.03f) : -3.0f);
+        drawLetter(L, L->x, L->y + (cr ? 1.4f * sinf(idleT * 0.04f + 1.0f) : 1.6f * sinf(idleT * 0.05f - i * 0.55f)), L->scale, cr ? CRYSTAL_DEPTH : GOLD_DEPTH, sh);
     }
     layer(0);
 }
@@ -752,45 +439,27 @@ static void drawLogoSparkles(void) {
 void titleDrawTop(void) { titleDrawTopEye(0.0f); }
 
 void titleDrawTopEye(float eye) {
-    int frame = phase == PH_INTRO ? t : T_DONE + idleT;
-    float ox = shakeX(), oy = shakeY();
+    int look[4], pet, frame = titleClock();
+    bool home = titleShown(look, &pet);
     curEye = eye;
     layer(0);
-
-    if (phase == PH_INTRO && t < T_SHATTER) {
-        R(0, 0, 400, 240, 0, 0, 0, 255);
-        drawWall(ox, oy);
-        layer(-2.0f);                               // sparks jump out of the rock at you
-        drawParts(false, ox, oy);
-        layer(0);
-        if (t < T_FADEIN) R(0, 0, 400, 240, 0, 0, 0, 255 * (T_FADEIN - t) / T_FADEIN);
-        return;
+    if (world3d) world3d(0, eye);                  // its sky
+    if (!world3d || !home) {                       // a save from another world: that world's sky and its miner
+        scenerySetLook(look[0], look[1], look[2]);
+        scenerySetWorld(skyWorld);
+        drawOutsideBack(frame + 4000);
+        drawPlayerSprite(fmodf(frame * 0.35f, 460.0f) - 30, 190, frame);   // strolling along the ground under the logo
+        drawOutsideParticles(frame + 4000);
+        R(0, 0, 400, 16, 0, 0, 0, 40);             // a touch darker at the very top
     }
+    if (world3d) world3d(1, eye);                  // the world and the logo in it
+    else drawLogo();
 
-    int world = info.world;
-    const int* look = info.look;
-    if (slotsOn && slotSel > 0 && slotSel <= nSlots && (phase == PH_SLOTS || phase == PH_LEAVE)) {
-        const TitleSlot* k = &slots[slotSel - 1];
-        if (k->used && !k->damaged) { world = k->world; look = k->look; }
+    if (phase == PH_INTRO) {
+        float w = intro3dWhite(t), b = intro3dBlack(t);
+        if (w > 0) R(0, 0, 400, 240, 255, 255, 255, (int)(255 * w));
+        if (b > 0) R(0, 0, 400, 240, 0, 0, 0, (int)(255 * b));
     }
-    if (world != skyWorld) { skyWorld = world; skyFade = 10; }
-    scenerySetLook(look[0], look[1], look[2]);
-    scenerySetWorld(world);
-    drawOutsideBack(frame + 4000);
-    // the miner strolls along the ground under the logo
-    float mx = fmodf(frame * 0.35f, 460.0f) - 30;
-    drawPlayerSprite(mx, 190, frame);
-    drawOutsideParticles(frame + 4000);
-    R(0, 0, 400, 16, 0, 0, 0, 40);                 // a touch darker at the very top
-    drawChunks(false);
-    drawLogo(ox, oy);
-    drawLogoSparkles();
-    layer(-3.0f);
-    drawParts(false, 0, 0);
-    layer(0);
-
-    if (phase == PH_INTRO && t < T_SHATTER + 14)    // white flash as the wall bursts
-        R(0, 0, 400, 240, 255, 250, 230, 255 * (T_SHATTER + 14 - t) / 14);
     if (skyFade > 0) R(0, 0, 400, 240, 0, 0, 0, 22 * skyFade);   // quick dip as the world changes (counts down in titleUpdate)
     if (phase == PH_LEAVE && leaveT > 12)
         R(0, 0, 400, 240, 0, 0, 0, 255 * (leaveT - 12) / (LEAVE_LEN - 12));
@@ -825,6 +494,7 @@ static void minecart(float x, float y, int world) {       // on the rails, heape
     }
 }
 
+static const int ORE_X[5] = { 30, 268, 44, 250, 274 }, ORE_Y[5] = { 104, 92, 148, 134, 164 };   // the five worlds' ores in its wall
 // The whole bottom screen: the shown world's rock in its frame, rails along the floor, a lantern
 static void drawChamber(int light, int frame, bool busy, bool rails) {
     int world = titleWorld();
@@ -838,11 +508,10 @@ static void drawChamber(int light, int frame, bool busy, bool rails) {
         minecart(252, GROUND - 14, world);
     }
     if (!busy) {                                           // the five worlds' ores, set into the wall
-        static const int ox[5] = { 30, 268, 44, 250, 274 }, oy[5] = { 104, 92, 148, 134, 164 };
         for (int w = 0; w < 5; w++) {
-            oreBlock(ox[w], oy[w], w, 18, w);
+            oreBlock(ORE_X[w], ORE_Y[w], w, 18, w);
             int ph = (frame + w * 37) % 120;
-            if (ph < 24 && light > 120) sparkle(ox[w] + 4 + (w * 5) % 9, oy[w] + 3 + (w * 3) % 7, (24 - ph) * 10, 2);
+            if (ph < 24 && light > 120) sparkle(ORE_X[w] + 4 + (w * 5) % 9, ORE_Y[w] + 3 + (w * 3) % 7, (24 - ph) * 10, 2);
         }
     }
     if (light < 230) R(0, 0, 320, 240, 0, 0, 0, (230 - light) * 170 / 110);
@@ -930,7 +599,7 @@ static void chooseSlot(void (*play)(int)) {
     float cy = CARD_Y0 + (slotSel - scrollTop) * CARD_GAP + CARD_H / 2;
     for (int k = 0; k < 24; k++) {
         float a = frand(&rng) * 6.2832f, sp = 1.0f + frand(&rng) * 2.5f;
-        spawn(160 + cosf(a) * 120, cy + sinf(a) * 18, cosf(a) * sp, sinf(a) * sp, 0.05f, 30, 255, 236, 140, 2, true);
+        spawn(160 + cosf(a) * 120, cy + sinf(a) * 18, cosf(a) * sp, sinf(a) * sp, 0.05f, 30, 255, 236, 140, 2);
     }
     if (pickerCoop) {                             // co-op: main.c loads it and hosts the game
         chosenCoop = id;
@@ -942,9 +611,11 @@ static void chooseSlot(void (*play)(int)) {
     chosenSlot = id;
     if (S && S->used && !S->damaged) {
         info.world = S->world;
-        for (int i = 0; i < 3; i++) info.look[i] = S->look[i];
+        memcpy(info.look, S->look, sizeof info.look);
+        info.pet = S->pet;
     } else {
         memset(info.look, 0, sizeof info.look);       // a new miner
+        info.pet = -1;
     }
     phase = PH_LEAVE;
     leaveT = 0;
@@ -1112,71 +783,163 @@ static void drawVersion(void) {
     if (info.version) uiText(UI_RIGHT, 304, 10, 0.36f, uiCol(UIC_DIM), "%s", info.version);
 }
 
-void titleDrawBottom(void) {
-    int frame = phase == PH_INTRO ? t : T_DONE + idleT;
-    // light: dim lantern light during the intro, daylight floods in when the wall breaks
-    int light = 120;
-    if (phase != PH_INTRO) light = 230;
-    else if (t >= T_SHATTER) light = 120 + (t - T_SHATTER) * 3 > 230 ? 230 : 120 + (t - T_SHATTER) * 3;
-    float ox = 0, oy = 0;
-    if (shakeT > 0) { ox = shakeX() * 0.6f; oy = shakeY() * 0.6f; }
+// ===================================================================
+//  The intro's bottom screen
+// ===================================================================
+static void orb(int w, float x, float y, float r, float a) { const unsigned char* c = WORLD_ORE[w][0]; uiGlow(x, y, r, C2D_Color32(c[0], c[1], c[2], 255), a); }
 
-    R(0, 0, 320, 240, 0, 0, 0, 255);
-    bool busy = phase == PH_MENU || phase == PH_SLOTS || phase == PH_COOP || (phase == PH_LEAVE && chosenSlot >= 0);   // a menu covers the wall
-    drawChamber(light, frame, busy, phase != PH_SLOTS && !(phase == PH_LEAVE && chosenSlot >= 0));   // the save cards need the floor's room
+// ---- the chamber while the miner digs above: every strike wakes some of the five worlds' ores ----
+static void digScene(void) {
+    static const int WAKE[5] = { I3_HIT1, I3_HIT1, I3_HIT2, I3_HIT2, I3_HIT3 };
+    int light = 130 + (t >= I3_HIT3 ? (int)(90 * expf(-(t - I3_HIT3) / 26.0f)) : 0);
+    drawChamber(light, t, false, true);
+    for (int w = 0; w < 5; w++) {
+        float a = t - WAKE[w];
+        if (a < 0) { R(ORE_X[w], ORE_Y[w], 18, 18, 0, 0, 0, 120); continue; }
+        float f = expf(-a / 14.0f);
+        orb(w, ORE_X[w] + 9, ORE_Y[w] + 9, 32 + 26 * f, 0.75f + 0.25f * f);
+        if (a < 26) sparkle(ORE_X[w] + 5 + (int)a % 7, ORE_Y[w] + 6, (int)(255 * (1 - a / 26)), 3);
+    }
+    // the light of the vein comes down through the cracks in the roof
+    float g = t < I3_HIT2 ? 0 : t < I3_HIT3 ? 0.28f + 0.05f * sinf(t * 0.5f) : 0.55f + 0.45f * expf(-(t - I3_HIT3) / 12.0f);
+    uiGlow(160, 6, 70 + 90 * g, C2D_Color32(255, 200, 80, 255), g);
+    // dust and pebbles shaken loose
+    static const int HIT[3] = { I3_HIT1, I3_HIT2, I3_HIT3 };
+    for (int h = 0; h < 3; h++) for (int i = 0; i < 10 + h * 8; i++) {
+        float a = t - HIT[h] - h01(h * 100 + i) * 12;
+        if (a < 0) continue;
+        float x = 24 + h01(h * 100 + i + 40) * 272, y = 10 + a * (0.6f + h01(h * 100 + i + 70)) + 0.075f * a * a;
+        if (y > GROUND + 14) continue;
+        int s = i % 4 == 0 ? 4 : 2; bool gold = h == 2 && i % 2;
+        R(floorf(x), floorf(y), s, s, gold ? 250 : 132, gold ? 206 : 112, gold ? 84 : 98, 255);
+        R(floorf(x), floorf(y), s, 1, gold ? 255 : 176, gold ? 240 : 156, gold ? 160 : 140, 255);
+    }
+}
 
-    // daylight shaft from the broken ceiling
-    if (!busy && (phase != PH_INTRO || t >= T_SHATTER)) {
-        float a = phase == PH_INTRO ? (t - T_SHATTER) / 30.0f : 1.0f;
-        if (a > 1) a = 1;
-        float day = sceneryDaylight();
-        int sr = 255, sg = (int)(220 + 25 * day), sb = (int)(150 + 90 * day);
-        for (int k = 0; k < 10; k++) {
-            float y = k * 20, w = 90 + k * 9;
-            R(160 - w / 2, y, w, 20, sr, sg, sb, (int)((16 - k) * a));
+// ---- the ride: the rock of all five worlds goes by, faster and faster ----
+#define BAND 520
+static void rideScene(void) {
+    static const int ORDER[5] = { UI_CELESTIAL, UI_FUNGAL, UI_FROST, UI_CRIMSON, UI_HAVEN };
+    float k = span(t, I3_RIDE, I3_OUT), s = (0.34f * k + 0.66f * k * k) * (BAND * 5 - 330);
+    int S = (int)s;
+    for (int b = 0; b < 5; b++) {                          // the wall
+        int x0 = b * BAND - S, x1 = x0 + BAND;
+        if (x1 <= 0 || x0 >= 320) continue;
+        uiSetTheme(ORDER[b]);
+        int c0 = x0 < 0 ? x0 + (-x0 / 64) * 64 : x0;
+        uiRock(c0, 0, x1 - c0, 240);
+        for (int i = 0; i < 9; i++) {                      // that world's ore in it, glowing
+            unsigned h = hash2(b, i, 21);
+            int x = x0 + 24 + i * 54 + h % 18, y = 26 + (h >> 5) % 118, z = 18 + h % 3 * 4;
+            if (x < -60 || x > 380) continue;
+            orb(ORDER[b], x + z / 2, y + z / 2, z * 1.7f, 0.5f);
+            oreBlock(x, y, ORDER[b], z, i);
         }
     }
+    R(0, 0, 320, 240, 0, 0, 0, 70);
+    C2D_DrawRectangle(0, 0, 0, 320, 60, C2D_Color32(0, 0, 0, 150), C2D_Color32(0, 0, 0, 150), 0, 0);
+    R(0, GROUND - 4, 320, 60, 0, 0, 0, 120);
+    for (int x = -(S % 18) - 18; x < 320; x += 18) { R(x, GROUND + 14, 11, 4, 40, 26, 18, 255); R(x, GROUND + 14, 11, 1, 124, 84, 50, 255); }
+    R(0, GROUND + 12, 320, 2, 132, 138, 152, 255); R(0, GROUND + 12, 320, 1, 196, 202, 216, 255);
+    for (int x = -(S % 130) - 20; x < 340; x += 130) {     // pit props with lanterns
+        R(x - 1, 0, 16, 218, OUTLINE, 255); R(x, 0, 14, 217, 104, 68, 42, 255); R(x, 0, 3, 217, 142, 98, 60, 255); R(x + 11, 0, 3, 217, 72, 46, 28, 255);
+        uiGlow(x + 7, 62, 46, C2D_Color32(255, 180, 90, 255), 0.6f);
+        R(x + 1, 52, 12, 18, OUTLINE, 255); R(x + 2, 54, 10, 14, 255, 206, 110, 255); R(x + 4, 57, 6, 8, 255, 246, 206, 255);
+    }
+    // the cart, the miner, the lamp ahead
+    float by = floorf(sinf(t * 0.9f) * 0.8f), cx = 116;
+    uiGlow(cx + 100, GROUND - 58, 92, C2D_Color32(255, 240, 200, 255), 0.42f);
+    drawMinerPreview(cx + 44, GROUND - 30 + by, 3, 0, info.look[0], info.look[1], info.look[2]);
+    uiSetTheme(UI_HAVEN);
+    C2D_ViewReset(); C2D_ViewTranslate(cx, GROUND - 38 + by); C2D_ViewScale(2, 2);
+    minecart(0, 0, UI_HAVEN);
+    C2D_ViewReset();
+    for (int i = 0; i < 16; i++) {                         // sparks off the wheels
+        int a = (t * 2 + i * 5) % 14; unsigned h = hash2((t * 2 + i * 5) / 14, i, 5);
+        R(cx + (i & 1 ? 26 : 72) - a * (3 + h % 5), GROUND + 9 - a * ((h >> 4) % 5) * 0.35f, 2, 2, 255, 214 - a * 6, 110 - a * 6, 255 - a * 16);
+    }
+    for (int i = 0; i < 8; i++) {                          // and the wind
+        unsigned h = hash2(i, 3, 8); int len = 14 + (int)(k * 46), x = 340 - (int)(s * 1.7f + h) % 420, y = 20 + (h >> 3) % 170;
+        R(x, y, len, 1, 255, 244, 220, (int)(24 + 60 * k));
+    }
+    float w = span(t, I3_OUT - 26, I3_OUT); w = w * w;       // daylight
+    C2D_DrawRectangle(0, 0, 0, 320, 240, C2D_Color32(255, 250, 235, (int)(150 * w)), C2D_Color32(255, 250, 235, (int)(255 * w)), C2D_Color32(255, 250, 235, (int)(150 * w)), C2D_Color32(255, 250, 235, (int)(255 * w)));
+}
 
-    // the miner: pickaxe raised, swings at each strike
-    bool swing = phase == PH_INTRO && ((t >= T_HIT1 - 4 && t < T_HIT1 + 6) || (t >= T_HIT2 - 4 && t < T_HIT2 + 6) ||
-                                       (t >= T_HIT3 - 4 && t < T_HIT3 + 6));
-    if (phase == PH_LEAVE) swing = (leaveT / 6) % 2 == 0;
-    int pose = swing ? 190 : (phase == PH_INTRO ? 0 : frame);    // drawMinerPreview: 0 = raised, 190 = swung
-    if (phase == PH_MENU || phase == PH_COOP) drawMinerPreview(46, GROUND + 14, 2, pose, info.look[0], info.look[1], info.look[2]);   // makes room for the buttons
-    else if (!busy) drawMinerPreview(160 + ox, GROUND + 14 + oy, 3, pose, info.look[0], info.look[1], info.look[2]);
+// ---- daylight: gold off the cart rains into the chamber ----
+static void coinRain(int t) {
+    if (t > I3_DONE + 20) return;
+    int al = 255 - (int)(255 * span(t, I3_DONE - 20, I3_DONE + 20));
+    for (int i = 0; i < 26; i++) {
+        float a = t - (I3_STOP + 22) - h01(i + 300) * 70, g = 0.16f;
+        if (a < 0) continue;
+        float x = 20 + h01(i + 330) * 280 + (h01(i + 360) - 0.5f) * a * 0.5f, floorY = GROUND + 6 + h01(i + 390) * 14;
+        float y = -14 + 0.5f * g * a * a, land = sqrtf(2 * (floorY + 14) / g);
+        if (a > land) {                                    // it hops once
+            float b = a - land, v = 2.4f - h01(i + 420);
+            y = b < 2 * v / g ? floorY - v * b + 0.5f * g * b * b : floorY;
+        }
+        int f = (int)(a / 4 + i) % 4, hw = a > land + 30 ? 4 : f == 0 ? 4 : f == 2 ? 1 : 3;   // spinning: how wide it looks
+        x = floorf(x); y = floorf(y);
+        R(x - hw - 1, y - 4, hw * 2 + 2, 8, OUTLINE, al);
+        R(x - hw, y - 6, hw * 2, 12, OUTLINE, al);
+        R(x - hw, y - 4, hw * 2, 8, GOLD, al);
+        if (hw == 1) continue;
+        R(x - hw + 1, y - 5, hw * 2 - 2, 2, GOLD_HI, al);
+        R(x - hw + 1, y + 3, hw * 2 - 2, 2, GOLD_DK, al);
+        R(x - 1, y - 2, 2, 4, GOLD_DK, al);
+    }
+}
 
-    drawChunks(true);
-    drawParts(true, ox, oy);
-
-    if (phase == PH_INTRO) {
-        if (t < T_FADEIN) R(0, 0, 320, 240, 0, 0, 0, 255 * (T_FADEIN - t) / T_FADEIN);
-        if (t >= T_SHATTER && t < T_SHATTER + 10) R(0, 0, 320, 240, 255, 250, 230, 160 * (T_SHATTER + 10 - t) / 10);
+void titleDrawBottom(void) {
+    int frame = titleClock();
+    bool intro = phase == PH_INTRO, picking = phase == PH_SLOTS || (phase == PH_LEAVE && chosenSlot >= 0);
+    R(0, 0, 320, 240, 0, 0, 0, 255);
+    C2D_ViewReset();
+    C2D_ViewTranslate(roundf(shakeX() * 0.6f), roundf(shakeY() * 0.6f));
+    if (intro && t < I3_OUT) {
+        if (t < I3_RIDE) digScene(); else rideScene();
+        C2D_ViewReset();
+        if (canSkip && t >= SKIP_HINT && t < I3_OUT - 20) uiHint(308, 220, UI_RIGHT, "{A} Skip");
+        R(0, 0, 320, 240, 0, 0, 0, (int)(255 * intro3dBlack(t)));
         return;
     }
+
+    bool busy = phase == PH_MENU || picking || phase == PH_COOP;   // a menu covers the wall
+    drawChamber(230, frame, busy, !picking);               // (the save cards need the floor's room)
+    if (!busy) {
+        for (int w = 0; w < 5; w++) orb(w, ORE_X[w] + 9, ORE_Y[w] + 9, 28, 0.42f + 0.12f * sinf(frame * 0.05f + w));
+        float day = sceneryDaylight();                     // the light from above
+        for (int k = 0; k < 10; k++) {
+            float y = k * 20, w = 90 + k * 9;
+            R(160 - w / 2, y, w, 20, 255, (int)(220 + 25 * day), (int)(150 + 90 * day), 16 - k);
+        }
+        coinRain(frame);
+    } else if (!picking) drawMinerPreview(46, GROUND + 14, 2, frame, info.look[0], info.look[1], info.look[2]);   // makes room for the buttons
+    C2D_ViewReset();
+    drawParts();
 
     if (phase == PH_MENU) { titleDrawMenu(); return; }
-
-    if (phase == PH_SLOTS || (phase == PH_LEAVE && chosenSlot >= 0)) {
-        drawSlotPicker();
-        if (phase == PH_LEAVE && leaveT > 12)
-            R(0, 0, 320, 240, 0, 0, 0, 255 * (leaveT - 12) / (LEAVE_LEN - 12));
-        return;
+    if (picking) drawSlotPicker();
+    else if (phase != PH_COOP && frame >= I3_DONE - 8) {   // the title: "Press A"
+        bool flash = phase == PH_LEAVE && (leaveT / 3) % 2 == 0 && leaveT < 14;
+        float drop = uiSlideIn(frame - (I3_DONE - 8), 16, -90);
+        drawButton(160, 84 + drop, flash);
+        if (info.line[0]) {
+            float w = floorf(fontWidth(info.line, 0.42f)) + 28;
+            if (w > 288) w = 288;
+            uiRow(160 - w / 2, 116 + drop, w, 24, false);
+            uiTextFit(UI_CENTER, 160, 120 + drop, 0.42f, w - 20, uiCol(UIC_TEXT), "%s", info.line);
+        }
     }
-
-    // title UI
-    bool flash = phase == PH_LEAVE && (leaveT / 3) % 2 == 0 && leaveT < 14;
-    float drop = phase == PH_IDLE ? uiSlideIn(idleT, 16, -90) : 0;
-    drawButton(160, 74 + drop, flash);
-    if (info.line[0]) {
-        float w = floorf(fontWidth(info.line, 0.42f)) + 28;
-        if (w > 288) w = 288;
-        uiRow(160 - w / 2, 106 + drop, w, 24, false);
-        uiTextFit(UI_CENTER, 160, 110 + drop, 0.42f, w - 20, uiCol(UIC_TEXT), "%s", info.line);
+    if (!picking) drawVersion();
+    if (intro) {
+        if (canSkip && t > I3_OUT + 22 && t < I3_DONE - 8) uiHint(308, 220, UI_RIGHT, "{A} Skip");
+        R(0, 0, 320, 240, 255, 250, 235, (int)(255 * intro3dWhite(t)));
     }
-    drawVersion();
-
     if (phase == PH_LEAVE && leaveT > 12)
         R(0, 0, 320, 240, 0, 0, 0, 255 * (leaveT - 12) / (LEAVE_LEN - 12));
+    if (phase == PH_DONE) R(0, 0, 320, 240, 0, 0, 0, 255);   // the save is loading
 }
 
 void titleDrawFadeIn(int w) {

@@ -41,6 +41,7 @@ typedef struct {
     int   frame;               // for idle breathing / prism colors
     bool  fishing;             // holding a fishing rod: no pickaxe, both hands reach to the rod's grip
                                // (fish3d_types.h F3_HAND_*; fish3d.c draws the rod itself)
+    float flip;                // a somersault: radians round the middle (the opening intro)
     float spin;                // drills: the bit's angle (radians; actors3d keeps it turning for you and teammates)
 } Miner3dPose;
 void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]);

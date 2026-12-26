@@ -155,6 +155,8 @@ typedef struct {
 } C3Player;
 
 extern C3Player c3p;
+extern float c3IntroGlow[2][5];                // the opening intro (intro3d.c): its lights, and how far back the tunnel shows
+extern int   c3IntroBack;
 
 typedef struct {
     float eye[3];              // camera position

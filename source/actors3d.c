@@ -636,7 +636,9 @@ void actors3dDrawMiner(const Miner3dPose* p, const float camEye[3]) {
     if (tight && meshQuadCount(TEX_VOXW) + need + spare <= MESH_CAP[TEX_VOXW]) { voxSetBatch(TEX_VOXW); tight = false; }   // (a full shop: the town's batch, same texture)
     if (tight || dx * dx + dy * dy + dz * dz > MINER_FAR * MINER_FAR) farMiner(M);
     VoxXf base; voxXfIdent(&base);
-    voxXfTrans(&base, p->x, p->y, p->z); voxXfRotY(&base, p->yaw); voxXfScale(&base, W3_PX);
+    voxXfTrans(&base, p->x, p->y, p->z); voxXfRotY(&base, p->yaw);
+    if (p->flip != 0) { voxXfTrans(&base, 0, 0.85f, 0); voxXfRotX(&base, p->flip); voxXfTrans(&base, 0, -0.85f, 0); }
+    voxXfScale(&base, W3_PX);
     minerDraw(M, p, &base, false);
     drawFar = false;
     voxSetBatch(TEX_MISC);

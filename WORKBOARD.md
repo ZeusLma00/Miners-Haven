@@ -13,6 +13,7 @@ with a local model, branches `hermes/*`).
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
 | Mine Cart stays where the last ride left it | claude | claude/project-thread-tk52y6 | cart3d.c, cave3d.c (c3CanRide), coop.c (status message), main.c | Dec 26 |
+| New opening intro in the 3D world (Mine Cart ride, gold logo); plays in full the first time, then a button skips it | claude | `claude/project-thread-eamkc1` | `intro3d.c` (new), `title.c`, `title3d*` in `main.c` | Dec 26 2026 |
 | Co-op: Host / Join first, only the host picks a save, guests' progress is kept on the host's 3DS | claude | `claude/project-thread-4muzus` | `coopsave.c` (new), `coop.c`, `net.c`, `saveslots.c`, `title.c`, saving in `main.c` | Dec 25 2026 |
 | New pictures for all 32 Shop upgrades and the Shop's tabs, in every world's Shop | claude | `claude/project-thread-n6o6tt` | `upicon.c` (new), `tools/upgrade_icons.py` (new), the Upgrades Shop drawing in `main.c`, `uiSheetTex` in `ui.c` | Dec 26 2026 |
 | Small top screen card when a co-op chat message comes in | claude | `claude/project-thread-u412xo` | `hud.c`, small hooks in `coop.c` + `main.c` | Dec 25 |

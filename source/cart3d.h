@@ -37,3 +37,5 @@ bool  cart3dAboard(void);                                    // your ride: the c
 bool  cart3dHit(const C3State* s, float x, float z, float r);  // the cart's box (solid to walk into), r = walker half size
 float cart3dZ(void);                                         // where the cart is on its rails now
 float cart3dLift(int who);                                   // how high a rider stands in it (0 = you, 1 = partner)
+void  cart3dReset(void);                                     // waiting empty at the dig again (before and after the opening intro)
+extern float cart3dIntroLoad;                               // the opening intro: it's ridden with this much ore in it (0..1)
