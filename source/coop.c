@@ -196,6 +196,7 @@ static int    mateTrips;                   // every teammate auto-sell added up 
 static CoopFish myFish, fishSent;          // your fishing game, and what the others last heard of it
 static int    fishSentAt;
 static float  myX, myZ, myYaw, myY;
+static bool   myPoseKnown;                 // the 3D world said where you stand in this game (until then the numbers are the last game's)
 static int    myAnim, myScene, myAimX = -1, myAimY = -1;
 static bool   myReady;
 static int    myReadyAge;
@@ -800,6 +801,8 @@ static void beginPlaying(void) {
     chatOpen = chatWantType = false;
     chatResync = 0;
     floorOld = false;
+    myPoseKnown = false;                      // nobody sees you before you're really there
+    myX = myY = myYaw = 0; myZ = 22.0f; myAnim = myScene = 0; myAimX = myAimY = -1;      // (the plaza)
     chatAdd(CHAT_SYSTEM, 0, "", "Co-op started. Tap \"Type a message\" to chat.", false);
     lobbyOpen = false;
     tradeReset();
@@ -1473,7 +1476,7 @@ void coopHostGame(void) {
     netSetPeerHandler(onPeer);
 }
 
-void coopSetLocalPose(float x, float z, float yaw, int anim) { myX = x; myZ = z; myYaw = yaw; myAnim = anim; }
+void coopSetLocalPose(float x, float z, float yaw, int anim) { if (host || floorValid) myPoseKnown = true; myX = x; myZ = z; myYaw = yaw; myAnim = anim; }
 void coopSetLocalY(float y) { myY = y; }
 float coopMateY(int i) { const Mate* m = slotMate(i); return m && m->poseSeen ? m->pY : 0.0f; }
 void coopSetLocalAim(int cx, int cy) { myAimX = cx; myAimY = cy; }
@@ -1871,7 +1874,7 @@ void coopTick(void) {
     if (chatResync > 0 && --chatResync == 0 && !host) netSend(M_REQFLOOR, NULL, 0, true);
 
     flushHits();
-    if (frame % POSE_EVERY == 0) {
+    if (frame % POSE_EVERY == 0 && myPoseKnown) {
         MsgPose p = { myX, myZ, myYaw, (u8)myAnim, (s8)myAimX, (s8)myAimY, (u8)myScene, myY };
         netSend(M_POSE, &p, sizeof(p), false);
     }
