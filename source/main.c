@@ -25,6 +25,7 @@
 #include "ui.h"
 #include "hud.h"            // the top screen: money, Bag meter, notifications, ore pickups
 #include "townart.h"         // the town menus' scenes and portraits
+#include "upicon.h"          // the Shop's upgrade pictures
 #include "update.h"
 #include "saveslots.h"
 #include "coop.h"
@@ -7405,193 +7406,10 @@ static void shopPanel(void) {
     if (uiShopTheme) shopPanelDeco();
 }
 
-// 12 x 12 pixel icon for each upgrade
-static void upgradeIcon(int id, float x, float y) {
-    switch (id) {
-    case UP_PACK:       // backpack
-        rect(x + 2, y + 3, 8, 9, 150, 100, 56, 255);
-        rect(x + 4, y + 1, 4, 3, 120, 80, 44, 255);
-        rect(x + 3, y + 7, 6, 3, 120, 80, 44, 255);
-        rect(x + 5, y + 8, 2, 1, 230, 200, 90, 255);
-        break;
-    case UP_DAMAGE:     // pickaxe
-        rect(x + 1, y + 1, 10, 3, 190, 196, 210, 255);
-        rect(x + 1, y + 4, 2, 2, 190, 196, 210, 255);
-        rect(x + 9, y + 4, 2, 2, 190, 196, 210, 255);
-        rect(x + 5, y + 4, 2, 8, 150, 100, 56, 255);
-        break;
-    case UP_SPEED:      // lightning bolt
-        rect(x + 6, y, 4, 2, 255, 220, 80, 255);
-        rect(x + 4, y + 2, 4, 3, 255, 220, 80, 255);
-        rect(x + 3, y + 5, 7, 2, 255, 220, 80, 255);
-        rect(x + 5, y + 7, 3, 2, 255, 220, 80, 255);
-        rect(x + 3, y + 9, 3, 3, 255, 220, 80, 255);
-        break;
-    case UP_CRIT:       // star
-        rect(x + 5, y, 2, 3, 255, 120, 90, 255);
-        rect(x, y + 3, 12, 3, 255, 120, 90, 255);
-        rect(x + 2, y + 6, 8, 2, 255, 120, 90, 255);
-        rect(x + 1, y + 8, 4, 3, 255, 120, 90, 255);
-        rect(x + 7, y + 8, 4, 3, 255, 120, 90, 255);
-        break;
-    case UP_CART:       // mine cart
-        rect(x, y + 3, 12, 6, 118, 84, 52, 255);
-        rect(x, y + 3, 12, 1, 180, 180, 190, 255);
-        rect(x + 2, y + 1, 3, 2, 235, 195, 40, 255);
-        rect(x + 6, y + 1, 3, 2, 90, 225, 235, 255);
-        rect(x + 1, y + 9, 3, 3, 50, 50, 56, 255);
-        rect(x + 8, y + 9, 3, 3, 50, 50, 56, 255);
-        break;
-    case UP_VALUE:      // gold coin
-        rect(x + 3, y + 1, 6, 10, 240, 196, 60, 255);
-        rect(x + 1, y + 3, 10, 6, 240, 196, 60, 255);
-        rect(x + 5, y + 3, 2, 6, 190, 140, 30, 255);
-        rect(x + 3, y + 2, 2, 2, 255, 240, 160, 255);
-        break;
-    case UP_LUCK:       // four-leaf clover
-        rect(x + 2, y + 1, 4, 4, 90, 200, 90, 255);
-        rect(x + 6, y + 1, 4, 4, 90, 200, 90, 255);
-        rect(x + 2, y + 5, 4, 4, 90, 200, 90, 255);
-        rect(x + 6, y + 5, 4, 4, 90, 200, 90, 255);
-        rect(x + 5, y + 8, 2, 4, 60, 140, 60, 255);
-        break;
-    case UP_CRITPOW:    // fist-sized burst
-        rect(x + 4, y, 4, 12, 255, 90, 60, 255);
-        rect(x, y + 4, 12, 4, 255, 90, 60, 255);
-        rect(x + 4, y + 4, 4, 4, 255, 230, 120, 255);
-        break;
-    case UP_PETDMG:     // paw print
-        rect(x + 3, y + 6, 6, 5, 200, 150, 110, 255);
-        rect(x + 1, y + 3, 2, 3, 200, 150, 110, 255);
-        rect(x + 4, y + 1, 2, 3, 200, 150, 110, 255);
-        rect(x + 7, y + 1, 2, 3, 200, 150, 110, 255);
-        rect(x + 10, y + 3, 2, 3, 200, 150, 110, 255);
-        break;
-    case UP_CHEST:      // treasure chest
-        rect(x, y + 3, 12, 8, 150, 95, 45, 255);
-        rect(x, y + 6, 12, 1, 240, 196, 60, 255);
-        rect(x + 5, y + 5, 2, 3, 240, 196, 60, 255);
-        break;
-    case UP_WALK:       // winged boot with speed lines
-        rect(x + 5, y + 1, 4, 7, 80, 160, 230, 255);       // shaft
-        rect(x + 5, y + 1, 4, 1, 200, 230, 255, 255);      // cuff
-        rect(x + 4, y + 7, 8, 3, 80, 160, 230, 255);       // foot
-        rect(x + 4, y + 10, 8, 2, 60, 60, 70, 255);        // sole
-        rect(x + 9, y + 2, 3, 2, 235, 240, 255, 255);      // little wing
-        rect(x + 9, y + 4, 2, 1, 235, 240, 255, 255);
-        rect(x, y + 3, 4, 1, 255, 255, 255, 200);          // speed lines
-        rect(x + 1, y + 6, 3, 1, 255, 255, 255, 200);
-        rect(x, y + 9, 3, 1, 255, 255, 255, 200);
-        break;
-    case UP_RHYTHM:     // a glove with a beat
-        rect(x + 2, y + 4, 7, 7, 200, 120, 70, 255);
-        rect(x + 2, y + 1, 2, 4, 200, 120, 70, 255); rect(x + 4, y, 2, 4, 200, 120, 70, 255); rect(x + 6, y + 1, 2, 4, 200, 120, 70, 255);
-        rect(x + 9, y + 5, 2, 3, 200, 120, 70, 255);
-        rect(x + 2, y + 9, 7, 2, 240, 200, 90, 255);
-        break;
-    case UP_POLISH:     // a cloth and a shining gem
-        rect(x + 4, y + 2, 6, 6, 110, 220, 235, 255); rect(x + 5, y + 3, 2, 2, 230, 255, 255, 255);
-        rect(x + 1, y + 7, 7, 4, 230, 210, 170, 255);
-        rect(x + 10, y, 1, 3, 255, 255, 255, 220); rect(x + 9, y + 1, 3, 1, 255, 255, 255, 220);
-        break;
-    case UP_TEMPER:     // a glowing blade on the anvil
-        rect(x + 1, y + 8, 10, 2, 90, 90, 100, 255); rect(x + 3, y + 10, 6, 2, 70, 70, 80, 255);
-        rect(x + 2, y + 3, 9, 3, 255, 140, 50, 255); rect(x + 2, y + 3, 9, 1, 255, 220, 120, 255);
-        rect(x, y + 4, 2, 1, 120, 84, 52, 255);
-        break;
-    case UP_MOLTEN:     // a burst of molten fire
-        rect(x + 4, y + 1, 4, 10, 255, 110, 30, 255); rect(x + 1, y + 4, 10, 4, 255, 110, 30, 255);
-        rect(x + 5, y + 4, 2, 4, 255, 230, 120, 255);
-        rect(x + 2, y + 2, 2, 2, 255, 170, 60, 255); rect(x + 8, y + 8, 2, 2, 255, 170, 60, 255);
-        break;
-    case UP_FURPACK:    // a pack with a fur trim
-        rect(x + 2, y + 3, 8, 9, 90, 130, 180, 255);
-        rect(x + 1, y + 2, 10, 3, 240, 240, 236, 255);
-        rect(x + 4, y + 7, 4, 2, 60, 90, 130, 255);
-        break;
-    case UP_WARMERS:    // two little red mittens
-        rect(x + 1, y + 3, 4, 7, 210, 60, 70, 255); rect(x, y + 4, 1, 3, 210, 60, 70, 255);
-        rect(x + 7, y + 3, 4, 7, 210, 60, 70, 255); rect(x + 11, y + 4, 1, 3, 210, 60, 70, 255);
-        rect(x + 1, y + 9, 4, 2, 240, 240, 236, 255); rect(x + 7, y + 9, 4, 2, 240, 240, 236, 255);
-        break;
-    case UP_SPOREFEED:  // a bowl of glowing spores
-        rect(x + 1, y + 7, 10, 3, 150, 100, 70, 255); rect(x + 2, y + 10, 8, 2, 120, 80, 56, 255);
-        rect(x + 3, y + 4, 2, 2, 150, 255, 190, 255); rect(x + 6, y + 2, 2, 2, 200, 150, 255, 255); rect(x + 8, y + 5, 2, 2, 150, 255, 190, 255);
-        break;
-    case UP_TRUFFLE:    // a sniffing snout over a truffle
-        rect(x + 1, y + 2, 6, 5, 230, 170, 170, 255); rect(x + 2, y + 4, 1, 1, 120, 60, 60, 255); rect(x + 4, y + 4, 1, 1, 120, 60, 60, 255);
-        rect(x + 6, y + 8, 5, 4, 90, 64, 44, 255); rect(x + 7, y + 8, 1, 1, 140, 110, 80, 255);
-        break;
-    case UP_STARCHART:  // a scroll with stars on it
-        rect(x + 1, y + 2, 10, 8, 230, 216, 170, 255); rect(x, y + 1, 2, 10, 190, 170, 120, 255); rect(x + 10, y + 1, 2, 10, 190, 170, 120, 255);
-        rect(x + 3, y + 4, 1, 1, 60, 60, 140, 255); rect(x + 6, y + 3, 1, 1, 60, 60, 140, 255); rect(x + 8, y + 6, 1, 1, 60, 60, 140, 255); rect(x + 4, y + 7, 1, 1, 60, 60, 140, 255);
-        break;
-    case UP_METEOR:     // a falling meteor with a tail
-        rect(x + 6, y + 6, 5, 5, 150, 120, 110, 255); rect(x + 7, y + 7, 2, 2, 255, 200, 120, 255);
-        rect(x + 4, y + 4, 2, 2, 255, 170, 80, 255); rect(x + 2, y + 2, 2, 2, 255, 220, 140, 220); rect(x, y, 2, 2, 255, 240, 200, 160);
-        break;
-    case UP_STEADY:     // a steady hand over a level combo bar
-        rect(x + 1, y + 9, 10, 3, 40, 40, 50, 255); rect(x + 2, y + 10, 6, 1, 255, 190, 60, 255);
-        rect(x + 3, y + 3, 6, 5, 230, 180, 140, 255); rect(x + 3, y + 1, 1, 3, 230, 180, 140, 255);
-        rect(x + 5, y, 1, 3, 230, 180, 140, 255); rect(x + 7, y + 1, 1, 3, 230, 180, 140, 255);
-        rect(x + 9, y + 4, 2, 2, 230, 180, 140, 255); rect(x + 3, y + 7, 6, 1, 190, 140, 110, 255);
-        break;
-    case UP_SLAYER:     // a cracked boss rock with a sword through it
-        rect(x + 1, y + 4, 9, 8, 120, 110, 120, 255); rect(x + 2, y + 3, 7, 1, 150, 140, 150, 255);
-        rect(x + 4, y + 6, 1, 4, 50, 40, 50, 255); rect(x + 5, y + 8, 2, 1, 50, 40, 50, 255);
-        rect(x + 8, y, 2, 7, 220, 226, 240, 255); rect(x + 7, y + 6, 4, 1, 230, 190, 80, 255); rect(x + 8, y + 7, 2, 2, 140, 90, 50, 255);
-        break;
-    case UP_HAGGLE:     // a price tag with a coin
-        rect(x + 1, y + 2, 8, 7, 240, 220, 170, 255); rect(x + 9, y + 3, 1, 5, 240, 220, 170, 255); rect(x + 10, y + 4, 1, 3, 240, 220, 170, 255);
-        rect(x + 2, y + 3, 1, 1, 90, 70, 50, 255); rect(x + 4, y + 5, 4, 1, 200, 60, 60, 255);
-        rect(x + 6, y + 7, 5, 5, 240, 196, 60, 255); rect(x + 8, y + 8, 1, 3, 190, 140, 30, 255);
-        break;
-    case UP_BOUNTY:     // a pinned quest note with a coin
-        rect(x + 1, y + 1, 9, 10, 236, 222, 186, 255); rect(x + 5, y, 2, 2, 210, 60, 60, 255);
-        rect(x + 3, y + 4, 5, 1, 120, 100, 80, 255); rect(x + 3, y + 6, 4, 1, 120, 100, 80, 255);
-        rect(x + 7, y + 7, 5, 5, 240, 196, 60, 255); rect(x + 9, y + 8, 1, 3, 190, 140, 30, 255);
-        break;
-    case UP_BREW:       // a potion with a little clock
-        rect(x + 2, y + 5, 7, 7, 160, 90, 230, 255); rect(x + 4, y + 2, 3, 3, 200, 220, 240, 255); rect(x + 4, y + 1, 3, 1, 150, 100, 60, 255);
-        rect(x + 3, y + 6, 2, 2, 220, 180, 255, 255);
-        rect(x + 8, y, 4, 4, 255, 255, 255, 255); rect(x + 9, y + 1, 1, 2, 40, 40, 60, 255); rect(x + 10, y + 2, 1, 1, 40, 40, 60, 255);
-        break;
-    case UP_TACKLE:     // a hook and a bobber
-        rect(x + 6, y, 1, 7, 200, 200, 210, 255); rect(x + 3, y + 7, 4, 1, 200, 200, 210, 255); rect(x + 3, y + 5, 1, 2, 200, 200, 210, 255);
-        rect(x + 7, y + 7, 4, 4, 230, 60, 60, 255); rect(x + 7, y + 9, 4, 2, 245, 245, 245, 255); rect(x + 8, y + 6, 2, 1, 60, 60, 60, 255);
-        break;
-    case UP_TREASMAP:   // a treasure map with an X
-        rect(x, y + 2, 12, 9, 226, 200, 140, 255); rect(x, y + 2, 1, 9, 190, 160, 100, 255); rect(x + 11, y + 2, 1, 9, 190, 160, 100, 255);
-        rect(x + 2, y + 8, 1, 1, 150, 110, 70, 255); rect(x + 3, y + 7, 2, 1, 150, 110, 70, 255); rect(x + 5, y + 6, 1, 1, 150, 110, 70, 255);
-        rect(x + 7, y + 3, 1, 1, 210, 50, 50, 255); rect(x + 9, y + 3, 1, 1, 210, 50, 50, 255); rect(x + 8, y + 4, 1, 1, 210, 50, 50, 255);
-        rect(x + 7, y + 5, 1, 1, 210, 50, 50, 255); rect(x + 9, y + 5, 1, 1, 210, 50, 50, 255);
-        break;
-    case UP_BELLOWS:    // forge bellows puffing fire
-        rect(x, y + 4, 7, 6, 140, 90, 50, 255); rect(x + 1, y + 5, 5, 4, 110, 70, 40, 255); rect(x + 7, y + 6, 2, 2, 120, 120, 130, 255);
-        rect(x + 9, y + 5, 2, 4, 255, 140, 40, 255); rect(x + 10, y + 3, 2, 2, 255, 200, 90, 255); rect(x + 11, y + 6, 1, 1, 255, 230, 140, 255);
-        rect(x + 1, y + 10, 1, 2, 90, 60, 30, 255); rect(x + 5, y + 10, 1, 2, 90, 60, 30, 255);
-        break;
-    case UP_SKATES:     // an ice skate
-        rect(x + 2, y + 1, 5, 6, 230, 236, 245, 255); rect(x + 2, y + 6, 9, 3, 230, 236, 245, 255);
-        rect(x + 3, y + 2, 3, 1, 90, 130, 190, 255); rect(x + 3, y + 4, 3, 1, 90, 130, 190, 255);
-        rect(x + 1, y + 10, 11, 1, 180, 220, 255, 255); rect(x + 3, y + 9, 1, 1, 150, 160, 170, 255); rect(x + 9, y + 9, 1, 1, 150, 160, 170, 255);
-        break;
-    case UP_STEW:       // a bowl of mushroom stew
-        rect(x + 1, y + 6, 10, 3, 150, 100, 70, 255); rect(x + 2, y + 9, 8, 2, 120, 80, 56, 255);
-        rect(x + 2, y + 5, 8, 1, 200, 140, 90, 255);
-        rect(x + 3, y + 2, 4, 2, 210, 70, 70, 255); rect(x + 4, y + 4, 2, 1, 236, 226, 200, 255); rect(x + 4, y + 2, 1, 1, 255, 255, 255, 255);
-        rect(x + 8, y + 1, 1, 2, 220, 220, 230, 160); rect(x + 9, y, 1, 2, 220, 220, 230, 120);
-        break;
-    case UP_NEBULA:     // a starry pouch
-        rect(x + 2, y + 4, 8, 8, 90, 60, 160, 255); rect(x + 3, y + 2, 6, 2, 120, 90, 190, 255); rect(x + 4, y + 1, 4, 1, 240, 206, 110, 255);
-        rect(x + 4, y + 6, 1, 1, 255, 255, 255, 255); rect(x + 7, y + 8, 1, 1, 255, 240, 180, 255); rect(x + 5, y + 10, 1, 1, 200, 220, 255, 255);
-        break;
-    default:            // anything else: a gem
-        rect(x + 3, y + 2, 6, 8, 120, 200, 255, 255);
-        rect(x + 1, y + 4, 10, 4, 120, 200, 255, 255);
-        break;
-    }
-}
+// Each upgrade's picture (upicon.h), found by name: UP_PACK has UPI_PACK
+#define UP_PIC_OF(n) [UP_##n] = UPI_##n + 1,
+static const u8 UP_PIC[NUM_UPGRADES] = { UPGRADE_PICS(UP_PIC_OF) };      // 0 = no picture (only the retired one)
+#undef UP_PIC_OF
 
 // ---- The Upgrades Shop (to-do 57): tabs, a list on the left, a detail card on the right ----
 static int shopAffordable(int tab) {                 // upgrades in that tab you could buy right now
@@ -7600,30 +7418,14 @@ static int shopAffordable(int tab) {                 // upgrades in that tab you
     for (int i = 0; i < n; i++) if (upgradeLevel[ids[i]] < upgradeMax(ids[i]) && money >= upgradeCost(ids[i])) k++;
     return k;
 }
-static void upgradeIconAt(int id, float x, float y, float sc) {   // an upgrade's 12 x 12 icon, scaled up
-    C2D_ViewTranslate(x, y);
-    C2D_ViewScale(sc, sc);
-    upgradeIcon(id, 0, 0);
-    C2D_ViewReset();
-}
-static void shopTabIcon(int tab, float x, float y) {
-    const ShopTheme* t = TH;
-    switch (tab) {
-    case ST_MINING: upgradeIcon(UP_DAMAGE, x, y); break;
-    case ST_LOOT:   upgradeIcon(UP_VALUE, x, y); break;
-    case ST_EXTRAS: upgradeIcon(UP_WALK, x, y); break;
-    case ST_SPECIAL: {                                   // this world's star, glowing
-        float g = 0.75f + 0.25f * sinf(frameCount * 0.08f);
-        int r = (int)(t->special[0] * g), gg = (int)(t->special[1] * g), b = (int)(t->special[2] * g);
-        rect(x + 5, y, 2, 12, r, gg, b, 255); rect(x, y + 5, 12, 2, r, gg, b, 255);
-        rect(x + 3, y + 3, 6, 6, r, gg, b, 255); rect(x + 5, y + 5, 2, 2, 255, 255, 255, 255);
-        break; }
-    default:                                             // Tools: two little picks on a rack
-        rect(x, y + 10, 12, 2, 120, 84, 52, 255);
-        rect(x + 1, y + 1, 4, 2, 190, 196, 210, 255); rect(x + 2, y + 3, 2, 7, 150, 100, 56, 255);
-        rect(x + 7, y + 1, 4, 2, 110, 200, 235, 255); rect(x + 8, y + 3, 2, 7, 150, 100, 56, 255);
-        break;
+static void shopTabIcon(int tab, float x, float y, bool sel) {        // 14 x 14
+    static const u8 PIC[NUM_STABS] = { [ST_MINING] = UPI_TAB_MINING, [ST_LOOT] = UPI_TAB_LOOT, [ST_EXTRAS] = UPI_TAB_EXTRAS, [ST_TOOLS] = UPI_TAB_TOOLS };
+    int pic = PIC[tab];
+    if (tab == ST_SPECIAL) {                             // this world's own sign, glowing
+        pic = UPI_TAB_HAVEN + (int)(TH - SHOP_THEMES);
+        uiGlow(x + 7, y + 7, 10, C2D_Color32(TC(TH->special), 255), 0.35f + 0.2f * sinf(frameCount * 0.08f));
     }
+    upIconTab(pic, x, y, sel ? 1.0f : 0.8f);
 }
 static void drawShopTabs(void) {
     const ShopTheme* t = TH;
@@ -7643,9 +7445,9 @@ static void drawShopTabs(void) {
             rect(x + 1, 58, w - 2, 1, TC(t->rowShadow), 255);
         }
         float tw = fontWidthC(NAMES[i], 0.38f, white());
-        float ix = x + (w - tw - 15) / 2, ty = sel ? 44 : 45;
-        shopTabIcon(i, ix, ty + 1);
-        drawTextf(AL_LEFT, ix + 15, ty, 0.38f, C2D_Color32(TC(sel ? t->title : t->tabOffText), 255), "%s", NAMES[i]);
+        float ix = floorf(x + (w - tw - 16) / 2), ty = sel ? 44 : 45;
+        shopTabIcon(i, ix, ty, sel);
+        drawTextf(AL_LEFT, ix + 16, ty, 0.38f, C2D_Color32(TC(sel ? t->title : t->tabOffText), 255), "%s", NAMES[i]);
         int k = shopAffordable(i);
         if (k > 0 && !sel) {                             // green bubble: how many you can buy in there
             float bx = x + w - 8, by = 36;
@@ -7705,17 +7507,19 @@ static void drawUpgradeCard(int id) {
     rect(X - 1, Y - 1, W + 2, H + 2, TC(t->outline), 255);
     rect(X, Y, W, H, TC(t->header), 255);
     rect(X, Y, W, 1, TC(t->rowHi), 255);
-    // the icon at 2x in its slot
-    rect(X + 5, Y + 5, 32, 32, TC(t->outlineIn), 255);
-    rect(X + 6, Y + 6, 30, 30, TC(t->rowShadow), 255);
-    rect(X + 6, Y + 6, 30, 1, TC(t->row), 255);
-    upgradeIconAt(id, X + 9, Y + 9, 2.0f);
+    // the big picture in its niche: this Shop's metal around the dark, corners cut
+    rect(X + 3, Y + 1, 38, 40, TC(t->outlineIn), 255);
+    rect(X + 2, Y + 2, 40, 38, TC(t->outlineIn), 255);
+    rect(X + 3, Y + 2, 38, 38, TC(t->rowShadow), 255);
+    rect(X + 3, Y + 2, 38, 38, 0, 0, 0, 90);
+    rect(X + 3, Y + 2, 38, 1, 0, 0, 0, 130);
+    upIconCard(UP_PIC[id] - 1, X + 4, Y + 3, shopBuyFlash / 20.0f);
     // name + level
     u32 nameCol = C2D_Color32(TC(special ? t->special : t->title), 255);
-    float nameScale = fontWidthC(UPGRADES[id].name, 0.46f, nameCol) > W - 46 ? 0.40f : 0.46f;
-    drawTextf(AL_LEFT, X + 42, Y + 4, nameScale, nameCol, "%s", UPGRADES[id].name);
-    if (maxed) drawTextf(AL_LEFT, X + 42, Y + 20, 0.36f, C2D_Color32(TC(t->pointer), 255), "MAX LEVEL %d", mx);
-    else       drawTextf(AL_LEFT, X + 42, Y + 20, 0.36f, C2D_Color32(TC(t->desc), 255), "Level %d / %d", lv, mx);
+    float nameScale = fontWidthC(UPGRADES[id].name, 0.46f, nameCol) > W - 49 ? 0.40f : 0.46f;
+    drawTextf(AL_LEFT, X + 45, Y + 4, nameScale, nameCol, "%s", UPGRADES[id].name);
+    if (maxed) drawTextf(AL_LEFT, X + 45, Y + 20, 0.36f, C2D_Color32(TC(t->pointer), 255), "MAX LEVEL %d", mx);
+    else       drawTextf(AL_LEFT, X + 45, Y + 20, 0.36f, C2D_Color32(TC(t->desc), 255), "Level %d / %d", lv, mx);
     {   // level track, a tick every 5 levels
         float bx = X + 6, by = Y + 42, bw = W - 12, fill = mx > 0 ? bw * lv / mx : 0;
         rect(bx - 1, by - 1, bw + 2, 7, TC(t->border), 255);
@@ -7938,12 +7742,12 @@ static void drawShopBody(void) {
     if (shopTab == ST_TOOLS) { drawPickTab(); return; }
 
     int ids[NUM_UPGRADES], n = upgradesInTab(shopTab, ids);   // at most 7: every tab fits, no scrolling
+    for (int i = 0; i < n && i < 7; i++) shopListRow(26, 67 + i * 20.5f, 196, 18, i == menuSel, UPGRADES[ids[i]].onlyIn != 0);
+    for (int i = 0; i < n && i < 7; i++) upIcon(UP_PIC[ids[i]] - 1, 29, 68 + i * 20.5f);     // all the pictures, then the text: fewer texture switches
     for (int i = 0; i < n && i < 7; i++) {
         int id = ids[i], lv = upgradeLevel[id], mx = upgradeMax(id);
         float y = 67 + i * 20.5f, x = 26, w = 196;
-        bool sel = i == menuSel, special = UPGRADES[id].onlyIn != 0;
-        shopListRow(x, y, w, 18, sel, special);
-        upgradeIcon(id, x + 4, y + 3);
+        bool special = UPGRADES[id].onlyIn != 0;
         float tw = drawTextf(AL_LEFT, x + 21, y + 2, 0.42f, special ? C2D_Color32(TC(t->special), 255) : white(), "%s", UPGRADES[id].name);
         if (upgradeIsNew(id) && !upEver[id]) {           // NEW until you buy it the first time
             float nx = x + 21 + tw + 4;
@@ -11687,6 +11491,7 @@ int main(void) {
     blockArtExit();
     uiExit();
     townArtExit();
+    upIconExit();
     fontExit();
     C2D_Fini();
     C3D_Fini();

@@ -13,13 +13,9 @@ static signed char ready[6];                // 0 not loaded yet, 1 loaded, -1 no
 static int failedAt[6];
 static int theme, frame;
 
-static bool load(int s) {
-    if (ready[s] > 0) return true;
-    if (ready[s] < 0 && frame - failedAt[s] < 60) return false;
-    int W = s == SHARED ? UI_SHARED_W : UI_THEME_W, H = s == SHARED ? UI_SHARED_H : UI_THEME_H;
-    if (!C3D_TexInit(&tex[s], W, H, GPU_RGBA8)) { ready[s] = -1; failedAt[s] = frame; return false; }
-    u32 pal[256], *dst = (u32*)tex[s].data;
-    const UiSheet* S = &UI_SHEET[s];
+bool uiSheetTex(C3D_Tex* t, const UiSheet* S, int W, int H) {
+    if (!C3D_TexInit(t, W, H, GPU_RGBA8)) return false;
+    u32 pal[256], *dst = (u32*)t->data;
     for (int i = 0; i < 256; i++) {
         const u8* c = S->pal + i * 4;
         pal[i] = (u32)c[0] << 24 | (u32)c[1] << 16 | (u32)c[2] << 8 | c[3];
@@ -39,9 +35,16 @@ static bool load(int s) {
             if (!run || n == 1) p++;
         }
     }
-    C3D_TexFlush(&tex[s]);
-    C3D_TexSetFilter(&tex[s], GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&tex[s], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    C3D_TexFlush(t);
+    C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(t, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    return true;
+}
+static bool load(int s) {
+    if (ready[s] > 0) return true;
+    if (ready[s] < 0 && frame - failedAt[s] < 60) return false;
+    bool shared = s == SHARED;
+    if (!uiSheetTex(&tex[s], &UI_SHEET[s], shared ? UI_SHARED_W : UI_THEME_W, shared ? UI_SHARED_H : UI_THEME_H)) { ready[s] = -1; failedAt[s] = frame; return false; }
     ready[s] = 1;
     return true;
 }

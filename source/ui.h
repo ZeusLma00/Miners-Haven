@@ -99,6 +99,8 @@ void uiIcon(int icon, float x, float y, float scale, float a);       // UI_IC_* 
 void uiGlow(float cx, float cy, float r, u32 color, float a);        // soft round light
 void uiShade(float w, float h, float a);                    // darken a whole screen, more toward the corners (behind panels over the world)
 
+bool uiSheetTex(C3D_Tex* t, const UiSheet* S, int W, int H);   // makes a texture of a packed sheet (tools/make_ui.py's rle); false = no memory
+
 void uiWait(float cx, float y);                             // three gems taking turns: something is loading
 
 // ---- motion ----
