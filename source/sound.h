@@ -45,6 +45,11 @@ enum {
     SFX_GEM_CUT1, SFX_GEM_CUT2, SFX_GEM_CUT3,   // a clean stroke: each one rings a step higher
     SFX_GEM_CRACK,                      // a slip: a dull crack
     SFX_GEM_PERFECT,                    // the Perfect gem's chime
+    // The opening intro in the 3D world (intro3d.c)
+    SFX_INTRO_CAVE,                     // the dark: slow cave air, two drips
+    SFX_INTRO_CART,                     // the ride out: wheels, rail joints, wind, all speeding up into the daylight
+    SFX_INTRO_CRASH,                    // the cart hits the stop: iron, wood, the gold flying
+    SFX_INTRO_LAND,                     // boots on the plaza
     NUM_SFX
 };
 

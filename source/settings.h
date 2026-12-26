@@ -31,6 +31,7 @@ typedef struct {
                             // a new settings file starts on High on a New 3DS, Low on an Old 3DS
     bool headBob;           // 1st person: the view and your tool sway as you walk
     int  bright;            // brightness of both screens: 50 .. 150 % (100 = as drawn)
+    bool introSeen;         // the opening intro played to its end once: from now on a button skips it (not a setting: Defaults leaves it)
     int  color;             // color saturation: 0 (black and white) .. 200 % (100 = as drawn)
 } Settings;                 // (your own buttons are in controls.h, saved in the same file)
 

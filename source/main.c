@@ -51,6 +51,7 @@
 #include "gfx3d.h"
 #include "mesh3d.h"         // meshSetOriginZ
 #include "amb3d.h"          // amb3dKeep
+#include "intro3d.h"        // the opening intro
 #include "room3d.h"         // the 3D Rebirth Room (room3d.c) and its GPU side
 #include "room3d_gpu.h"
 #include "wx3d.h"            // weather event props + the color they cast
@@ -1580,8 +1581,9 @@ static void playExplosion(void) {
     ndspChnWaveBufAdd(0, &sfxWave);
 }
 
+static void setVolume(int ch, float vol);
 // Plays an effect on the next free effect channel (or cuts off the oldest one)
-static void playSfx(int id) {
+static void playSfxAt(int id, float vol) {
     if (!audioReady || !fxData[id]) return;
     int c = -1;
     for (int k = 0; k < SFX_CH_COUNT; k++) {
@@ -1596,7 +1598,18 @@ static void playSfx(int id) {
     memset(&fxWave[c], 0, sizeof(ndspWaveBuf));
     fxWave[c].data_vaddr = fxData[id];
     fxWave[c].nsamples = sfx_length(id);
+    setVolume(SFX_CH_FIRST + c, vol * gSettings.sfxVol / 10.0f);
     ndspChnWaveBufAdd(SFX_CH_FIRST + c, &fxWave[c]);
+}
+static void playSfx(int id) { playSfxAt(id, 1.0f); }
+// The title's sounds: the intro's big ones often sound together, so they're turned down to leave each other room
+static void playTitleSfx(int id) {
+    if (id == TITLE_HUSH) {
+        for (int c = 0; audioReady && c < SFX_CH_COUNT; c++) ndspChnWaveBufClear(SFX_CH_FIRST + c);
+        return;
+    }
+    playSfxAt(id, id == SFX_INTRO_STRIKE || id == SFX_INTRO_CRASH || id == SFX_INTRO_SHINE ? 0.9f
+                : id == SFX_INTRO_SHATTER || id == SFX_GEM_PERFECT || id == SFX_INTRO_LOGO || id == SFX_INTRO_3D ? 0.75f : 1.0f);
 }
 
 static void playMineHit(void) { playSfx(SFX_MINE1 + rand() % 3); }
@@ -2748,6 +2761,7 @@ static void resetToNewGame(void) {
     hudClear();
 }
 
+static int lookPickCodeOf(int tier) { return -(2 + tier); }
 // ---- Saves on the title screen (title.c draws the picker, saveslots.c owns
 //      the files). One card per save in that list, most recent first.
 static TitleSlot titleSlots[TITLE_MAX_SLOTS];
@@ -2769,6 +2783,11 @@ static int buildTitleSlots(int kind, TitleSlot* out) {
         if (T->world > 4) T->world = 4;                 // title.c draws 5 worlds
         for (int k = 0; k < NUM_LOOK_SLOTS; k++)
             T->look[k] = ss->look[k] < LOOK_N[k] ? ss->look[k] : 0;
+        int tool = 0;
+        for (int k = 0; k < NUM_PICKS; k++) if (strcmp(ss->tool, PICKS[k].name) == 0) tool = k;
+        T->look[3] = lookPickCodeOf(tool);
+        T->pet = -1;
+        for (int k = 0; k < NUM_PETS; k++) if (strcmp(ss->pet, PETS[k].name) == 0) T->pet = k;
         snprintf(T->name, sizeof T->name, "%s", CAVES[T->world].name);
         if (ss->rebirths > 0) snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", ss->floor, ss->rebirths);
         else                  snprintf(T->line1, sizeof T->line1, "Floor %d  -  No rebirths yet", ss->floor);
@@ -2896,15 +2915,20 @@ const char* mhcGuestText(int* len) {
 }
 
 // The title screen (intro, Play / Co-op / Settings / Quit, save slots)
+static void title3dStart(const TitleInfo* ti);   // below fill3d
 static void openTitle(bool coopLobby) {
+    static bool played;                      // the intro opens the game; coming back from a save goes straight to the title
     int n = buildTitleSlots(SAVE_SOLO, titleSlots);
     int last = saveSlotActive(), li = -1;
     for (int i = 0; i < n; i++) if (titleSlots[i].id == last) li = i;
     TitleInfo ti;
     memset(&ti, 0, sizeof ti);
+    ti.look[3] = lookPickCodeOf(0);
+    ti.pet = n > 0 ? -1 : 1;                 // (nobody has played yet: Haven's bat comes along)
     if (li >= 0 && titleSlots[li].used && !titleSlots[li].damaged) {
         ti.world = titleSlots[li].world;
-        for (int s = 0; s < NUM_LOOK_SLOTS; s++) ti.look[s] = titleSlots[li].look[s];
+        memcpy(ti.look, titleSlots[li].look, sizeof ti.look);
+        ti.pet = titleSlots[li].pet;
         snprintf(ti.line, sizeof ti.line, "Last played: Save %d - %s", last, titleSlots[li].name);
     } else if (n > 0) {
         snprintf(ti.line, sizeof ti.line, n == 1 ? "1 save" : "%d saves", n);
@@ -2912,7 +2936,10 @@ static void openTitle(bool coopLobby) {
         snprintf(ti.line, sizeof ti.line, "No saves yet - start a new miner");
     }
     ti.version = APP_VERSION_STR;   // set in the Makefile (APP_VERSION)
-    titleStart(&ti);
+    title3dStart(&ti);
+    titleAllowSkip(gSettings.introSeen);     // the first time it plays to the end
+    titleStart(&ti, !played && !coopLobby);
+    played = true;
     titleSetSlots(titleSlots, n, li >= 0 ? last : 0);
     titleEnableMenu(true);
     if (coopLobby) titleEnterCoop();
@@ -4050,7 +4077,7 @@ bool mhcRebirthEligible(char* why, int n) {
 }
 void mhcStartRebirth(void) { startRebirth(); }
 // look[3] as the 3D models and co-op read it: -(2 + tier) = the crafted tool you hold
-static int lookPickCode(void) { return -(2 + pickTier); }
+static int lookPickCode(void) { return lookPickCodeOf(pickTier); }
 void mhcGetLook(int look[4]) { for (int i = 0; i < NUM_LOOK_SLOTS; i++) look[i] = lookSel[i]; look[3] = lookPickCode(); }
 void mhcPack(int* used, int* cap) { *used = backpackOre(); *cap = backpackCap(); }
 // trading on the Co-op tab (coop.c)
@@ -5926,6 +5953,20 @@ static bool nearFishSpot(void)   { return spot3 == SPOT_FISH; }
 static bool nearMerchant(void)   { return spot3 == SPOT_MERCHANT; }
 
 static void caveTint(int* r, int* g, int* b);
+// The outside: the same day/night light, sky and weather as the 2D town
+static void outside3d(C3State* s, int world) {
+    scenerySetWorld(world);
+    int r, g, b;
+    sceneryAmbient(&r, &g, &b);
+    s->outside[0] = r / 256.0f; s->outside[1] = g / 256.0f; s->outside[2] = b / 256.0f;
+    scenerySkyColor(1.0f, &r, &g, &b);
+    s->sky[0] = r / 255.0f; s->sky[1] = g / 255.0f; s->sky[2] = b / 255.0f;
+    s->night = sceneryIsNight();
+    SceneryColors sc;
+    sceneryWorldColors(&sc);
+    s->weatherKind = (float)sc.weather;
+    memcpy(s->weatherRgb, sc.fly, 3);
+}
 // Copies the game state cave3d.c draws from (cheap: pointers + a few numbers)
 static void fill3d(void) {
     C3State* s = &g3;
@@ -5999,18 +6040,7 @@ static void fill3d(void) {
     s->bossGongRing = gongRingAge;
     s->bossGongVoted = coopBossVoteLocal();
 
-    // the outside: the same day/night light, sky and weather as the 2D town
-    scenerySetWorld(curCave);
-    int r, g, b;
-    sceneryAmbient(&r, &g, &b);
-    s->outside[0] = r / 256.0f; s->outside[1] = g / 256.0f; s->outside[2] = b / 256.0f;
-    scenerySkyColor(1.0f, &r, &g, &b);
-    s->sky[0] = r / 255.0f; s->sky[1] = g / 255.0f; s->sky[2] = b / 255.0f;
-    s->night = sceneryIsNight();
-    SceneryColors sc;
-    sceneryWorldColors(&sc);
-    s->weatherKind = (float)sc.weather;
-    memcpy(s->weatherRgb, sc.fly, 3);
+    outside3d(s, curCave);
     // town weather events: particles in 3D (amb3d.c), props round the plaza (wx3d.c), the sky (scenery.c)
     // and a color cast over the outdoor light and the fog
     s->townEvent = wxNow();
@@ -6099,6 +6129,89 @@ static void look3d(void) {
     }
     gfx3dSetLook(&lk);
     actors3dSetLook(lk.look, lk.partnerLook);           // the 3D voxel miner + partner (actors3d.c)
+}
+
+#define AMB_STEREO_KEEP 0.35f
+// ---- The opening intro and the title in the 3D world (intro3d.c is what happens there, title.c the clock) ----
+static C3State  introG;                    // its own stage and player: a picked save loads while the title still shows
+static C3Player introP;
+static C3Camera introCam;
+static bool     introOn;                   // the world is set up for it
+static int      introT, introBuilt = -1;   // the last frame it moved to / built
+static void introSwap(void) { C3Player p = c3p; c3p = introP; introP = p; }
+
+// draw(0) = the sky, or ready for a 2D one; draw(1) = the world (title.c calls it, once per eye)
+static void title3dDraw(int stage, float eye) {
+    float iod = eye / 3.0f * gSettings.depthPct / 100.0f * intro3dDepth(introT);
+    if (stage == 0) gfx3dDrawSkyEye(&introCam, introG.frame, iod);
+    else gfx3dDrawWorld(&introCam, iod, NULL);
+}
+
+// Loads the title's world (a second or two when it isn't the one that's there; the screens are black)
+static void blockArtForWorld(void);
+static void worldSigns3d(void);
+static void title3dStart(const TitleInfo* ti) {
+    titleSetWorld3D(gfx3dReady() ? title3dDraw : NULL);
+    if (!gfx3dReady()) return;
+    int was = curCave;
+    curCave = ti->world;                             // (what bakes the art asks for the world you're in)
+    blockArtForWorld();
+    look3d();
+    worldSigns3d();
+    gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, 0, BOARDS_TEX_H);   // (nothing has sent the signs to the GPU yet)
+    curCave = was;
+    memset(&introG, 0, sizeof introG);
+    Intro3dWho who = { .world = ti->world, .floor = 9, .maxFloor = CAVES[ti->world].maxFloor, .pet = ti->pet };
+    memcpy(who.look, ti->look, sizeof who.look);
+    memset(&introP, 0, sizeof introP);
+    c3Detail = gSettings.detail;
+    introSwap();
+    intro3dStart(&who, &introG);
+    sceneryUpdate();                                 // what time of day it is
+    outside3d(&introG, ti->world);
+    intro3dCamera(&introG, I3_OUT, &introCam);
+    c3Build(&introG, &introCam, gfx3dFacRects());    // bakes the town now, not when the cart comes out
+    introSwap();
+    introOn = true;
+    introT = 0; introBuilt = -1;
+}
+static void title3dEnd(void) {
+    if (!introOn) return;
+    introOn = false;
+    intro3dEnd();
+}
+
+// Once a frame: moves the world to the title's clock and builds it
+static void title3dTick(void) {
+    if (!introOn) return;
+    int t = titleClock(), look[4], pet;
+    bool home = titleShown(look, &pet);
+    if (t < introT || t > introT + 30) introT = t - 60;  // skipped (a second's worth of moving: the cart rolls to where it stops)
+    introSwap();
+    bool night = introG.night;
+    outside3d(&introG, introG.cave);
+    if (t < I3_DONE) introG.night = night;           // nightfall bakes the town again: not in the middle of the intro
+    intro3dLook(look, pet);
+    while (introT < t) {
+        introT++;
+        introG.frame = 4000 + introT;
+        intro3dTick(&introG, introT);
+        places3dTick(&introG);
+        c3Tick(&introG);
+    }
+    if (introBuilt != t) {
+        introBuilt = t;
+        c3Detail = gSettings.detail;
+        amb3dKeep = osGet3DSliderState() > 0.01f ? AMB_STEREO_KEEP : 1.0f;
+        intro3dCamera(&introG, t, &introCam);
+        meshSetOriginZ(introCam.eye[2] < -32.0f ? floorf(introCam.eye[2]) : 0.0f);   // (as in update3dWorld)
+        blockArtAnimate(introG.cave, introG.floor, introG.frame);
+        if (home) {
+            c3Build(&introG, &introCam, gfx3dFacRects());
+            intro3dBuild(&introG, t, &introCam);
+        } else intro3dLogo(t, &introCam);            // another world's save: the logo over its 2D sky
+    }
+    introSwap();
 }
 
 static bool atDigFace3(void) {             // standing in (or right in front of) the current floor
@@ -6702,6 +6815,24 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     if (infoTab == TAB_BAG && (kDown & KEY_TOUCH)) bagTouch(touch);     // Bag page: pick an ore, next page, Mine Cart switch
 }
 
+// What the town takes from the world you're in: the pets in Willow's pen, the Shop's signs, the sign over the cave
+static void worldSigns3d(void) {
+    places3dSetPenPets(petWorldFirst(curCave), PETS_PER_WORLD);   // Willow's pen: this world's pets
+    places3dSetWorld(curCave);                                     // each world's Shop has its own keeper...
+    {   // ...and its own signs (name, motto, labels, the board over the door)
+        int y0, y1;
+        if (boardsSetShopWorld(curCave, shops3dName(curCave), shops3dMotto(curCave), &y0, &y1))
+            gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+    }
+    {   // the sign over the cave mouth names the current world: "FUNGAL" / "CAVE"
+        char wn[24]; int k = 0;
+        for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
+        wn[k] = 0;
+        int y0, y1;
+        if (boardsSetCaveSign(curCave, wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+    }
+}
+
 // The Stats Board and Quest Board show their writing in 3D (boards3d.c paints
 // it into one texture). Repainted only when you're near the Hall and only
 // when a line changed, at most twice a second.
@@ -6724,20 +6855,7 @@ static void boards3dFeed(void) {
         places3dSetShopTools(f, pickTier);
         pickInfoKey = key;
     }
-    places3dSetPenPets(petWorldFirst(curCave), PETS_PER_WORLD);   // Willow's pen: this world's pets
-    places3dSetWorld(curCave);                                     // each world's Shop has its own keeper...
-    {   // ...and its own signs (name, motto, labels, the board over the door)
-        int y0, y1;
-        if (boardsSetShopWorld(curCave, shops3dName(curCave), shops3dMotto(curCave), &y0, &y1))
-            gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
-    }
-    {   // the sign over the cave mouth names the current world: "FUNGAL" / "CAVE"
-        char wn[24]; int k = 0;
-        for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
-        wn[k] = 0;
-        int y0, y1;
-        if (boardsSetCaveSign(curCave, wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
-    }
+    worldSigns3d();
     static bool first = true;
     if (c3Room() || (!first && frameCount % 30 != 7)) return;
     // The Hall of Fame boards stand around z 40. Their writing is painted on the CPU and
@@ -6798,7 +6916,6 @@ static void boards3dFeed(void) {
 }
 
 // Runs every frame in town (menus open or not): the world keeps moving
-#define AMB_STEREO_KEEP 0.35f
 static void update3dWorld(void) {
     fill3d();
     if (c3p.riding && g3.partnerRiding && !cart3dAboard()) {   // co-op: you both jumped for the one cart at once
@@ -11383,6 +11500,20 @@ static void lagLogFrame(bool stereo) {
 }
 #endif
 
+// How many frames the opening intro moves on: 1, or more when a slow frame made it fall behind the clock (the ride's
+// sound and the song play in real time, and the pictures have to land on them)
+static int titleSteps(void) {
+    static u64 from;                                 // when the intro's frame 0 was
+    static int last = -1;
+    int t = titleClock();
+    if (titleIntroDone()) return 1;
+    u64 now = osGetTime();
+    int due = (int)((double)(now - from) * 0.0598261);   // the screen draws 59.83 times a second
+    if (last < 0 || t < last || due - t > 30) { from = now - (u64)(t / 0.0598261); due = t; }   // it starts, or the HOME Menu was open
+    last = t;
+    return due - t > 1 ? due - t : 1;
+}
+
 // The end of every frame: Settings > Brightness and Color over everything that was drawn (gfx3d.c; does nothing at 100%)
 static void frameEnd(C3D_RenderTarget* top, C3D_RenderTarget* topR, C3D_RenderTarget* bot) {
     gfx3dGrade(top, gSettings.bright, gSettings.color);
@@ -11431,7 +11562,7 @@ int main(void) {
 #endif
     settingsInit();                     // settings.cfg (look speed, volumes, hide controls...)
     resetToNewGame();
-    bool slotLoaded = false;
+    bool slotLoaded = false, introUnsaved = false;
     updateInit(saveAny());   // patch notes after an update (update.c)
     openTitle(false);                   // title screen + intro (title.c): shows your last slot's world sky and miner
     saveWorkerStart();
@@ -11513,8 +11644,14 @@ int main(void) {
                 else if (pick == TM_QUIT) break;
             }
             bool lobby = updating || titleInCoop() || coopLobbyOpen();
+            for (int n = titleSteps(); n > 1; n--) titleUpdate(false, false, playTitleSfx);
+            bool intro = !titleIntroDone();
             titleUpdate(!lobby && (kDown & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_TOUCH)),
-                        !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playSfx);
+                        !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playTitleSfx);
+            if (intro && titleIntroDone() && !gSettings.introSeen) {   // seen it once: from the next launch on a button skips it
+                gSettings.introSeen = introUnsaved = true;
+            }
+            if (introUnsaved && (kDown & (KEY_A | KEY_START | KEY_TOUCH))) { settingsSave(); introUnsaved = false; }   // (the SD card is slow: not while the logo shines)
             if (!slotLoaded && titleChosenSlot() >= 0) { startSlot(titleChosenSlot()); slotLoaded = true; }
             {   // a co-op save was picked: load it, then host it
                 int cs = titleChosenCoop();
@@ -11522,9 +11659,11 @@ int main(void) {
                 else if (cs == TITLE_COOP_BACK) coopOpenLobby();
             }
             audioUpdate(titleMusic());
+            title3dTick();
             C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
             C2D_TextBufClear(textBuf);
-            {   // stereo 3D title: with the 3D slider up the logo floats out of the screen (titleDrawTopEye)
+            gfx3dUpload();
+            {   // stereo 3D: one picture per eye (titleDrawTopEye)
                 float sl = osGet3DSliderState();
                 bool st3 = sl > 0.01f;
                 gfxSet3D(st3);
@@ -11548,6 +11687,7 @@ int main(void) {
             continue;
         }
 
+        title3dEnd();
         if (!slotLoaded) { startSlot(saveSlotActive()); slotLoaded = true; }
         updateGameStarted();
 #if DEBUG_CHEATS
@@ -11669,7 +11809,7 @@ int main(void) {
     }
 
     updateExit();
-    if (settingsActive()) settingsSave();   // closed from the HOME Menu with Settings still open
+    if (settingsActive() || introUnsaved) settingsSave();   // closed from the HOME Menu with Settings still open
     coopExit();                          // (first: it brings in the guests' last progress, or sends yours)
     if (slotLoaded) saveGame();          // resume exactly where you left off (never over a slot that wasn't opened)
     saveWorkerStop();

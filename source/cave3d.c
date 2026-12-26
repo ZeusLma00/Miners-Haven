@@ -1927,6 +1927,8 @@ static void townStaticBake(const C3State* s) {
     }
 }
 
+float c3IntroGlow[2][5];                                       // x, y, z, strength (0 = off), reach squared
+int   c3IntroBack;                                          // draw this many more floors behind the camera's (the ride out)
 void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     S = s;
     CAMB = cam;
@@ -1968,7 +1970,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     int fi = floorIdx(s);
     int here = cam->eye[2] < -ENTRY_LEN ? chunkAt(s, cam->eye[2], NULL) : 0;
     if (here > fi) here = fi;
-    int k0 = here - 2, k1 = here + 4;
+    int k0 = here - 2 - c3IntroBack, k1 = here + 4;
     if (k0 < 0) k0 = 0;
     if (k1 > fi) k1 = fi;
     int was = lagPart(LAG_CAVE);                                   // (from here down: the cave)
@@ -1994,6 +1996,13 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
             glowRgb[nGlow][0] = a; glowRgb[nGlow][1] = a * 0.5f; glowRgb[nGlow][2] = a * 0.22f;
             nGlow++;
         }
+    }
+    // the opening intro's own light (intro3d.c): the burst of gold
+    for (int j = 0; j < 2; j++) if (c3IntroGlow[j][3] > 0 && nGlow < 2) {
+        const float* w = c3IntroGlow[j]; float* g = glowAt[nGlow];
+        g[0] = w[0]; g[1] = w[1]; g[2] = w[2]; g[3] = 1.0f; g[4] = w[4];
+        for (int i = 0; i < 3; i++) glowRgb[nGlow][i] = w[3] * (i == 0 ? 1.0f : i == 1 ? 0.78f : 0.34f);
+        nGlow++;
     }
     // Town (skip it when you're deep in the tunnel: it's lost in the dark anyway)
     if (town) { lagPart(LAG_WORLD); buildTownDynamic(); lagPart(LAG_CAVE); }                           // (the static part is drawn from mesh3d's layer)

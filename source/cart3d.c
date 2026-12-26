@@ -171,6 +171,8 @@ bool cart3dHit(const C3State* s, float x, float z, float r) {
     if ((C.state == CS_CALL || C.state == CS_RIDE) && C.rider == 0) return false;
     return fabsf(x - CART3D_X) < 6.5f * PXU + r && fabsf(z - C.z) < 9.0f * PXU + r;
 }
+float cart3dIntroLoad;
+void cart3dReset(void) { memset(&C, 0, sizeof C); }
 float cart3dZ(void) { return C.z; }
 float cart3dLift(int who) { return (who == 0 || who == 1) ? C.lift[who] : 0.0f; }
 
@@ -315,6 +317,7 @@ void cart3dBuild(const C3State* s, const C3Camera* cam) {
     float load = 0;
     if (C.state == CS_HOME) load = C.fill;
     else if (C.state == CS_UP) load = 1.0f;
+    else if (cart3dIntroLoad > 0) load = cart3dIntroLoad;
     else if (C.state == CS_UNLOAD) load = C.t < (UNLOAD_T - 8) / 2 ? 1.0f : 0.0f;
     int n = (int)(load * N_LUMPS + 0.5f);
     if (load > 0.02f && n < 1) n = 1;

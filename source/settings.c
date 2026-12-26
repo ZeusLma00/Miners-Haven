@@ -139,6 +139,7 @@ void settingsInit(void) {
         else if (!strcmp(key, "detail")) gSettings.detail = clampi(v, 0, 2);
         else if (!strcmp(key, "bob")) gSettings.headBob = v != 0;
         else if (!strcmp(key, "bright")) gSettings.bright = clampi(v, 50, 150);
+        else if (!strcmp(key, "introseen")) gSettings.introSeen = v != 0;
         else if (!strcmp(key, "color")) gSettings.color = clampi(v, 0, 200);
         else if (!strncmp(key, "ctl", 3)) controlsSet(atoi(key + 3), v);
     }
@@ -159,7 +160,7 @@ void settingsSave(void) {
     fprintf(f, "lagauto=%d\n", lagAuto);
 #endif
     fprintf(f, "crosscolor=%d\n", s->crossColor);
-    fprintf(f, "bob=%d\nbright=%d\ncolor=%d\n", s->headBob, s->bright, s->color);
+    fprintf(f, "bob=%d\nbright=%d\ncolor=%d\nintroseen=%d\n", s->headBob, s->bright, s->color, s->introSeen);
     for (int i = 0; i < NUM_CTL; i++) fprintf(f, "ctl%d=%d\n", i, controlsGet(i));
     fclose(f);
 }

@@ -200,6 +200,13 @@ static long long keyInt(const char* key, long long def) {
     return v ? strtoll(v, NULL, 10) : def;
 }
 
+static void keyText(const char* key, char* out, int size) {      // the rest of its line ("" = not there)
+    const char* v = findKey(key);
+    int i = 0;
+    while (v && v[i] && v[i] != '\n' && v[i] != '\r' && i < size - 1) { out[i] = v[i]; i++; }
+    out[i] = '\0';
+}
+
 void saveSlotScanId(int kind, int id, SlotSummary* out) {
     memset(out, 0, sizeof *out);
     char p[128], tmp[140];
@@ -214,12 +221,9 @@ void saveSlotScanId(int kind, int id, SlotSummary* out) {
     if (r == 0) return;
     out->used = true;
     if (r < 0) { out->damaged = true; return; }
-    const char* cv = findKey("curCave");
-    if (cv) {
-        int i = 0;
-        while (cv[i] && cv[i] != '\n' && cv[i] != '\r' && i < (int)sizeof out->cave - 1) { out->cave[i] = cv[i]; i++; }
-        out->cave[i] = '\0';
-    }
+    keyText("curCave", out->cave, sizeof out->cave);
+    keyText("pickaxe", out->tool, sizeof out->tool);
+    keyText("petActive", out->pet, sizeof out->pet);
     out->floor      = (int)keyInt("floorNum", 1);
     out->money      = keyInt("money", 0);
     out->rebirths   = (int)keyInt("rebirths", 0);

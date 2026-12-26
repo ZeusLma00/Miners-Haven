@@ -31,6 +31,7 @@ typedef struct {
     long long playFrames;    // stat.playFrames (60 per second)
     long long savedAt;       // time() of the last save
     int       look[3];       // look.0..2: character, hat, outfit
+    char      tool[32], pet[32];   // pickaxe= and petActive= as saved (main.c knows the names)
 } SlotSummary;
 
 void        saveSlotsInit(void);                 // once at launch: makes the folders, moves old saves in, reads slots.cfg
