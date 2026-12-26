@@ -2122,6 +2122,7 @@ static bool buildSave(void) {
     putInt("stat.coopFloors", statCoopFloors);
     putInt("stat.trades", statTrades);
     putInt("cartOn", cartOn);
+    putInt("cartTown", cart3dInTown());
     putInt("depthAuto", depthAuto);
     if (goldenFloor && !guestGame) putLine("goldenOre=%s\n", BLOCKS[goldenOre].name);
 
@@ -2462,6 +2463,7 @@ static void applySave(void) {
     c3p.thirdPerson = gSettings.thirdPerson;          // camera view lives in Settings (settings.cfg)
     c3p.y = 0.0f; c3p.vy = 0.0f; c3p.pitch = -0.08f; c3p.ground = true; c3p.riding = false;
     c3ForgetRoom();                                                 // a loaded game starts outside
+    cart3dPark(getInt("cartTown", c3p.z >= 0.0f) != 0);             // the Mine Cart where you left it (new game, older save: near you)
     shopIntroSeen = getInt("shopIntro", 0) != 0;
     shopIntroWorlds = (int)getInt("shopIntroW", 0) & 0x1e;
     petIntroSeen = getInt("petIntro", 0) != 0;
@@ -4131,6 +4133,8 @@ void mhcSfx(int which) {
 void mhcSaveSoon(void) { saveDirty = true; }
 void mhcTradeDone(void) { statTrades++; saveDirty = true; saveCooldown = 0; }      // achievements: Fair Trade / Trading Post
 void mhcLeaveWorld(int c) { if (c >= 0 && c < NUM_CAVES) cartLeaveWorld(c); }
+u8 mhcCartSpot(void) { return cart3dSpot(coopIsHost()); }
+void mhcCartHeard(u8 spot) { cart3dHeard(spot); }
 u8 mhcCartState(void) {                          // the one shared 3D Mine Cart (cart3d.c): your side of it
     if (upgradeLevel[UP_CART] <= 0) return 0;
     int cap = backpackCap(), fill = cap > 0 ? backpackCount() * 7 / cap : 0;
@@ -10180,6 +10184,7 @@ static void cartWhere(char* out, size_t n) {
     int f = (int)c3FloorAt(&g3, cart3dZ());
     if (c3p.riding)             snprintf(out, n, "You're riding");
     else if (g3.partnerRiding)  snprintf(out, n, "%s rides", coopNames(COOP_NAMES_RIDER));
+    else if (cart3dZ() > 0)     snprintf(out, n, "In town");
     else if (f > 0)             snprintf(out, n, "At floor %d", f >= floorNum - 1 ? floorNum : f);   // (it waits just in front of the floor you dig)
     else                        snprintf(out, n, floorNum == cave()->minFloor ? "At floor %d" : "In town", floorNum);
 }

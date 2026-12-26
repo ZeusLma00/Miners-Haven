@@ -116,6 +116,8 @@ void mhcChatNote(const char* name, u32 color, const char* text) { (void)color; p
 void mhcSfx(int which) { (void)which; }
 void mhcSaveSoon(void) {}
 u8   mhcCartState(void) { return 0; }
+u8   mhcCartSpot(void) { return 0; }
+void mhcCartHeard(u8 spot) { (void)spot; }
 void mhcBossClockGet(u8* on, u16* left, u16* backFloor) { *on = 0; *left = 0; *backFloor = 0; }
 void mhcBossSync(bool on, int left, int backFloor) { (void)on; (void)left; (void)backFloor; }
 void mhcBossClockStart(void) {}

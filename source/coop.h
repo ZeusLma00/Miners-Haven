@@ -269,6 +269,8 @@ void      mhcSfx(int which);                     // 0 cursor, 1 tab, 2 buy, 3 de
 void      mhcSaveSoon(void);
 void      mhcTradeDone(void);                    // a trade went through (stats / achievements)
 void      mhcLeaveWorld(int c);                  // a guest's host is moving everyone to world c: the Mine Cart sells first if it should
+u8        mhcCartSpot(void);                     // where the shared Mine Cart was left, for the status message (cart3dSpot)
+void      mhcCartHeard(u8 spot);                 // a teammate's
 u8        mhcCartState(void);                    // your Mine Cart for the status message (COOP_CART_*)
 // boss clock + rematch
 void      mhcBossClockGet(u8* on, u16* left, u16* backFloor);   // host: for the floor message

@@ -457,14 +457,14 @@ float c3FloorAt(const C3State* s, float z) {
     return (float)(s->minFloor + k) + clampf(d / (float)lenAt(s, k), 0.0f, 0.99f);
 }
 float c3DistToTown(void) { return c3p.z < 0 ? -c3p.z : 0.0f; }
-// The Mine Cart (cart3d.c): stand on its rails, or next to where it waits at
-// the dig face. One cart, so not while your co-op partner
+// The Mine Cart (cart3d.c): stand on its rails, or next to where it is
+// parked (the dig or town). One cart, so not while your co-op partner
 // rides it. Everyone can ride (the Shop upgrade is only the auto-sell).
 bool c3CanRide(const C3State* s) {
     if (c3p.riding || s->room != ROOM_NONE || s->partnerRiding) return false;
     float hz = cart3dHomeZ(s);
     bool onRails = fabsf(c3p.x - CART3D_X) < 1.0f && c3p.z > hz - 1.0f && c3p.z < CART3D_RAIL_END;
-    float dx = c3p.x - CART3D_X, dz = c3p.z - hz;
+    float dx = c3p.x - CART3D_X, dz = c3p.z - cart3dParkZ(s);
     return onRails || dx * dx + dz * dz < 2.5f * 2.5f;
 }
 
