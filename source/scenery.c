@@ -3604,7 +3604,7 @@ static bool skyDir(const float d[3], float* sx, float* sy) {
 }
 // The sky asks for hundreds of directions a frame: sines from a table, a point per degree, and a
 // straight line in between (at most 0.01 pixel off)
-static float DEGS[451];
+static float DEGS[452];                             // (one spare: turn360 can round up to exactly 360)
 static float degSin(float d) {                       // d = 0 .. 449
     int i = (int)d;
     return DEGS[i] + (DEGS[i + 1] - DEGS[i]) * (d - i);
