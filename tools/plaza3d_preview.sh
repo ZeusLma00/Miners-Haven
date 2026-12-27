@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.." || exit 1
 O=${BUILD:-/tmp/plaza3d}; mkdir -p "$O" "$1"
 F="-O2 -w -DSCENERY_PREVIEW -Itools -Isource"
-SRC="cave3d amb3d boss3d cart3d mesh3d tex3d facades facades_scn facades_riv scenery riverside blockart blockart_cracks blockart_data
+SRC="cave3d amb3d celsky celsky_data boss3d cart3d mesh3d tex3d facades facades_scn facades_riv scenery riverside blockart blockart_cracks blockart_data
  blockart_hd deco3d celdeco3d places3d wares3d shard3d boards3d font_data vox3d actors3d portals3d wall3d pets3d wardrobe3d shopkeep3d shops3d
  toolmat3d trophy3d wx3d bigjob3d fishart rebmods bldg3d bldg3d_tex entrance3d petcorner3d shopkit3d shoptex3d shoprooms3d keyart
  plaza3d plaza3d_tex plaza3d_rim"

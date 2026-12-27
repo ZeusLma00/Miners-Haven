@@ -16,6 +16,7 @@
 #include "boards3d.h"
 #include "wall3d.h"
 #include "amb3d.h"
+#include "scenery.h"         // celSkyOn
 #include "wx3d.h"
 #include "trophy3d.h"
 #include <math.h>
@@ -1671,6 +1672,7 @@ static void buildTrees(void) {
     for (int i = 0; i < 44; i++) {
         if (c3Detail == C3_DETAIL_MED && i % 3 == 2) continue;         // Medium detail: two trees in three
         if (c3Detail == C3_DETAIL_LOW && i % 2 == 1) continue;         // Low detail: every other tree
+        if (S->cave == 4 && i % 6 == 5) continue;                      // Celestial: islands instead of one in six (below)
         unsigned h = hash32((unsigned)i * 2654435761u + 17);
         float x, z, y = 0;
         int kind = DECO_TREE;
@@ -1684,6 +1686,15 @@ static void buildTrees(void) {
         if (y == 0 && places3dKeepClear(x, z)) continue;            // and the Pet Corner / Wardrobe
         deco3dPlace(kind, x, y, z, scale / (kind == DECO_TREE_BIG ? 1.75f : 1.9f), hashf(h + 5) * 6.2832f);
     }
+    if (S->cave != 4) return;
+    // the Celestial World: islands floating all round the town
+    static const struct { int kind; float x, y, z, scale, yaw; } ISLE[] = {
+        { DECO_ISLAND, 24, 24, -24, 1.15f, 0.4f }, { DECO_RUIN, -22, 22.5f, -20, 1.05f, 2.2f }, { DECO_RUIN, 50, 17, 6, 1.25f, 1.1f }, { DECO_ISLAND, 46, 20, 42, 1.2f, 3.0f },
+        { DECO_ISLAND, -46, 19, 10, 1.25f, 5.1f }, { DECO_RUIN, -14, 20, 74, 1.2f, 4.0f }, { DECO_ISLAND, 21, 21, 78, 1.3f, 1.9f },
+    };
+    for (int i = 0; i < (int)(sizeof ISLE / sizeof ISLE[0]); i++)
+        if (c3Detail == C3_DETAIL_HIGH || i % (c3Detail == C3_DETAIL_MED ? 4 : 2) != 1)
+            deco3dPlace(ISLE[i].kind, ISLE[i].x, ISLE[i].y, ISLE[i].z, ISLE[i].scale, ISLE[i].yaw);
 }
 static void buildTownDynamic(void) {
     const C3State* s = S;
@@ -1712,7 +1723,7 @@ static void buildTownDynamic(void) {
     }
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
     // from inside the mine it showed the outside world in the dark tunnel: only out in the open now
-    if (camZ > -1.0f) {
+    if (camZ > -1.0f && !(celSkyOn && s->cave == 4)) {             // (the Celestial World has its own: celsky.c)
         const FacRect* r = &FR[FAC_PANORAMA];
         if (r->w > 0) {
             const int SEG = 48, REP = 4;

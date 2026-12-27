@@ -8,6 +8,7 @@
 #define sceneryAddTime      bk_sceneryAddTime
 #define sceneryUpdate       bk_sceneryUpdate
 #define sceneryDaylight     bk_sceneryDaylight
+#define sceneryWarmth       bk_sceneryWarmth
 #define sceneryIsNight      bk_sceneryIsNight
 #define sceneryAmbient      bk_sceneryAmbient
 #define sceneryDayNumber    bk_sceneryDayNumber
