@@ -40,7 +40,7 @@ static const struct { const char* key; short icon; char kind; } NOTES[] = {
     { "Sold", UI_IC_COIN, N_PLAIN }, { "Mine cart", UI_IC_CART, N_PLAIN }, { "Cart", UI_IC_CART, N_PLAIN }, { "All aboard", UI_IC_CART, N_PLAIN },
     { "*the cart", UI_IC_CART, N_PLAIN }, { "*Mine Cart", UI_IC_CART, N_PLAIN }, { "Waiting for", UI_IC_COOP, N_PLAIN },
     { "Entered", UI_IC_GLOBE, N_PLAIN }, { "*went to", UI_IC_GLOBE, N_PLAIN }, { "*took everyone", UI_IC_GLOBE, N_PLAIN }, { "Digging", UI_IC_PICK, N_PLAIN },
-    { "*Star Shard", UI_IC_STAR, N_PLAIN }, { "*potion", UI_IC_POTION, N_PLAIN }, { "*Potion", UI_IC_POTION, N_PLAIN }, { "*brew", UI_IC_POTION, N_PLAIN },
+    { "*Star Shard", UI_IC_SHARD, N_PLAIN }, { "*potion", UI_IC_POTION, N_PLAIN }, { "*Potion", UI_IC_POTION, N_PLAIN }, { "*brew", UI_IC_POTION, N_PLAIN },
     { "*minutes", UI_IC_POTION, N_PLAIN }, { "*ingredients", UI_IC_POTION, N_PLAIN }, { "*fish", UI_IC_FISH, N_PLAIN }, { "*merchant", UI_IC_TENT, N_PLAIN },
     { "*pet", UI_IC_PAW, N_PLAIN }, { "*Pet", UI_IC_PAW, N_PLAIN }, { "*follow", UI_IC_PAW, N_PLAIN }, { "*resting", UI_IC_PAW, N_PLAIN }, { "*running!", UI_IC_PAW, N_PLAIN },
     { "*reached Lv", UI_IC_PAW, N_PLAIN }, { "*upgraded", UI_IC_PLUS, N_PLAIN }, { "*level", UI_IC_PLUS, N_PLAIN }, { "*unlocked", UI_IC_STAR, N_BIG },

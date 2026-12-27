@@ -23,6 +23,8 @@ void c3pQuadTint(int tex, const float p[4][3], const float uv[4][2], float shade
 void c3pBillboard(int fac, float x, float y, float z, float scale, bool flip, float glow);
 // Misc-atlas particle sprite (MT_*) facing the camera
 void c3pSprite(int tile, float x, float y, float z, float size, const float col[3]);
+// A soft round light added to the picture (it can only brighten, day or night), size across. Counted in mesh3d.c's cap of TEX_GLOW
+void c3pHalo(float x, float y, float z, float size, const float col[3]);
 void c3pLight(float x, float y, float z, float shade, float out[3]);
 const FacRect* c3pFacRect(int fac);                       // this frame's facade rects (NULL outside a build)
 void c3pCamera(float eye[3], float* rightX, float* rightZ); // camera of the frame being built
