@@ -8480,7 +8480,7 @@ static float shardTag(float right, float y, float sc, u32 col, int n) {         
 }
 static void drawMerchantMenu(void) {
     static const char* const TAB[2] = { "Tonight's Goods", "Star Exchange" };
-    static const int ICON[2] = { UI_IC_CHEST, UI_IC_STAR };
+    static const int ICON[2] = { UI_IC_CHEST, UI_IC_SHARD };
     int age = menuAge(), f = uiFrame();
     bool star = merchantTab == 1;
     int n = star ? NUM_SX : MERCHANT_SLOTS, sel = menuSel < n ? menuSel : n - 1;
@@ -8489,7 +8489,7 @@ static void drawMerchantMenu(void) {
     townAwning(TA_AWN_WAGON, 10, 9 + uiSlideIn(age, 14, -22), 380);
     uiSign(200, 0, "Traveling Merchant", UI_IC_STAR);
     uiTabs(14, 36, 250, TAB, ICON, 2, merchantTab);
-    if (star) shardTag(385, 38, 0.46f, uiCol(UIC_GOLD), starShards); else myMoney(384, 37);
+    if (star) shardTag(385, 38, 0.46f, purple(), starShards); else myMoney(384, 37);
     int s = scenerySecsToSwitch();
     if (wxNow() == TOWNWX_MARKET && !(sceneryIsNight() && merchantComesOn(sceneryDayNumber()))) s = wxFrames / 60;   // here for Market Day only
     uiText(UI_RIGHT, 384, 50, 0.34f, uiCol(UIC_DIM), "Leaves in %d:%02d", s / 60, s % 60);
@@ -8512,7 +8512,7 @@ static void drawMerchantMenu(void) {
         uiTextFit(UI_LEFT, x, y + 3, 0.42f, LW - 52, uiCol(gone ? UIC_OFF : i == sel ? UIC_TITLE : UIC_TEXT), "%s", nm);
         if (gone)                       uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(UIC_OFF), star ? "Done for tonight" : "Sold out");
         else if (star && i == SX_TRADE) uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(tradeBottles() >= SX_TRADE_BOTTLES ? UIC_GOOD : UIC_BAD), "%d bottles for 1", SX_TRADE_BOTTLES);
-        else if (star)                  uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(starShards >= sxCost(i) ? UIC_GOLD : UIC_BAD), sxCost(i) == 1 ? "%d Star Shard" : "%d Star Shards", sxCost(i));
+        else if (star)                  uiText(UI_LEFT, x, y + 17, 0.38f, starShards >= sxCost(i) ? purple() : uiCol(UIC_BAD), sxCost(i) == 1 ? "%d Star Shard" : "%d Star Shards", sxCost(i));
         else                            uiText(UI_LEFT, x, y + 17, 0.40f, uiCol(money >= dealCost(i) ? UIC_GOOD : UIC_BAD), "$%s", moneyStr(dealCost(i)));
     }
 
@@ -8527,7 +8527,7 @@ static void drawMerchantMenu(void) {
     }
     townPicPart(f % 300 < 56 || age < 60 ? TA_MERCHANT1 : TA_MERCHANT0, 0, 0, 58, 50, SX + 14 + uiSlideIn(age, 18, -20), SY + 10);
     float gx = SX + TOWN_GOODS_X, gy = SY + TOWN_GOODS_Y - 17 + (gone ? 0 : 1.6f * sinf(f * 0.06f));
-    uiGlow(gx, gy, 30, uiCol(UIC_GOLD), gone ? 0.1f : 0.42f);
+    uiGlow(gx, gy, 30, star && sel == SX_TRADE ? purple() : uiCol(UIC_GOLD), gone ? 0.1f : 0.42f);
     if (star) starPicAt(sel, gx, gy, 2, gone); else dealPicAt(sel, gx, gy, 2, gone);
     if (!gone) for (int i = 0; i < 4; i++) {                        // it glints
         int tt = (f + i * 31) % 124;
@@ -8637,7 +8637,7 @@ static void bigJobEnds(char* out, size_t n) {
     if (d > 1) snprintf(out, n, "%d days left", d);
     else       snprintf(out, n, "last day: %dh %02dm", h, (secsToNewDay() / 60) % 60);
 }
-static void drawShard(float x, float y, float sc, u8 a);
+static void drawShard(float x, float y, u8 a);
 
 // Quest Board (A at the board in the Hall of Fame): the three dailies, then the Big Job's own card
 static void drawQuests(void) {
@@ -8685,7 +8685,7 @@ static void drawQuests(void) {
         if (big) {
             fmtNum(a, sizeof(a), questCash(q));
             float w = drawTextf(AL_LEFT, 36, y + 23, 0.38f, q->claimed ? grey() : green(), "Reward: $%s", a);
-            drawShard(36 + w + 13, y + 30, 1.0f, q->claimed ? 110 : 255);
+            drawShard(36 + w + 13, y + 30, q->claimed ? 110 : 255);
             drawTextf(AL_LEFT, 36 + w + 22, y + 23, 0.38f, q->claimed ? grey() : purple(), "%d Star Shards", q->shards);
         } else if (q->cash > 0) { fmtNum(a, sizeof(a), questCash(q)); drawTextf(AL_LEFT, 36, y + 21, 0.38f, green(), "Reward: $%s", a); }
         else if (q->recipe >= 0) drawTextf(AL_LEFT, 36, y + 21, 0.36f, purple(), "Reward: ingredients for a %s (%d ore)", RECIPES[q->recipe].name, questRewardOre(q));
@@ -9002,8 +9002,8 @@ static void drawFishLog(void) {
         if (drip) uiText(UI_RIGHT, x + 149, y - 12, 0.33f, uiCol(UIC_DIM), "%d/%d", got, FISH_PER_WORLD);
         else {
             float sw = uiText(UI_RIGHT, x + 149, y - 12, 0.33f, paid ? uiCol(UIC_GOOD) : purple(), "+%d", WPOOL_SHARDS);
-            drawShard(x + 143 - sw, y - 6, 0.9f, 255);
-            uiText(UI_RIGHT, x + 135 - sw, y - 12, 0.33f, paid ? uiCol(UIC_GOOD) : uiCol(UIC_DIM), "%d/%d", got, FISH_PER_WORLD);
+            drawShard(x + 142 - sw, y - 6, 255);
+            uiText(UI_RIGHT, x + 134 - sw, y - 12, 0.33f, paid ? uiCol(UIC_GOOD) : uiCol(UIC_DIM), "%d/%d", got, FISH_PER_WORLD);
         }
     }
     for (int i = 0; i < NUM_FISH; i++) {
@@ -9579,19 +9579,29 @@ static void drawRoomHud3(float iod) {
             if (here) uiHint(sx, sy + 8, UI_CENTER, k == R3_SPOT_GUIDE ? "{A}Speak" : k == R3_SPOT_ALTAR ? "{A}Upgrade modifiers" : "{A}Leave");
         }
     if (roomPrompt == PROMPT_ALTAR) {                       // the Star Altar
-        drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
-        rect(24, 150, 352, 64, 10, 4, 20, 225);
-        rect(24, 150, 352, 2, 200, 160, 80, 255);
-        rect(24, 212, 352, 2, 200, 160, 80, 255);
+        int theme = uiTheme(), c = modCost(modLevel[altarSel]);
+        unsigned char rgb[3];
+        modColor(altarSel, rgb);
+        uiSetTheme(UI_CELESTIAL);
+        uiSign(200, 2, "The Star Altar", UI_IC_SHARD);
+        uiPlate(24, 152, 352, 60, 1);
         char e[48];
         modEffect(altarSel, modLevel[altarSel], e, sizeof e);
-        drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE STAR ALTAR");
-        drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "%s, level %d: %s", modName(altarSel), modLevel[altarSel], e);
-        int c = modCost(modLevel[altarSel]);
-        if (c < 0) drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "At its best. Star Shards: %d       B: Close", starShards);
-        else drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Next level: %d shards (you have %d)    A: Buy   B: Close", c, starShards);
-        hudDrawNotes(200, 26, 1);
-        hudDrawChatTop(200, 26);
+        uiText(UI_LEFT, 36, 157, 0.46f, C2D_Color32(rgb[0], rgb[1], rgb[2], 255), "%s, level %d", modName(altarSel), modLevel[altarSel]);
+        uiTextFit(UI_LEFT, 36, 174, 0.42f, 328, uiCol(UIC_TEXT), "%s", e);
+        if (c < 0) uiText(UI_LEFT, 36, 191, 0.4f, uiCol(UIC_GOLD), "At its best");
+        else {
+            float w = uiText(UI_LEFT, 36, 191, 0.4f, uiCol(UIC_DIM), "Next level:");
+            drawShard(36 + w + 11, 198, 255);
+            uiText(UI_LEFT, 36 + w + 21, 191, 0.4f, starShards >= c ? purple() : uiCol(UIC_BAD), "%d", c);
+        }
+        float w = uiText(UI_RIGHT, 364, 191, 0.4f, purple(), "%d", starShards);
+        drawShard(364 - w - 10, 198, 255);
+        uiText(UI_RIGHT, 364 - w - 21, 191, 0.4f, uiCol(UIC_DIM), "You have");
+        uiHint(200, 218, UI_CENTER, "{A} Level up   {B} Close");
+        uiSetTheme(theme);
+        hudDrawNotes(200, 36, 1);
+        hudDrawChatTop(200, 36);
         return;
     }
     int wasTheme = uiTheme();
@@ -9686,7 +9696,7 @@ static void drawTop(C3D_RenderTarget* top, C3D_RenderTarget* topR, bool stereo) 
 // ===================================================================
 //  Bottom screen
 // ===================================================================
-static void drawShard(float x, float y, float sc, u8 a);
+static void drawShard(float x, float y, u8 a);
 static void drawRoomBottom(void) {
     if (!gfx3dReady()) {                    // no 3D: the original 2D room
         drawRebirthRoomBottom(frameCount);  // floor, walls, torches, dais, carpet, the guide (scenery.c)
@@ -9708,12 +9718,8 @@ static void drawRoomBottom(void) {
     if (roomPrompt == PROMPT_NONE) drawRoomSides();    // what a rebirth costs and gives, either side of the hall (progress_menus.h)
 }
 
-// A small four-point star (Star Shards)
-static void drawShard(float x, float y, float sc, u8 a) {
-    rect(x - 1 * sc, y - 4 * sc, 2 * sc, 8 * sc, 190, 150, 255, a);
-    rect(x - 4 * sc, y - 1 * sc, 8 * sc, 2 * sc, 190, 150, 255, a);
-    rect(x - 1 * sc, y - 1 * sc, 2 * sc, 2 * sc, 255, 245, 255, a);
-}
+// The little Star Shard that stands in a line of text, centered on x, y (9 x 10 and its dark edge)
+static void drawShard(float x, float y, u8 a) { uiIcon(UI_IC_SHARD_S, floorf(x) - 8, floorf(y) - 8, 1.0f, a / 255.0f); }
 // Level pips: filled up to lvl
 static void drawModPips(float x, float y, int lvl, const unsigned char c[3]) {
     for (int i = 0; i < MOD_MAX_LVL; i++) {
@@ -10188,46 +10194,49 @@ static void twTopNote(const char* msg) {
     uiShopTheme = 0;
 }
 static void drawAltar(void) {
-    rect(0, 0, 320, 240, 8, 4, 16, 240);
-    drawTextf(AL_LEFT, 10, 6, 0.52f, purple(), "The Star Altar");
-    float w = drawTextf(AL_RIGHT, 310, 9, 0.4f, white(), "%d Star Shard%s", starShards, starShards == 1 ? "" : "s");
-    drawShard(310 - w - 10, 17, 1.2f, 255);
+    int was = uiTheme();
+    uiSetTheme(UI_CELESTIAL);
+    uiScreen(320);
     for (int i = 0; i < NUM_MODS; i++) {
         unsigned char c[3]; modColor(i, c);
-        float x = ALTAR_X_(i), y = ALTAR_Y_(i);
+        u32 col = C2D_Color32(c[0], c[1], c[2], 255);
+        float x = ALTAR_X_(i), y = ALTAR_Y_(i), cx = x + ALTAR_CW / 2;
         bool sel = i == altarSel;
-        if (sel) rect(x - 2, y - 2, ALTAR_CW + 4, ALTAR_CH + 4, 255, 240, 200, 255);
-        rect(x, y, ALTAR_CW, ALTAR_CH, sel ? 62 : 28, sel ? 40 : 18, sel ? 98 : 48, 255);
-        rect(x, y, ALTAR_CW, 3, c[0], c[1], c[2], 255);
-        drawModIcon(i, x + ALTAR_CW / 2, y + 22, 2, 255);
-        drawModPips(x + ALTAR_CW / 2 - 22, y + ALTAR_CH - 11, modLevel[i], c);
-        if (i == runMod) { rect(x, y + 3, 9, 9, 40, 140, 70, 255); rect(x + 3, y + 5, 3, 5, 200, 255, 200, 255); }   // green tab: this run's
+        uiRow(x, y, ALTAR_CW, ALTAR_CH, sel);
+        uiGlow(cx, y + 22, 24, col, sel ? 0.75f : 0.28f);
+        drawModIcon(i, cx, y + 22, 2, 255);
+        drawModPips(cx - 22, y + ALTAR_CH - 11, modLevel[i], c);
+        if (i == runMod) uiIcon(UI_IC_CHECK, x + ALTAR_CW - 18, y + 2, 1, 1);      // the one you carry now
     }
     // the chosen one: what it does now, what the next level does and costs
     int m = altarSel, cost = modCost(modLevel[m]);
     unsigned char c[3]; modColor(m, c);
-    rect(8, 146, 304, 53, 26, 16, 44, 255);
-    rect(8, 146, 3, 53, c[0], c[1], c[2], 255);
-    float nw = drawTextf(AL_LEFT, 18, 147, 0.46f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
-    drawTextf(AL_LEFT, 24 + nw, 150, 0.34f, grey(), "level %d", modLevel[m]);
-    if (m == runMod) drawTextf(AL_RIGHT, 306, 150, 0.32f, green(), "ON THIS RUN");
+    uiWell(8, 144, 304, 56);
+    float nw = uiText(UI_LEFT, 18, 148, 0.46f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
+    uiText(UI_LEFT, 24 + nw, 151, 0.36f, uiCol(UIC_DIM), "level %d", modLevel[m]);
+    if (m == runMod) uiText(UI_RIGHT, 302, 151, 0.34f, uiCol(UIC_GOOD), "On this run");
     char e[48]; modEffect(m, modLevel[m], e, sizeof e);
-    drawTextf(AL_LEFT, 18, 165, 0.36f, white(), "%s", e);
-    if (cost < 0) drawTextf(AL_LEFT, 18, 181, 0.34f, gold(), "At its best");
+    uiTextFit(UI_LEFT, 18, 165, 0.38f, 284, uiCol(UIC_TEXT), "%s", e);
+    if (cost < 0) uiText(UI_LEFT, 18, 181, 0.36f, uiCol(UIC_GOLD), "At its best");
     else {
         modEffect(m, modLevel[m] + 1, e, sizeof e);
-        drawTextf(AL_LEFT, 18, 181, 0.34f, grey(), "Next: %s", e);
+        uiTextFit(UI_LEFT, 18, 181, 0.36f, 284, uiCol(UIC_DIM), "Next: %s", e);
     }
+    uiSign(160, 0, "The Star Altar", UI_IC_SHARD);
     bool can = cost >= 0 && starShards >= cost;
-    rect(8, 204, 170, 30, can ? 40 : 52, can ? 140 : 46, can ? 70 : 66, 255);
-    if (cost < 0) drawTextf(AL_CENTER, 93, 211, 0.45f, gold(), "MAX LEVEL");
-    else {
-        float bw = drawTextf(AL_LEFT, 18, 211, 0.45f, can ? white() : grey(), "Level up (A)");
-        drawShard(18 + bw + 14, 220, 1.2f, can ? 255 : 130);
-        drawTextf(AL_LEFT, 18 + bw + 23, 211, 0.45f, can ? white() : red(), "%d", cost);
+    if (cost < 0) uiButton(8, 204, 170, 30, "Max level", UI_IC_NONE, UIB_OFF);
+    else {                                                   // what it costs, on the button
+        uiButton(8, 204, 170, 30, "", UI_IC_NONE, can ? UIB_ON : UIB_OFF);
+        uiIcon(UI_KEY_A, 28, 211, 1, can ? 1 : 0.5f);
+        uiText(UI_LEFT, 48, 211, 0.48f, uiCol(can ? UIC_TITLE : UIC_OFF), "Level up");
+        uiIcon(UI_IC_SHARD, 118, 211, 1, 1);
+        uiText(UI_LEFT, 138, 211, 0.48f, can ? purple() : uiCol(UIC_BAD), "%d", cost);
     }
-    rect(250, 204, 62, 30, 70, 80, 130, 255);
-    drawTextf(AL_CENTER, 281, 211, 0.45f, white(), "Close");
+    uiGlow(198, 219, 16, purple(), 0.30f + 0.12f * sinf(uiFrame() * 0.05f));         // your shards
+    uiIcon(UI_IC_SHARD, 190, 211, 1, 1);
+    uiTextFit(UI_LEFT, 209, 212, 0.46f, 38, purple(), "%d", starShards);
+    uiButton(250, 204, 62, 30, "Close", UI_IC_NONE, UIB_IDLE);
+    uiSetTheme(was);
 }
 
 
@@ -10815,7 +10824,7 @@ static void drawQuestsPage(void) {
             uiIcon(UI_IC_COIN, x - 2, ty + 28, 1.0f, 1.0f);
             x += 16 + uiText(UI_LEFT, x + 16, ty + 30, 0.36f, uiCol(UIC_GOOD), "$%s", a);
             if (big) {
-                drawShard(x + 13, ty + 36, 1.0f, 255);
+                drawShard(x + 13, ty + 36, 255);
                 uiText(UI_LEFT, x + 21, ty + 30, 0.36f, purple(), "%d Star Shards", q->shards);
             }
         }
@@ -11098,8 +11107,8 @@ static void drawBottom(C3D_RenderTarget* bot) {
     blockArtForWorld();                                    // the world's ores + cave walls in the block atlas
     if (coopLobbyOpen()) { coopDrawLobby(); return; }   // co-op lobby: the whole bottom screen
     if (scene == SCENE_ROOM) {
-        drawRoomBottom();
-        if (roomPrompt != PROMPT_NONE) drawRoomPrompt();
+        if (roomPrompt != PROMPT_NONE) drawRoomPrompt();   // (a whole screen: no map to draw under it)
+        else drawRoomBottom();
         return;
     }
     if (menu == MENU_FISH)    { drawFishing(); return; }   // the fish are in 3D on the top screen

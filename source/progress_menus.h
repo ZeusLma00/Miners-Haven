@@ -588,7 +588,7 @@ static void drawWardrobeTop(void) {
 // ===================================================================
 //  Rebirth Room: what a rebirth costs and gives, the guide's question, the gift cards.
 //  Always in the Celestial look (the hall is starlight and marble), whatever world you're in.
-//  The Star Altar (drawAltar) keeps its own look.
+//  The Star Altar (drawAltar) is in main.c.
 // ===================================================================
 static void roomMoneyLine(float x, float y, float w) {                 // have / need, as a filling tube
     long long cost = rebirthCost();
@@ -634,7 +634,7 @@ static void drawRoomSides(void) {
     if (runMod >= 0) drawModIcon(runMod, 240, 182, 1, 255);
     uiTextFit(UI_LEFT, runMod >= 0 ? 252 : 234, 176, 0.38f, runMod >= 0 ? 60 : 78, uiCol(UIC_TEXT), "%s", runMod >= 0 ? modName(runMod) : "No gift yet");
     uiIcon(UI_IC_SHARD, 232, 193, 1, 1);
-    uiText(UI_LEFT, 252, 194, 0.42f, uiCol(UIC_GOLD), "%d", starShards);
+    uiText(UI_LEFT, 252, 194, 0.42f, purple(), "%d", starShards);
     if (coopActive() && (coopLocalReady() || coopPartnerReady())) {     // co-op: the votes so far
         uiRow(3, 216, 314, 22, true);
         if (coopLocalReady()) uiTextFit(UI_CENTER, 160, 220, 0.4f, 296, uiCol(UIC_TITLE), "Rebirth: waiting for %s", coopNames(COOP_NAMES_NOT_READY));
@@ -672,7 +672,7 @@ static void drawRebirthAsk(void) {
     rebirthLine(169, 86, UI_IC_COIN, uiCol(UIC_TEXT), b);
     rebirthLine(169, 104, UI_IC_GIFT, uiCol(UIC_TEXT), "A gift you choose");
     snprintf(b, sizeof b, "%d Star Shards", SHARDS_PER_REBIRTH + (runMod == MOD_HARD ? modExtra(MOD_HARD, modLevel[MOD_HARD]) : 0));
-    rebirthLine(169, 122, UI_IC_SHARD, uiCol(UIC_TEXT), b);
+    rebirthLine(169, 122, UI_IC_SHARD, purple(), b);
     snprintf(b, sizeof b, to ? "%s" : "Back to %s", CAVES[to].name);
     rebirthLine(169, 140, UI_IC_GLOBE, uiCol(UIC_GOLD), b);
     uiSign(160, 0, "Be Reborn?", UI_IC_REBORN);
@@ -725,7 +725,7 @@ static void drawModPick(void) {
     uiButton(100, 196, 120, 34, "Take it", UI_KEY_A, UIB_ON);
     uiHint(20, 206, UI_LEFT, "{B} Not yet");
     uiIcon(UI_IC_SHARD, 254, 204, 1, 1);
-    uiText(UI_LEFT, 274, 205, 0.44f, uiCol(UIC_GOLD), "%d", starShards);
+    uiText(UI_LEFT, 274, 205, 0.44f, purple(), "%d", starShards);
 }
 
 static void drawRoomPrompt(void) {

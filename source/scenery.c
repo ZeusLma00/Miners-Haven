@@ -3139,9 +3139,12 @@ void drawRebirthRoomMap3d(int frame) {
         discE(RM_X(AX), RM_Y(AZ), (int)(0.62f * RMAP_S), 70, 52, 96, 255);
         int ap = 150 + (int)(90 * sinf(frame * 0.09f));
         glow(RM_X(AX), RM_Y(AZ), 9, 200, 150, 255, ap / 3);
-        E(RM_X(AX) - 1, RM_Y(AZ) - 4, 2, 8, 210, 180, 255, ap);
-        E(RM_X(AX) - 4, RM_Y(AZ) - 1, 8, 2, 210, 180, 255, ap);
-        E(RM_X(AX) - 1, RM_Y(AZ) - 1, 2, 2, 255, 250, 255, 255);
+        E(RM_X(AX), RM_Y(AZ) - 4, 1, 4, 240, 222, 255, 255);                    // the Star Shard: long point down, a heart of gold
+        E(RM_X(AX) - 3, RM_Y(AZ), 3, 1, 214, 176, 255, 255);
+        E(RM_X(AX) + 1, RM_Y(AZ), 3, 1, 150, 92, 232, 255);
+        E(RM_X(AX) - 1, RM_Y(AZ) - 1, 3, 3, 184, 126, 255, 255);
+        E(RM_X(AX), RM_Y(AZ) + 2, 1, 4, 140, 84, 224, 255);
+        E(RM_X(AX), RM_Y(AZ), 1, 1, 255, 226, 120, 255);
     }
 
 }

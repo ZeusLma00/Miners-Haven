@@ -7,6 +7,7 @@
 #include "tex3d.h"
 #include "vox3d.h"
 #include "wares3d.h"
+#include "shard3d.h"         // the Star Shard on the Star Exchange barrel
 #include "bldg3d.h"
 #include "bigjob3d.h"
 #include "actors3d.h"       // voxel pets in the pen
@@ -182,6 +183,11 @@ static void cquad(const float p[4][3], int r, int g, int b, float shade, float g
     float uv[4][2], t[3] = { r / 255.0f, g / 255.0f, b / 255.0f };
     miscUVc(uv);
     c3pQuadTint(TEX_MISC, p, uv, shade, t, glow > 0 ? glow : 0);
+}
+static void shardFacet(const float p[4][3], const float c[4][3]) {
+    float uv[4][2];
+    miscUVc(uv);
+    meshQuadC(TEX_MISC, p, uv, c);
 }
 // A flat colored rectangle: o corner, U and V edges
 static void crect(const float o[3], const float U[3], const float V[3], int r, int g, int b, float shade) {
@@ -1213,12 +1219,12 @@ static void buildWagon(const C3State* s) {
         cbox(bx - 0.24f, 0.75f, bz - 0.24f, bx + 0.24f, 0.775f, bz + 0.24f, 60, 40, 120);
         cbox(bx - 0.27f, 0.5f, bz - 0.12f, bx - 0.24f, 0.775f, bz + 0.12f, 60, 40, 120);
         cbox(bx - 0.28f, 0.5f, bz - 0.12f, bx - 0.24f, 0.53f, bz + 0.12f, 236, 196, 90);
-        float sy = 1.22f + 0.05f * sinf(frameNow * 0.045f), full[3] = { 1, 1, 1 };
-        wareStar(bx, sy, bz, frameNow * 0.025f, 1.05f, full);
-        float gs = 0.30f + 0.08f * sinf(frameNow * 0.09f), gc[3] = { gs, gs * 0.8f, gs * 0.35f };
-        c3pSprite(MT_GLOW, bx, sy, bz, 1.0f, gc);
+        float sy = 1.30f + 0.05f * sinf(frameNow * 0.045f), full[3] = { 1, 1, 1 };
+        shard3dDraw(&(Shard3d){ bx, sy, bz, 0.30f, frameNow * 0.025f, 3, frameNow, 1, full, eye }, shardFacet);
+        float gs = (s->night ? 0.42f : 0.26f) + 0.06f * sinf(frameNow * 0.09f), gc[3] = { gs * 0.80f, gs * 0.46f, gs };
+        c3pHalo(bx, sy, bz, 1.2f, gc);
         for (int i = 0; i < 3; i++) {                          // sparkles rising off it
-            float t = ((frameNow + i * 30) % 90) / 90.0f, a = i * 2.1f + frameNow * 0.02f, e = 0.8f * (t < 0.3f ? t / 0.3f : 1 - (t - 0.3f) / 0.7f), sc[3] = { e, e * 0.9f, e * 0.6f };
+            float t = ((frameNow + i * 30) % 90) / 90.0f, a = i * 2.1f + frameNow * 0.02f, e = 0.8f * (t < 0.3f ? t / 0.3f : 1 - (t - 0.3f) / 0.7f), sc[3] = { e, e * 0.8f, e };
             c3pSprite(MT_SPARK, bx + cosf(a) * 0.3f, 0.95f + t * 0.7f, bz + sinf(a) * 0.3f, 0.12f, sc);
         }
     }

@@ -380,14 +380,22 @@ static void paintQuests(const BoardsInput* in) {
 }
 
 // The Big Job: a royal contract - parchment with a gold border, a purple title band and a wax seal
-static void starShape(int cx, int cy, int R_, int r, int g, int b) {      // a four-pointed Star Shard
-    for (int dy = -R_; dy <= R_; dy++)
+// A Star Shard, the same cut as the 3D one (shard3d.c): R up, R * 1.28 down, a heart of gold.
+// wax: pressed into the seal instead, all in r, g, b
+static void starShape(int cx, int cy, int R_, int r, int g, int b, bool wax) {
+    float R = R_ + 0.4f, W = R * 0.78f;
+    for (int dy = -R_; dy <= R_ * 13 / 10; dy++)
         for (int dx = -R_; dx <= R_; dx++) {
-            int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-            int lo = ax < ay ? ax : ay, hi = ax < ay ? ay : ax;
-            if (hi + lo * 3 > R_) continue;
-            int l = (dx < 0) == (dy < 0) ? 24 : -18;                      // faceted
-            put(cx + dx, cy + dy, r + l, g + l, b + l, 255);
+            float ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, H = dy > 0 ? R * 1.28f : R, nx = R * 0.24f, ny = R * 0.27f;
+            // under the edge from the tip of this arm to the notch beside it
+            if (ax * ny < ay * nx ? ax * (H - ny) > nx * (H - ay) : ay * (W - nx) > ny * (W - ax)) continue;
+            int l = wax ? (dx < 0) == (dy < 0) ? 24 : -18 : (dx > 0) + (dy > 0);       // which way the facet looks
+            static const unsigned char CUT[3][3] = { { 206, 160, 255 }, { 158, 98, 236 }, { 102, 52, 184 } };
+            if (wax) put(cx + dx, cy + dy, r + l, g + l, b + l, 255);
+            else if (ax + ay <= R_ * 0.22f) put(cx + dx, cy + dy, 255, 222, 110, 255);
+            else if (ax + ay <= R_ * 0.40f) put(cx + dx, cy + dy, 255, 160, 206, 255);
+            else if (dy < 0 && ay > R * 0.75f) put(cx + dx, cy + dy, r, g, b, 255);        // the bright top
+            else put(cx + dx, cy + dy, CUT[l][0], CUT[l][1], CUT[l][2], 255);
         }
 }
 static void paintBigJob(const BoardsInput* in) {
@@ -412,8 +420,8 @@ static void paintBigJob(const BoardsInput* in) {
     fill(x0 + 8, y0 + 8, w - 16, 2, 136, 80, 186);
     fill(x0 + 8, y0 + 26, w - 16, 2, 66, 30, 102);
     textC(cx, y0 + 9, SZ14, 255, 226, 130, 0, "BIG JOB");
-    starShape(x0 + 19, y0 + 18, 7, 226, 200, 255);
-    starShape(x0 + w - 20, y0 + 18, 7, 226, 200, 255);
+    starShape(x0 + 19, y0 + 17, 7, 246, 234, 255, false);
+    starShape(x0 + w - 20, y0 + 17, 7, 246, 234, 255, false);
     if (!in->bigTitle[0]) return;                                        // (not rolled yet)
     textC(cx, y0 + 31, SZ13, 120, 56, 160, 0, in->bigTitle);
     fill(x0 + 22, y0 + 49, w - 44, 1, 190, 150, 90);
@@ -430,7 +438,9 @@ static void paintBigJob(const BoardsInput* in) {
     if (fw > 0) fillA(bx, by, fw, 3, 255, 255, 255, 80);
     textC(cx, y0 + 119, SZ11, 96, 72, 50, 0, q->count);
     textC(cx, y0 + 135, SZ14, 40, 116, 52, 0, q->reward);
-    textC(cx, y0 + 152, SZ12, 116, 58, 166, 0, in->bigShards);
+    int shardW = textW(SZ12, in->bigShards);
+    textC(cx + 7, y0 + 152, SZ12, 116, 58, 166, 0, in->bigShards);
+    if (shardW > 0) starShape(cx - shardW / 2 - 3, y0 + 159, 6, 176, 122, 240, false);
     if (q->state == 1) {                                                 // gold ribbon
         fill(x0 + 12, y0 + h - 34, w - 24, 20, 122, 80, 18);
         fill(x0 + 13, y0 + h - 33, w - 26, 18, 244, 200, 76);
@@ -449,7 +459,7 @@ static void paintBigJob(const BoardsInput* in) {
         disc(sx + 1, sy + 1, 12, 90, 40, 30, 120);
         disc(sx, sy, 11, 150, 34, 44, 255);
         disc(sx, sy, 8, 186, 48, 58, 255);
-        starShape(sx, sy, 6, 236, 150, 150);
+        starShape(sx, sy - 1, 6, 236, 150, 150, true);
     }
 }
 

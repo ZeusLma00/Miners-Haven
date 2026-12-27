@@ -3,6 +3,7 @@
 #include "rebmods.h"
 #include "cave3d.h"
 #include "portals3d.h"
+#include "shard3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -1526,33 +1527,25 @@ static void buildBlast(void) {
     }
 }
 
-// The Star Altar's crystal: a spinning eight-sided star gem floating over the bowl, shards
+// The Star Altar's crystal: a great Star Shard (shard3d.c) turning over the bowl, chips
 // circling it, motes rising, the rune band glowing, a violet halo
+static void shardFacet(const float p[4][3], const float c[4][3]) {
+    float u0, v0, u1, v1, uv[4][2];
+    tileUV(T_WHITE, 0, 0, 1, 1, &u0, &v0, &u1, &v1);
+    for (int k = 0; k < 4; k++) { uv[k][0] = u0; uv[k][1] = v0; }
+    quadC(R3B_DYNAMIC, p, uv, c);
+}
 static void buildAltarFx(void) {
     const float x = ALTAR_X, z = ALTAR_Z;
-    float cy = ALTAR_TOP + 0.62f + 0.06f * sinf(frame * 0.05f), r = 0.26f, h = 0.38f;
-    float spin = frame * 0.025f;
-    float top[3] = { x, cy + h, z }, bot[3] = { x, cy - h, z }, ring[4][3];
-    for (int k = 0; k < 4; k++) { float a = spin + k * M_PI * 0.5f; ring[k][0] = x + sinf(a) * r; ring[k][1] = cy; ring[k][2] = z + cosf(a) * r; }
-    float pl = 0.85f + 0.15f * sinf(frame * 0.09f);
-    for (int k = 0; k < 4; k++) {                                       // facets: bright tops, deeper violet bottoms
-        float facing = 0.7f + 0.3f * cosf(spin + k * M_PI * 0.5f + M_PI * 0.25f - 1.2f);
-        float cT[3] = { 0.88f * facing * pl + 0.1f, 0.8f * facing * pl + 0.08f, 1.0f * pl };
-        float cB[3] = { 0.5f * facing * pl, 0.3f * facing * pl, 0.85f * pl };
-        tri(R3B_DYNAMIC, top, ring[k], ring[(k + 1) % 4], cT);
-        tri(R3B_DYNAMIC, bot, ring[(k + 1) % 4], ring[k], cB);
-    }
-    float hc[3] = { 0.32f * pl, 0.2f * pl, 0.55f * pl };               // halo + the light on the bowl
-    spriteFull(R3B_GLOW, T_GLOW, x, cy, z, 1.6f, hc);
+    float cy = ALTAR_TOP + 0.74f + 0.05f * sinf(frame * 0.05f), pl = 0.85f + 0.15f * sinf(frame * 0.09f), lit[3] = { pl + 0.12f, pl + 0.10f, pl + 0.12f };
+    shard3dDraw(&(Shard3d){ x, cy, z, 0.50f, frame * 0.02f, 4, frame, 0, lit, camEye }, shardFacet);
+    float hc[3] = { 0.36f * pl, 0.2f * pl, 0.52f * pl };               // halo + the light on the bowl
+    spriteFull(R3B_GLOW, T_GLOW, x, cy, z, 1.9f, hc);
     float bc[3] = { 0.18f, 0.1f, 0.3f };
     floorQuad(R3B_GLOW, T_GLOW, x, ALTAR_TOP + 0.03f, z, 0.7f, 0.7f, 0, false, false, bc, 1);
     float wc[3] = { 0.9f, 0.85f, 1.0f };
-    if ((frame / 6) % 9 < 2) spriteFull(R3B_GLOW, T_STAR, x + 0.08f, cy + 0.18f, z + 0.1f, 0.35f, wc);   // glint
-    for (int i = 0; i < 5; i++) {                                       // Star Shards circling it
-        float a = frame * 0.03f + i * 1.2566f, rr = 0.55f;
-        float sc[3] = { 0.75f, 0.6f, 1.0f };
-        spriteFull(R3B_GLOW, T_STAR, x + sinf(a) * rr, cy + 0.12f * sinf(frame * 0.07f + i), z + cosf(a) * rr, 0.16f, sc);
-    }
+    int gl = frame % 110;                                               // a glint, on its top point and its bottom one in turn
+    if (gl < 16) spriteFull(R3B_GLOW, T_STAR, x + 0.06f, cy + (frame / 110 & 1 ? -0.60f : 0.48f), z, 0.42f * sinf(gl * (float)M_PI / 16), wc);
     for (int i = 0; i < 6; i++) {                                       // motes rising out of the bowl
         float t = fmodf(frame * 0.007f + i / 6.0f, 1.0f);
         float a = i * 2.1f + t * 2.0f;
