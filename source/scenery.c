@@ -54,6 +54,7 @@ void sceneryUpdate(void) {
 }
 
 float sceneryDaylight(void) { return gLight; }
+float sceneryWarmth(void) { return gWarm; }
 bool  sceneryIsNight(void)  { return clockSecs >= DAY_CYCLE_SECS / 2; }
 void  sceneryAmbient(int* r, int* g, int* b) { *r = ambR; *g = ambG; *b = ambB; }
 int   sceneryDayNumber(void) {
@@ -189,8 +190,8 @@ static const WorldLook WORLDS[NUM_WORLD_LOOKS] = {
         { 82, 60, 82 }, { 68, 50, 68 }, { 56, 40, 56 }, { 56, 100, 72 }, { 112, 92, 112 },
         { { 120, 255, 140 }, { 255, 120, 200 }, { 120, 200, 255 }, { 255, 230, 120 } },
         { 150, 255, 120 }, TREE_SHROOM, WX_SPORES, false, true },
-    {   // Celestial: violet sky, gold-capped peaks, crystal spires, a ringed planet
-        { 112, 88, 200 }, { 232, 192, 242 }, { 10, 4, 32 }, { 50, 20, 82 }, { 90, 40, 140 }, { 255, 160, 200 },
+    {   // Celestial: deep purple space (celsky.c), gold-capped peaks, crystal spires, a ringed planet
+        { 54, 28, 120 }, { 142, 84, 206 }, { 8, 3, 26 }, { 58, 22, 98 }, { 80, 30, 140 }, { 244, 112, 190 },
         { 255, 240, 255 }, { 220, 190, 240 },
         { 140, 120, 202 }, { 120, 100, 182 }, { 255, 230, 140 }, { 180, 160, 230 }, { 210, 196, 250 },
         { 140, 210, 255 }, { 240, 250, 255 }, { 120, 100, 160 },
@@ -4055,6 +4056,7 @@ static void skyTownEvent(int frame, float n, float horizon) {
     }
 }
 
+bool celSkyOn;
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
     s3Yaw = yaw; s3Pitch = pitch; s3Dx = eyeDX;
     s3F = 1.0f / tanf(62.0f * (float)M_PI / 360.0f);           // C3_FOVY_DEG
@@ -4066,6 +4068,7 @@ void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
 
     // gradient (the 2D sky's colours) in fine 5-pixel bands, horizon where a level gaze meets the sky
     float horizon = 120.0f + tanf(pitch) * s3F * 120.0f;
+    if (celSkyOn && worldIdx == W_CELESTIAL) { skyTownEvent(frame, n, horizon); return; }      // (celsky.c drew the rest)
     for (int i = 0; i < 48; i++) {
         float y0 = 5.0f * i, y1 = y0 + 5.0f;
         float v = ((y0 + y1) * 0.5f - (horizon - 170.0f)) / 170.0f;

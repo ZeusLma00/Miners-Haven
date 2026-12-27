@@ -21,6 +21,7 @@
 void  sceneryUpdate(void);             // call once per frame
 void  sceneryAddTime(int secs);        // debug: fast-forward the clock
 float sceneryDaylight(void);           // 1.0 = full day, 0.0 = full night
+float sceneryWarmth(void);             // 0..1, strongest right at sunset / sunrise
 bool  sceneryIsNight(void);
 int   scenerySecsToSwitch(void);       // seconds until the next sunset/sunrise
 int   sceneryDayNumber(void);          // counts up by 1 every full day/night cycle (night N belongs to day N)
@@ -135,4 +136,7 @@ const char* depthLayerName(int cave, int floor);                // "Crystal Cave
 // yaw/pitch = camera angles (radians, yaw 0 looks toward -z), eyeDX = stereo
 // shift for this eye in pixels (things at infinity), frame = animation clock.
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame);
+// The Celestial World's galaxy (celsky.h) is drawn by the graphics chip: drawSky3D then only adds the town's
+// events, and cave3d.c leaves out the old mountains. false = no room for it, or a preview without it: the old sky
+extern bool celSkyOn;
 void scenerySetTownEvent(int kind, float strength);   // 3D sky: 1 Gold Rush, 2 Meteor Shower (TOWNWX_*), fade 0..1

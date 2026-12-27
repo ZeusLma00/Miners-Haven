@@ -16,6 +16,7 @@
 #include "boards3d.h"
 #include "wall3d.h"
 #include "amb3d.h"
+#include "scenery.h"         // celSkyOn
 #include "wx3d.h"
 #include "trophy3d.h"
 #include <math.h>
@@ -1713,7 +1714,7 @@ static void buildTownDynamic(void) {
     }
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
     // from inside the mine it showed the outside world in the dark tunnel: only out in the open now
-    if (camZ > -1.0f) {
+    if (camZ > -1.0f && !(celSkyOn && s->cave == 4)) {             // (the Celestial World has its own: celsky.c)
         const FacRect* r = &FR[FAC_PANORAMA];
         if (r->w > 0) {
             const int SEG = 48, REP = 4;
