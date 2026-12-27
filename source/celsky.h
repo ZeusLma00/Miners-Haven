@@ -15,22 +15,22 @@
 typedef struct { float p[3], uv[2]; unsigned char c[4]; } CelVtx;
 
 // ---- what never changes (four corners a quad) ----
-// SKY and WISPS: round the camera, c[3] = how clear it is (0 = only the horizon's haze).
+// SKY: round the camera, c[0] = where in the light that drifts over it, c[3] = how clear it is (0 = only the
+// horizon's haze).
 // STARS: round the camera, c = color, c[3] = where in its twinkling. Two halves, each with its own pace.
 // RIDGE: in world coordinates, c[3] = how clear.
 // DUST: p = where in its box (0..1), c = corner x, corner y (128 = the middle), a random number, color mix.
 #define CSKY_AROUND  32
 #define CSKY_ROWS    9
 #define CSKY_Q_SKY   (CSKY_AROUND * (CSKY_ROWS + 1))
-#define CSKY_Q_WISPS (CSKY_AROUND * 6)
 #define CSKY_Q_STARS 560
-#define CSKY_Q_RIDGE 48
+#define CSKY_Q_RIDGE CSKY_RIDGE_COLS
 #define CSKY_Q_DUST  420
-#define CSKY_Q_STILL (CSKY_Q_SKY + CSKY_Q_WISPS + CSKY_Q_STARS + CSKY_Q_RIDGE + CSKY_Q_DUST)       // in this order
+#define CSKY_Q_STILL (CSKY_Q_SKY + CSKY_Q_STARS + CSKY_Q_RIDGE + CSKY_Q_DUST)       // in this order
 void celSkyStill(CelVtx* out);          // room for CSKY_Q_STILL * 4
 
 // ---- every frame ----
-#define CSKY_Q_MOVING 80                // planets, asteroids, comets: round the camera, colors already x the picture's
+#define CSKY_Q_MOVING 160               // planets, asteroids, comets, weather events: round the camera, colors already x the picture's
 int  celSkyMoving(CelVtx* out, float yaw, int frame);      // -> quads, only those that can be in view
 
 typedef struct {
@@ -38,7 +38,8 @@ typedef struct {
     float sky[3];                       // the galaxy's brightness
     float haze[3];                      // the horizon's color
     float veil;                         // that color over the whole sky (0..1)
-    float wisp[3], wispOff[2];          // light drifting through the clouds: how much, and where its picture is now
+    float cast[4];                      // the light of a weather event over all of it: r, g, b, how much
+    float drift, driftBy;               // light drifting through the clouds: where it is now (0..1), and how much it dims in between
     float star, twinkle, clock[2];      // brightness, how much of it comes and goes, and when (0..1), one per half
     float ridge[3];                     // the light on the mountains
 } CelSkyLook;

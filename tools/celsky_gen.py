@@ -3,11 +3,10 @@
 
   python3 tools/celsky_gen.py source/celsky_data.c [picture folder]
 
-Needs numpy and Pillow. Four pictures, each 1 byte a pixel + a palette:
+Needs numpy and Pillow. Three pictures, each 1 byte a pixel + a palette:
   DOME     1024 x 256  the sky all the way round (across: 0 = north, then east; down: straight up -> the horizon)
   RIDGE    1024 x 128  the crystal mountains on the horizon, all the way round, see-through above
   SPRITES   512 x 256  planets, the spiral galaxy, the black hole, the moon, stars, comets, asteroids
-  WISPS     256 x 128  gray, repeats both ways: drifts over the dome so the nebulae glow and dim
 SPRITES is premultiplied: color + (1 - alpha) x what's behind, so light can be added on top. RIDGE has plain alpha.
 """
 import sys, os
@@ -18,7 +17,7 @@ RNG = np.random.default_rng(4242)
 DOME_W, DOME_H = 1024, 256
 RIDGE_W, RIDGE_H = 1024, 128
 SPR_W, SPR_H = 512, 256
-WISP_W, WISP_H = 256, 128
+RIDGE_COLS = 128                      # it's drawn in this many upright strips, each only as tall as its mountains
 
 
 # ---------------------------------------------------------------- noise
@@ -324,16 +323,6 @@ def make_ridge():
                   np.array((84, 104, 226)) if j & 1 else np.array((146, 66, 210)), (255, 240, 255), None, (150, 90, 220))
             img[foot:] = save
     return img.reshape(RIDGE_H, k, RIDGE_W, k, 4).mean((1, 3))
-
-
-def make_wisps():
-    """Tiles both ways: noise on a 4D torus is overkill, so blend the two ends instead."""
-    y, x = np.meshgrid(np.arange(WISP_H) / WISP_H, np.arange(WISP_W) / WISP_W, indexing="ij")
-    a, b = x * 2 * np.pi, y * 2 * np.pi
-    P = np.stack([np.cos(a) * 1.5 + np.cos(b) * 0.9, np.sin(a) * 1.5 + np.sin(b) * 0.9, np.cos(b) * 0.9 - np.sin(a) * 0.4 + np.sin(b)], -1)
-    n = fbm(P + 0.35 * np.stack([fbm(P * 1.4 + k * 5, 3, 81 + k) for k in range(3)], -1), 4, 85, 0.5)
-    lo, hi = np.percentile(n, 2), np.percentile(n, 98)
-    return np.clip((n - lo) / (hi - lo), 0, 1) * 255
 
 
 # ---------------------------------------------------------------- things in the sky
@@ -778,10 +767,16 @@ def emit(path, pics):
         for name, (pal, idx) in pics.items():
             f.write("    { %s_pal, (const unsigned char*)%s_px, %d, %d },\n" % (name, name, idx.shape[1], idx.shape[0]))
         f.write("};\n")
+        pal, idx = pics["ridge"]
+        seen, w = pal[idx][..., 3] > 3, RIDGE_W // RIDGE_COLS
+        top = [max(0, int(np.argmax(seen[:, np.arange(i * w - 1, i * w + w + 1) % RIDGE_W].any(1))) - 1) for i in range(RIDGE_COLS)]
+        f.write("const unsigned char CEL_RIDGE_TOP[CSKY_RIDGE_COLS] = {\n    " + ",".join("%d" % t for t in top) + ",\n};\n")
     with open(os.path.splitext(path)[0] + ".h", "w") as f:
-        f.write(head + "#pragma once\n#include <stdint.h>\n\nenum { CSKY_DOME, CSKY_RIDGE, CSKY_SPRITES, CSKY_WISPS, CSKY_PICS };\n"
+        f.write(head + "#pragma once\n#include <stdint.h>\n\nenum { CSKY_DOME, CSKY_RIDGE, CSKY_SPRITES, CSKY_PICS };\n"
                 "typedef struct { const uint32_t* pal; const unsigned char* px; int w, h; } CelSkyPic;    // pal: 0xRRGGBBAA; px: see celSkyUnpack\n"
-                "extern const CelSkyPic CEL_SKY_PIC[CSKY_PICS];\n\n// Where each thing is in SPRITES: x, y, w, h (row 0 = top)\n")
+                "extern const CelSkyPic CEL_SKY_PIC[CSKY_PICS];\n"
+                "#define CSKY_RIDGE_COLS %d\nextern const unsigned char CEL_RIDGE_TOP[CSKY_RIDGE_COLS];     // the mountains' first row in each strip of RIDGE\n\n"
+                % RIDGE_COLS + "// Where each thing is in SPRITES: x, y, w, h (row 0 = top)\n")
         for name, r in SPRITES.items():
             f.write("#define CSP_%-7s %d, %d, %d, %d\n" % ((name,) + r))
 
@@ -789,14 +784,12 @@ def emit(path, pics):
 def main():
     from PIL import Image
     pool = Pool(4)
-    jobs = {"ridge": pool.apply_async(make_ridge), "sprites": pool.apply_async(make_sprites), "wisps": pool.apply_async(make_wisps)}
+    jobs = {"ridge": pool.apply_async(make_ridge), "sprites": pool.apply_async(make_sprites)}
     dome = make_dome()
-    ridge, sprites, wisps = (jobs[k].get() for k in ("ridge", "sprites", "wisps"))
+    ridge, sprites = (jobs[k].get() for k in ("ridge", "sprites"))
     q = {"dome": pool.apply_async(quantize, (dome, snap565, 0.9)), "ridge": pool.apply_async(quantize, (unmultiply(ridge), snap8, 0.5)),
          "sprites": pool.apply_async(quantize, (sprites, snap8, 0.7))}
     pics = {k: v.get() for k, v in q.items()}
-    g = np.clip(np.round(wisps), 1, 255).astype(int)
-    pics["wisps"] = (np.repeat(np.arange(256)[:, None], 3, 1), g)
     emit(sys.argv[1], pics)
     if len(sys.argv) > 2:                                                         # what the game will show, over a plain color
         for k, (pal, idx) in pics.items():

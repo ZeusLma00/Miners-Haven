@@ -2,6 +2,7 @@
 #include "trophy3d.h"
 #include "mesh3d.h"
 #include "vox3d.h"
+#include "tex3d.h"
 #include "c3parts.h"
 #include "wardrobe3d.h"
 #include "pets3d.h"
@@ -406,21 +407,30 @@ static void buildSlot(int i) {
 // ===================================================================
 //  Drawing
 // ===================================================================
-void trophy3dBuildStatic(void) {
+void trophy3dPlaceAll(void) {
     if (!pedBuilt) buildPedestal();
     if (!pedBuilt) return;
-    static const float NOEYE[3] = { 0, 0, 0 };                                 // (a bake is seen from every side)
-    voxFrame(NOEYE);
-    voxSetBatch(TEX_VOXW);
+    int lo = c3Detail == C3_DETAIL_LOW ? 1 : 0;                                // only Low swaps in the simpler copy
+    VoxWQ* q = (VoxWQ*)malloc(sizeof(VoxWQ) * (ped.n[lo] ? ped.n[lo] : 1));
+    if (!q) return;
+    float u0, v0, u1, v1, uv[4][2], c[4][3];
+    tex3dMiscUV(MT_WHITE, &u0, &v0, &u1, &v1);
+    for (int k = 0; k < 4; k++) { uv[k][0] = (u0 + u1) * 0.5f; uv[k][1] = (v0 + v1) * 0.5f; }
     for (int i = 0; i < TROPHY_SLOTS; i++) {
+        const float x = SPOT[i][0], z = SPOT[i][1], r = 0.62f;                 // (24 voxels wide, turned 45 degrees)
+        const float box[6] = { x - r, 0, z - r, x + r, 0.8f, z + r };
+        if (!meshModel(box, 17.0f)) break;
         VoxXf xf; voxXfIdent(&xf);
-        voxXfTrans(&xf, SPOT[i][0], 0, SPOT[i][1]); voxXfRotY(&xf, SPOT[i][2]); voxXfScale(&xf, TV);
-        float light[3];
-        c3pLight(SPOT[i][0], 0.4f, SPOT[i][1], 1.0f, light);
-        int lo = c3Detail == C3_DETAIL_LOW ? 1 : 0;                            // only Low swaps in the simpler copy
-        voxDraw(&ped.mesh, ped.q[lo], ped.q[lo] + ped.n[lo], &xf, ped.pal, light);
+        voxXfTrans(&xf, x, 0, z); voxXfRotY(&xf, SPOT[i][2]); voxXfScale(&xf, TV);
+        int n = voxBakeWorld(&ped.mesh, ped.q[lo], ped.q[lo] + ped.n[lo], &xf, q);
+        for (int k = 0; k < n; k++) {
+            const VoxCol* pc = &ped.pal[q[k].col];
+            float s = q[k].shade / 255.0f;
+            for (int j = 0; j < 4; j++) { c[j][0] = pc->r * s; c[j][1] = pc->g * s; c[j][2] = pc->b * s; }
+            meshModelQuad(MESH_MK_LIT, MESH_MW_ALWAYS, q[k].p, uv, c, q[k].n);
+        }
     }
-    voxSetBatch(TEX_MISC);
+    free(q);
 }
 
 // Lays out slot i's quads of detail lv (0 full .. 2) round (0, 0, 0): its lowest point just over y = 0, its front to -z

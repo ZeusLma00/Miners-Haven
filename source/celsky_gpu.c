@@ -11,7 +11,7 @@
 
 typedef struct { DVLB_s* dvlb; shaderProgram_s prog; int proj, view; } Shader;
 static Shader sky, dust;
-static int    uTint, uTwink, uUvOff, uOff, uSize, uOrg, uFade, uColA, uColB;
+static int    uTint, uTwink, uPhase, uWhite, uOff, uSize, uOrg, uFade, uColA, uColB;
 static C3D_AttrInfo attr;
 static C3D_Tex tex[CSKY_PICS];
 static CelVtx* still;                   // uploaded once
@@ -21,7 +21,7 @@ static CelSkyLook look;
 static bool    tried;
 
 // ---- loading ----
-static const GPU_TEXCOLOR FMT[CSKY_PICS] = { GPU_RGB565, GPU_RGBA8, GPU_RGBA8, GPU_L8 };
+static const GPU_TEXCOLOR FMT[CSKY_PICS] = { GPU_RGB565, GPU_RGBA8, GPU_RGBA8 };
 #define STRIP 16                        // rows sent at a time (whole 8 x 8 tiles)
 typedef struct { int pic; u8* buf; } Load;
 static void loadRow(int y, const uint32_t* px, void* ctx) {
@@ -30,9 +30,8 @@ static void loadRow(int y, const uint32_t* px, void* ctx) {
     for (int x = 0; x < w; x++) {       // 8x8 tiles, Morton order inside (as gfx3d.c)
         u32 at = (u32)((sy >> 3) * (w >> 3) + (x >> 3)) << 6 | (x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2 | (x & 4) << 2 | (y & 4) << 3;
         uint32_t p = px[x];
-        if (FMT[l->pic] == GPU_RGBA8)       ((u32*)l->buf)[at] = p;
-        else if (FMT[l->pic] == GPU_RGB565) ((u16*)l->buf)[at] = (u16)((p >> 27) << 11 | (p >> 18 & 63) << 5 | (p >> 11 & 31));
-        else                                l->buf[at] = (u8)(p >> 24);
+        if (FMT[l->pic] == GPU_RGBA8) ((u32*)l->buf)[at] = p;
+        else                          ((u16*)l->buf)[at] = (u16)((p >> 27) << 11 | (p >> 18 & 63) << 5 | (p >> 11 & 31));
     }
     if (sy != STRIP - 1) return;
     u32 bytes = tex[l->pic].size / (u32)CEL_SKY_PIC[l->pic].h * STRIP;
@@ -52,7 +51,8 @@ static bool load(void) {
     if (!shaderLoad(&sky, celsky_shbin, celsky_shbin_size) || !shaderLoad(&dust, celdust_shbin, celdust_shbin_size)) return false;
     uTint = shaderInstanceGetUniformLocation(sky.prog.vertexShader, "tint");
     uTwink = shaderInstanceGetUniformLocation(sky.prog.vertexShader, "twink");
-    uUvOff = shaderInstanceGetUniformLocation(sky.prog.vertexShader, "uvOff");
+    uPhase = shaderInstanceGetUniformLocation(sky.prog.vertexShader, "phase");
+    uWhite = shaderInstanceGetUniformLocation(sky.prog.vertexShader, "white");
     uOff = shaderInstanceGetUniformLocation(dust.prog.vertexShader, "boxOff");
     uSize = shaderInstanceGetUniformLocation(dust.prog.vertexShader, "boxSize");
     uOrg = shaderInstanceGetUniformLocation(dust.prog.vertexShader, "boxOrg");
@@ -75,7 +75,7 @@ static bool load(void) {
     for (int p = 0; p < CSKY_PICS; p++) {
         if (!C3D_TexInitVRAM(&tex[p], (u16)CEL_SKY_PIC[p].w, (u16)CEL_SKY_PIC[p].h, FMT[p])) return false;
         C3D_TexSetFilter(&tex[p], GPU_LINEAR, GPU_LINEAR);
-        C3D_TexSetWrap(&tex[p], p == CSKY_SPRITES ? GPU_CLAMP_TO_EDGE : GPU_REPEAT, p == CSKY_WISPS ? GPU_REPEAT : GPU_CLAMP_TO_EDGE);
+        C3D_TexSetWrap(&tex[p], p == CSKY_SPRITES ? GPU_CLAMP_TO_EDGE : GPU_REPEAT, GPU_CLAMP_TO_EDGE);
     }
     Load l = { 0, (u8*)linearAlloc(1024 * STRIP * 4) };
     if (!l.buf) return false;
@@ -124,7 +124,8 @@ static void bindSky(const C3D_Mtx* proj, const C3D_Mtx* view) {
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sky.view, view);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uTint, 1, 1, 1, 1);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uTwink, 0, 0, 0, 0);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, uUvOff, 0, 0, 0, 0);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uPhase, 0, 0, 0, 1);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uWhite, 0, 0, 0, 0);
     for (int i = 0; i < 6; i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
 }
 static void turned(const C3Camera* cam, float turn, C3D_Mtx* m) {       // round the camera: its turn, not where it is
@@ -132,16 +133,16 @@ static void turned(const C3Camera* cam, float turn, C3D_Mtx* m) {       // round
     Mtx_RotateX(m, -cam->pitch, true);
     Mtx_RotateY(m, -cam->yaw - turn, true);
 }
-// texture x color (x2), then the horizon's haze by the vertex alpha
-static void envHazed(const float col[3], bool solid) {
+// texture x color (x2), then the horizon's haze by the vertex alpha. col NULL = the vertex color
+static void envHazed(const float* col) {
     C3D_TexEnv* e = C3D_GetTexEnv(0);
     C3D_TexEnvInit(e);
-    C3D_TexEnvSrc(e, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
+    C3D_TexEnvSrc(e, C3D_RGB, GPU_TEXTURE0, col ? GPU_CONSTANT : GPU_PRIMARY_COLOR, 0);
     C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
     C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_2);
-    C3D_TexEnvSrc(e, C3D_Alpha, solid ? GPU_CONSTANT : GPU_TEXTURE0, 0, 0);
+    C3D_TexEnvSrc(e, C3D_Alpha, GPU_TEXTURE0, 0, 0);
     C3D_TexEnvFunc(e, C3D_Alpha, GPU_REPLACE);
-    C3D_TexEnvColor(e, rgb(col, 0.5f));
+    if (col) C3D_TexEnvColor(e, rgb(col, 0.5f));
     e = C3D_GetTexEnv(1);
     C3D_TexEnvInit(e);
     C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, GPU_PRIMARY_COLOR);
@@ -161,7 +162,7 @@ static void envLight(void) {
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
 }
 
-void celSkyGpuDraw(const C3Camera* cam, const C3D_Mtx* proj, int frame, float iod, const u16* quadIdx) {
+void celSkyGpuDraw(const C3Camera* cam, const C3D_Mtx* proj, int frame, float iod, bool cleared, const u16* quadIdx) {
     if (iod <= 0.0f || frame != skyFrame) {            // the first eye: what moves is worked out once
         celSkyLook(&look, frame);
         cur ^= 1;
@@ -175,31 +176,23 @@ void celSkyGpuDraw(const C3Camera* cam, const C3D_Mtx* proj, int frame, float io
     bindSky(proj, &view);
 
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-    envHazed(look.sky, true);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, uTint, 1, 1, 1, 1 - look.veil);
+    envHazed(NULL);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uTint, look.sky[0] * 0.5f, look.sky[1] * 0.5f, look.sky[2] * 0.5f, 1 - look.veil);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uTwink, look.drift, look.driftBy, 0, 0);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uPhase, 1, 0, 0, 0);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uWhite, 1, 1, 1, 0);
+    C3D_TexEnv* e = C3D_GetTexEnv(2);                  // a weather event's light over it
+    C3D_TexEnvSrc(e, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_CONSTANT);
+    C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+    C3D_TexEnvFunc(e, C3D_RGB, GPU_INTERPOLATE);
+    C3D_TexEnvColor(e, (rgb(look.cast, 1) & 0xFFFFFFu) | (u32)(look.cast[3] * 255 + 0.5f) << 24);
     C3D_TexBind(0, &tex[CSKY_DOME]);
-    run(v, CSKY_Q_SKY, quadIdx);
+    int under = cleared ? CSKY_AROUND : 0;             // (under the horizon it's all haze: the screen may have that color already)
+    run(v + under * 4, CSKY_Q_SKY - under, quadIdx);
+    C3D_TexEnvInit(e);
     v += CSKY_Q_SKY * 4;
-
-    if (c3Detail != C3_DETAIL_LOW) {                   // light drifting through the clouds: brightens what's there
-        C3D_TexEnv* e = C3D_GetTexEnv(0);
-        C3D_TexEnvInit(e);
-        C3D_TexEnvSrc(e, C3D_RGB, GPU_TEXTURE0, GPU_CONSTANT, 0);
-        C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
-        C3D_TexEnvColor(e, rgb(look.wisp, 1));
-        e = C3D_GetTexEnv(1);
-        C3D_TexEnvInit(e);
-        C3D_TexEnvSrc(e, C3D_RGB, GPU_PREVIOUS, GPU_PRIMARY_COLOR, 0);
-        C3D_TexEnvOpRgb(e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, 0);
-        C3D_TexEnvFunc(e, C3D_RGB, GPU_MODULATE);
-        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, uTint, 1, 1, 1, 1);
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, uUvOff, look.wispOff[0], look.wispOff[1], 0, 0);
-        C3D_TexBind(0, &tex[CSKY_WISPS]);
-        run(v, CSKY_Q_WISPS, quadIdx);
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, uUvOff, 0, 0, 0, 0);
-    }
-    v += CSKY_Q_WISPS * 4;
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uPhase, 0, 0, 0, 1);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, uWhite, 0, 0, 0, 0);
 
     envLight();
     C3D_TexBind(0, &tex[CSKY_SPRITES]);
@@ -218,10 +211,10 @@ void celSkyGpuDraw(const C3Camera* cam, const C3D_Mtx* proj, int frame, float io
 void celSkyGpuRidge(const C3Camera* cam, const C3D_Mtx* proj, const C3D_Mtx* view, const u16* quadIdx) {
     if (cam->inCave || cam->eye[2] < -1.0f) return;    // (from inside the mine it would show in the dark tunnel)
     bindSky(proj, view);
-    envHazed(look.ridge, false);
+    envHazed(look.ridge);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
     C3D_TexBind(0, &tex[CSKY_RIDGE]);
-    run(still + (CSKY_Q_SKY + CSKY_Q_WISPS + CSKY_Q_STARS) * 4, CSKY_Q_RIDGE, quadIdx);
+    run(still + (CSKY_Q_SKY + CSKY_Q_STARS) * 4, CSKY_Q_RIDGE, quadIdx);
 }
 
 void celSkyGpuDust(const C3Camera* cam, const C3D_Mtx* proj, bool stereo, const u16* quadIdx) {

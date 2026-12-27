@@ -6126,7 +6126,7 @@ static void title3dStart(const TitleInfo* ti) {
     blockArtForWorld();
     look3d();
     worldSigns3d();
-    gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, 0, BOARDS_TEX_H);   // (nothing has sent the signs to the GPU yet)
+    gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, 0, BOARDS_TEX_W, 0, BOARDS_TEX_H);   // (nothing has sent the signs to the GPU yet)
     curCave = was;
     memset(&introG, 0, sizeof introG);
     Intro3dWho who = { .world = ti->world, .floor = 9, .maxFloor = CAVES[ti->world].maxFloor, .pet = ti->pet };
@@ -6812,14 +6812,14 @@ static void worldSigns3d(void) {
     {   // ...and its own signs (name, motto, labels, the board over the door)
         int y0, y1;
         if (boardsSetShopWorld(curCave, shops3dName(curCave), shops3dMotto(curCave), &y0, &y1))
-            gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+            gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, 0, BOARDS_TEX_W, y0, y1);
     }
     {   // the sign over the cave mouth names the current world: "FUNGAL" / "CAVE"
         char wn[24]; int k = 0;
         for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
         wn[k] = 0;
         int y0, y1;
-        if (boardsSetCaveSign(curCave, wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+        if (boardsSetCaveSign(curCave, wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, 0, BOARDS_TEX_W, y0, y1);
     }
 }
 
@@ -6846,8 +6846,8 @@ static void boards3dFeed(void) {
         pickInfoKey = key;
     }
     worldSigns3d();
-    static bool first = true;
-    if (c3Room() || (!first && frameCount % 30 != 7)) return;
+    static bool first = true, more;                      // more: the board is painted a piece at a time, the rest follows
+    if (c3Room() || (!first && frameCount % (more ? 5 : 30) != (more ? 2 : 7))) return;
     // The Hall of Fame boards stand around z 40. Their writing is painted on the CPU and
     // re-uploaded, and the play-time clocks change every second: only keep it fresh when
     // you're close enough to read it (it used to repaint from anywhere in town).
@@ -6902,7 +6902,12 @@ static void boards3dFeed(void) {
     snprintf(in.questFoot, sizeof in.questFoot, "New quests in %dh %02dm", s / 3600, (s / 60) % 60);
 
     int y0, y1;
-    if (boardsUpdate(&in, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+    more = boardsUpdate(&in, &y0, &y1);
+    if (more) {
+        int x0, x1;
+        boardsColumns(&x0, &x1);
+        gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, x0, x1, y0, y1);
+    }
 }
 
 // Runs every frame in town (menus open or not): the world keeps moving
@@ -9584,9 +9589,10 @@ static void drawRoom3DEye(C3D_RenderTarget* t, float iod) {
 }
 
 static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
-    C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
+    bool world = !progressCoversTop() && !townMenuOpen();   // (a menu that fills the screen: nothing to see behind it)
+    C2D_TargetClear(t, world ? gfx3dSkyClear(&cam3) : C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(t);
-    if (!progressCoversTop() && !townMenuOpen()) {      // (a menu that fills the screen: nothing to see behind it)
+    if (world) {
         int was = lagPart(LAG_SKY);
         gfx3dDrawSkyEye(&cam3, frameCount, iod);
         lagPart(LAG_DRAW);
@@ -11289,11 +11295,29 @@ static int titleSteps(void) {
 }
 
 // The end of every frame: Settings > Brightness and Color over everything that was drawn (gfx3d.c; does nothing at 100%)
+// (bot NULL: the bottom screen keeps the picture it has)
 static void frameEnd(C3D_RenderTarget* top, C3D_RenderTarget* topR, C3D_RenderTarget* bot) {
     gfx3dGrade(top, gSettings.bright, gSettings.color);
     if (topR && gfxIs3D()) gfx3dGrade(topR, gSettings.bright, gSettings.color);
-    gfx3dGrade(bot, gSettings.bright, gSettings.color);
+    if (bot) gfx3dGrade(bot, gSettings.bright, gSettings.color);
     C3D_FrameEnd(0);
+}
+
+// The bottom screen can rest: when a frame's drawing (the CPU's part, then the GPU's) doesn't fit between two pictures
+// of the screen, the town's bottom screen is drawn every other frame, which leaves that time to the world on top.
+// Never while you touch it, change its page or have a menu open. busy = the last whole frame's drawing in ms
+#define BOTTOM_BUSY 15.5f
+#define BOTTOM_AWAKE 30                       // frames it stays at full speed after you did something
+static bool bottomRests(void) {
+    static float busy;
+    static bool  rested;
+    static int   awake, world = -1, tab = -1;
+    if (!rested) busy += (C3D_GetProcessingTime() + C3D_GetDrawingTime() - busy) * 0.2f;
+    if (((hidKeysDown() | hidKeysHeld()) & KEY_TOUCH) || menu != MENU_NONE || paused || scene != SCENE_TOWN || fxTimer > 0 || roomFade > 0
+        || coopLobbyOpen() || curCave != world || infoTab != tab) awake = BOTTOM_AWAKE;
+    else if (awake > 0) awake--;
+    world = curCave; tab = infoTab;
+    return rested = !rested && !awake && busy > BOTTOM_BUSY;
 }
 
 // ===================================================================
@@ -11537,6 +11561,7 @@ int main(void) {
 #endif
         lagPart(LAG_WAIT);
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        bool rest = bottomRests();
         lagPart(LAG_UPLOAD);
 #if DEBUG_CHEATS
         lagGpu(C3D_GetDrawingTime());
@@ -11556,11 +11581,13 @@ int main(void) {
             C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
             C2D_SceneBegin(bot);
             drawPauseBottom();
-        } else drawBottom(bot);
+        } else if (!rest) drawBottom(bot);
         uiHintMap(NULL);
-        C2D_SceneBegin(bot);
-        drawFx(160, 120);
-        titleDrawFadeIn(320);
+        if (!rest) {
+            C2D_SceneBegin(bot);
+            drawFx(160, 120);
+            titleDrawFadeIn(320);
+        }
         lagPart(LAG_OTHER);
 #if DEBUG_CHEATS
         if (gSettings.showFps) {        // Settings > Show FPS
@@ -11576,7 +11603,7 @@ int main(void) {
         perfDrawEnd();
 #endif
         lagPart(LAG_FINISH);
-        frameEnd(top, topR, bot);
+        frameEnd(top, topR, rest ? NULL : bot);
 #if DEBUG_CHEATS
         lagLogFrame(stereo);
 #endif

@@ -317,7 +317,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     skyRects = 0;
     celSkyOn = true;                                     // (Celestial: the graphics chip's galaxy, celsky_sw.h)
     bool galaxy = celSkyOn && s->cave == CSKY_WORLD && !cam.inCave;
-    if (galaxy) celSwSky(&cam, s->frame, c3Detail);
+    if (galaxy) celSwSky(&cam, s->frame);
     if (cam.inCave) memset(fb, 6, sizeof fb);
     else drawSky3D(cam.yaw, cam.pitch, 0.0f, s->frame);
     for (int i = 0; i < W * H; i++) zbuf[i] = 1e30f;

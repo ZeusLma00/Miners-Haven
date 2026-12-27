@@ -30,6 +30,7 @@ const FacRect* gfx3dFacRects(void);
 void gfx3dUpload(void);
 // ...then per eye: the 2D sky (citro2d, call after C2D_SceneBegin), then the world.
 void gfx3dDrawSky(const C3Camera* cam, int frame);
+u32  gfx3dSkyClear(const C3Camera* cam);     // the color to clear the screen to, right before gfx3dDrawSkyEye
 void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod);   // same, shifted for one eye (stereo)
 // Draws the world; leaves citro2d ready for the HUD (C2D_Prepare + no depth test).
 // iod: eye offset (-slider/3 for the left eye, +slider/3 for the right, 0 = no 3D).
@@ -52,4 +53,4 @@ void gfx3dGrade(C3D_RenderTarget* t, int bright, int color);
 // TEX_BOARD (the Stats/Quest Board writing, shop signs): w x h 0xRRGGBBAA pixels, row 0 = top,
 // painted by boards3d.c; rows [y0, y1) changed. Uploaded at the next gfx3dUpload (the first upload
 // sends every row); pix must stay valid until then.
-void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int y0, int y1);
+void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int x0, int x1, int y0, int y1);

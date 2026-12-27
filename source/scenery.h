@@ -139,4 +139,6 @@ void drawSky3D(float yaw, float pitch, float eyeDX, int frame);
 // The Celestial World's galaxy (celsky.h) is drawn by the graphics chip: drawSky3D then only adds the town's
 // events, and cave3d.c leaves out the old mountains. false = no room for it, or a preview without it: the old sky
 extern bool celSkyOn;
+u32  skyClearColor(void);      // clear the screen to this right before drawSky3D: it then leaves out all it can
 void scenerySetTownEvent(int kind, float strength);   // 3D sky: 1 Gold Rush, 2 Meteor Shower (TOWNWX_*), fade 0..1
+int  sceneryTownEvent(float* strength);               // -> that kind, 0 = none

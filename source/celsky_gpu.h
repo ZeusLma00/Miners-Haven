@@ -10,6 +10,6 @@
 void celSkyGpuWorld(int world);
 void celSkyGpuExit(void);
 // For one eye. quadIdx: 0 1 2, 0 2 3 for every quad (gfx3d.c's index buffer). All leave the GPU state to the caller
-void celSkyGpuDraw(const C3Camera* cam, const C3D_Mtx* proj, int frame, float iod, const u16* quadIdx);    // galaxy, stars, planets
+void celSkyGpuDraw(const C3Camera* cam, const C3D_Mtx* proj, int frame, float iod, bool cleared, const u16* quadIdx);    // galaxy, stars, planets
 void celSkyGpuRidge(const C3Camera* cam, const C3D_Mtx* proj, const C3D_Mtx* view, const u16* quadIdx);    // the mountains (before the town)
 void celSkyGpuDust(const C3Camera* cam, const C3D_Mtx* proj, bool stereo, const u16* quadIdx);             // stardust (after the town)

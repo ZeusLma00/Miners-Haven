@@ -13,6 +13,7 @@ with a local model, branches `hermes/*`).
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
 | Celestial World: a deep purple galaxy sky, crystal mountains, new background trees and floating islands, stardust | claude | `claude/project-thread-dss5bq` | `celsky*.c/.h` + `celsky.v.pica` + `celdust.v.pica` (new), `gfx3d.c`, Celestial colors + `drawSky3D` in `scenery.c`, skyline in `cave3d.c`, `amb3d.c`, trees in `celdeco3d.c` | Dec 27 2026 |
+| Town FPS from chase's 11 lag logs, lamp posts that lost their post, trees and lamps missing in Celestial | claude | `claude/project-thread-z0gv4l` | `mesh3d.c`, `gfx3d.c`, `cave3d.c`, `scenery.c` (sky), `boards3d.c`, `trophy3d.c`, `bldg3d.c`, `portals3d.c`, `main.c` (bottom screen) | Dec 27 |
 | Rebirth blast: its own camera, brighter fire, no striped walls, new sound (V1.8.3) | claude | `claude/project-thread-2krgmj` | `room3d.c`, `room3d_gpu.c`, `blastsfx.c` (new), `sound.c`, `cave3d.c`, `actors3d.c`, `gfx3d.c`, `main.c` (sound + `startRebirth`) | Dec 27 2026 |
 | Star Shards redesigned: one look everywhere (3D model, icons, Big Job board), the Star Altar's menu on the menu kit | claude | `claude/project-thread-krl21w` | `shard3d.c` (new), `wares3d.c`, `bigjob3d.c`, `places3d.c`, `room3d.c`, `boards3d.c`, `itemart.c`, `drawAltar` + `drawRoomHud3` in `main.c`, `tools/ui_icons.py` | Dec 27 2026 |
 | Trophies on the Trophy Walk float, glow from below and turn (V1.8.3) | claude | `claude/project-thread-buvh1s` | `trophy3d.c`, `vox3d.c` | Dec 27 |

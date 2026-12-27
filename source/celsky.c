@@ -62,14 +62,19 @@ static void spriteQuad(CelVtx* q, const int rect[4], const float d[3], float ax,
 
 // ---- what never changes ----
 static float clearAt(float el) { return el <= 0 ? 0 : ease(-3, 27, el) * 0.97f + 0.03f; }       // the haze thins out as you look up
-static void ring(CelVtx* q, float el0, float el1, float v0, float v1, float uRep, int clear0, int clear1) {
+// Three bands of light go round the sky, crooked so they look like clouds of it
+static int driftAt(float az, float el) {
+    float p = 3 * az / 360 + el / 70 + 0.22f * sinf((2 * az + 3 * el) * DEG) + 0.16f * sinf((5 * az - 4 * el) * DEG + 1);
+    return (int)(255 * (p - floorf(p)));
+}
+static void ring(CelVtx* q, float el0, float el1, float v0, float v1, int clear0, int clear1) {
     for (int i = 0; i < CSKY_AROUND; i++, q += 4) {
         float a0 = 360.0f * i / CSKY_AROUND, a1 = 360.0f * (i + 1) / CSKY_AROUND, d[3];
-        float u0 = uRep * i / CSKY_AROUND, u1 = uRep * (i + 1) / CSKY_AROUND;
-        dirAt(a0, el1, d); vtx(&q[0], d, FAR_AWAY, u0, v1, 255, 255, 255, clear1);
-        dirAt(a1, el1, d); vtx(&q[1], d, FAR_AWAY, u1, v1, 255, 255, 255, clear1);
-        dirAt(a1, el0, d); vtx(&q[2], d, FAR_AWAY, u1, v0, 255, 255, 255, clear0);
-        dirAt(a0, el0, d); vtx(&q[3], d, FAR_AWAY, u0, v0, 255, 255, 255, clear0);
+        float u0 = (float)i / CSKY_AROUND, u1 = (float)(i + 1) / CSKY_AROUND;
+        dirAt(a0, el1, d); vtx(&q[0], d, FAR_AWAY, u0, v1, driftAt(a0, el1), 255, 255, clear1);
+        dirAt(a1, el1, d); vtx(&q[1], d, FAR_AWAY, u1, v1, driftAt(a1, el1), 255, 255, clear1);
+        dirAt(a1, el0, d); vtx(&q[2], d, FAR_AWAY, u1, v0, driftAt(a1, el0), 255, 255, clear0);
+        dirAt(a0, el0, d); vtx(&q[3], d, FAR_AWAY, u0, v0, driftAt(a0, el0), 255, 255, clear0);
     }
 }
 static float skyEl(float t) { return 90.0f * (0.62f * t + 0.38f * t * t); }       // the painting's rows (celsky_gen.py dome_el)
@@ -91,28 +96,26 @@ static void buildStars(CelVtx* q) {
 }
 static void buildRidge(CelVtx* q) {
     const float R = 95.0f, CX = 0.0f, CZ = 15.0f;                                 // round the middle of town
-    const float y0 = -R * 0.05f, y1 = R * 0.435f;
+    const float y0 = -R * 0.05f, high = R * 0.485f;
+    const int rows = CEL_SKY_PIC[CSKY_RIDGE].h;
     for (int i = 0; i < CSKY_Q_RIDGE; i++, q += 4) {
         float u0 = (float)i / CSKY_Q_RIDGE, u1 = (float)(i + 1) / CSKY_Q_RIDGE;
         float x0 = CX + sinf(u0 * 2 * PI) * R, z0 = CZ - cosf(u0 * 2 * PI) * R, x1 = CX + sinf(u1 * 2 * PI) * R, z1 = CZ - cosf(u1 * 2 * PI) * R;
-        const float half = 0.5f / 128;
+        const float half = 0.5f / rows, t1 = 1 - (float)CEL_RIDGE_TOP[i] / rows, y1 = y0 + high * t1;
         float p[4][3] = { { x0, y1, z0 }, { x1, y1, z1 }, { x1, y0, z1 }, { x0, y0, z0 } };
-        for (int k = 0; k < 4; k++) vtx(&q[k], p[k], 1, k == 1 || k == 2 ? u1 : u0, k < 2 ? 1 - half : half, 255, 255, 255, k < 2 ? 255 : 178);
+        for (int k = 0; k < 4; k++) vtx(&q[k], p[k], 1, k == 1 || k == 2 ? u1 : u0, k < 2 ? (t1 > 1 - half ? 1 - half : t1) : half, 255, 255, 255, k < 2 ? 178 + (int)(77 * t1) : 178);
     }
 }
 static void buildDust(CelVtx* q);
 
 void celSkyStill(CelVtx* out) {
     static const float T[CSKY_ROWS + 1] = { 0, 0.045f, 0.11f, 0.19f, 0.28f, 0.39f, 0.52f, 0.67f, 0.83f, 1 };
-    ring(out, -85, 0, 0.002f, 0.002f, 1, 0, 0);                                   // under the horizon: all haze
+    ring(out, -85, 0, 0.002f, 0.002f, 0, 0);                                   // under the horizon: all haze
     out += CSKY_AROUND * 4;
     for (int i = 0; i < CSKY_ROWS; i++, out += CSKY_AROUND * 4) {
         float a = skyEl(T[i]), b = skyEl(T[i + 1]);
-        ring(out, a, b, T[i] < 0.002f ? 0.002f : T[i], T[i + 1] > 0.998f ? 0.998f : T[i + 1], 1, (int)(255 * clearAt(a)), (int)(255 * clearAt(b)));
+        ring(out, a, b, T[i] < 0.002f ? 0.002f : T[i], T[i + 1] > 0.998f ? 0.998f : T[i + 1], (int)(255 * clearAt(a)), (int)(255 * clearAt(b)));
     }
-    static const float W[7] = { 4, 14, 26, 39, 53, 67, 84 };
-    for (int i = 0; i < 6; i++, out += CSKY_AROUND * 4)
-        ring(out, W[i], W[i + 1], W[i] / 90, W[i + 1] / 90, 3, (int)(255 * ease(4, 22, W[i]) * ease(84, 60, W[i])), (int)(255 * ease(4, 22, W[i + 1]) * ease(84, 60, W[i + 1])));
     buildStars(out);  out += CSKY_Q_STARS * 4;
     buildRidge(out);  out += CSKY_Q_RIDGE * 4;
     buildDust(out);
@@ -135,9 +138,16 @@ void celSkyLook(CelSkyLook* l, int frame) {
         l->sky[i] += (SET[i] - l->sky[i]) * warm;
     }
     l->veil = 0.16f * day * (1 - warm) + 0.10f * warm;
-    float breathe = 0.5f + 0.5f * sinf(loop01(frame, 900) * 2 * PI);
-    l->wisp[0] = 0.40f + 0.10f * breathe; l->wisp[1] = 0.34f; l->wisp[2] = 0.52f - 0.08f * breathe;
-    l->wispOff[0] = loop01(frame, 14400); l->wispOff[1] = 0.05f * sinf(loop01(frame, 7200) * 2 * PI);
+    // Gold Rush, Meteor Shower, Starfall: their light over the sky, and pooling on the horizon
+    static const float CAST[3][7] = { { 1, 0.80f, 0.31f, 0.18f,  1, 0.78f, 0.28f }, { 0.47f, 0.27f, 0.78f, 0.12f,  0.67f, 0.43f, 1 }, { 0.16f, 0.12f, 0.43f, 0.17f,  0.59f, 0.67f, 1 } };
+    float ev;
+    int kind = sceneryTownEvent(&ev);
+    const float* cast = kind == 1 ? CAST[0] : kind == 2 ? CAST[1] : CAST[2];
+    if (kind != 1 && kind != 2 && kind != 6) ev = 0;
+    for (int i = 0; i < 3; i++) { l->cast[i] = cast[i]; l->haze[i] += (cast[4 + i] - l->haze[i]) * 0.32f * ev; }
+    l->cast[3] = cast[3] * ev;
+    l->drift = loop01(frame, 1500); l->driftBy = 0.30f;
+    for (int i = 0; i < 3; i++) l->sky[i] *= 1.30f;
     l->star = 1.0f - 0.3f * day; l->twinkle = 0.6f;
     l->clock[0] = loop01(frame, 260); l->clock[1] = loop01(frame, 410);
     // dark against the bright horizon by day, moonlit by night
@@ -184,6 +194,57 @@ static void putTail(Pen* p, float az, float el, float daz, float del, float len,
     float back = len * 0.44f;                                                     // (the picture's head is near its right end)
     float c = cosf(roll * DEG), s = sinf(roll * DEG), ce = cosf(el * DEG);
     put(p, COMET, az - back * c / (ce > 0.2f ? ce : 0.2f), el - back * s, len, thick, roll, tint, k);
+}
+
+// The town's weather events, as they look up here
+static void putEvent(Pen* p, int kind, float s, int frame, float night) {
+    static const int SPARK[4] = { CSP_SPARK }, FLARE[4] = { CSP_FLARE }, ORB[4] = { CSP_ORB };
+    float facing = -p->yaw / DEG;                                                 // the az you look at
+    if (kind == 1) {                                                              // Gold Rush: three golden lights fan their beams down
+        static const float GOLD[3] = { 1, 0.80f, 0.36f }, PALE[3] = { 1, 0.92f, 0.62f };
+        for (int src = 0; src < 3; src++) {
+            float az = -20 + src * 120.0f;
+            for (int r = 0; r < 7; r++) {
+                float a = (-54 + r * 18 + 5 * sinf(frame * 0.004f + r * 1.3f + src)) * DEG, pulse = 0.55f + 0.45f * sinf(frame * 0.02f + r * 2.1f + src * 1.7f);
+                putTail(p, az, 43, -sinf(a) / cosf(43 * DEG), cosf(a), 46, 7, GOLD, 0.42f * s * pulse);
+            }
+            put(p, ORB, az, 43, 15, 15, 0, GOLD, 0.8f * s);
+            put(p, FLARE, az, 43, 17, 17, loop01(frame, 1200) * 360, PALE, s);
+        }
+        for (int i = 0; i < 40; i++) {                                            // gold glitter twinkling all over
+            unsigned h = chash((unsigned)i * 53u + 11u);
+            int per = 60 + (int)(h >> 20) % 50, tt = frame + (int)(h % 97), t = tt % per;
+            if (t > 22) continue;
+            unsigned q = chash(h + (unsigned)(tt / per) * 7u);
+            put(p, SPARK, (q % 3600) / 10.0f, 8 + (q >> 12) % 60, 3.4f, 3.4f, 0, GOLD, (t < 11 ? t : 22 - t) / 11.0f * s);
+        }
+    } else if (kind == 2) {                                                       // Meteor Shower: many at once, all round, now and then a fireball
+        static const float FIRE[3] = { 1, 0.72f, 0.44f }, BALL[3] = { 0.68f, 1, 0.76f };
+        for (int k = 0; k < 26; k++) {
+            bool ball = k % 6 == 0;
+            int per = 70 + (k % 9) * 17, life = ball ? 56 : 38, tt = frame + k * 113, t = tt % per;
+            if (t >= life) continue;
+            unsigned h = chash((unsigned)(tt / per) * 31u + (unsigned)k * 977u);
+            float dir = h & 0x10000 ? 1 : -1, slope = 0.45f + ((h >> 18) % 60) / 100.0f, d = (ball ? 30.0f : 22.0f) * t / life;
+            float fade = ease(0, 4, t) * ease(life, life - 10, t) * (0.75f + 0.25f * night) * s, az = h % 360 + dir * d, el = 24 + (h >> 9) % 40 - slope * d;
+            putTail(p, az, el, dir, -slope, ball ? 15 : 9.5f, ball ? 3.4f : 1.9f, ball ? BALL : FIRE, fade);
+            if (ball) put(p, ORB, az, el, 5, 5, 0, BALL, fade);
+        }
+    } else if (kind == 6) {                                                       // Starfall: stars let go of the sky and sink, straight down
+        static const float TINT[3][3] = { { 1, 0.93f, 0.6f }, { 0.67f, 0.83f, 1 }, { 0.96f, 0.71f, 1 } };
+        for (int i = 0; i < 64; i++) {
+            unsigned h = chash((unsigned)i * 59u + 13u);
+            int per = 260 + (int)(h % 200u), tt = frame + (int)((h >> 9) % 997u);
+            float t = (float)(tt % per) / per;
+            unsigned q = chash(h + (unsigned)(tt / per) * 131u);
+            float az = facing - 52 + fmodf((q % 1040) / 10.0f - facing + 72000.0f, 104.0f) + 0.5f * sinf(t * 14 + i);      // (always some where you look)
+            float el = 62 - t * (58 + (q >> 12) % 6), k = ease(0, 0.1f, t) * ease(1, 0.8f, t) * s;
+            const float* c = TINT[(q >> 5) % 3];
+            bool big = i % 6 == 0;
+            putTail(p, az, el, 0, -1, big ? 13 : 7, big ? 2.6f : 1.6f, c, 0.8f * k);
+            put(p, big ? FLARE : SPARK, az, el, big ? 7 : 2.8f, big ? 7 : 2.8f, 0, c, k * (0.8f + 0.2f * sinf(frame * 0.2f + i)));
+        }
+    }
 }
 
 int celSkyMoving(CelVtx* out, float yaw, int frame) {
@@ -243,6 +304,9 @@ int celSkyMoving(CelVtx* out, float yaw, int frame) {
         float dir = h & 1 ? 1 : -1, az = (h >> 4) % 360 + dir * k * 95, el = 30 + (h >> 14) % 14 + 9 * sinf(k * PI);
         putTail(p, az, el, dir * 95, 9 * PI * cosf(k * PI), 24, 5.2f, TAIL[1 + (h >> 20) % 3], ease(0, 0.12f, k) * ease(1, 0.86f, k));
     }
+    float ev;
+    int kind = sceneryTownEvent(&ev);
+    if (kind) putEvent(p, kind, ev, frame, n);
     return p->n;
 }
 

@@ -6,7 +6,7 @@
 //   tools          any pickaxe or drill you own
 //   golden pets    a gold statue of a pet you raised to the top level
 // Every trophy floats just over its cushion, slowly turning and lit from below in its own color.
-// The pedestals never move and are baked into the static town layer; the trophies are meshed when
+// The pedestals never move and are baked with the town's trees and lamp posts (mesh3d.h, placed models); the trophies are meshed when
 // they're placed (1/28-block voxels like the Wardrobe characters, with simpler copies further off).
 // Plain C, no 3DS headers.
 #pragma once
@@ -21,7 +21,7 @@ typedef struct {
 
 void trophy3dSet(int slot, const Trophy* t);         // what stands there now (call every frame, cheap when unchanged)
 void trophy3dFocus(int slot);                        // the pedestal the menu is on: a ring of sparks goes round it (-1 = none)
-void trophy3dBuildStatic(void);                      // the pedestals (cave3d.c buildTownStatic)
+void trophy3dPlaceAll(void);                         // the pedestals, among the town's placed models (cave3d.c townModelsMake)
 void trophy3dBuild(const C3State* s, const float eye[3]);   // the trophies, every frame
 bool trophy3dSolid(float x, float z);
 int  trophy3dNear(float x, float z, float dist);     // the closest pedestal within dist, -1 = none

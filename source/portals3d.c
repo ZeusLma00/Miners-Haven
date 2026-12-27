@@ -59,7 +59,7 @@ typedef struct { unsigned char p[3], w, h, dir, rgb[4][3], uv[4], surf, glow; } 
 static PQ  pq[MAX_PQ];
 static int nPq;
 typedef struct { short q0, n; } Run;
-typedef struct { Run lod[2]; } Shape;                                 // every voxel / half as many each way (Low detail)
+typedef struct { Run lod[2]; } Shape;                                 // every voxel / half as many each way (Low detail, far away)
 typedef struct { Shape s; VoxXf xf; bool mirror; } Part;              // xf: voxels -> model; mirror: again on the other side
 #define MAX_PART 96
 static Part parts[MAX_PART];
@@ -108,7 +108,7 @@ static Run faces(int s) {
     R.n = (short)(nPq - R.q0);
     return R;
 }
-// The grid as a shape: every voxel, and halved for Low detail
+// The grid as a shape: every voxel, and halved for Low detail and far away
 static Shape shape(void) {
     Shape S;
     int w = gw, h = gh, d = gd;
@@ -538,11 +538,15 @@ void portals3dBuildStatic(int which, float x, float z, int dir) {
     stand(x, z, dir);
     float L[3];
     c3pLight(x, 2.0f, z, 1.0f, L);
-    int lod = c3Detail == C3_DETAIL_LOW ? 1 : 0;                          // (only one of them: the layer's memory is tight)
-    for (int k = first[which]; k < first[which + 1]; k++) {
-        emit(&parts[k], lod, false, L);
-        if (parts[k].mirror) emit(&parts[k], lod, true, L);
+    // From MESH_ST_FINE on a voxel is half a pixel: there the halved copy looks the same for a third of the faces
+    for (int lod = c3Detail == C3_DETAIL_LOW ? 1 : 0; lod < 2; lod++) {
+        if (c3Detail != C3_DETAIL_LOW) meshStaticLod(lod ? MESH_ST_FAR_F : MESH_ST_NEAR_F);
+        for (int k = first[which]; k < first[which + 1]; k++) {
+            emit(&parts[k], lod, false, L);
+            if (parts[k].mirror) emit(&parts[k], lod, true, L);
+        }
     }
+    meshStaticLod(MESH_ST_ALL);
 }
 
 // ---- light: everything below is built every frame ----

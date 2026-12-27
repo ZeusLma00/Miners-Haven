@@ -2,9 +2,11 @@
 #pragma once
 #include <stdint.h>
 
-enum { CSKY_DOME, CSKY_RIDGE, CSKY_SPRITES, CSKY_WISPS, CSKY_PICS };
+enum { CSKY_DOME, CSKY_RIDGE, CSKY_SPRITES, CSKY_PICS };
 typedef struct { const uint32_t* pal; const unsigned char* px; int w, h; } CelSkyPic;    // pal: 0xRRGGBBAA; px: see celSkyUnpack
 extern const CelSkyPic CEL_SKY_PIC[CSKY_PICS];
+#define CSKY_RIDGE_COLS 128
+extern const unsigned char CEL_RIDGE_TOP[CSKY_RIDGE_COLS];     // the mountains' first row in each strip of RIDGE
 
 // Where each thing is in SPRITES: x, y, w, h (row 0 = top)
 #define CSP_GIANT   0, 0, 176, 120

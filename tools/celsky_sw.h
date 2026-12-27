@@ -12,17 +12,17 @@ static void celSwInit(void) {
     if (!done) celSkyStill(celStill);
     done = true;
 }
-enum { SW_SKY, SW_WISP, SW_LIGHT, SW_RIDGE, SW_DUST };
+enum { SW_SKY, SW_LIGHT, SW_RIDGE, SW_DUST };
 typedef struct { float p[3], u, v, c[4]; } SwV;            // p in view space, c what the vertex shader hands on
-static const float* swHaze;
+static const float *swHaze, *swCast;
 static float swMul[3];
-static void swTexel(int pic, float u, float v, bool wrapY, float o[4]) {      // linear filter; u repeats, v = 1 is the top row
+static void swTexel(int pic, float u, float v, float o[4]) {      // linear filter; u repeats, v = 1 is the top row
     const CelSkyPic* p = &CEL_SKY_PIC[pic];
     float x = u * p->w - 0.5f, y = (1 - v) * p->h - 0.5f, fx = x - floorf(x), fy = y - floorf(y);
     int x0 = (int)floorf(x), y0 = (int)floorf(y);
     for (int k = 0; k < 4; k++) o[k] = 0;
     for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
-        int yy = y0 + j; yy = wrapY ? ((yy % p->h) + p->h) % p->h : yy < 0 ? 0 : yy >= p->h ? p->h - 1 : yy;
+        int yy = y0 + j; yy = yy < 0 ? 0 : yy >= p->h ? p->h - 1 : yy;
         uint32_t t = celPix[pic][yy * p->w + (((x0 + i) % p->w) + p->w) % p->w];
         float w = (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
         for (int k = 0; k < 4; k++) o[k] += w * ((t >> (24 - 8 * k)) & 255) / 255.0f;
@@ -54,12 +54,11 @@ static void swTri(const SwV* a, const SwV* b, const SwV* c, int pic, int how) {
                 for (int j = 0; j < 4; j++) k[j] += q * v[i]->c[j];
             }
             if (how == SW_DUST && z >= zbuf[y * W + x]) continue;
-            swTexel(pic, u, vv, how == SW_WISP, t);
+            swTexel(pic, u, vv, t);
             unsigned char* o = &fb[(y * W + x) * 3];
             for (int j = 0; j < 3; j++) {
                 float d = o[j] / 255.0f;
-                if (how == SW_SKY)        { d = fminf(1, t[j] * swMul[j]); d = swHaze[j] + (d - swHaze[j]) * k[3]; }
-                else if (how == SW_WISP)  d += d * t[j] * swMul[j] * k[3];
+                if (how == SW_SKY)        { d = fminf(1, t[j] * k[j] * 2); d = swHaze[j] + (d - swHaze[j]) * k[3]; d += (swCast[j] - d) * swCast[3]; }
                 else if (how == SW_RIDGE) { float r = t[j] * swMul[j]; r = swHaze[j] + (r - swHaze[j]) * k[3]; d += (r - d) * t[3]; }
                 else                      d = t[j] * fminf(1, k[j]) + d * (1 - t[3] * k[3]);
                 o[j] = (unsigned char)(255 * (d < 0 ? 0 : d > 1 ? 1 : d));
@@ -85,47 +84,43 @@ static void swQuad(const SwV q[4], int pic, int how) {
 }
 static float swFract(float v) { return v - floorf(v); }
 static float swTurn, swStill;                    // celsky.v.pica's matrix: the camera's turn (x the sky's own), 0 = no position
-static void celSwRun(const CelVtx* v, int quads, int pic, int how, const float tint[4], const float tw[4], const float uvOff[2]) {
+static void celSwRun(const CelVtx* v, int quads, int pic, int how, const float tint[4], const float tw[4]) {
     for (int q = 0; q < quads; q++, v += 4) {
         SwV s[4];
         for (int i = 0; i < 4; i++) {
             float c = cosf(swTurn), sn = sinf(swTurn), p[4] = { v[i].p[0] * c - v[i].p[2] * sn, v[i].p[1], v[i].p[0] * sn + v[i].p[2] * c, swStill }, o[4];
             mul4(V, p, o);
             memcpy(s[i].p, o, 12);
-            s[i].u = v[i].uv[0] + uvOff[0]; s[i].v = v[i].uv[1] + uvOff[1];
-            float ph = fabsf(2 * swFract(v[i].c[3] / 255.0f + tw[0]) - 1), k = 1 - tw[1] * ph * ph * (3 - 2 * ph);
-            for (int j = 0; j < 3; j++) s[i].c[j] = v[i].c[j] / 255.0f * tint[j] * k;
+            s[i].u = v[i].uv[0]; s[i].v = v[i].uv[1];
+            float ph = fabsf(2 * swFract(v[i].c[how == SW_SKY ? 0 : 3] / 255.0f + tw[0]) - 1), k = 1 - tw[1] * ph * ph * (3 - 2 * ph);
+            for (int j = 0; j < 3; j++) s[i].c[j] = (how == SW_SKY ? 1 : v[i].c[j] / 255.0f) * tint[j] * k;
             s[i].c[3] = v[i].c[3] / 255.0f * tint[3] + tw[3] * k;
         }
         swQuad(s, pic, how);
     }
 }
 static CelSkyLook swLook;
-static void celSwSky(const C3Camera* cam, int frame, int detail) {
+static void celSwSky(const C3Camera* cam, int frame) {
     static const float NO[4] = { 0, 0, 0, 0 };
     static CelVtx mv[CSKY_Q_MOVING * 4];
     CelSkyLook* l = &swLook;
     celSwInit();
     celSkyLook(l, frame);
-    swHaze = l->haze; swStill = 0; swTurn = l->turn;
+    swHaze = l->haze; swCast = l->cast; swStill = 0; swTurn = l->turn;
     const CelVtx* v = celStill;
-    memcpy(swMul, l->sky, sizeof swMul);
-    celSwRun(v, CSKY_Q_SKY, CSKY_DOME, SW_SKY, (float[4]){ 1, 1, 1, 1 - l->veil }, NO, NO);
+    celSwRun(v, CSKY_Q_SKY, CSKY_DOME, SW_SKY, (float[4]){ l->sky[0] * 0.5f, l->sky[1] * 0.5f, l->sky[2] * 0.5f, 1 - l->veil }, (float[4]){ l->drift, l->driftBy, 0, 0 });
     v += CSKY_Q_SKY * 4;
-    memcpy(swMul, l->wisp, sizeof swMul);
-    if (detail > 0) celSwRun(v, CSKY_Q_WISPS, CSKY_WISPS, SW_WISP, (float[4]){ 1, 1, 1, 1 }, NO, l->wispOff);
-    v += CSKY_Q_WISPS * 4;
     for (int h = 0; h < 2; h++, v += CSKY_Q_STARS / 2 * 4)
-        celSwRun(v, CSKY_Q_STARS / 2, CSKY_SPRITES, SW_LIGHT, (float[4]){ l->star, l->star, l->star, 0 }, (float[4]){ l->clock[h], l->twinkle, 0, l->star }, NO);
+        celSwRun(v, CSKY_Q_STARS / 2, CSKY_SPRITES, SW_LIGHT, (float[4]){ l->star, l->star, l->star, 0 }, (float[4]){ l->clock[h], l->twinkle, 0, l->star });
     swTurn = 0;
-    celSwRun(mv, celSkyMoving(mv, cam->yaw, frame), CSKY_SPRITES, SW_LIGHT, (float[4]){ 1, 1, 1, 1 }, NO, NO);
+    celSwRun(mv, celSkyMoving(mv, cam->yaw, frame), CSKY_SPRITES, SW_LIGHT, (float[4]){ 1, 1, 1, 1 }, NO);
 }
 static void celSwRidge(const C3Camera* cam) {
     static const float NO[4] = { 0, 0, 0, 0 };
     if (cam->eye[2] < -1.0f) return;
     swStill = 1; swTurn = 0;
     memcpy(swMul, swLook.ridge, sizeof swMul);
-    celSwRun(celStill + (CSKY_Q_SKY + CSKY_Q_WISPS + CSKY_Q_STARS) * 4, CSKY_Q_RIDGE, CSKY_RIDGE, SW_RIDGE, (float[4]){ 1, 1, 1, 1 }, NO, NO);
+    celSwRun(celStill + (CSKY_Q_SKY + CSKY_Q_STARS) * 4, CSKY_Q_RIDGE, CSKY_RIDGE, SW_RIDGE, (float[4]){ 1, 1, 1, 1 }, NO);
 }
 static void celSwDust(const C3Camera* cam, int frame, float keep) {
     CelDust d[CSKY_DUSTS];
