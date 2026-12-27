@@ -2060,6 +2060,17 @@ void c3pBillboard(int fac, float x, float y, float z, float scale, bool flip, fl
     billboard(TEX_FACADE, &FR[fac], x, y, z, scale, flip, glow, NULL);
 }
 void c3pSprite(int tile, float x, float y, float z, float size, const float col[3]) { spriteMisc(tile, x, y, z, size, col); }
+void c3pHalo(float x, float y, float z, float size, const float col[3]) {
+    float h = size * 0.5f, cp = sqrtf(camRX * camRX + camRZ * camRZ), dx = camX - x, dy = camY - y, dz = camZ - z, l = sqrtf(dx * dx + dy * dy + dz * dz) + 0.01f;
+    if (cp < 0.01f) return;
+    float N[3] = { dx / l, dy / l, dz / l }, R[3] = { camRX / cp, 0, camRZ / cp };               // turned to the eye, a little toward it
+    float U[3] = { N[1] * R[2], N[2] * R[0] - N[0] * R[2], -N[1] * R[0] };
+    float p[4][3];
+    for (int k = 0; k < 4; k++) for (int i = 0; i < 3; i++)
+        p[k][i] = (i == 0 ? x : i == 1 ? y : z) + N[i] * 0.2f + R[i] * (k == 1 || k == 2 ? h : -h) + U[i] * (k < 2 ? h : -h);
+    static const float uv[4][2] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
+    meshQuad(TEX_GLOW, p, uv, col);
+}
 void c3pLight(float x, float y, float z, float shade, float out[3]) { lightAt(x, y, z, shade, out); }
 bool c3pFeetSolid(const C3State* s, float x, float z) { return pointSolid(s, x, z, 0.0f); }
 const FacRect* c3pFacRect(int fac) { return (FR && fac >= 0 && fac < NUM_FACADES) ? &FR[fac] : NULL; }

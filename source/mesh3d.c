@@ -16,7 +16,7 @@ const int MESH_CAP[NUM_TEX3] = {
     80,     // TEX_BLDG: the buildings are all in the static town layer; per frame only the Quest Board's "!" and the Gem Cutter's wheel
     512,    // TEX_GATE: the cave entrance's moving pieces (the rest is in the static layer)
     1,      // TEX_SHOP: only ever drawn from a room layer
-    24,     // TEX_GLOW: 16 lamp halos (MESH_LAMPS) + the light under the 8 trophies
+    26,     // TEX_GLOW: 16 lamp halos (MESH_LAMPS) + the light under the 8 trophies + 2 Star Shards
 };
 static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];

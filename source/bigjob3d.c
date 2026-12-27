@@ -5,13 +5,13 @@
 #include "boards3d.h"
 #include "c3parts.h"
 #include "tex3d.h"
+#include "shard3d.h"
 #include <math.h>
 
 #define VS 0.05f
 
 enum { C_NONE, C_STONE, C_STONELT, C_STONEDK, C_WOOD, C_WOODLT, C_WOODDK, C_PANEL, C_PANELDK, C_GOLD, C_GOLDLT, C_GOLDDK,
-       C_TILE, C_TILELT, C_TILEDK, C_IRON, C_GLASS, C_BARREL, C_BARRELDK, C_PAPER, C_PAPERDK, C_RIBBON,
-       C_SHARD, C_SHARDLT, C_SHARDDK, NUM_COLS };
+       C_TILE, C_TILELT, C_TILEDK, C_IRON, C_GLASS, C_BARREL, C_BARRELDK, C_PAPER, C_PAPERDK, C_RIBBON, NUM_COLS };
 static const VoxCol DAY[NUM_COLS] = {
     { 0, 0, 0, 0 },
     { 142, 138, 146, 0 }, { 172, 168, 174, 0 }, { 108, 104, 114, 0 },         // plinth
@@ -21,13 +21,12 @@ static const VoxCol DAY[NUM_COLS] = {
     { 108, 58, 150, 0 }, { 138, 82, 184, 0 }, { 80, 40, 116, 0 },             // purple shingles
     { 66, 62, 72, 0 }, { 255, 224, 150, 0 },                                  // lanterns
     { 138, 92, 52, 0 }, { 108, 70, 40, 0 }, { 240, 226, 190, 0 }, { 208, 190, 150, 0 }, { 188, 48, 58, 0 },   // the barrel of rolled contracts
-    { 190, 150, 240, 0 }, { 236, 216, 255, 0 }, { 142, 96, 206, 0 },          // the Star Shard
 };
-static VoxCol night[NUM_COLS], lit[NUM_COLS];     // lanterns on / the crystal glowing
+static VoxCol night[NUM_COLS];                     // lanterns on
 #define MAX_Q 2600
 static VoxQuad quads[MAX_Q];
 static VoxMesh mesh = { quads, 0, MAX_Q };
-static int  qPost, qRoof, qStar, qEnd;
+static int  qPost, qRoof, qEnd;
 static bool built;
 
 static unsigned h3(int x, int y, int z) { unsigned n = (unsigned)(x * 73856093) ^ (unsigned)(y * 19349663) ^ (unsigned)(z * 83492791); n ^= n >> 13; n *= 0x5bd1e995u; return n ^ (n >> 15); }
@@ -141,27 +140,19 @@ static void build(void) {
     }
     voxMesh(&mesh, -24, 0, -10, 1.0f);
 
-    // ---- the Star Shard: a faceted four-pointed star ----
-    qStar = mesh.n;
-    voxBegin(21, 25, 9);
-    for (int y = 0; y < 25; y++)
-        for (int x = 0; x < 21; x++)
-            for (int z = 0; z < 9; z++) {
-                float ax = fabsf(x - 10.0f), ay = fabsf(y - 12.0f) * 0.84f, az = fabsf(z - 4.0f);
-                float lo = ax < ay ? ax : ay, hi = ax < ay ? ay : ax, f = hi + lo * 2.4f + az * 2.2f;
-                if (f > 10.4f) continue;
-                bool ridge = lo < 0.6f || az < 0.5f;
-                voxSet(x, y, z, ridge ? C_SHARDLT : (x > 10) == (y > 12) ? C_SHARD : C_SHARDDK);
-            }
-    voxMesh(&mesh, -10.5f, -12.5f, -4.5f, 1.0f);
     qEnd = mesh.n;
 
-    for (int i = 0; i < NUM_COLS; i++) { night[i] = DAY[i]; lit[i] = DAY[i]; }
+    for (int i = 0; i < NUM_COLS; i++) night[i] = DAY[i];
     night[C_GLASS].glow = 1;
-    lit[C_SHARD].glow = lit[C_SHARDLT].glow = lit[C_SHARDDK].glow = 1;
     built = true;
 }
 
+static void shardFacet(const float p[4][3], const float c[4][3]) {
+    float u0, v0, u1, v1, uv[4][2];
+    tex3dMiscUV(MT_WHITE, &u0, &v0, &u1, &v1);
+    for (int i = 0; i < 4; i++) { uv[i][0] = (u0 + u1) * 0.5f; uv[i][1] = (v0 + v1) * 0.5f; }
+    meshQuadC(TEX_MISC, p, uv, c);
+}
 static void place(VoxXf* xf, float y) {                  // model front (+z) turned to face the plaza
     voxXfIdent(xf);
     voxXfTrans(xf, BIGJOB_X, y, BIGJOB_Z);
@@ -176,7 +167,7 @@ void bigJob3dBuildStatic(const C3State* s) {
     place(&xf, 0.0f);
     voxDraw(&mesh, qPost, qRoof, &xf, s->night ? night : DAY, s->outside);
     place(&xf, 47 * VS);
-    voxDraw(&mesh, qRoof, qStar, &xf, DAY, s->outside);
+    voxDraw(&mesh, qRoof, qEnd, &xf, DAY, s->outside);
     voxSetBatch(TEX_MISC);
 }
 
@@ -196,19 +187,15 @@ void bigJob3dBuildDynamic(const C3State* s) {
         for (int k = 0; k < 4; k++) for (int i = 0; i < 3; i++) c[k][i] = s->outside[i] < 0.62f ? 0.62f : s->outside[i];
         meshQuadC(TEX_BOARD, p, uv, c);
     }
-    // the crystal turns over the roof; ready to claim: it rises, glows and throws sparks
-    float t = (float)s->frame, y = (47 + 31) * VS + (s->bigJobReady ? 0.10f : 0.02f) * sinf(t * 0.045f) + (s->bigJobReady ? 0.15f : 0.0f);
-    VoxXf xf;
-    voxXfIdent(&xf);
-    voxXfTrans(&xf, BIGJOB_X, y, BIGJOB_Z);
-    voxXfRotY(&xf, t * (s->bigJobReady ? 0.045f : 0.015f));
-    voxXfScale(&xf, VS * 0.9f);
-    voxSetBatch(TEX_VOXW);
-    voxDraw(&mesh, qStar, qEnd, &xf, s->bigJobReady ? lit : DAY, s->outside);
-    voxSetBatch(TEX_MISC);
+    // the Star Shard turns over the roof; ready to claim: it rises, shines and throws sparks
+    float t = (float)s->frame, y = (47 + 32) * VS + (s->bigJobReady ? 0.10f : 0.02f) * sinf(t * 0.045f) + (s->bigJobReady ? 0.15f : 0.0f);
+    shard3dDraw(&(Shard3d){ BIGJOB_X, y, BIGJOB_Z, 0.50f, t * (s->bigJobReady ? 0.045f : 0.015f), s->bigJobReady ? 4 : 2, t,
+                            s->bigJobReady ? 1.0f : 0.75f, s->outside, eye }, shardFacet);
+    if (s->bigJobReady || s->night) {
+        float k = (s->bigJobReady ? 0.5f : 0.24f) * (0.75f + 0.25f * sinf(t * 0.08f)), gc[3] = { 0.80f * k, 0.46f * k, k };
+        c3pHalo(BIGJOB_X, y, BIGJOB_Z, 2.0f, gc);
+    }
     if (s->bigJobReady) {
-        float k = 0.75f + 0.25f * sinf(t * 0.08f), gc[3] = { 0.62f * k, 0.42f * k, 0.95f * k };
-        if (s->night) c3pSprite(MT_GLOW, BIGJOB_X, y, BIGJOB_Z, 1.9f, gc);     // (it would only darken a bright sky)
         for (int i = 0; i < 5; i++) {
             float ph = fmodf(t * 0.011f + i * 0.2f, 1.0f), a = i * 2.51f + t * 0.02f, f = ph < 0.5f ? ph * 2 : 2 - ph * 2;
             float sc[3] = { 0.95f * f, 0.8f * f, 1.0f * f };
@@ -229,5 +216,5 @@ bool bigJob3dKeepClear(float x, float z) {
 }
 #ifdef DECO_STATS
 #include <stdio.h>
-void bigJob3dStats(void) { if (!built) build(); printf("  Big Job post: %d + %d roof + %d crystal quads\n", qRoof, qStar - qRoof, qEnd - qStar); }
+void bigJob3dStats(void) { if (!built) build(); printf("  Big Job post: %d + %d roof quads\n", qRoof, qEnd - qRoof); }
 #endif

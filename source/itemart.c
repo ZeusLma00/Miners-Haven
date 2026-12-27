@@ -26,7 +26,7 @@ static const struct { char c; unsigned char r, g, b; } PAL[] = {
     { 'y', 255, 214, 80 },  { 'Y', 206, 150, 36 },  { 'o', 255, 146, 40 },  { 'r', 222, 60, 56 },  { 'R', 146, 28, 44 },
     { 'e', 255, 240, 170 }, { 'b', 110, 210, 255 }, { 'B', 58, 130, 214 },  { 'i', 226, 246, 255 }, { 'n', 118, 198, 84 },
     { 'N', 66, 134, 58 },   { 'p', 150, 96, 226 },  { 'P', 88, 50, 156 },   { 'm', 255, 134, 220 }, { 't', 246, 226, 196 },
-    { 'T', 206, 168, 122 }, { 'k', 44, 34, 48 },    { 's', 150, 156, 172 }, { 'S', 96, 100, 120 },
+    { 'T', 206, 168, 122 }, { 'k', 44, 34, 48 },    { 'v', 226, 196, 255 }, { 'u', 184, 126, 255 }, { 'U', 116, 66, 200 },  { 'q', 74, 36, 142 },   { 's', 150, 156, 172 }, { 'S', 96, 100, 120 },
 };
 static const Grid BOTTLE[4] = {        // Double, Triple, Quadruple, Quintuple: fancier every step
     { "................", "................", "......cccc......", "......CccC......", "......gggg......", "......gwhh......",
@@ -92,9 +92,9 @@ static const Grid ITEM[IT_COUNT] = {
     // Star Treat: a star-shaped biscuit with star sugar
     { "................", ".......ee.......", ".......ey.......", "......eyyY......", "......eyyY......", ".....eymyyY.....", ".eeeeeyyyyYYYYY.", "..eyyyywyyybyY..",
       "...eyyyyyyyyY...", "....eybyymyY....", "....eyyyyyyY....", "...eyywyyyyyY...", "...eyyyYYyyyY...", "..eyyYY..YYyyY..", "..eYY......YYY..", "................", "................", "................" },
-    // a Star Shard: a cut four-pointed star
-    { "................", ".......ee.......", ".......ey.......", "......eeyy......", "......eeyy......", "......ewyY......", "....eewwyyYY....", ".eeeewwwyyyYYYY.",
-      ".yyyyyywwYYYYYY.", "....yyyyYYYY....", "......yyYY......", "......yyYY......", "......yyYY......", ".......yY.......", ".......yY.......", "................", "................", "................" },
+    // a Star Shard: the 3D one's cut (shard3d.c), long point down, a heart of gold, two chips off it
+    { ".......w........", ".......v....w...", "......wvu..vu...", "......wvu...U...", "......wvuU......", ".....wvvuuU.....", "...wwvvmuuuU....", ".wwvvvmeymuuuUU.",
+      "..uuuUUymUUUUq..", "....uuUmUUUq....", "..v...uuUq......", ".vu...uuUq......", "..U...uuUq......", "......uuUq......", ".......uU.......", ".......uU.......", ".......U........", ".......U........" },
 };
 
 static void outline(int x0, int y0, int w, int h) {
