@@ -1,7 +1,7 @@
 // Ambient particles for the 3D town: see amb3d.h.
 #include "amb3d.h"
 #include "tex3d.h"
-#include "scenery.h"         // celSkyOn
+#include "scenery.h"         // worldSkyOn
 #include <math.h>
 
 static unsigned ahash(unsigned n) {
@@ -124,7 +124,7 @@ int amb3dMotes(int world, int frame, float daylight, const float light[3],
         unsigned cs = cellSalt(ce->cx, ce->cz);
         for (int li = 0; li < NLAYERS[world] && n < AMB3D_MAX; li++) {
             const AmbLayer* l = &L[li];
-            if (celSkyOn && (l->kind == K_STARDUST || l->kind == K_ORB)) continue;      // (celsky.c has ten times as many, moved by the graphics chip)
+            if (worldSkyOn && l->kind != K_BUTTERFLY && l->kind != K_LEAF && l->kind != K_PETAL) continue;      // (skythings.c has ten times as many, moved by the graphics chip)
             float vis = fadeIn(daylight, l->day0, l->day1);
             if (vis <= 0.01f) continue;
             int cnt = perCell(l->count * vis, cs + (unsigned)li * 7717u);

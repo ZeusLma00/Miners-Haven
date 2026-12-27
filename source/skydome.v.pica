@@ -1,0 +1,90 @@
+; Miner's Haven 3D: vertex shader for the painted sky of Haven, Crimson, Frost and Fungal (worldsky_gpu.c)
+;   v0 = position round the camera, v1 = texcoord, v2 = where in the drifting light, how high (0 = horizon, 1 = straight up)
+;   out color = the open sky behind the clouds here, with the glow round the sun; alpha = the night lights' strength
+; Working the open sky out here costs the graphics chip nothing per pixel.
+
+; Uniforms
+.fvec projection[4], modelView[4]
+.fvec haze                ; at the horizon; w = 1 / SKY_FAR
+.fvec midUp, topUp        ; midUp = mid - haze, topUp = top - mid
+.fvec sun, glow           ; where it is round the camera (the sky's own turn taken off), and its light
+.fvec twink               ; x = time (0..1), y = how much of the night lights comes and goes
+
+; Constants
+.constf myconst(0.0, 1.0, 3.0, 0.00392156862)
+.constf rise(4.0, 1.33333, -0.33333, 24.0)      ; mid is a quarter of the way up; the glow starts just over the horizon
+.constf spread(0.45, 0.55, 0.0, 0.0)            ; the glow: a wide part and a tight one
+.alias  zeros  myconst.xxxx
+.alias  ones   myconst.yyyy
+.alias  threes myconst.zzzz
+.alias  bytes  myconst.wwww
+
+; Outputs
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+; Inputs
+.alias inpos v0
+.alias intex v1
+.alias inclr v2
+
+.proc main
+	mov r0.xyz, inpos
+	mov r0.w,   ones
+	dp3 r1.x, modelView[0], r0
+	dp3 r1.y, modelView[1], r0
+	dp3 r1.z, modelView[2], r0
+	mov r1.w, ones
+	dp4 outpos.x, projection[0], r1
+	dp4 outpos.y, projection[1], r1
+	dp4 outpos.z, projection[2], r1
+	dp4 outpos.w, projection[3], r1
+	mov outtc0, intex
+
+	mul r3, bytes, inclr
+
+	; the open sky: haze, then mid, then top
+	mul r4.x, rise.xxxx, r3.yyyy
+	min r4.x, ones, r4.xxxx
+	mul r4.y, rise.yyyy, r3.yyyy
+	add r4.y, rise.zzzz, r4.yyyy
+	max r4.y, zeros, r4.yyyy
+	mul r5.xyz, midUp, r4.xxxx
+	mul r6.xyz, topUp, r4.yyyy
+	add r5.xyz, r5, r6
+	add r5.xyz, haze, r5
+
+	; + glow x (wide x c^4 + tight x c^16), c = cosine of the angle to the sun
+	dp3 r4.x, sun, r0
+	mul r4.x, haze.wwww, r4.xxxx
+	max r4.x, zeros, r4.xxxx
+	mul r4.x, r4.xxxx, r4.xxxx
+	mul r4.x, r4.xxxx, r4.xxxx
+	mul r4.y, r4.xxxx, r4.xxxx
+	mul r4.y, r4.yyyy, r4.yyyy
+	mul r4.xy, spread, r4
+	add r4.x, r4.xxxx, r4.yyyy
+	mul r4.y, rise.wwww, r3.yyyy
+	min r4.y, ones, r4.yyyy
+	mul r4.x, r4.xxxx, r4.yyyy
+	mul r6.xyz, glow, r4.xxxx
+	add r5.xyz, r5, r6
+
+	; alpha = 1 - amount x smooth(|2 x fraction(time + where) - 1|)
+	add r4.x, twink.xxxx, r3.xxxx
+	flr r6.x, r4.xxxx
+	add r4.x, r4.xxxx, -r6.xxxx
+	add r4.x, r4.xxxx, r4.xxxx
+	add r4.x, -ones, r4.xxxx
+	max r4.x, r4.xxxx, -r4.xxxx
+	add r6.x, r4.xxxx, r4.xxxx
+	add r6.x, threes, -r6.xxxx
+	mul r4.x, r4.xxxx, r4.xxxx
+	mul r4.x, r4.xxxx, r6.xxxx
+	mul r4.x, twink.yyyy, r4.xxxx
+	add r5.w, ones, -r4.xxxx
+	mov outclr, r5
+
+	end
+.end

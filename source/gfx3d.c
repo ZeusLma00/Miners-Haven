@@ -9,8 +9,8 @@
 #include "plaza3d.h"
 #include "bldg3d.h"
 #include "shopkit3d.h"           // the Shop rooms' texture (TEX_SHOP)
-#include "celsky.h"
-#include "celsky_gpu.h"
+#include "worldsky.h"
+#include "worldsky_gpu.h"
 #include "world3d_shbin.h"
 #include "laglog.h"
 #include <math.h>
@@ -188,7 +188,7 @@ void gfx3dInit(void) {
 
 void gfx3dExit(void) {
     if (!dvlb) return;
-    celSkyGpuExit();
+    worldSkyGpuExit();
     meshStaticDrop();
     while (!meshModelsDrop()) {}
     shaderProgramFree(&prog);
@@ -254,7 +254,7 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
     deco3dBake(lk->world);                        // this world's voxel decorations
     entrance3dBake(lk->world, txPix);             // the cave entrance: its tiles and its shape
     uploadPix(&gateTex, GATE_ATLAS, GATE_ATLAS, txPix);
-    celSkyGpuWorld(lk->world);                    // the Celestial World's galaxy (loads once)
+    worldSkyGpuWorld(lk->world);                    // its sky and mountains (worldsky_gpu.c)
 }
 
 // ---- per frame ----
@@ -375,15 +375,15 @@ bool gfx3dProject(const C3Camera* cam, const float p[3], float* sx, float* sy) {
 static bool skyClear;                      // the screen has the color for it already: the cave's fog, or the sky's at the horizon
 u32 gfx3dSkyClear(const C3Camera* cam) {
     skyClear = true;
-    return cam->inCave ? C2D_Color32(5, 5, 8, 255) : skyClearColor();
+    return cam->inCave ? C2D_Color32(5, 5, 8, 255) : worldSkyOn ? worldSkyGpuClear() : skyClearColor();
 }
 void gfx3dDrawSky(const C3Camera* cam, int frame) { gfx3dDrawSkyEye(cam, frame, 0.0f); }
 
 // The 2D town's animated sky wrapped round the camera (scenery.c drawSky3D): each
 // world's clouds, flyers, sun/moon, stars and extras. iod as for gfx3dDrawWorld:
 // the sky sits at infinity, so each eye just shifts it sideways.
-// The Celestial World's galaxy is drawn by the graphics chip (celsky_gpu.c), with only the town's events on top.
-static bool galaxy;                                // this eye's sky was it
+// That's the way without the graphics chip's own sky (worldsky_gpu.c), when there was no memory for it.
+static bool chipSky;                               // this eye's sky was the graphics chip's
 static void projMtx(const C3Camera* cam, float iod, C3D_Mtx* m) {     // (filming: nothing is close, and the screen's 16-bit depth goes 5 times as far)
     Mtx_PerspStereoTilt(m, C3D_AngleFromDegrees(C3_FOVY_DEG), C3D_AspectRatioTop, cam->filming ? 0.5f : 0.1f, 200.0f, iod, 3.0f, false);
 }
@@ -392,20 +392,19 @@ void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod) {
     // a few cm (GPU_GREATER): the sky must only write color. Applies when C2D_Flush draws it.
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
     bool cleared = skyClear;
-    skyClear = galaxy = false;
+    skyClear = chipSky = false;
     if (cam->inCave) {                               // = the cave's fog color
         if (!cleared) C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 8, 255));
         return;
     }
-    float sunP, moonP; int world;
-    sceneryCelestial(&sunP, &moonP, &world);
-    if (celSkyOn && world == CSKY_WORLD) {
+    if (worldSkyOn) {
         C3D_Mtx proj;
         projMtx(cam, iod, &proj);
         C2D_Flush();
-        celSkyGpuDraw(cam, &proj, frame, iod, cleared, ibo);
+        worldSkyGpuDraw(cam, &proj, frame, iod, cleared, ibo);
         gfx3dRestore2D();
-        galaxy = true;
+        chipSky = true;
+        return;
     }
     float f = 1.0f / tanf(C3_FOVY_DEG * (float)M_PI / 360.0f), fx = f / (400.0f / 240.0f);
     drawSky3D(cam->yaw, cam->pitch, floorf(iod * 0.5f * (1.0f / 3.0f) * fx * 200.0f + 0.5f), frame);
@@ -719,7 +718,7 @@ void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
     viewMtx(cam, meshOriginZ(), &bview);
     float inv = 1.0f / (cam->fogFar - cam->fogNear);
 
-    if (galaxy) celSkyGpuRidge(cam, &proj, &view, ibo);
+    if (chipSky) worldSkyGpuRidge(cam, &proj, &view, ibo);
     bindWorld(&proj, &bview, cam, false);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, 0.0f, 0.0f, 0.0f, 0.0f);       // the skyline never fogs
     drawBatch(TEX_SKYLINE);
@@ -749,7 +748,7 @@ void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
         drawGlow();
     }
-    if (galaxy && meshStaticOn()) celSkyGpuDust(cam, &proj, iod != 0.0f, ibo);
+    if (chipSky && meshStaticOn()) worldSkyGpuDust(cam, &proj, iod != 0.0f, ibo);
     if (hook) hook(1, &proj, &view);
     gfx3dRestore2D();
 }

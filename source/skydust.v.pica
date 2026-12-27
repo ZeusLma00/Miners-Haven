@@ -1,4 +1,4 @@
-; Miner's Haven 3D: vertex shader for the Celestial World's stardust (celsky_gpu.c, celsky.h CelDust)
+; Miner's Haven 3D: vertex shader for what's in the air of every world (worldsky_gpu.c, worldsky.h SkyDust)
 ; The motes never change in memory: this puts each one where it is now, in a box that wraps round the camera,
 ; makes it shine and fade, and turns its quad to face you.
 ;   v0 = where in the box (0..1), v1 = texcoord, v2 = corner x, corner y (128 = the middle), a random number, color mix
@@ -8,13 +8,13 @@
 .fvec boxOff              ; added to v0; w = time (0..1)
 .fvec boxSize             ; w = how far a mote sways
 .fvec boxOrg              ; the box's corner from the camera; w = a mote's size
-.fvec fade                ; x = 1 / far^2, y = 1 / near^2, z = none beyond this z
+.fvec fade                ; x = 1 / far^2, y = 1 / near^2, z = none beyond this z, w = how much of its light comes and goes
 .fvec colA, colB          ; color = colA + mix x colB
 
 ; Constants
 .constf myconst(0.0, 1.0, 3.0, 0.00392156862)
 .constf more(0.5, 8.0, 6.0, 0.0078740157)       ; w = 1 / 127
-.constf shine(0.65, 0.35, -128.0, 0.0)
+.constf shine(0.0, 0.0, -128.0, 0.0)
 .constf phase(0.0, 0.25, 0.5, 0.0)
 .alias  zeros  myconst.xxxx
 .alias  ones   myconst.yyyy
@@ -82,8 +82,9 @@
 	max r7.x, zeros, r7.xxxx
 	min r7.x, ones, r7.xxxx
 	mul r6.x, r6.xxxx, r7.xxxx
-	mul r7.x, shine.xxxx, r3.yyyy
-	add r7.x, shine.yyyy, r7.xxxx
+	add r7.x, ones, -r3.yyyy
+	mul r7.x, fade.wwww, r7.xxxx
+	add r7.x, ones, -r7.xxxx
 	mul r6.x, r6.xxxx, r7.xxxx
 
 	; r7.x = its size: none at all when it doesn't show
