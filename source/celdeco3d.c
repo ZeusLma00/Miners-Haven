@@ -219,8 +219,8 @@ static void skinOf(Skin* k, const CQ* q, int axis) {
 typedef struct { int q0; short n[6]; } Faces;                     // per direction (nearest the grid's origin first)
 enum { A_NONE, A_HOVER, A_ORBIT, A_SWAY };
 typedef struct { Faces f[3]; VoxXf xf, grid; unsigned char anim; int skin[3]; float a0, a1, a2; } Part;   // xf: where it stands; grid: voxels -> the part's own space
-#define MAX_CQ 4400
-#define MAX_PART 72
+#define MAX_CQ 6600
+#define MAX_PART 100
 static CQ    cq[MAX_CQ];
 static int   nCq;
 static Part  parts[MAX_PART];
@@ -241,7 +241,7 @@ static void moves(Part* P, int anim, float a0, float a1, float a2) {
     }
     P->anim = anim; P->a0 = a0; P->a1 = a1; P->a2 = a2;
 }
-static struct { int p0, n; float half, height; } MOD[DECO_LAMP + 1];   // parts [p0, p0 + n)
+static struct { int p0, n; float half, height; } MOD[DECO_CEL_END];   // parts [p0, p0 + n)
 static int   gw, gh, gd;
 
 static void grid(int w, int h, int d) { gw = w; gh = h; gd = d; voxBegin(w, h, d); nInk = 1; }
@@ -375,7 +375,7 @@ static void boulder(float cx, float cy, float cz, float rx, float ry, float rz, 
 #ifdef DECO_STATS
 #include <stdio.h>
 void celDecoStats(void) {
-    for (int k = 0; k <= DECO_LAMP; k++) {
+    for (int k = 0; k < DECO_CEL_END; k++) {
         int n[3] = { 0, 0, 0 };
         for (int i = MOD[k].p0; i < MOD[k].p0 + MOD[k].n; i++) for (int l = 0; l < 3; l++) for (int d = 0; d < 6; d++) n[l] += parts[i].f[l].n[d];
         printf("  cel %d: %d / %d / %d quads, %d parts\n", k, n[0], n[1], n[2], MOD[k].n);
@@ -499,36 +499,60 @@ static void geode(void) {                                         // half a mete
     close_(DECO_PROP2, 1.25f, 1.55f);
 }
 
-static void crystalTree(void) {                                   // the great cluster
+// The background's crystals and rock: deep violet at the foot, lit where they catch the galaxy (V1.8.3)
+#define C_ROCKLO 0x3a2888
+#define C_ROCKHI 0x9c7ef0
+#define C_VIOLET 0x2c0e80, 0xc684ff
+#define C_INDIGO 0x1a1c84, 0x7cc4ff
+#define C_ROSE   0x5a0c88, 0xff86e4
+
+static void crystalTree(void) {                                   // the great spire: its tip has broken free and floats over it
     grid(18, 6, 18);
-    boulder(9, 0, 9, 9, 6, 9, ink(0x8264dc, 0xc8b4ff, T_ROCK, L_LIT), 91);
+    boulder(9, 0, 9, 9, 6, 9, ink(C_ROCKLO, C_ROCKHI, T_ROCK, L_LIT), 91);
     VoxXf t = at(0, -0.05f, 0);
     part(&t, 0.21f, 9, 0, 9);
     static const struct { float x, z, dir, tilt; int w, h, tip, lo, hi; } CR[6] = {
-        { 0.00f,  0.00f, 0.4f, 0.05f, 9, 36, 14, 0x5a2cc8, 0xa8f8ff }, { 0.75f,  0.30f, 0.4f, 0.26f, 6, 24, 9, 0x3a50e0, 0xa0f0ff },
-        { -0.65f, 0.55f, 2.4f, 0.30f, 6, 21, 8, 0xa42cd0, 0xffb8f0 }, { -0.35f, -0.80f, -2.0f, 0.24f, 5, 26, 9, 0x5a2cc8, 0xd8c8ff },
-        { 0.70f, -0.65f, -0.8f, 0.48f, 4, 15, 6, 0xc832b0, 0xffd0f0 }, { -1.05f, -0.15f, 3.2f, 0.62f, 4, 12, 5, 0x2f7ae0, 0xb0fff4 },
+        { 0.00f,  0.00f, 0.4f, 0.05f, 9, 29, 9, C_VIOLET }, { 0.75f,  0.30f, 0.4f, 0.26f, 6, 24, 9, C_INDIGO },
+        { -0.65f, 0.55f, 2.4f, 0.30f, 6, 19, 8, C_ROSE }, { -0.35f, -0.80f, -2.0f, 0.24f, 5, 24, 9, C_VIOLET },
+        { 0.70f, -0.65f, -0.8f, 0.48f, 4, 15, 6, C_ROSE }, { -1.05f, -0.15f, 3.2f, 0.62f, 4, 12, 5, C_INDIGO },
     };
     for (int i = 0; i < 6; i++)
         crystal(lean(CR[i].x, 0.5f, CR[i].z, CR[i].dir, CR[i].tilt, 0.3f + i * 0.5f), 0.20f, CR[i].w, CR[i].h, CR[i].tip, 0, CR[i].lo, CR[i].hi, 0.2f);
-    close_(DECO_TREE_BIG, 2.7f, 8.0f);
+    crystal(lean(0.35f, 6.75f, 0.12f, 0.4f, 0.12f, 1.0f), 0.17f, 6, 15, 8, 5, 0x9a4cf0, 0xffd8ff, 0);     // the tip, and the bits that broke off with it
+    crystal(lean(-0.75f, 6.35f, 0.35f, 2.6f, 0.5f, 0.2f), 0.13f, 4, 8, 4, 3, C_ROSE, 0);
+    crystal(lean(1.15f, 5.95f, -0.45f, -0.6f, 0.6f, 0.7f), 0.11f, 4, 7, 3, 3, C_INDIGO, 0);
+    close_(DECO_TREE_BIG, 2.7f, 9.4f);
 }
 
-static void starTree(void) {                                      // a bent trunk under clouds of starlight
-    const int lo = 0x8670d8, hi = 0xccbcff;
+// A spiral galaxy, two arms round a bright heart, n voxels across (in 2-voxel blocks)
+static void spiral(int n, int heart, int inner, int arm, int tip) {
+    float c = n * 0.5f;
+    for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
+        float dx = (x & ~1) + 1 - c, dz = (z & ~1) + 1 - c, r = sqrtf(dx * dx + dz * dz), k = r / c;
+        if (k > 1.02f) continue;
+        float wind = cosf(2 * (atan2f(dz, dx) - 2.1f * logf(k + 0.12f)));
+        if (k > 0.36f && wind < (k > 0.8f ? 0.45f : 0.0f)) continue;
+        voxBox(x, 1, z, x + 1, k < 0.36f ? 3 : 2, z + 1, k < 0.36f ? inner : k < 0.74f ? arm : tip);
+    }
+    voxBox((int)c - 2, 0, (int)c - 2, (int)c + 2, 4, (int)c + 2, heart);
+}
+static void starTree(void) {                                      // a bent trunk that holds up a galaxy, clouds of it on the branches
+    const int lo = 0x3a2688, mid = 0x6a4cc4, hi = 0xa884f0;
     grid(8, 3, 8);
     slab(8, 2, 0, 2, ink(lo, lo, T_BARK, L_LIT)); slab(6, 2, 2, 3, 1);
     VoxXf t = at(0, 0, 0);
     part(&t, 0.13f, 4, 0, 4);
-    post(lean(0, 0.1f, 0, 0.3f, 0.16f, 0.4f), 0.13f, 4, 15, lo, 0xa892f0, T_BARK, L_LIT);                   // the trunk, in three bends
-    post(lean(0.28f, 1.95f, 0.09f, 3.3f, 0.26f, 0.9f), 0.12f, 3, 13, 0xa892f0, hi, T_BARK, L_LIT);
-    post(lean(0.26f, 2.0f, 0.09f, 0.1f, 0.85f, 0.2f), 0.10f, 2, 13, 0xa892f0, hi, T_BARK, L_LIT);            // branches
-    post(lean(-0.02f, 2.9f, 0.05f, 2.2f, 0.80f, 0.2f), 0.10f, 2, 11, 0xa892f0, hi, T_BARK, L_LIT);
-    static const struct { float x, y, z, r, h; int lo, hi; } PF[4] = {
-        { -0.10f, 4.45f, 0.00f, 4.7f, 2.9f, 0x8a44e8, 0xffaef0 }, { 1.25f, 3.20f, 0.15f, 3.0f, 1.9f, 0x4a50f0, 0x9ff0ff },
-        { -1.05f, 3.65f, 0.95f, 2.6f, 1.6f, 0xb040e0, 0xffc4ea }, { 0.10f, 5.35f, -0.15f, 2.6f, 1.6f, 0xe080f0, 0xfff0ff },
+    post(lean(0, 0.1f, 0, 0.3f, 0.16f, 0.4f), 0.13f, 4, 15, lo, mid, T_BARK, L_LIT);                         // the trunk, in three bends
+    post(lean(0.28f, 1.95f, 0.09f, 3.3f, 0.26f, 0.9f), 0.12f, 3, 17, mid, hi, T_BARK, L_LIT);
+    post(lean(0.26f, 2.0f, 0.09f, 0.1f, 0.85f, 0.2f), 0.10f, 2, 13, mid, hi, T_BARK, L_LIT);                 // branches
+    post(lean(-0.02f, 2.7f, 0.05f, 2.2f, 0.80f, 0.2f), 0.10f, 2, 11, mid, hi, T_BARK, L_LIT);
+    grid(18, 4, 18);
+    spiral(18, ink(0xfff2ff, 0xffffff, T_FLAT, L_GLOW), ink(0xff9cf0, 0xffc4f8, T_CLOUD, L_MOON), ink(0xb04cf0, 0xc870ff, T_CLOUD, L_MOON), ink(0x5a48f0, 0x7c80ff, T_CLOUD, L_MOON));
+    part((t = lean(-0.15f, 4.35f, 0.02f, 0.7f, 0.42f, 0.5f), &t), 0.28f, 9, 2, 9);
+    static const struct { float x, y, z, r, h; int lo, hi; } PF[2] = {
+        { 1.30f, 3.05f, 0.15f, 2.8f, 1.8f, 0x3c2cc0, 0x9c8cff }, { -1.00f, 3.20f, 0.95f, 2.4f, 1.6f, 0x7a1cb0, 0xf08cf0 },
     };
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 2; i++) {
         int W = (int)(PF[i].r * 2 + 0.99f), H = (int)(PF[i].h * 2 + 0.99f);
         grid(W, H, W);
         ball(W * 0.5f, H * 0.5f, W * 0.5f, PF[i].r, PF[i].h, PF[i].r, ink(PF[i].lo, PF[i].hi, T_CLOUD, L_MOON));
@@ -536,27 +560,80 @@ static void starTree(void) {                                      // a bent trun
         voxXfRotY(&t, i * 0.45f);
         part(&t, 0.32f, W * 0.5f, H * 0.5f, W * 0.5f);
     }
-    static const float SP[4][3] = { { 1.70f, 2.85f, 0.45f }, { -1.35f, 3.35f, 1.35f }, { -0.95f, 3.85f, -0.7f }, { 0.75f, 2.85f, -0.35f } };
+    static const float SP[4][3] = { { 1.75f, 2.75f, 0.45f }, { -1.35f, 2.95f, 1.35f }, { -1.45f, 4.0f, -0.9f }, { 1.05f, 4.35f, -1.1f } };
     for (int i = 0; i < 4; i++) {                                  // stars on threads
         t = at(SP[i][0], SP[i][1], SP[i][2]);
         voxXfRotY(&t, i * 1.3f);
         star(t, 0.085f, i & 1 ? 0xa8f4ff : 0xffe28a, L_STAR0 + i % 3, 5 + i % 2 * 3);
     }
-    close_(DECO_TREE, 2.4f, 6.0f);
+    close_(DECO_TREE, 2.6f, 5.6f);
 }
 
 static void smallCluster(void) {
     grid(12, 4, 12);
-    boulder(6, 0, 6, 6, 4, 6, ink(0x8264dc, 0xc8b4ff, T_ROCK, L_LIT), 95);
+    boulder(6, 0, 6, 6, 4, 6, ink(C_ROCKLO, C_ROCKHI, T_ROCK, L_LIT), 95);
     VoxXf t = at(0, -0.04f, 0);
     part(&t, 0.14f, 6, 0, 6);
     static const struct { float x, z, dir, tilt; int w, h, tip, lo, hi; } CR[4] = {
-        { 0.00f, 0.00f, 1.0f, 0.08f, 6, 25, 9, 0xb030d0, 0xffd0f6 }, { 0.36f, 0.12f, 0.2f, 0.36f, 5, 16, 7, 0x5a40e8, 0xa8f8ff },
-        { -0.30f, 0.22f, 2.5f, 0.42f, 4, 13, 5, 0x2f7ae0, 0xb0fff4 }, { -0.05f, -0.36f, -1.7f, 0.34f, 4, 15, 6, 0x7a34dc, 0xe0ccff },
+        { 0.00f, 0.00f, 1.0f, 0.08f, 6, 25, 9, C_ROSE }, { 0.36f, 0.12f, 0.2f, 0.36f, 5, 16, 7, C_VIOLET },
+        { -0.30f, 0.22f, 2.5f, 0.42f, 4, 13, 5, C_INDIGO }, { -0.05f, -0.36f, -1.7f, 0.34f, 4, 15, 6, C_VIOLET },
     };
     for (int i = 0; i < 4; i++)
         crystal(lean(CR[i].x, 0.25f, CR[i].z, CR[i].dir, CR[i].tilt, 0.4f + i * 0.6f), 0.13f, CR[i].w, CR[i].h, CR[i].tip, 0, CR[i].lo, CR[i].hi, 0.1f);
     close_(DECO_TREE_SMALL, 1.2f, 3.6f);
+}
+
+// The rock an island floats on: widest just under its top, down to a point, in 2-voxel blocks
+static void islandRock(int w, int h, int seed) {
+    grid(w, h, w);
+    int rock = ink(0x2a1a6c, C_ROCKHI, T_ROCK, L_LIT), moss = ink(0x9c5cf0, 0xd8a4ff, T_CLOUD, L_MOON);
+    float c = w * 0.5f;
+    for (int y = 0; y < h; y++) for (int z = 0; z < w; z++) for (int x = 0; x < w; x++) {
+        int by = y & ~1, bx = x / 3, bz = z / 3;
+        float k = (float)(by + 2) / h, dx = bx * 3 + 1.5f - c, dz = bz * 3 + 1.5f - c;
+        float r = c * (y >= h - 2 ? 0.97f : 0.14f + 0.92f * powf(k, 1.5f)) * (0.80f + 0.34f * hf(bx + bz * 9, y >= h - 2 ? 99 : by / 4, seed));
+        if (dx * dx + dz * dz * 1.35f <= r * r) voxSet(x, y, z, y >= h - 2 ? moss : rock);
+    }
+    VoxXf t = at(0, 0, 0);
+    part(&t, 0.30f, c, h, c);                                       // (its top is the model's y = 0)
+}
+static void crystalIsland(void) {                                 // crystals on top, and down from its roots
+    islandRock(27, 16, 131);
+    static const struct { float x, z, dir, tilt; int w, h, tip, lo, hi; } CR[5] = {
+        { 0.10f, 0.00f, 1.0f, 0.06f, 8, 28, 10, C_VIOLET }, { 1.05f, 0.35f, 0.3f, 0.28f, 6, 18, 7, C_ROSE },
+        { -0.95f, 0.45f, 2.6f, 0.30f, 5, 20, 7, C_INDIGO }, { -0.10f, -1.05f, -1.6f, 0.34f, 5, 13, 5, C_ROSE }, { -2.3f, -0.5f, 3.3f, 0.2f, 4, 10, 4, C_VIOLET },
+    };
+    for (int i = 0; i < 5; i++)
+        crystal(lean(CR[i].x, 0.0f, CR[i].z, CR[i].dir, CR[i].tilt, 0.4f + i * 0.6f), 0.20f, CR[i].w, CR[i].h, CR[i].tip, 0, CR[i].lo, CR[i].hi, 0.2f);
+    crystal(lean(0.3f, -5.2f, 0.1f, 0.4f, 0.1f, 0.3f), 0.20f, 5, 12, 4, 7, 0xd8c0ff, 0x5a2cc8, 0);
+    crystal(lean(-1.5f, -3.6f, 0.6f, 2.4f, 0.15f, 0.9f), 0.17f, 4, 10, 3, 6, 0xffc0f4, 0x8a1cb0, 0);
+    close_(DECO_ISLAND, 4.3f, 6.2f);
+}
+static void ruinIsland(void) {                                    // what's left of an old observatory: marble, gold, a star still burning
+    islandRock(24, 12, 177);
+    VoxXf t = at(0, 0, 0);
+    grid(18, 3, 18);
+    slab(18, 4, 0, 2, ink(0xffffff, 0xffffff, T_MARBLE, L_LIT)); slab(14, 4, 2, 3, ink(C_GOLDLO, C_GOLD, T_FLAT, L_MOON));
+    part(&t, 0.22f, 9, 0, 9);
+    static const float PX[4][3] = { { 1.35f, 1.35f, 15 }, { -1.35f, 1.35f, 11 }, { -1.35f, -1.35f, 15 }, { 1.35f, -1.35f, 6 } };
+    for (int i = 0; i < 4; i++) {
+        int h = (int)PX[i][2];
+        grid(4, h, 4);
+        int m = ink(0xb8a8ee, 0xf4eeff, T_FLAT, L_LIT), g = ink(C_GOLDLO, C_GOLD, T_FLAT, L_MOON);
+        voxBox(1, 0, 1, 3, h, 3, m); voxBox(1, 0, 0, 3, h, 4, m); voxBox(0, 0, 1, 4, h, 3, m);
+        voxBox(0, 0, 0, 4, 1, 4, g); if (h == 15) voxBox(0, h - 2, 0, 4, h - 1, 4, g);
+        t = at(PX[i][0], 0.44f, PX[i][1]);
+        part(&t, 0.20f, 2, 0, 2);
+    }
+    grid(4, 4, 19);                                                // the one beam still up, from pillar to pillar
+    voxBox(0, 0, 0, 4, 2, 19, ink(0xffffff, 0xffffff, T_MARBLE, L_LIT)); voxBox(0, 2, 0, 4, 3, 19, ink(C_GOLDLO, C_GOLD, T_FLAT, L_MOON));
+    t = at(0, 3.44f, 0);
+    voxXfRotY(&t, 0.7854f);
+    part(&t, 0.20f, 2, 0, 9.5f);
+    t = at(0, 1.9f, 0);
+    star(t, 0.24f, 0xffe28a, L_STAR0, 0);
+    crystal(lean(-0.2f, -4.2f, 0.2f, 0.4f, 0.1f, 0.3f), 0.18f, 5, 11, 4, 6, 0xb8e4ff, 0x2a2cb0, 0);
+    close_(DECO_RUIN, 3.8f, 4.6f);
 }
 
 static void moonBush(void) {                                      // long arching blades with lit tips, moonflowers between them
@@ -616,6 +693,8 @@ void celDecoBake(void) {
     open_(DECO_TREE_SMALL); smallCluster();
     open_(DECO_BUSH); moonBush();
     open_(DECO_LAMP); starLamp();
+    open_(DECO_ISLAND); crystalIsland();
+    open_(DECO_RUIN); ruinIsland();
 }
 void celDecoSize(int model, float* half, float* height) { *half = MOD[model].half; *height = MOD[model].height; }
 

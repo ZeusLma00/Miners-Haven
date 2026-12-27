@@ -566,13 +566,14 @@ static const VoxCol* palAt(int model, float x, float z, bool night) {
     return night ? capNight[k] : capDay[k];
 }
 void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
-    if (!baking || model < 0 || model >= NUM_MODELS) return;
+    if (!baking || model < 0 || model >= (bakedWorld == 4 ? DECO_CEL_END : NUM_MODELS)) return;
     // Medium and High: always the full model, however far away (chase: the simpler copies were an eyesore)
     int lv = forceLod >= 0 ? forceLod : c3Detail == C3_DETAIL_LOW && model != M_LAMP ? 1 : 0;   // (a lamp's thin post vanishes in the simpler copy)
-    float half = MOD[model].half, height = MOD[model].height;
+    float half, height;
     if (bakedWorld == 4) celDecoSize(model, &half, &height);
+    else { half = MOD[model].half; height = MOD[model].height; }
     float r = half * scale, h = height * scale;
-    const float box[6] = { x - r, y - 0.1f, z - r, x + r, y + h, z + r };
+    const float box[6] = { x - r, y - (model > M_LAMP ? 6.0f * scale : 0.1f), z - r, x + r, y + h, z + r };       // (an island hangs below its y)
     if (!meshModel(box, 17.0f * scale)) return;            // (that far off the Celestial models' tiles are smaller than a pixel)
     if (bakedWorld == 4) {
         if (celDecoStatic(model, x, y, z, scale, yaw, lv) && nMoving < MAX_MOVING) {

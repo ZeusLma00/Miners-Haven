@@ -10,7 +10,8 @@
 #include "cave3d.h"
 
 // The models anyone can place (deco3dPlace)
-enum { DECO_PROP0, DECO_PROP1, DECO_PROP2, DECO_TREE_BIG, DECO_TREE, DECO_TREE_SMALL, DECO_BUSH, DECO_LAMP };
+enum { DECO_PROP0, DECO_PROP1, DECO_PROP2, DECO_TREE_BIG, DECO_TREE, DECO_TREE_SMALL, DECO_BUSH, DECO_LAMP,
+       DECO_ISLAND, DECO_RUIN, DECO_CEL_END };     // islands floating round the Celestial World's town (their y = the top, not the feet)
 
 // Builds this world's voxel models. Call when the world changes.
 void deco3dBake(int world);

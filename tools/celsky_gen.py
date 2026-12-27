@@ -167,6 +167,12 @@ def make_dome():
     img += (murk - img) * (0.62 * dust)[..., None]
     img += (murk - img) * (0.58 * sstep(0.08, 0.55, smoke) * sstep(0.02, 0.4, heat))[..., None]
 
+    # the brightest clouds keep their color instead of going white
+    lum = img @ np.array([0.34, 0.50, 0.16])
+    over_ = np.clip((lum - 92) / 100, 0, 1)[..., None]
+    img *= (np.where(lum > 92, 92 + (lum - 92) * 0.60, lum) / np.maximum(lum, 1))[..., None]
+    img = np.clip(img * (1 + over_ * np.array([0.16, -0.24, 0.26])), 0, 255)
+
     # star dust: thousands of tiny suns, thickest in the band and round the clouds
     dens = (0.008 + 0.05 * band + 0.006 * np.clip(heat, 0, 1)) * (np.cos(np.radians(EL)) * 0.96 + 0.04)
     hit = RNG.random(AZ.shape) < dens
@@ -460,7 +466,7 @@ def hole(w, h):
     r, a = np.hypot(x, y), np.arctan2(y, x)
     HOT = [(0, (0, 0, 0)), (0.25, (96, 20, 170)), (0.5, (226, 54, 190)), (0.75, (255, 158, 160)), (1, (255, 246, 226))]
     beam = 1.0 - 0.42 * x / (np.abs(x) + 1.2)                                    # the side turning toward you is brighter
-    add(img, (124, 40, 230), 0.50 * np.exp(-np.clip(r - 1, 0, 9) * 0.95) * (1 - sstep(3.1, 4.2, r)), 0.3)
+    add(img, (124, 40, 230), 0.50 * np.exp(-np.clip(r - 1, 0, 9) * 0.95) * (1 - sstep(2.0, 2.95, r)), 0.3)
     # light from the far side of the disk, bent up and round
     n = fbm(np.stack([np.cos(a) * 2, np.sin(a) * 2, r * 7], -1), 4, 121)
     arc = np.exp(-((r - 1.42) / 0.26) ** 2) * (0.74 + 0.4 * n) * (0.42 + 0.58 * sstep(-0.6, 0.6, y))

@@ -97,7 +97,7 @@ static void buildRidge(CelVtx* q) {
         float x0 = CX + sinf(u0 * 2 * PI) * R, z0 = CZ - cosf(u0 * 2 * PI) * R, x1 = CX + sinf(u1 * 2 * PI) * R, z1 = CZ - cosf(u1 * 2 * PI) * R;
         const float half = 0.5f / 128;
         float p[4][3] = { { x0, y1, z0 }, { x1, y1, z1 }, { x1, y0, z1 }, { x0, y0, z0 } };
-        for (int k = 0; k < 4; k++) vtx(&q[k], p[k], 1, k == 1 || k == 2 ? u1 : u0, k < 2 ? 1 - half : half, 255, 255, 255, k < 2 ? 255 : 165);
+        for (int k = 0; k < 4; k++) vtx(&q[k], p[k], 1, k == 1 || k == 2 ? u1 : u0, k < 2 ? 1 - half : half, 255, 255, 255, k < 2 ? 255 : 178);
     }
 }
 static void buildDust(CelVtx* q);
@@ -140,9 +140,10 @@ void celSkyLook(CelSkyLook* l, int frame) {
     l->wispOff[0] = loop01(frame, 14400); l->wispOff[1] = 0.05f * sinf(loop01(frame, 7200) * 2 * PI);
     l->star = 1.0f - 0.3f * day; l->twinkle = 0.6f;
     l->clock[0] = loop01(frame, 260); l->clock[1] = loop01(frame, 410);
-    static const float RN[3] = { 0.62f, 0.56f, 0.80f }, RS[3] = { 1.0f, 0.74f, 0.86f };
+    // dark against the bright horizon by day, moonlit by night
+    static const float RN[3] = { 0.78f, 0.72f, 1.0f }, RD[3] = { 0.66f, 0.58f, 0.80f }, RS[3] = { 0.86f, 0.56f, 0.80f };
     for (int i = 0; i < 3; i++) {
-        l->ridge[i] = RN[i] + (1 - RN[i]) * day;
+        l->ridge[i] = RN[i] + (RD[i] - RN[i]) * day;
         l->ridge[i] += (RS[i] - l->ridge[i]) * warm;
     }
 }
