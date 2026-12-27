@@ -4596,8 +4596,8 @@ static void startRebirth(void) {
     roomPrompt = PROMPT_NONE;
     fxTimer = 1;
     playExplosion();
-    if (scene == SCENE_ROOM && gfx3dReady() && c3Room() == ROOM_REBIRTH) {   // 3D: turn round to watch the blast go up
-        c3p.yaw = (float)M_PI;                  // from the guide's dais toward the rune circle
+    if (scene == SCENE_ROOM && gfx3dReady() && c3Room() == ROOM_REBIRTH) {   // 3D: you turn round to face the blast (its camera: room3d.c blastFilm)
+        c3p.yaw = atan2f(c3p.x - R3_ORIGIN_X, c3p.z - (R3_ORIGIN_Z + R3_CIRCLE_Z));
         c3p.pitch = 0.22f;
     }
 }

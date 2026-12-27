@@ -37,6 +37,7 @@ void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod);   // same, shif
 // (stage 0) and after the water (stage 1), for the fishing scene.
 typedef void (*Gfx3dHook)(int stage, const C3D_Mtx* proj, const C3D_Mtx* view);
 void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook);
+void gfx3dHookOriginZ(float z);        // in a hook: the vertices' z = 0 is here in the world (keeps the GPU's numbers small)
 
 // World point -> top screen pixel (no 3D offset). False if behind the camera / off screen.
 bool gfx3dProject(const C3Camera* cam, const float p[3], float* sx, float* sy);

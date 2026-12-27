@@ -23,6 +23,7 @@
 #define R3_HALF_W    6.0f
 #define R3_LEN       26.0f
 #define R3_HEIGHT    7.0f
+#define R3_CIRCLE_Z  (-16.0f)        // the rune circle (room coordinates): where the rebirth blast goes up
 
 enum { R3_SPOT_NONE, R3_SPOT_GUIDE, R3_SPOT_DOOR, R3_SPOT_ALTAR };   // ALTAR = the Star Altar (rebirth modifier shop, chase #50)
 enum { R3_TALK_NONE, R3_TALK_ASK, R3_TALK_BROKE, R3_TALK_WAIT };
@@ -62,7 +63,7 @@ enum { R3B_STATIC, R3B_DYNAMIC, R3B_SMOKE, R3B_GLOW, R3B_NUM };
 #define R3_CAP_DYNAMIC 1700
 #define R3_CAP_SMOKE   320
 #define R3_CAP_GLOW    1180
-Batch3* r3Batch(int which);
+Batch3* r3Batch(int which);          // positions in ROOM coordinates (world - R3_ORIGIN): out at z 400 the 3DS GPU's numbers are too coarse
 // The rebirth blast lighting up the hall: the room's faces the fireball can reach, brightness in the
 // vertex colors (pillars throw shadows), drawn once more on top, added, times the tint. NULL = no blast.
 #define R3_CAP_LIGHT   2800

@@ -165,6 +165,7 @@ typedef struct {
     float fogNear, fogFar;
     bool  inCave;              // mostly underground (the sky isn't drawn)
     float caveAmount;          // 0 outside .. 1 deep in the cave
+    bool  filming;             // the room's own camera (C3Room.film), not one that follows you
 } C3Camera;
 
 // A room plugs in with this (see ROOM_*). While C3State.room is set, cave3d.c
@@ -177,6 +178,7 @@ typedef struct {
     void (*light)(float x, float y, float z, float shade, float out[3]);
     void (*build)(const C3State* s, const C3Camera* cam);
     float fogColor[3], fogNear, fogFar;
+    bool (*film)(const C3State* s, float eye[3], float* yaw, float* pitch);   // a camera of its own for now (the rebirth blast), or NULL / false
 } C3Room;
 void  c3RegisterRoom(int room, const C3Room* def);
 

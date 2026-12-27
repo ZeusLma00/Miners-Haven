@@ -1418,7 +1418,7 @@ static void shopBuild(const C3State* s, const C3Camera* cam) {
     shopRack();
 }
 
-static C3Room SHOP_ROOM = { shopSolid, shopCamSolid, shopLight, shopBuild, { 0.08f, 0.06f, 0.05f }, 14.0f, 40.0f };
+static C3Room SHOP_ROOM = { shopSolid, shopCamSolid, shopLight, shopBuild, { 0.08f, 0.06f, 0.05f }, 14.0f, 40.0f, NULL };
 
 void places3dInit(void) {
     c3RegisterRoom(ROOM_SHOP, &SHOP_ROOM);

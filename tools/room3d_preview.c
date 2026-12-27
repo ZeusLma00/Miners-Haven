@@ -165,8 +165,10 @@ static void setCamera(const C3Camera* cam) {
 
 static void drawB(Batch3* b, const Tex* t, bool blend) {
     for (int q = 0; q + 3 < b->n; q += 4) {
-        const Vtx3* t0[3] = { &b->v[q], &b->v[q + 1], &b->v[q + 2] };
-        const Vtx3* t1[3] = { &b->v[q], &b->v[q + 2], &b->v[q + 3] };
+        Vtx3 w[4];                                        // (room -> world coordinates)
+        for (int k = 0; k < 4; k++) { w[k] = b->v[q + k]; w[k].x += R3_ORIGIN_X; w[k].z += R3_ORIGIN_Z; }
+        const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
+        const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
         drawTri(t0, t, blend);
         drawTri(t1, t, blend);
     }

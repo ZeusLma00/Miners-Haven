@@ -653,12 +653,19 @@ void gfx3dGrade(C3D_RenderTarget* t, int bright, int color) {
     gfx3dRestore2D();
 }
 
+static const C3Camera* hookCam;
+void gfx3dHookOriginZ(float z) {
+    C3D_Mtx v;
+    viewMtx(hookCam, z, &v);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &v);
+}
 void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
     if (!ready) return;
+    hookCam = cam;
     C2D_Flush();
     C3D_Mtx proj, view, bview;                      // world coordinates; the batches' own (mesh3d.h meshSetOriginZ)
-    Mtx_PerspStereoTilt(&proj, C3D_AngleFromDegrees(C3_FOVY_DEG), C3D_AspectRatioTop, 0.1f, 200.0f, iod, 3.0f, false);
-    viewMtx(cam, 0.0f, &view);
+    Mtx_PerspStereoTilt(&proj, C3D_AngleFromDegrees(C3_FOVY_DEG), C3D_AspectRatioTop, cam->filming ? 0.5f : 0.1f, 200.0f, iod, 3.0f, false);
+    viewMtx(cam, 0.0f, &view);                      // (filming: nothing is close, and the screen's 16-bit depth goes 5 times as far)
     viewMtx(cam, meshOriginZ(), &bview);
     float inv = 1.0f / (cam->fogFar - cam->fogNear);
 

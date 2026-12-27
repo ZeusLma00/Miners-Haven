@@ -693,14 +693,16 @@ void c3Camera(const C3State* s, C3Camera* cam) {
     cam->eye[0] = eye[0] - f[0] * c3p.camDist;
     cam->eye[1] = eye[1] - f[1] * c3p.camDist + CAM_UP * k;
     cam->eye[2] = eye[2] - f[2] * c3p.camDist;
+    cam->yaw = c3p.yaw;
+    cam->pitch = c3p.pitch;
+    const C3Room* rm = roomOf(s);
+    cam->filming = rm && rm->film && rm->film(s, cam->eye, &cam->yaw, &cam->pitch);
     if (shakeAmt > 0.001f) {
         unsigned h = hash32((unsigned)s->frame * 7u + 1);
         cam->eye[0] += (hashf(h) - 0.5f) * shakeAmt;
         cam->eye[1] += (hashf(h + 3) - 0.5f) * shakeAmt;
         shakeAmt *= 0.82f;
     }
-    cam->yaw = c3p.yaw;
-    cam->pitch = c3p.pitch;
     lastEye[0] = cam->eye[0]; lastEye[1] = cam->eye[1]; lastEye[2] = cam->eye[2];
     {   // 1st person: your head goes up and down a little with each step (after lastEye: your aim stays steady)
         static float phase, amt, lastWalk;
@@ -711,7 +713,7 @@ void c3Camera(const C3State* s, C3Camera* cam) {
         amt += ((walking ? 1.0f : 0.0f) - amt) * 0.12f;
         phase += step * 2.7f < 0.32f ? step * 2.7f : 0.32f;       // about two steps a second; fast walkers top out at three
         if (phase > 6.2831853f) phase -= 6.2831853f;
-        if (c3HeadBob && !c3p.thirdPerson && amt > 0.01f) {
+        if (c3HeadBob && !c3p.thirdPerson && !cam->filming && amt > 0.01f) {
             float side = 0.018f * sinf(phase) * amt;              // left foot, right foot
             cam->eye[0] += cosf(c3p.yaw) * side;
             cam->eye[2] -= sinf(c3p.yaw) * side;
@@ -725,7 +727,6 @@ void c3Camera(const C3State* s, C3Camera* cam) {
     for (int i = 0; i < 3; i++) cam->fogColor[i] = s->sky[i] + (dark[i] - s->sky[i]) * cave;
     cam->fogNear = 40.0f + (3.5f - 40.0f) * cave;
     cam->fogFar  = 105.0f + (17.0f - 105.0f) * cave;
-    const C3Room* rm = roomOf(s);
     if (rm) {                                             // indoors: no sky, the room's own fog
         cam->caveAmount = 1.0f; cam->inCave = true;
         for (int i = 0; i < 3; i++) cam->fogColor[i] = rm->fogColor[i];

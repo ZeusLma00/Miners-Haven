@@ -1146,6 +1146,11 @@ static void brewAura(int brews, float x, float y, float z, int frame) {
     }
 }
 
+// Right in front of a camera that doesn't follow you (C3Camera.filming): not drawn, or they'd hide everything
+static bool inLens(const C3Camera* cam, float x, float z) {
+    float dx = x - cam->eye[0], dz = z - cam->eye[2];
+    return cam->filming && dx * dx + dz * dz < 3.2f * 3.2f;
+}
 void actors3dBuild(const C3State* s, const C3Camera* cam) {
     S3 = s;
     readyCalls = 0;
@@ -1173,8 +1178,8 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
     bool camAtYou = ex * ex + ey * ey + ez * ez < 0.8f * 0.8f;     // not the fishing camera
     // the whole miner when the camera is behind you, or somewhere else entirely
     // (fishing in first person moves the camera over your shoulder: you must still show)
-    if (s->hideYou) { }                                            // the Trophy Walk's camera
-    else if (s->dressing || (c3p.thirdPerson && c3p.camDist > 0.6f) || (!c3p.thirdPerson && !camAtYou)) {
+    if (s->hideYou || inLens(cam, c3p.x, c3p.z)) { }               // the Trophy Walk's camera; the rebirth blast's
+    else if (s->dressing || (c3p.thirdPerson && (c3p.camDist > 0.6f || cam->filming)) || (!c3p.thirdPerson && !camAtYou)) {
         actors3dDrawMiner(&pose, cam->eye);
         if (s->brews && !s->fishing) brewAura(s->brews, pose.x, pose.y, pose.z, s->frame);
     }
@@ -1195,7 +1200,7 @@ void actors3dBuild(const C3State* s, const C3Camera* cam) {
         static float mateWalk[C3_MATES];
         mateWalk[i] += moved;
         float dx = m->x - cam->eye[0], dz = m->z - cam->eye[2];
-        if (dx * dx + dz * dz < (cam->fogFar + 3) * (cam->fogFar + 3)) {
+        if (dx * dx + dz * dz < (cam->fogFar + 3) * (cam->fogFar + 3) && !inLens(cam, m->x, m->z)) {
             Miner3dPose mp;
             memset(&mp, 0, sizeof mp);
             mp.x = m->x; mp.y = m->riding ? cart3dLift(1) : m->y + c3DeckLift(s, m->x, m->z); mp.z = m->z; mp.yaw = w->yaw;   // riding the Mine Cart: up in it
