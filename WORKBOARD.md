@@ -12,6 +12,7 @@ with a local model, branches `hermes/*`).
 
 | Item | Agent | Branch | Main files touched | Started |
 |---|---|---|---|---|
+| Rebirth blast: its own camera, brighter fire, no striped walls, new sound (V1.8.3) | claude | `claude/project-thread-2krgmj` | `room3d.c`, `room3d_gpu.c`, `blastsfx.c` (new), `sound.c`, `cave3d.c`, `actors3d.c`, `gfx3d.c`, `main.c` (sound + `startRebirth`) | Dec 27 2026 |
 | Star Shards redesigned: one look everywhere (3D model, icons, Big Job board), the Star Altar's menu on the menu kit | claude | `claude/project-thread-krl21w` | `shard3d.c` (new), `wares3d.c`, `bigjob3d.c`, `places3d.c`, `room3d.c`, `boards3d.c`, `itemart.c`, `drawAltar` + `drawRoomHud3` in `main.c`, `tools/ui_icons.py` | Dec 27 2026 |
 | Trophies on the Trophy Walk float, glow from below and turn (V1.8.3) | claude | `claude/project-thread-buvh1s` | `trophy3d.c`, `vox3d.c` | Dec 27 |
 | Mine Cart stays where the last ride left it | claude | claude/project-thread-tk52y6 | cart3d.c, cave3d.c (c3CanRide), coop.c (status message), main.c | Dec 26 |

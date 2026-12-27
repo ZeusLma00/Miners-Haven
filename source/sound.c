@@ -78,6 +78,7 @@ static const float SFX_SECONDS[NUM_SFX] = {
     2.75f,                 // intro: the ride
     1.40f,                 // intro: the crash
     0.45f,                 // intro: landing
+    3.40f,                 // rebirth: the star
 };
 
 // Loudness of each effect (1.0 = full scale)
@@ -118,6 +119,7 @@ static const float SFX_PEAK[NUM_SFX] = {
     0.72f,                 // intro: the ride
     0.72f,                 // intro: the crash
     0.62f,                 // intro: landing
+    0.60f,                 // rebirth: the star
 };
 
 int sfx_length(int id) { return (int)(SFX_SECONDS[id] * SR); }
@@ -868,6 +870,51 @@ static void renderIntroLand(float* out, int n) {
     }
 }
 
+// The star in the rebirth blast: a chord of light climbing out of the fire with the air rushing toward it,
+// brightest when the screen is all white, then bells ringing out while you're reborn.
+static void renderRebirthStar(float* out, int n) {
+    static const float CHORD[6] = { 329.6f, 493.9f, 659.3f, 830.6f, 987.8f, 1480.0f };   // E B E G# B F#
+    static const float GLINT[6] = { 1975.5f, 2489.0f, 2960.0f, 3322.4f, 2637.0f, 3951.1f };
+    const float top = (132 - REBIRTH_STAR_FRAME) / 60.0f;       // main.c FX_BLACK: fully white
+    float ph[12] = { 0 }, low = 0, band = 0, up = 0, env = 0, f = 0, sine[257];
+    for (int k = 0; k < 257; k++) { float w = sinf(TWO_PI * k / 256); sine[k] = w + 0.25f * w * w * w; }   // (sinf 13 times a sample would hold up the launch)
+    struct { int at; float re, im, c, s; } b[14];               // bells: a circle that shrinks as it turns
+    for (int k = 0; k < 14; k++) {
+        bool glint = k < 9;                                     // glints, closer and closer together; then the chord rung on the white
+        float t0 = glint ? 0.25f + 0.86f * sqrtf(k / 9.0f) : top + (k - 9) * 0.035f, w = TWO_PI * (glint ? GLINT[k % 6] : CHORD[k - 8] * 2) / SR;
+        float d = expf(-(glint ? 9.0f : 2.4f) / SR);
+        b[k].at = (int)(t0 * SR); b[k].re = glint ? 0.03f + 0.008f * k : 0.13f; b[k].im = 0; b[k].c = cosf(w) * d; b[k].s = sinf(w) * d;
+    }
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, x = t < top ? t / top : 1, u = t - top, s = 0;
+        if (!(i & 15)) {
+            up = (0.75f + 0.25f * x * x * (3 - 2 * x)) / SR;    // the chord slides up a fourth into place
+            env = u < 0 ? x * sqrtf(x) * (0.30f + 0.70f * x) : expf(-u * 1.9f);
+            f = 2 * sinf(3.14159f * (500 + 3000 * x * x) / SR);
+        }
+        for (int k = 0; k < 12; k++) {                          // each note twice, a hair apart: it shimmers
+            float in = x * 1.8f - (k >> 1) * 0.16f;             // the high ones join later
+            ph[k] += CHORD[k >> 1] * up * (k & 1 ? 1.0045f : 1); if (ph[k] >= 1) ph[k] -= 1;
+            if (in <= 0) continue;
+            float a = ph[k] * 256; int q = (int)a;
+            s += (sine[q] + (sine[q + 1] - sine[q]) * (a - q)) * (in < 1 ? in : 1) * (0.13f - 0.006f * k);
+        }
+        s *= env;
+        if (u < 0.25f) {                                        // the rush of air
+            float high = noise() - low - 0.5f * band;
+            band += f * high; low += f * band;
+            s += band * 0.30f * x * x * x * (u < 0 ? 1 : expf(-u * 22));
+        }
+        for (int k = 0; k < 14; k++) {
+            if (i < b[k].at) continue;
+            float re = b[k].re * b[k].c - b[k].im * b[k].s;
+            b[k].im = b[k].re * b[k].s + b[k].im * b[k].c; b[k].re = re;
+            s += b[k].im;
+        }
+        out[i] = s;
+    }
+}
+
 void sfx_render(int id, int16_t* out) {
     int n = sfx_length(id);
     float* buf = (float*)malloc(n * sizeof(float));
@@ -907,6 +954,7 @@ void sfx_render(int id, int16_t* out) {
     case SFX_INTRO_CART:    renderIntroCart(buf, n);    break;
     case SFX_INTRO_CRASH:   renderIntroCrash(buf, n);   break;
     case SFX_INTRO_LAND:    renderIntroLand(buf, n);    break;
+    case SFX_REBIRTH_STAR:  renderRebirthStar(buf, n);  break;
     case SFX_BREAK_STONE2: case SFX_BREAK_STONE3:
         renderBreakStone(buf, n, id - SFX_BREAK_STONE2 + 1); break;
     case SFX_BREAK_METAL1: case SFX_BREAK_METAL2: case SFX_BREAK_METAL3:

@@ -78,6 +78,7 @@ Celestial). It has local wireless co-op for 2-4 players.
 | `laglog.c/.h` | The lag log (debug builds only, Settings > Debug): always remembers what each frame of the last 20 s was spent on, and saves it as text in `sdmc:/3ds/MinersHaven3D/lag-logs/`. New drawing work that runs every frame: wrap it in `lagPart()` (how-to in `laglog.h`). Outside debug builds it compiles to nothing |
 | `controls.c/.h` | Your own buttons (Settings > Controls). main.c turns the pressed buttons into the actions' usual buttons once a frame (`controlsMap`, only while `worldControls()`); menus keep A / B |
 | `sound.c` | Synthesized SFX and music (songs are written as text in code) |
+| `blastsfx.c/.h` | The rebirth blast's (and a beaten boss's) sound. The 3DS speakers play next to nothing under about 400 Hz: keep a sound's weight above that. `tools/blastsfx_preview.c` writes it to a .wav |
 
 `tools/` has PC preview programs (render screenshots/sounds on a PC with
 gcc) and generators. They're not part of the 3DS build. Old `.3dsx`,
@@ -141,6 +142,8 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 
 ## Gotchas (learned the hard way)
 
+- **The screens' depth is only 16 bits** (`C2D_CreateScreenTarget`): two faces closer than about 0.1 apart fight (stripes) when they're
+  far from the camera. The PC previews don't show it, the Azahar emulator does. Draw decals with a small `C3D_DepthMap` offset.
 - **Buttons can be moved by the player:** test the usual button in world code (`KEY_A` = mine / use) and write hints
   with it too (`uiHint` "{A}Mine", never plain text "A: Mine"): both are translated for you. Read `hidKeysDown()`
   yourself and you skip that.

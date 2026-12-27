@@ -17,6 +17,7 @@
 #include <time.h>
 
 #include "sound.h"
+#include "blastsfx.h"
 #include "font.h"
 #include "scenery.h"
 #include "blockart.h"
@@ -546,7 +547,8 @@ static bool  promptCooldown;
 static int   fxTimer;                  // rebirth explosion timeline (0 = not running)
 // The rebirth blast timeline (chase #41): flash, the blast tearing through the Rebirth Room
 // (room3d.c buildBlast), a star swelling out of the dying fire, all white at 2.2 s (chase: 2.5 s at most), white to black, reborn, fade back in.
-// Its sound (renderRebirthBlast) runs 5 s, so the last rumble dies as you come back.
+// Its sound: blastsfx.c (the bang; its echoes come back on the frames the camera is shaken again) + SFX_REBIRTH_STAR.
+// Both run a little past the end, so the last of it dies away as you come back.
 #define FX_WHITE   106                   // start fading to white
 #define FX_BLACK   132                   // fully white: start fading to black (room3d.c BLAST_LAST)
 #define FX_REBIRTH 156                   // fully black: the rebirth happens here
@@ -1429,7 +1431,7 @@ static void buildPool(void) {
 //  Needs dspfirm.cdc on the console; if it's missing the game is just silent.
 // ===================================================================
 #define SFX_RATE        22050
-#define SFX_SAMPLES     (SFX_RATE * 5)     // the rebirth blast: 5 s, rolling thunder and all
+#define SFX_SAMPLES     ((int)(SFX_RATE * BLAST_SECONDS))   // the rebirth blast (blastsfx.c)
 #define SFX_CH_FIRST    1
 #define SFX_CH_COUNT    4
 #define MUSIC_CH        8
@@ -1463,66 +1465,6 @@ static void setupChannel(int ch, float vol) {
     ndspChnSetMix(ch, mix);
 }
 
-// The rebirth blast (chase #41: "nuclear magnitude"): a split-second white crack, a sub-bass
-// boom that falls through the floor, a roaring fireball that swells for half a second and rolls
-// on for seconds, the shock front slamming back off the walls twice, rubble raining down, and
-// thunder rumbling away into the distance. Soft-clipped so it's as loud as the 3DS speakers go.
-static void renderRebirthBlast(s16* out, int n) {
-    uint32_t seed = 0x5eed1234u;
-    float lp1 = 0, lp2 = 0, lp3 = 0, hp = 0, ph = 0, ph2 = 0;
-    // rubble: fixed hit times so it sounds the same every time
-    float rt[48], rf[48], ra[48];
-    for (int k = 0; k < 48; k++) {
-        seed = seed * 1664525u + 1013904223u; float u = (seed >> 8) / 16777216.0f;
-        seed = seed * 1664525u + 1013904223u; float v = (seed >> 8) / 16777216.0f;
-        rt[k] = 0.35f + u * u * 2.6f; rf[k] = 90.0f + v * 260.0f; ra[k] = 0.35f + 0.65f * (1.0f - u);
-    }
-    for (int i = 0; i < n; i++) {
-        float t = (float)i / SFX_RATE;
-        seed = seed * 1664525u + 1013904223u;
-        float nz = (float)(int)(seed >> 9) / 4194304.0f - 1.0f;      // white noise -1..1
-        // 1. the crack: bright noise for the first ~40 ms
-        hp += (nz - hp) * 0.6f;
-        float crack = (nz - hp) * expf(-t * 70.0f) * 1.6f;
-        // 2. the boom: a sine dropping from 70 Hz to ~24 Hz, ringing for 2 s, plus its octave
-        float f = 24.0f + 46.0f * expf(-t * 3.5f);
-        ph += f / SFX_RATE; if (ph >= 1) ph -= 1;
-        ph2 += f * 2.02f / SFX_RATE; if (ph2 >= 1) ph2 -= 1;
-        float boomEnv = (1.0f - expf(-t * 120.0f)) * expf(-t * 1.25f);
-        float boom = (sinf(6.2832f * ph) * 1.25f + sinf(6.2832f * ph2) * 0.35f) * boomEnv;
-        // 3. the roar: dark noise swelling for 0.4 s, then rolling (slow wobble) for seconds
-        lp1 += (nz - lp1) * 0.035f;
-        lp2 += (lp1 - lp2) * 0.08f;
-        float roarEnv = (1.0f - expf(-t * 7.0f)) * expf(-t * 0.75f);
-        float roll = 0.75f + 0.25f * sinf(t * 6.2832f * 3.1f) * sinf(t * 6.2832f * 0.7f + 1.0f);
-        float roar = lp2 * 5.5f * roarEnv * roll;
-        // 4. the shock front coming back off the walls / hills: two big thumps
-        float echo = 0;
-        static const float ET[2] = { 0.42f, 1.05f }, EA[2] = { 0.8f, 0.45f };
-        for (int k = 0; k < 2; k++) {
-            float u = t - ET[k];
-            if (u > 0 && u < 1.2f) echo += sinf(6.2832f * (38.0f - 10.0f * u) * u) * expf(-u * 4.5f) * EA[k]
-                                           + lp1 * 2.0f * expf(-u * 9.0f) * EA[k];
-        }
-        // 5. rubble raining down: short dull knocks
-        lp3 += (nz - lp3) * 0.3f;
-        float rub = 0;
-        for (int k = 0; k < 48; k++) {
-            float u = t - rt[k];
-            if (u < 0 || u > 0.07f) continue;
-            rub += (sinf(6.2832f * rf[k] * u) * 0.6f + lp3 * 1.2f) * expf(-u * 70.0f) * ra[k] * 0.5f;
-        }
-        // 6. distant thunder rumbling away at the end
-        float thEnv = t > 1.6f ? (1.0f - expf(-(t - 1.6f) * 2.0f)) * expf(-(t - 1.6f) * 0.9f) : 0;
-        float thunder = lp2 * 3.0f * thEnv * (0.6f + 0.4f * sinf(t * 6.2832f * 1.3f));
-        float sOut = crack + boom + roar + echo + rub + thunder;
-        float fade = t > 4.6f ? (5.0f - t) / 0.4f : 1.0f;            // no click at the end
-        if (fade < 0) fade = 0;
-        sOut = tanhf(sOut * 1.15f) * fade;                           // soft clip: loud, never harsh
-        out[i] = (s16)(sOut * 31000.0f);
-    }
-}
-
 static void audioInit(void) {
     if (R_FAILED(ndspInit())) return;
     sfxBuf = (s16*)linearAlloc(SFX_SAMPLES * sizeof(s16));
@@ -1534,7 +1476,7 @@ static void audioInit(void) {
         return;
     }
 
-    renderRebirthBlast(sfxBuf, SFX_SAMPLES);
+    blastRender(sfxBuf, SFX_SAMPLES);
     DSP_FlushDataCache(sfxBuf, SFX_SAMPLES * sizeof(s16));
 
     // The other effects (mining, selling, potions, portals)
@@ -1583,13 +1525,14 @@ static void audioExit(void) {
     audioReady = false;
 }
 
-static void playExplosion(void) {
+static void setVolume(int ch, float vol);
+static void playExplosion(float vol) {
     if (!audioReady) return;
     if (sfxWave.status == NDSP_WBUF_QUEUED || sfxWave.status == NDSP_WBUF_PLAYING) return;
+    setVolume(0, vol * gSettings.sfxVol / 10.0f);
     ndspChnWaveBufAdd(0, &sfxWave);
 }
 
-static void setVolume(int ch, float vol);
 // Plays an effect on the next free effect channel (or cuts off the oldest one)
 static void playSfxAt(int id, float vol) {
     if (!audioReady || !fxData[id]) return;
@@ -3288,7 +3231,7 @@ static void defeatBoss(void) {
     for (int y = BOSS_Y0; y < BOSS_Y0 + BOSS_CELLS; y++)
         for (int x = BOSS_X0; x < BOSS_X0 + BOSS_CELLS; x++) { grid[y][x] = EMPTY; hp[y][x] = maxHp[y][x] = 0; }
     targetsLeft = 0;
-    playExplosion();
+    playExplosion(0.65f);                       // (a bit softer than a rebirth: the coins are heard over it)
     playSfx(SFX_SELL);
     if (baitBonus > 0)                                 setToast("BOSS DEFEATED! +$%s (Boss Bait +50%%)", moneyStr(bossPayout + baitBonus));
     else if (timed)                                    setToast("BOSS DEFEATED with %ds to spare! +$%s", left, moneyStr(bossPayout));
@@ -4595,7 +4538,7 @@ static void startRebirth(void) {
     if (coopBlockRebirth()) { roomPrompt = PROMPT_NONE; return; }   // co-op: both players must be ready
     roomPrompt = PROMPT_NONE;
     fxTimer = 1;
-    playExplosion();
+    playExplosion(1.0f);
     if (scene == SCENE_ROOM && gfx3dReady() && c3Room() == ROOM_REBIRTH) {   // 3D: you turn round to face the blast (its camera: room3d.c blastFilm)
         c3p.yaw = atan2f(c3p.x - R3_ORIGIN_X, c3p.z - (R3_ORIGIN_Z + R3_CIRCLE_Z));
         c3p.pitch = 0.22f;
@@ -7252,6 +7195,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             if (fxTimer >= 63) s += 0.10f * expf(-(fxTimer - 63) / 9.0f);
             c3Shake(s);
         }
+        if (fxTimer == REBIRTH_STAR_FRAME) playSfx(SFX_REBIRTH_STAR);
         if (fxTimer == FX_REBIRTH) doRebirth();  // the screen is fully black here
         if (fxTimer >= FX_END) fxTimer = 0;
         return;
