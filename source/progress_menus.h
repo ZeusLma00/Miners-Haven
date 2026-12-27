@@ -341,7 +341,7 @@ static void statsTick(u32 kDown, touchPosition t) {
     menuSel = pmClamp(menuSel, ORES_N);
     if (pmGridMove(&menuSel, ORES_N, OC_COLS, kDown)) playSfx(SFX_CURSOR);
     if (kDown & KEY_B) { menu = MENU_NONE; playSfx(SFX_TAB); }
-    else if ((kDown & KEY_X) && coopActive()) { setToast("Leave co-op first to reset your save"); playSfx(SFX_DENY); }
+    else if ((kDown & KEY_X) && coopActive()) { setToast(guestGame ? "Only the host can start this save over" : "Co-op saves: delete them on the title screen"); playSfx(SFX_DENY); }
     else if (kDown & KEY_X) { resetConfirm = true; playSfx(SFX_CURSOR); }    // asks first
     else if ((kDown & KEY_TOUCH) && t.px >= OC_X && t.py >= OC_Y) {
         int c = (t.px - OC_X) / OC_PW, k = (t.py - OC_Y) / OC_PH * OC_COLS + c;
@@ -719,7 +719,7 @@ static void drawModPick(void) {
         float ty = drawWrapped(x + 4, y + 73, MODCARD_W - 8, 0.36f, uiCol(UIC_TEXT), e);
         drawWrapped(x + 4, ty + 2, MODCARD_W - 8, 0.32f, uiCol(UIC_DIM), modBlurb(m));
         if (m == runMod) uiIcon(UI_IC_CHECK, x + MODCARD_W - 21, y + 5, 1, 1);         // the one you carry now
-        drawModPips(cx - 22, y + MODCARD_H - 12, modLevel[m], c);
+        drawModPips(cx - 17, y + MODCARD_H - 12, modUps(m), c);
     }
     uiSign(160, 0, "Choose a Gift", UI_IC_GIFT);
     uiButton(100, 196, 120, 34, "Take it", UI_KEY_A, UIB_ON);
