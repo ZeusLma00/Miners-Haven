@@ -2,6 +2,7 @@
 #include "trophy3d.h"
 #include "mesh3d.h"
 #include "vox3d.h"
+#include "tex3d.h"
 #include "c3parts.h"
 #include "wardrobe3d.h"
 #include "pets3d.h"
@@ -25,6 +26,8 @@ static const float SPOT[TROPHY_SLOTS][3] = {      // x, z, yaw (0 = facing north
     { 14.3f, 35.9f, FACE45 }, { 14.3f, 34.3f, FACE45 }, { 14.3f, 32.7f, FACE45 }, { 14.3f, 31.1f, FACE45 },
 };
 #define PED_H   (20 * TV)               // the top of the cushion
+#define SPIN    720                     // frames for one slow turn (12 s)
+#define BOB     240                     // ...and for one float up and down
 #define PED_R   0.40f                   // what you bump into
 
 bool trophy3dSolid(float x, float z) {
@@ -247,29 +250,18 @@ static void buildBoss(int world) {
     finish();
 }
 
-// ---- the world keys: keyart.c's models, bow up, their tip in a little socket of the world's own metal ----
+// ---- the world keys: keyart.c's models, floating bow up ----
+#define KEY_Y0 4                        // where its tip is in the grid
 #define KEY_V (TV * 0.79f)              // one voxel of a key: they're finer than the other trophies
 static void buildKey(int world) {
-    static const unsigned char SOCK[5][2][3] = {   // the socket: metal, its lit edge
-        { { 214, 158, 54 }, { 255, 222, 120 } }, { { 78, 58, 64 }, { 255, 122, 40 } }, { { 128, 190, 236 }, { 244, 250, 255 } },
-        { { 108, 74, 50 }, { 128, 196, 84 } }, { { 70, 58, 160 }, { 255, 216, 116 } },
-    };
     int w = world < 0 || world > 4 ? 0 : world;
     begin(KA_W, KA_H, KA_D);
     const VoxCol* p = keyArtBuild(w, true);
     for (int i = 1; i < KA_PAL; i++) col(p[i].r, p[i].g, p[i].b, p[i].glow);   // (all of them, in order: a color keeps its number)
-    int m = col(SOCK[w][0][0], SOCK[w][0][1], SOCK[w][0][2], 0), hi = col(SOCK[w][1][0], SOCK[w][1][1], SOCK[w][1][2], w == 1);
-    int base = col(74, 56, 48, 0), baseHi = col(110, 84, 66, 0);
-    voxBox(5, 0, 1, 21, 1, 13, base); voxBox(5, 1, 1, 21, 2, 13, baseHi); voxBox(6, 1, 0, 20, 2, 14, baseHi);
-    voxBox(8, 2, 3, 18, 3, 11, m); voxBox(9, 3, 4, 17, 4, 10, hi);
-    for (int k = 0; k < 4; k++) {                                              // four claws hold it upright
-        int x = k & 1 ? 16 : 9, z = k & 2 ? 9 : 4;
-        voxBox(x, 4, z, x + 1, 6, z + 1, m); voxSet(k & 1 ? 15 : 10, 6, k & 2 ? 8 : 5, hi);
-    }
     finish();
 }
 
-// ---- Drip fish: the very fish you caught (fishart.c's model), mounted on a shield with its shades and chain ----
+// ---- Drip fish: the very fish you caught (fishart.c's model), mounted on a floating shield with its shades and chain ----
 static void buildFish(int idx) {
     enum { OX = 0, OY = 6, FRONT = 11 };                                       // where the fish sits; the shield's face
     unsigned char* g = (unsigned char*)malloc(FA_W * FA_H * FA_D);
@@ -301,8 +293,14 @@ static void buildFish(int idx) {
         if (rim) voxSet(x, y, FRONT - 1, woodHi);
         else if (in) voxSet(x, y, FRONT - 1, gold);
         else if ((y + (x > 18)) % 6 == 0) voxSet(x, y, FRONT, woodDk);         // plank seams
+        // the back, for when it has turned away: its own bead and planks, and a gold star
+        float sx = x + 0.5f - 18, sy = y + 0.5f - 17, e = sqrtf(sx * sx + sy * sy), a = atan2f(sx, sy) * 0.7957747f;
+        a = fabsf(a - floorf(a + 0.5f)) * 2;                                   // 0 on one of its five points, 1 between two
+        if (rim) voxSet(x, y, FRONT + 3, woodHi);
+        else if (in) voxSet(x, y, FRONT + 3, gold);
+        else if (e < 8.5f / (1 + a * 1.5f)) voxSet(x, y, FRONT + 3, e < 5.0f / (1 + a * 1.5f) ? goldHi : gold);
+        else if ((y + (x > 18)) % 6 == 0) voxSet(x, y, FRONT + 2, woodDk);
     }
-    voxBox(13, 0, 7, 23, 3, 16, woodDk); voxBox(13, 2, 7, 23, 3, 16, woodHi);  // its foot
     voxBox(13, 4, FRONT - 2, 23, 7, FRONT, gold); voxBox(13, 6, FRONT - 2, 23, 7, FRONT - 1, goldHi); voxBox(15, 5, FRONT - 3, 21, 6, FRONT - 2, woodDk);   // name plate
     // the fish: the half on your side stands out from the shield (a ray is seen from above)
     for (int y = 0; y < FA_H; y++) for (int z = 0; z < FA_D; z++) for (int x = 0; x < FA_W; x++) {
@@ -371,9 +369,9 @@ static void buildTool(int tool) {
 // ===================================================================
 //  What's on the pedestals
 // ===================================================================
-// Each trophy's quads are placed in the world once, at the detail its distance calls for (wq), and
-// drawn from there: no transforms every frame. Only the one the menu is on turns, so it's redone.
-static struct { Trophy t; TModel m; bool ready; VoxWQ* wq; int wqN, wqLv, wqCap; float yaw; } slot[TROPHY_SLOTS];
+// Each trophy's quads are placed once, at the detail its distance calls for (wq), round its own middle;
+// drawing them floats and turns the lot (voxDrawSpin). from = the frame it began to turn, facing you.
+static struct { Trophy t; TModel m; bool ready, turning; int wait, from; VoxWQ* wq; int wqN, wqLv, wqCap; } slot[TROPHY_SLOTS];
 static int focus = -1;
 static bool init;
 
@@ -385,6 +383,8 @@ void trophy3dSet(int i, const Trophy* t) {
     slot[i].wq = NULL; slot[i].wqN = slot[i].wqCap = 0; slot[i].wqLv = -1;
     memset(&slot[i].m, 0, sizeof slot[i].m);
     slot[i].t = *t;
+    slot[i].wait = 0;
+    slot[i].turning = false;
     slot[i].ready = false;                                                     // meshed the next time it's looked at
 }
 void trophy3dFocus(int i) { focus = i; }
@@ -401,31 +401,40 @@ static void buildSlot(int i) {
     } else if (t->kind == TROPHY_BOSS) buildBoss(t->idx);
     else if (t->kind == TROPHY_KEY)    buildKey(t->idx);
     else                               buildFish(t->idx);
-    keep();
+    if (!keep()) { slot[i].ready = false; slot[i].wait = 60; }                 // no memory for it: tried again in a second
 }
 
 // ===================================================================
 //  Drawing
 // ===================================================================
-void trophy3dBuildStatic(void) {
+void trophy3dPlaceAll(void) {
     if (!pedBuilt) buildPedestal();
     if (!pedBuilt) return;
-    static const float NOEYE[3] = { 0, 0, 0 };                                 // (a bake is seen from every side)
-    voxFrame(NOEYE);
-    voxSetBatch(TEX_VOXW);
+    int lo = c3Detail == C3_DETAIL_LOW ? 1 : 0;                                // only Low swaps in the simpler copy
+    VoxWQ* q = (VoxWQ*)malloc(sizeof(VoxWQ) * (ped.n[lo] ? ped.n[lo] : 1));
+    if (!q) return;
+    float u0, v0, u1, v1, uv[4][2], c[4][3];
+    tex3dMiscUV(MT_WHITE, &u0, &v0, &u1, &v1);
+    for (int k = 0; k < 4; k++) { uv[k][0] = (u0 + u1) * 0.5f; uv[k][1] = (v0 + v1) * 0.5f; }
     for (int i = 0; i < TROPHY_SLOTS; i++) {
+        const float x = SPOT[i][0], z = SPOT[i][1], r = 0.62f;                 // (24 voxels wide, turned 45 degrees)
+        const float box[6] = { x - r, 0, z - r, x + r, 0.8f, z + r };
+        if (!meshModel(box, 17.0f)) break;
         VoxXf xf; voxXfIdent(&xf);
-        voxXfTrans(&xf, SPOT[i][0], 0, SPOT[i][1]); voxXfRotY(&xf, SPOT[i][2]); voxXfScale(&xf, TV);
-        float light[3];
-        c3pLight(SPOT[i][0], 0.4f, SPOT[i][1], 1.0f, light);
-        int lo = c3Detail == C3_DETAIL_LOW ? 1 : 0;                            // only Low swaps in the simpler copy
-        voxDraw(&ped.mesh, ped.q[lo], ped.q[lo] + ped.n[lo], &xf, ped.pal, light);
+        voxXfTrans(&xf, x, 0, z); voxXfRotY(&xf, SPOT[i][2]); voxXfScale(&xf, TV);
+        int n = voxBakeWorld(&ped.mesh, ped.q[lo], ped.q[lo] + ped.n[lo], &xf, q);
+        for (int k = 0; k < n; k++) {
+            const VoxCol* pc = &ped.pal[q[k].col];
+            float s = q[k].shade / 255.0f;
+            for (int j = 0; j < 4; j++) { c[j][0] = pc->r * s; c[j][1] = pc->g * s; c[j][2] = pc->b * s; }
+            meshModelQuad(MESH_MK_LIT, MESH_MW_ALWAYS, q[k].p, uv, c, q[k].n);
+        }
     }
-    voxSetBatch(TEX_MISC);
+    free(q);
 }
 
-// Puts slot i's quads of detail lv (0 full .. 2) in the world, turned to yaw
-static void place(int i, int lv, float yaw) {
+// Lays out slot i's quads of detail lv (0 full .. 2) round (0, 0, 0): its lowest point just over y = 0, its front to -z
+static void place(int i, int lv) {
     const Trophy* t = &slot[i].t;
     const TModel* m = &slot[i].m;
     bool pet = t->kind == TROPHY_PET;
@@ -436,14 +445,14 @@ static void place(int i, int lv, float yaw) {
         slot[i].wqCap = slot[i].wq ? need : 0;
     }
     slot[i].wqN = 0; slot[i].wqLv = lv;
-    if (!slot[i].wq) return;                                                   // no memory for it: not drawn at this distance
-    const float x = SPOT[i][0], z = SPOT[i][1];
-    if (pet) { slot[i].wqN = pets3dStatueBake(t->idx, lv > 0, x, PED_H, z, yaw, slot[i].wq); return; }
+    if (!slot[i].wq) { slot[i].wqLv = -1; return; }                            // no memory for it: tried again next frame
+    if (pet) { slot[i].wqN = pets3dStatueBake(t->idx, lv > 0, 0, 0, 0, 0, slot[i].wq); return; }
     VoxXf xf; voxXfIdent(&xf);
-    if (m->turned) {                                                           // a tool: its side to you, head up, standing on its handle
-        voxXfTrans(&xf, x, PED_H + m->up * TV * 1.15f, z); voxXfRotY(&xf, yaw + (float)M_PI * 0.5f); voxXfRotX(&xf, (float)M_PI * 0.5f); voxXfScale(&xf, TV * 1.15f); voxXfTrans(&xf, 0, m->side, 0);
+    if (m->turned) {                                                           // a tool: its side to you, head up
+        voxXfTrans(&xf, 0, m->up * TV * 1.15f, 0); voxXfRotY(&xf, (float)M_PI * 0.5f); voxXfRotX(&xf, (float)M_PI * 0.5f); voxXfScale(&xf, TV * 1.15f); voxXfTrans(&xf, 0, m->side, 0);
     } else {
-        voxXfTrans(&xf, x, PED_H, z); voxXfRotY(&xf, yaw); voxXfScale(&xf, t->kind == TROPHY_KEY ? KEY_V : TV);
+        float v = t->kind == TROPHY_KEY ? KEY_V : TV;
+        voxXfTrans(&xf, 0, t->kind == TROPHY_KEY ? -KEY_Y0 * v : t->kind == TROPHY_DRIP ? -3 * v : 0, 0); voxXfScale(&xf, v);   // (a key's tip and the shield's foot start a little up their grid)
     }
     slot[i].wqN = voxBakeWorld(&m->mesh, m->q[lv], m->q[lv] + m->n[lv], &xf, slot[i].wq);
 }
@@ -451,6 +460,20 @@ static void place(int i, int lv, float yaw) {
 static void spark(float x, float y, float z, float h, float r, float g, float b) {
     float c[3] = { x, y, z }, rgb[3] = { r, g, b };
     if (h > 0.004f && meshBoxView(x - h, y - h, z - h, x + h, y + h, z + h)) voxGlowCube(c, h, rgb);
+}
+
+// The soft light under a trophy: its color, and a round pool of it on the cushion
+static const float* glowOf(const Trophy* t) {
+    static const float WORLD[5][3] = { { 1.00f, 0.74f, 0.26f }, { 1.00f, 0.36f, 0.16f }, { 0.36f, 0.80f, 1.00f }, { 0.36f, 1.00f, 0.56f }, { 0.66f, 0.48f, 1.00f } };
+    static const float FISH[3] = { 0.30f, 0.86f, 1.00f }, TOOL[3] = { 0.62f, 0.84f, 1.00f }, PET[3] = { 1.00f, 0.80f, 0.34f };
+    if (t->kind == TROPHY_BOSS || t->kind == TROPHY_KEY) return WORLD[t->idx < 0 || t->idx > 4 ? 0 : t->idx];
+    return t->kind == TROPHY_DRIP ? FISH : t->kind == TROPHY_TOOL ? TOOL : PET;
+}
+static void underglow(float x, float z, const float rgb[3], float k) {
+    const float h = 0.46f, y = PED_H + 0.012f;
+    const float p[4][3] = { { x - h, y, z - h }, { x + h, y, z - h }, { x + h, y, z + h }, { x - h, y, z + h } }, c[3] = { rgb[0] * k, rgb[1] * k, rgb[2] * k };
+    static const float uv[4][2] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
+    meshQuad(TEX_GLOW, p, uv, c);
 }
 
 void trophy3dBuild(const C3State* s, const float eye[3]) {
@@ -472,45 +495,55 @@ void trophy3dBuild(const C3State* s, const float eye[3]) {
             }
         }
         if (t->kind == TROPHY_NONE) continue;
-        if (!meshBoxView(x - 0.75f, PED_H - 0.05f, z - 0.75f, x + 0.75f, PED_H + 1.5f, z + 0.75f)) continue;
-        if (!slot[i].ready) { if (!budget) continue; budget--; buildSlot(i); voxSetBatch(TEX_VOXW); }
+        if (!meshBoxView(x - 0.75f, PED_H - 0.05f, z - 0.75f, x + 0.75f, PED_H + 1.7f, z + 0.75f)) continue;
+        if (!slot[i].ready) {
+            if (slot[i].wait > 0) { slot[i].wait--; continue; }
+            if (!budget) continue;
+            budget--; buildSlot(i); voxSetBatch(TEX_VOXW);
+            if (!slot[i].ready) continue;
+        }
         float dx = x - eye[0], dz = z - eye[2], d = sqrtf(dx * dx + dz * dz);
-        float yaw = SPOT[i][2] + (foc ? 0.55f * sinf(T * 0.018f) : 0), light[3];
+        if (!slot[i].turning) { slot[i].turning = true; slot[i].from = s->frame; }
+        float wave = sinf(((s->frame + i * 90) % BOB) * (6.2831853f / BOB)), light[3];   // (each at its own height, so the rows ripple)
+        const float base = PED_H + 0.17f + 0.035f * wave;                       // where its lowest point floats
+        const float* gl = glowOf(t);
+        VoxSpin sp = { { x, base, z }, SPOT[i][2] + ((s->frame - slot[i].from) % SPIN) * (6.2831853f / SPIN), { gl[0] * 0.9f, gl[1] * 0.9f, gl[2] * 0.9f }, 0.6f };
+        underglow(x, z, gl, 0.85f - 0.12f * wave);                             // (brighter as it comes down)
         c3pLight(x, PED_H + 0.5f, z, 1.0f, light);
         for (int q = 0; q < 3; q++) light[q] = light[q] * 0.92f + 0.10f;       // a touch of shine on what's on show
         float k = c3Detail == C3_DETAIL_HIGH ? 1.0f : c3Detail == C3_DETAIL_MED ? 0.65f : 0.4f;
         float full = foc ? 9.0f : t->kind == TROPHY_PET || t->kind == TROPHY_TOOL ? 2.7f : 4.2f;   // (those two are the big models)
         int lv = c3Detail != C3_DETAIL_LOW ? 0 : d > 13.0f * k ? 2 : d > full * k ? 1 : 0;   // only Low swaps in simpler copies
         if (t->kind == TROPHY_KEY && c3Detail != C3_DETAIL_LOW) lv = d > 15.0f ? 2 : d > 7.5f ? 1 : 0;   // (the keys are finer: from there one of their voxels is smaller than a pixel)
-        if (lv != slot[i].wqLv || slot[i].yaw != yaw) { place(i, lv, yaw); slot[i].yaw = yaw; }
+        if (lv != slot[i].wqLv) place(i, lv);
         voxTownBatch(slot[i].wqN + 60);                                        // (a weather event can fill the town's batch)
-        voxDrawWorld(slot[i].wq, slot[i].wqN, slot[i].m.pal, light);
+        voxDrawSpin(slot[i].wq, slot[i].wqN, slot[i].m.pal, light, &sp);
         voxTownBatch(60);                                                      // the sparks
         if (d > 9.0f * k) continue;
         // small touches that move
         if (t->kind == TROPHY_BOSS && t->idx == 1) for (int q = 0; q < 4; q++) {
             float a = fmodf(T + q * 17, 68) / 68;
-            spark(x + 0.16f * sinf(a * 6 + q * 2), PED_H + 0.95f + a * 0.6f, z + 0.16f * cosf(a * 5 + q), 0.018f * (1.1f - a), 1.4f, 0.5f + 0.6f * (1 - a), 0.15f);
+            spark(x + 0.16f * sinf(a * 6 + q * 2), base + 0.95f + a * 0.6f, z + 0.16f * cosf(a * 5 + q), 0.018f * (1.1f - a), 1.4f, 0.5f + 0.6f * (1 - a), 0.15f);
         }
         else if (t->kind == TROPHY_BOSS && t->idx == 3) for (int q = 0; q < 4; q++) {
             float a = fmodf(T + q * 35, 140) / 140;
-            spark(x + 0.35f * sinf(a * 4 + q * 1.6f), PED_H + 0.7f + a * 0.7f, z + 0.35f * cosf(a * 4 + q * 1.6f), 0.016f * sinf(a * 3.14159f), 0.6f, 1.4f, 0.9f);
+            spark(x + 0.35f * sinf(a * 4 + q * 1.6f), base + 0.7f + a * 0.7f, z + 0.35f * cosf(a * 4 + q * 1.6f), 0.016f * sinf(a * 3.14159f), 0.6f, 1.4f, 0.9f);
         }
         else if (t->kind == TROPHY_BOSS && t->idx == 4) for (int q = 0; q < 8; q++) {   // a tilted ring of stars going round it
             float a = T * 0.02f + q * 0.7854f;
-            spark(x + 0.62f * cosf(a), PED_H + 0.48f + 0.14f * sinf(a + 0.6f), z + 0.62f * sinf(a), q & 1 ? 0.014f : 0.024f, 1.3f, 1.2f, q & 1 ? 1.5f : 0.7f);
+            spark(x + 0.62f * cosf(a), base + 0.48f + 0.14f * sinf(a + 0.6f), z + 0.62f * sinf(a), q & 1 ? 0.014f : 0.024f, 1.3f, 1.2f, q & 1 ? 1.5f : 0.7f);
         }
         else if (t->kind == TROPHY_KEY && t->idx == 1) for (int q = 0; q < 4; q++) {   // embers off the ruby's flames
             float a = fmodf(T + q * 19, 76) / 76;
-            spark(x + 0.20f * sinf(a * 5 + q * 1.7f), PED_H + 38 * KEY_V + a * 0.45f, z + 0.12f * cosf(a * 5 + q), 0.014f * (1.1f - a), 1.4f, 0.5f + 0.6f * (1 - a), 0.15f);
+            spark(x + 0.20f * sinf(a * 5 + q * 1.7f), base + (38 - KEY_Y0) * KEY_V + a * 0.45f, z + 0.12f * cosf(a * 5 + q), 0.014f * (1.1f - a), 1.4f, 0.5f + 0.6f * (1 - a), 0.15f);
         }
         else if (t->kind == TROPHY_KEY && t->idx == 3) for (int q = 0; q < 4; q++) {   // spores sinking from the cap
             float a = fmodf(T + q * 40, 160) / 160;
-            spark(x + 0.32f * sinf(a * 3 + q * 1.6f), PED_H + 38 * KEY_V - a * 0.7f, z + 0.30f * cosf(a * 3 + q * 1.6f), 0.013f * sinf(a * 3.14159f), 0.8f, 1.4f, 0.6f);
+            spark(x + 0.32f * sinf(a * 3 + q * 1.6f), base + (38 - KEY_Y0) * KEY_V - a * 0.7f, z + 0.30f * cosf(a * 3 + q * 1.6f), 0.013f * sinf(a * 3.14159f), 0.8f, 1.4f, 0.6f);
         }
         else if (t->kind == TROPHY_KEY && t->idx == 4) for (int q = 0; q < 5; q++) {   // little stars following the planet round
             float a = T * 0.025f + q * 1.2566f;
-            spark(x + 0.44f * cosf(a), PED_H + (35 + 3 * sinf(a + 0.8f)) * KEY_V, z + 0.44f * sinf(a), q & 1 ? 0.010f : 0.017f, 1.3f, 1.2f, q & 1 ? 1.5f : 0.7f);
+            spark(x + 0.44f * cosf(a), base + (35 - KEY_Y0 + 3 * sinf(a + 0.8f)) * KEY_V, z + 0.44f * sinf(a), q & 1 ? 0.010f : 0.017f, 1.3f, 1.2f, q & 1 ? 1.5f : 0.7f);
         }
         else if (t->kind != TROPHY_BOSS || t->idx == 0 || t->idx == 2) {       // metal and ice catch the light now and then
             int p = (s->frame + i * 53) % 150;
@@ -518,8 +551,8 @@ void trophy3dBuild(const C3State* s, const float eye[3]) {
                 float b = sinf(p / 24.0f * 3.14159f), a = SPOT[i][2];
                 float o = ((i * 37 + (s->frame + i * 53) / 150 * 29) % 40 - 20) * 0.012f, up = 0.35f + ((i * 17 + (s->frame + i * 53) / 150 * 13) % 30) * 0.018f;
                 float px = x - sinf(a) * 0.3f + cosf(a) * o, pz = z - cosf(a) * 0.3f - sinf(a) * o;
-                spark(px, PED_H + up, pz, 0.016f * b, 1.5f, 1.45f, 1.2f);
-                spark(px, PED_H + up + 0.035f * b, pz, 0.008f * b, 1.5f, 1.45f, 1.2f); spark(px, PED_H + up - 0.035f * b, pz, 0.008f * b, 1.5f, 1.45f, 1.2f);
+                spark(px, base + up, pz, 0.016f * b, 1.5f, 1.45f, 1.2f);
+                spark(px, base + up + 0.035f * b, pz, 0.008f * b, 1.5f, 1.45f, 1.2f); spark(px, base + up - 0.035f * b, pz, 0.008f * b, 1.5f, 1.45f, 1.2f);
             }
         }
     }

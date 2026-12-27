@@ -2,7 +2,7 @@
 // cave3d.c's (player, partner, pets) with world3d_preview's software rasterizer.
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/room3d_preview.c $S/room3d.c $S/room3d_tex.c 
 //     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c $S/plaza3d.c $S/plaza3d_tex.c $S/plaza3d_rim.c 
-//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c (+ the 3D part files) -lm -o room3d_preview
+//     $S/scenery.c $S/worldsky.c $S/skythings.c $S/skyart_*.c $S/riverside.c $S/blockart.c $S/blockart_data.c (+ the 3D part files) -lm -lz -o room3d_preview
 //   ./room3d_preview outdir
 #include "room3d.h"
 #include "rebmods.h"
@@ -165,8 +165,10 @@ static void setCamera(const C3Camera* cam) {
 
 static void drawB(Batch3* b, const Tex* t, bool blend) {
     for (int q = 0; q + 3 < b->n; q += 4) {
-        const Vtx3* t0[3] = { &b->v[q], &b->v[q + 1], &b->v[q + 2] };
-        const Vtx3* t1[3] = { &b->v[q], &b->v[q + 2], &b->v[q + 3] };
+        Vtx3 w[4];                                        // (room -> world coordinates)
+        for (int k = 0; k < 4; k++) { w[k] = b->v[q + k]; w[k].x += R3_ORIGIN_X; w[k].z += R3_ORIGIN_Z; }
+        const Vtx3* t0[3] = { &w[0], &w[1], &w[2] };
+        const Vtx3* t1[3] = { &w[0], &w[2], &w[3] };
         drawTri(t0, t, blend);
         drawTri(t1, t, blend);
     }

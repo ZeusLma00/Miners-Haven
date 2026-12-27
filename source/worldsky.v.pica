@@ -1,0 +1,69 @@
+; Miner's Haven 3D: vertex shader for the sky's pictures: stars, sun, clouds, mountains, the Celestial World's galaxy (worldsky_gpu.c)
+;   v0 = position, v1 = texcoord, v2 = color and one more number (bytes, see worldsky.h SkyVtx)
+;   out color = v2 x tint; one part of v2 is where it is in its twinkling (stars) or dimming (galaxy, lights on the mountains)
+
+; Uniforms
+.fvec projection[4], modelView[4]
+.fvec tint                ; what v2 is multiplied with (after bytes became 0..1)
+.fvec twink               ; x = time (0..1), y = how much of the light comes and goes, w = the stars' alpha (0 for the rest)
+.fvec phase               ; which part of v2 is where in that time: the stars' w, the others' x...
+.fvec white               ; ...whose color is then white (0, 0, 0 for the rest)
+
+; Constants
+.constf myconst(0.0, 1.0, 3.0, 0.00392156862)
+.alias  ones   myconst.yyyy
+.alias  threes myconst.zzzz
+.alias  bytes  myconst.wwww
+
+; Outputs
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+; Inputs
+.alias inpos v0
+.alias intex v1
+.alias inclr v2
+
+.proc main
+	mov r0.xyz, inpos
+	mov r0.w,   ones
+
+	; r1 = modelView * r0, outpos = projection * r1
+	dp4 r1.x, modelView[0], r0
+	dp4 r1.y, modelView[1], r0
+	dp4 r1.z, modelView[2], r0
+	mov r1.w, ones
+	dp4 outpos.x, projection[0], r1
+	dp4 outpos.y, projection[1], r1
+	dp4 outpos.z, projection[2], r1
+	dp4 outpos.w, projection[3], r1
+
+	mov outtc0, intex
+
+	mul r3, bytes, inclr
+
+	; t = |2 x fraction(time + where) - 1|, then light = 1 - amount x smooth(t)
+	dp4 r4.x, phase, r3
+	add r4.x, twink.xxxx, r4.xxxx
+	max r3.xyz, white, r3
+	flr r5.x, r4.xxxx
+	add r4.x, r4.xxxx, -r5.xxxx
+	add r4.x, r4.xxxx, r4.xxxx
+	add r4.x, -ones, r4.xxxx
+	max r4.x, r4.xxxx, -r4.xxxx
+	add r5.x, r4.xxxx, r4.xxxx
+	add r5.x, threes, -r5.xxxx
+	mul r4.x, r4.xxxx, r4.xxxx
+	mul r4.x, r4.xxxx, r5.xxxx
+	mul r4.x, twink.yyyy, r4.xxxx
+	add r4.x, ones, -r4.xxxx
+
+	mul r5, tint, r3
+	mul r5.xyz, r4.xxxx, r5
+	mul r6.x, twink.wwww, r4.xxxx
+	add r5.w, r6.xxxx, r5.wwww
+	mov outclr, r5
+
+	end
+.end

@@ -1,0 +1,117 @@
+; Miner's Haven 3D: vertex shader for what's in the air of every world (worldsky_gpu.c, worldsky.h SkyDust)
+; The motes never change in memory: this puts each one where it is now, in a box that wraps round the camera,
+; makes it shine and fade, and turns its quad to face you.
+;   v0 = where in the box (0..1), v1 = texcoord, v2 = corner x, corner y (128 = the middle), a random number, color mix
+
+; Uniforms
+.fvec projection[4], modelView[4]     ; modelView: the camera's turn only, the box is measured from the camera
+.fvec boxOff              ; added to v0; w = time (0..1)
+.fvec boxSize             ; w = how far a mote sways
+.fvec boxOrg              ; the box's corner from the camera; w = a mote's size
+.fvec fade                ; x = 1 / far^2, y = 1 / near^2, z = none beyond this z, w = how much of its light comes and goes
+.fvec colA, colB          ; color = colA + mix x colB
+
+; Constants
+.constf myconst(0.0, 1.0, 3.0, 0.00392156862)
+.constf more(0.5, 8.0, 6.0, 0.0078740157)       ; w = 1 / 127
+.constf shine(0.0, 0.0, -128.0, 0.0)
+.constf phase(0.0, 0.25, 0.5, 0.0)
+.alias  zeros  myconst.xxxx
+.alias  ones   myconst.yyyy
+.alias  threes myconst.zzzz
+.alias  bytes  myconst.wwww
+
+; Outputs
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+; Inputs
+.alias inpos v0
+.alias intex v1
+.alias inclr v2
+
+.proc main
+	; r0 = fraction(v0 + boxOff): where in the box now
+	add r0.xyz, boxOff, inpos
+	flr r1.xyz, r0
+	add r0.xyz, r0, -r1
+
+	; r2.z = random number, r2.w = color mix
+	mul r2, bytes, inclr
+
+	; r3 = three slow waves (0..1), smooth(|2 x fraction(random + time + phase) - 1|)
+	add r3.xyz, boxOff.wwww, r2.zzzz
+	add r3.xyz, phase, r3
+	flr r1.xyz, r3
+	add r3.xyz, r3, -r1
+	add r3.xyz, r3, r3
+	add r3.xyz, -ones, r3
+	max r3.xyz, r3, -r3
+	add r1.xyz, r3, r3
+	add r1.xyz, threes, -r1
+	mul r3.xyz, r3, r3
+	mul r3.xyz, r3, r1
+
+	; r4 = from the camera: box corner + place in the box + sway (x and z)
+	mul r4.xyz, boxSize, r0
+	add r4.xyz, boxOrg, r4
+	add r5.xyz, -more.xxxx, r3
+	mul r5.xyz, boxSize.wwww, r5
+	mov r5.y, zeros
+	add r4.xyz, r4, r5
+
+	; r6.x = how much it shows: far away, right at the lens, box floor and ceiling, the cliff, its own twinkling
+	mul r6.xyz, r4, r4
+	add r6.x, r6.xxxx, r6.zzzz
+	add r6.y, r6.xxxx, r6.yyyy
+	mul r6.x, fade.xxxx, r6.xxxx
+	add r6.x, ones, -r6.xxxx
+	add r6.x, r6.xxxx, r6.xxxx
+	max r6.x, zeros, r6.xxxx
+	min r6.x, ones, r6.xxxx
+	mul r6.y, fade.yyyy, r6.yyyy
+	min r6.y, ones, r6.yyyy
+	mul r6.x, r6.xxxx, r6.yyyy
+	add r7.x, ones, -r0.yyyy
+	mul r7.x, r7.xxxx, r0.yyyy
+	mul r7.x, more.yyyy, r7.xxxx
+	min r7.x, ones, r7.xxxx
+	mul r6.x, r6.xxxx, r7.xxxx
+	add r7.x, -fade.zzzz, r4.zzzz
+	max r7.x, zeros, r7.xxxx
+	min r7.x, ones, r7.xxxx
+	mul r6.x, r6.xxxx, r7.xxxx
+	add r7.x, ones, -r3.yyyy
+	mul r7.x, fade.wwww, r7.xxxx
+	add r7.x, ones, -r7.xxxx
+	mul r6.x, r6.xxxx, r7.xxxx
+
+	; r7.x = its size: none at all when it doesn't show
+	mul r7.x, more.zzzz, r6.xxxx
+	min r7.x, ones, r7.xxxx
+	mul r7.x, boxOrg.wwww, r7.xxxx
+
+	; to the camera's view, then the corner straight across it
+	dp3 r1.x, modelView[0], r4
+	dp3 r1.y, modelView[1], r4
+	dp3 r1.z, modelView[2], r4
+	mov r1.w, ones
+	add r5.xy, shine.zzzz, inclr
+	mul r5.xy, more.wwww, r5
+	mul r5.xy, r7.xxxx, r5
+	add r1.xy, r1, r5
+	dp4 outpos.x, projection[0], r1
+	dp4 outpos.y, projection[1], r1
+	dp4 outpos.z, projection[2], r1
+	dp4 outpos.w, projection[3], r1
+
+	mov outtc0, intex
+	mul r5.xyz, colB, r2.wwww
+	add r5.xyz, colA, r5
+	mul r5.xyz, r6.xxxx, r5
+	mov r5.w, r6.xxxx
+	mov outclr, r5
+
+	end
+.end

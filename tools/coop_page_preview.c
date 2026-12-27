@@ -73,6 +73,8 @@ void netPump(void) {}
 bool netSend(u8 type, const void* data, u16 len, bool reliable) { (void)type; (void)data; (void)len; (void)reliable; return true; }
 void netKick(u8 id) { (void)id; }
 void netGrace(u8 id, int frames) { (void)id; (void)frames; }
+void netSetSkip(NetSkip f) { (void)f; }
+bool netAllReceived(void) { return true; }
 const char* mhcFishName(int s, bool d) { (void)s; (void)d; return "Fish"; }
 NetState netState(void) { return NET_CONNECTED; }
 bool netIsHost(void) { return host; }
@@ -110,9 +112,12 @@ const char* mhcCaveName(int c) { (void)c; return "Haven"; }
 int  mhcFloor(void) { return 23; }
 int  mhcRebirths(void) { return 1; }
 void mhcToast(const char* t) { printf("toast: %s\n", t); }
+void mhcChatNote(const char* name, u32 color, const char* text) { (void)color; printf("chat card: %s: %s\n", name, text); }
 void mhcSfx(int which) { (void)which; }
 void mhcSaveSoon(void) {}
 u8   mhcCartState(void) { return 0; }
+u8   mhcCartSpot(void) { return 0; }
+void mhcCartHeard(u8 spot) { (void)spot; }
 void mhcBossClockGet(u8* on, u16* left, u16* backFloor) { *on = 0; *left = 0; *backFloor = 0; }
 void mhcBossSync(bool on, int left, int backFloor) { (void)on; (void)left; (void)backFloor; }
 void mhcBossClockStart(void) {}

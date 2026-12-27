@@ -8,6 +8,7 @@
 #include "deco3d.h"
 #include "plaza3d.h"
 #include "entrance3d.h"
+#include "petcorner3d.h"
 #include "actors3d.h"
 #include "portals3d.h"
 #include "cart3d.h"
@@ -15,6 +16,7 @@
 #include "boards3d.h"
 #include "wall3d.h"
 #include "amb3d.h"
+#include "scenery.h"         // worldSkyOn
 #include "wx3d.h"
 #include "trophy3d.h"
 #include <math.h>
@@ -93,6 +95,7 @@ static bool inBossVox(const C3State* s, int x, int z) {
 static bool vox(const C3State* s, int x, int y, int z) {
     if (x < 0 || x >= CHUNK_W || y < 0 || y >= CHUNK_H || z < 0 || z >= curD(s)) return false;
     if (inBossVox(s, x, z)) return true;
+    if (!s->grid) return false;                    // (nothing filled in yet)
     int row = c3Row(y, z);
     return s->grid[row * C3_COLS + x] != 0;
 }
@@ -272,8 +275,8 @@ static void matePushOut(const C3State* s) {
         if (!t->on || t->riding) continue;
         float dx = c3p.x - t->x, dz = c3p.z - t->z, d = sqrtf(dx * dx + dz * dz);
         if (d >= MATE_GAP) continue;
+        float push = fminf(0.04f, MATE_GAP - d);
         if (d < 0.01f) { float a = 1.3f + 2.1f * m; dx = cosf(a); dz = sinf(a); d = 1.0f; }   // right on top: pick a side
-        float push = fminf(0.04f, MATE_GAP - (d < 0.01f ? 0 : d));
         float nx = c3p.x + dx / d * push, nz = c3p.z + dz / d * push;
         const float r = 0.28f;
         (void)r;
@@ -455,14 +458,14 @@ float c3FloorAt(const C3State* s, float z) {
     return (float)(s->minFloor + k) + clampf(d / (float)lenAt(s, k), 0.0f, 0.99f);
 }
 float c3DistToTown(void) { return c3p.z < 0 ? -c3p.z : 0.0f; }
-// The Mine Cart (cart3d.c): stand on its rails, or next to where it waits at
-// the dig face. One cart, so not while your co-op partner
+// The Mine Cart (cart3d.c): stand on its rails, or next to where it is
+// parked (the dig or town). One cart, so not while your co-op partner
 // rides it. Everyone can ride (the Shop upgrade is only the auto-sell).
 bool c3CanRide(const C3State* s) {
     if (c3p.riding || s->room != ROOM_NONE || s->partnerRiding) return false;
     float hz = cart3dHomeZ(s);
     bool onRails = fabsf(c3p.x - CART3D_X) < 1.0f && c3p.z > hz - 1.0f && c3p.z < CART3D_RAIL_END;
-    float dx = c3p.x - CART3D_X, dz = c3p.z - hz;
+    float dx = c3p.x - CART3D_X, dz = c3p.z - cart3dParkZ(s);
     return onRails || dx * dx + dz * dz < 2.5f * 2.5f;
 }
 
@@ -691,14 +694,16 @@ void c3Camera(const C3State* s, C3Camera* cam) {
     cam->eye[0] = eye[0] - f[0] * c3p.camDist;
     cam->eye[1] = eye[1] - f[1] * c3p.camDist + CAM_UP * k;
     cam->eye[2] = eye[2] - f[2] * c3p.camDist;
+    cam->yaw = c3p.yaw;
+    cam->pitch = c3p.pitch;
+    const C3Room* rm = roomOf(s);
+    cam->filming = rm && rm->film && rm->film(s, cam->eye, &cam->yaw, &cam->pitch);
     if (shakeAmt > 0.001f) {
         unsigned h = hash32((unsigned)s->frame * 7u + 1);
         cam->eye[0] += (hashf(h) - 0.5f) * shakeAmt;
         cam->eye[1] += (hashf(h + 3) - 0.5f) * shakeAmt;
         shakeAmt *= 0.82f;
     }
-    cam->yaw = c3p.yaw;
-    cam->pitch = c3p.pitch;
     lastEye[0] = cam->eye[0]; lastEye[1] = cam->eye[1]; lastEye[2] = cam->eye[2];
     {   // 1st person: your head goes up and down a little with each step (after lastEye: your aim stays steady)
         static float phase, amt, lastWalk;
@@ -709,7 +714,7 @@ void c3Camera(const C3State* s, C3Camera* cam) {
         amt += ((walking ? 1.0f : 0.0f) - amt) * 0.12f;
         phase += step * 2.7f < 0.32f ? step * 2.7f : 0.32f;       // about two steps a second; fast walkers top out at three
         if (phase > 6.2831853f) phase -= 6.2831853f;
-        if (c3HeadBob && !c3p.thirdPerson && amt > 0.01f) {
+        if (c3HeadBob && !c3p.thirdPerson && !cam->filming && amt > 0.01f) {
             float side = 0.018f * sinf(phase) * amt;              // left foot, right foot
             cam->eye[0] += cosf(c3p.yaw) * side;
             cam->eye[2] -= sinf(c3p.yaw) * side;
@@ -723,7 +728,6 @@ void c3Camera(const C3State* s, C3Camera* cam) {
     for (int i = 0; i < 3; i++) cam->fogColor[i] = s->sky[i] + (dark[i] - s->sky[i]) * cave;
     cam->fogNear = 40.0f + (3.5f - 40.0f) * cave;
     cam->fogFar  = 105.0f + (17.0f - 105.0f) * cave;
-    const C3Room* rm = roomOf(s);
     if (rm) {                                             // indoors: no sky, the room's own fog
         cam->caveAmount = 1.0f; cam->inCave = true;
         for (int i = 0; i < 3; i++) cam->fogColor[i] = rm->fogColor[i];
@@ -1662,13 +1666,13 @@ static void buildTownStatic(void) {
     }
     buildPlaced(1);
     places3dBuildTownPart(s, 1);                                  // the Wardrobe
-    trophy3dBuildStatic();                                       // the Trophy Walk's pedestals (trophy3d.c)
 }
 static void buildTrees(void) {
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
     for (int i = 0; i < 44; i++) {
         if (c3Detail == C3_DETAIL_MED && i % 3 == 2) continue;         // Medium detail: two trees in three
         if (c3Detail == C3_DETAIL_LOW && i % 2 == 1) continue;         // Low detail: every other tree
+        if (S->cave == 4 ? i % 6 == 5 : i % 4 == 3 || i == 5 || i == 9) continue;     // something bigger instead (below)
         unsigned h = hash32((unsigned)i * 2654435761u + 17);
         float x, z, y = 0;
         int kind = DECO_TREE;
@@ -1682,6 +1686,23 @@ static void buildTrees(void) {
         if (y == 0 && places3dKeepClear(x, z)) continue;            // and the Pet Corner / Wardrobe
         deco3dPlace(kind, x, y, z, scale / (kind == DECO_TREE_BIG ? 1.75f : 1.9f), hashf(h + 5) * 6.2832f);
     }
+    if (S->cave != 4) {                                                // each world's own two (deco3d.c), looking at the plaza
+        static const struct { float x, y, z, scale; } FAR_AT[] = {
+            { -20, CLIFF_H, -9, 1.0f }, { 17, CLIFF_H, -10, 1.0f }, { -9, 0, 56, 1.25f }, { 15, 0, 53, 1.15f }, { -36, 0, 29, 1.2f }, { 43, 0, 5, 1.2f }, { 45, 0, 33, 1.2f },
+        };
+        for (int i = 0; i < (int)(sizeof FAR_AT / sizeof FAR_AT[0]); i++)
+            if (c3Detail == C3_DETAIL_HIGH || i % (c3Detail == C3_DETAIL_MED ? 4 : 2) != 1)
+                deco3dPlace(DECO_FAR0 + (i & 1), FAR_AT[i].x, FAR_AT[i].y, FAR_AT[i].z, FAR_AT[i].scale, atan2f(-FAR_AT[i].x, 18 - FAR_AT[i].z));
+        return;
+    }
+    // the Celestial World: islands floating all round the town
+    static const struct { int kind; float x, y, z, scale, yaw; } ISLE[] = {
+        { DECO_ISLAND, 24, 24, -24, 1.15f, 0.4f }, { DECO_RUIN, -22, 22.5f, -20, 1.05f, 2.2f }, { DECO_RUIN, 50, 17, 6, 1.25f, 1.1f }, { DECO_ISLAND, 46, 20, 42, 1.2f, 3.0f },
+        { DECO_ISLAND, -46, 19, 10, 1.25f, 5.1f }, { DECO_RUIN, -14, 20, 74, 1.2f, 4.0f }, { DECO_ISLAND, 21, 21, 78, 1.3f, 1.9f },
+    };
+    for (int i = 0; i < (int)(sizeof ISLE / sizeof ISLE[0]); i++)
+        if (c3Detail == C3_DETAIL_HIGH || i % (c3Detail == C3_DETAIL_MED ? 4 : 2) != 1)
+            deco3dPlace(ISLE[i].kind, ISLE[i].x, ISLE[i].y, ISLE[i].z, ISLE[i].scale, ISLE[i].yaw);
 }
 static void buildTownDynamic(void) {
     const C3State* s = S;
@@ -1710,7 +1731,7 @@ static void buildTownDynamic(void) {
     }
     // the mountain skyline (the 2D background art), all the way around. It's drawn without fog, so
     // from inside the mine it showed the outside world in the dark tunnel: only out in the open now
-    if (camZ > -1.0f) {
+    if (camZ > -1.0f && !worldSkyOn) {                             // (worldsky.c has each world's own)
         const FacRect* r = &FR[FAC_PANORAMA];
         if (r->w > 0) {
             const int SEG = 48, REP = 4;
@@ -1834,34 +1855,45 @@ static void buildEntities(void) {
 
 // Bake the static town layer again when what it shows changed (world, night palette, the
 // co-op dock, the Hall of Fame's cups): two passes, see mesh3d.h
-#define TOWN_NEAR_DIST 14.0f            // town cells closer than this show the voxel models at full detail
+#define TOWN_NEAR_DIST 20.0f            // town cells closer than this show the voxel models at full detail
 static unsigned townKey(const C3State* s, bool all) {   // all = also what can change while you look at it
     unsigned h = 2166136261u;
 #define MIX(v) (h = (h ^ (unsigned)(v)) * 16777619u)
     MIX(s->cave); MIX(c3Detail);
-    if (all) { MIX(s->night); MIX(s->bigDock); MIX(s->portalOpen); MIX(s->templeOpen); MIX(bldg3dVersion()); }   // (the last: the Hall of Fame's cups)
+    if (all) { MIX(s->night); MIX(s->bigDock); MIX(s->portalOpen); MIX(s->templeOpen); MIX(bldg3dVersion()); MIX(entrance3dVersion()); MIX(petCorner3dVersion()); }   // (the last three: the Hall of Fame's cups, what memory was short for before)
 #undef MIX
     return h;
 }
-// The trees, props and lamp posts: placed once per world and detail setting
-static void townModelsBake(void) {
-    static unsigned version;
-    static int detail = -1;
-    static bool have;
-    if (have && version == deco3dVersion() && detail == c3Detail) return;
-    have = false;
-    if (!meshModelsDrop()) return;                                // the last frames still show the old ones
-    for (int lod = -1; lod <= 1 && !have; lod += 2) {              // not enough GPU memory: the simpler copies
-        deco3dForceLod(lod);
-        meshModelsBegin();
-        deco3dBakeBegin();
-        deco3dPlaceAll();
-        buildTrees();
-        deco3dBakeEnd();
-        have = meshModelsEnd();
-    }
+// The trees, props, lamp posts and pedestals: placed once per world and detail setting
+static bool townModelsMake(int lod) {                             // lod: -1 = as the detail setting says, 1 = the simpler copies
+    deco3dForceLod(lod);
+    meshModelsBegin();
+    deco3dBakeBegin();
+    deco3dPlaceAll();
+    buildTrees();
+    trophy3dPlaceAll();
+    deco3dBakeEnd();
     deco3dForceLod(-1);
     lagMark(LAG_M_MODELS);
+    return meshModelsEnd();
+}
+#define MODELS_ASK 30                           // frames between looks at whether there's room for the full models again
+static void townModelsBake(void) {
+    static unsigned version;
+    static int detail = -1, ask;
+    static bool have, simple;                   // simple: there was no GPU memory for the full ones
+    if (have && version == deco3dVersion() && detail == c3Detail) {
+        if (!simple || --ask > 0) return;
+        ask = MODELS_ASK;
+        if (!meshModelsRoom()) return;                            // (room for them beside the simple ones)
+        if (townModelsMake(-1)) simple = false; else ask = MODELS_ASK * 20;
+        return;
+    }
+    have = false;
+    if (!meshModelsDrop()) return;                                // the last frames still show the old ones
+    if (!meshStaticSettled()) return;                             // the last world's town still has its 3 MB: next frame
+    simple = !townModelsMake(-1);
+    if (simple) { townModelsMake(1); ask = MODELS_ASK; }
     have = true; version = deco3dVersion(); detail = c3Detail;
 }
 // The lamp posts come on as it gets dark (the glass lights up at nightfall)
@@ -1925,6 +1957,8 @@ static void townStaticBake(const C3State* s) {
     }
 }
 
+float c3IntroGlow[2][5];                                       // x, y, z, strength (0 = off), reach squared
+int   c3IntroBack;                                          // draw this many more floors behind the camera's (the ride out)
 void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     S = s;
     CAMB = cam;
@@ -1940,6 +1974,8 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
         float at[MESH_LAMPS][3];
         meshLampsSet(at, deco3dLamps(at, MESH_LAMPS));
         int was = lagPart(LAG_TOWNBAKE);
+        entrance3dRetry(s->cave);
+        petCorner3dRetry(s->cave);
         townStaticBake(s);
         townModelsBake();
         lagPart(was);
@@ -1964,7 +2000,7 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
     int fi = floorIdx(s);
     int here = cam->eye[2] < -ENTRY_LEN ? chunkAt(s, cam->eye[2], NULL) : 0;
     if (here > fi) here = fi;
-    int k0 = here - 2, k1 = here + 4;
+    int k0 = here - 2 - c3IntroBack, k1 = here + 4;
     if (k0 < 0) k0 = 0;
     if (k1 > fi) k1 = fi;
     int was = lagPart(LAG_CAVE);                                   // (from here down: the cave)
@@ -1990,6 +2026,13 @@ void c3Build(const C3State* s, const C3Camera* cam, const void* facRects) {
             glowRgb[nGlow][0] = a; glowRgb[nGlow][1] = a * 0.5f; glowRgb[nGlow][2] = a * 0.22f;
             nGlow++;
         }
+    }
+    // the opening intro's own light (intro3d.c): the burst of gold
+    for (int j = 0; j < 2; j++) if (c3IntroGlow[j][3] > 0 && nGlow < 2) {
+        const float* w = c3IntroGlow[j]; float* g = glowAt[nGlow];
+        g[0] = w[0]; g[1] = w[1]; g[2] = w[2]; g[3] = 1.0f; g[4] = w[4];
+        for (int i = 0; i < 3; i++) glowRgb[nGlow][i] = w[3] * (i == 0 ? 1.0f : i == 1 ? 0.78f : 0.34f);
+        nGlow++;
     }
     // Town (skip it when you're deep in the tunnel: it's lost in the dark anyway)
     if (town) { lagPart(LAG_WORLD); buildTownDynamic(); lagPart(LAG_CAVE); }                           // (the static part is drawn from mesh3d's layer)
@@ -2046,6 +2089,17 @@ void c3pBillboard(int fac, float x, float y, float z, float scale, bool flip, fl
     billboard(TEX_FACADE, &FR[fac], x, y, z, scale, flip, glow, NULL);
 }
 void c3pSprite(int tile, float x, float y, float z, float size, const float col[3]) { spriteMisc(tile, x, y, z, size, col); }
+void c3pHalo(float x, float y, float z, float size, const float col[3]) {
+    float h = size * 0.5f, cp = sqrtf(camRX * camRX + camRZ * camRZ), dx = camX - x, dy = camY - y, dz = camZ - z, l = sqrtf(dx * dx + dy * dy + dz * dz) + 0.01f;
+    if (cp < 0.01f) return;
+    float N[3] = { dx / l, dy / l, dz / l }, R[3] = { camRX / cp, 0, camRZ / cp };               // turned to the eye, a little toward it
+    float U[3] = { N[1] * R[2], N[2] * R[0] - N[0] * R[2], -N[1] * R[0] };
+    float p[4][3];
+    for (int k = 0; k < 4; k++) for (int i = 0; i < 3; i++)
+        p[k][i] = (i == 0 ? x : i == 1 ? y : z) + N[i] * 0.2f + R[i] * (k == 1 || k == 2 ? h : -h) + U[i] * (k < 2 ? h : -h);
+    static const float uv[4][2] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
+    meshQuad(TEX_GLOW, p, uv, col);
+}
 void c3pLight(float x, float y, float z, float shade, float out[3]) { lightAt(x, y, z, shade, out); }
 bool c3pFeetSolid(const C3State* s, float x, float z) { return pointSolid(s, x, z, 0.0f); }
 const FacRect* c3pFacRect(int fac) { return (FR && fac >= 0 && fac < NUM_FACADES) ? &FR[fac] : NULL; }

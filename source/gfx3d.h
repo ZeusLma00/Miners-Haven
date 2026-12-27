@@ -30,6 +30,7 @@ const FacRect* gfx3dFacRects(void);
 void gfx3dUpload(void);
 // ...then per eye: the 2D sky (citro2d, call after C2D_SceneBegin), then the world.
 void gfx3dDrawSky(const C3Camera* cam, int frame);
+u32  gfx3dSkyClear(const C3Camera* cam);     // the color to clear the screen to, right before gfx3dDrawSkyEye
 void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod);   // same, shifted for one eye (stereo)
 // Draws the world; leaves citro2d ready for the HUD (C2D_Prepare + no depth test).
 // iod: eye offset (-slider/3 for the left eye, +slider/3 for the right, 0 = no 3D).
@@ -37,6 +38,7 @@ void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod);   // same, shif
 // (stage 0) and after the water (stage 1), for the fishing scene.
 typedef void (*Gfx3dHook)(int stage, const C3D_Mtx* proj, const C3D_Mtx* view);
 void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook);
+void gfx3dHookOriginZ(float z);        // in a hook: the vertices' z = 0 is here in the world (keeps the GPU's numbers small)
 
 // World point -> top screen pixel (no 3D offset). False if behind the camera / off screen.
 bool gfx3dProject(const C3Camera* cam, const float p[3], float* sx, float* sy);
@@ -51,4 +53,4 @@ void gfx3dGrade(C3D_RenderTarget* t, int bright, int color);
 // TEX_BOARD (the Stats/Quest Board writing, shop signs): w x h 0xRRGGBBAA pixels, row 0 = top,
 // painted by boards3d.c; rows [y0, y1) changed. Uploaded at the next gfx3dUpload (the first upload
 // sends every row); pix must stay valid until then.
-void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int y0, int y1);
+void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int x0, int x1, int y0, int y1);

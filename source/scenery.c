@@ -54,6 +54,7 @@ void sceneryUpdate(void) {
 }
 
 float sceneryDaylight(void) { return gLight; }
+float sceneryWarmth(void) { return gWarm; }
 bool  sceneryIsNight(void)  { return clockSecs >= DAY_CYCLE_SECS / 2; }
 void  sceneryAmbient(int* r, int* g, int* b) { *r = ambR; *g = ambG; *b = ambB; }
 int   sceneryDayNumber(void) {
@@ -74,9 +75,15 @@ static void R(float x, float y, float w, float h, int r, int g, int b) {
     C2D_DrawRectSolid(x, y, 0.0f, w, h, RGBA(r * ambR >> 8, g * ambG >> 8, b * ambB >> 8, 255));
 }
 // glows on its own (lamps, stars, crystals, lava) and ignores lighting
+static bool  skyOn;             // drawing the 3D sky: what's off the screen is left out,
+static float skyLow;            // and what's below this line: the ground is in front of it
 static void E(float x, float y, float w, float h, int r, int g, int b, int a) {
     if (a <= 0) return;
     if (a > 255) a = 255;
+    if (skyOn) {
+        if (y >= skyLow || y + h <= 0 || x >= 400 || x + w <= 0) return;
+        if (y + h > skyLow) h = skyLow - y;
+    }
     C2D_DrawRectSolid(x, y, 0.0f, w, h, RGBA(r, g, b, a));
 }
 // a pixel-art disc (circle made of 2px rows)
@@ -189,8 +196,8 @@ static const WorldLook WORLDS[NUM_WORLD_LOOKS] = {
         { 82, 60, 82 }, { 68, 50, 68 }, { 56, 40, 56 }, { 56, 100, 72 }, { 112, 92, 112 },
         { { 120, 255, 140 }, { 255, 120, 200 }, { 120, 200, 255 }, { 255, 230, 120 } },
         { 150, 255, 120 }, TREE_SHROOM, WX_SPORES, false, true },
-    {   // Celestial: violet sky, gold-capped peaks, crystal spires, a ringed planet
-        { 112, 88, 200 }, { 232, 192, 242 }, { 10, 4, 32 }, { 50, 20, 82 }, { 90, 40, 140 }, { 255, 160, 200 },
+    {   // Celestial: deep purple space (worldsky.c), gold-capped peaks, crystal spires, a ringed planet
+        { 54, 28, 120 }, { 142, 84, 206 }, { 8, 3, 26 }, { 58, 22, 98 }, { 80, 30, 140 }, { 244, 112, 190 },
         { 255, 240, 255 }, { 220, 190, 240 },
         { 140, 120, 202 }, { 120, 100, 182 }, { 255, 230, 140 }, { 180, 160, 230 }, { 210, 196, 250 },
         { 140, 210, 255 }, { 240, 250, 255 }, { 120, 100, 160 },
@@ -2847,7 +2854,8 @@ void drawRebirthRoomTop(int frame) {
     for (int k = 0; k < 18; k++) {
         u32 q = hash32((u32)(k * 389 + 11));
         float x = fmodf((float)(q % 400) + frame * (0.05f + (q >> 9) % 5 * 0.02f), 400.0f);
-        float y = fmodf((float)((q >> 12) % 200) - frame * 0.08f + 400.0f, 200.0f) + 4;
+        float y = fmodf((float)((q >> 12) % 200) - frame * 0.08f, 200.0f) + 4;
+        if (y < 4) y += 200;
         int a = 60 + (int)(60 * sinf(frame * 0.05f + k * 2.3f));
         if (k % 4 == 0) pixStar(x, y, 1, 200, 170, 240, a);
         else E((float)(int)x, (float)(int)y, 1, 1, 200, 180, 230, a);
@@ -2941,7 +2949,8 @@ void drawRebirthRoomBottom(int frame) {
     for (int k = 0; k < 10; k++) {
         u32 q = hash32((u32)(k * 613 + 5));
         float x = 20 + (q % 280) + 4.0f * sinf(frame * 0.02f + k);
-        float y = fmodf((float)((q >> 10) % 240) - frame * 0.1f + 480.0f, 240.0f);
+        float y = fmodf((float)((q >> 10) % 240) - frame * 0.1f, 240.0f);
+        if (y < 0) y += 240;
         E((float)(int)x, (float)(int)y, 1, 1, 200, 170, 240, 50 + (int)(40 * sinf(frame * 0.07f + k)));
     }
 }
@@ -3137,9 +3146,12 @@ void drawRebirthRoomMap3d(int frame) {
         discE(RM_X(AX), RM_Y(AZ), (int)(0.62f * RMAP_S), 70, 52, 96, 255);
         int ap = 150 + (int)(90 * sinf(frame * 0.09f));
         glow(RM_X(AX), RM_Y(AZ), 9, 200, 150, 255, ap / 3);
-        E(RM_X(AX) - 1, RM_Y(AZ) - 4, 2, 8, 210, 180, 255, ap);
-        E(RM_X(AX) - 4, RM_Y(AZ) - 1, 8, 2, 210, 180, 255, ap);
-        E(RM_X(AX) - 1, RM_Y(AZ) - 1, 2, 2, 255, 250, 255, 255);
+        E(RM_X(AX), RM_Y(AZ) - 4, 1, 4, 240, 222, 255, 255);                    // the Star Shard: long point down, a heart of gold
+        E(RM_X(AX) - 3, RM_Y(AZ), 3, 1, 214, 176, 255, 255);
+        E(RM_X(AX) + 1, RM_Y(AZ), 3, 1, 150, 92, 232, 255);
+        E(RM_X(AX) - 1, RM_Y(AZ) - 1, 3, 3, 184, 126, 255, 255);
+        E(RM_X(AX), RM_Y(AZ) + 2, 1, 4, 140, 84, 224, 255);
+        E(RM_X(AX), RM_Y(AZ), 1, 1, 255, 226, 120, 255);
     }
 
 }
@@ -3599,7 +3611,7 @@ static bool skyDir(const float d[3], float* sx, float* sy) {
 }
 // The sky asks for hundreds of directions a frame: sines from a table, a point per degree, and a
 // straight line in between (at most 0.01 pixel off)
-static float DEGS[451];
+static float DEGS[452];                             // (one spare: turn360 can round up to exactly 360)
 static float degSin(float d) {                       // d = 0 .. 449
     int i = (int)d;
     return DEGS[i] + (DEGS[i + 1] - DEGS[i]) * (d - i);
@@ -3749,6 +3761,7 @@ static void drawSpiralAt(float x, float y, int frame) {
 // (the 3D world part, falling coins and landing meteorites, is in amb3d.c)
 static int s3Ev;            // riverside.h TOWNWX_* (0 none)
 static float s3EvStr;
+int sceneryTownEvent(float* strength) { *strength = s3EvStr; return s3EvStr > 0.01f ? s3Ev : 0; }
 void scenerySetTownEvent(int kind, float strength) {
     s3Ev = kind; s3EvStr = strength < 0 ? 0 : strength > 1 ? 1 : strength;
 }
@@ -4050,24 +4063,43 @@ static void skyTownEvent(int frame, float n, float horizon) {
     }
 }
 
+bool worldSkyOn;
+// Below the horizon the sky is one flat color, and most of it is behind the ground. A screen cleared to that color
+// instead of black doesn't need it drawn at all: say so with this, right before drawSky3D
+static bool skyCleared;
+u32 skyClearColor(void) {
+    int r, g, b;
+    skyColor(1, &r, &g, &b);
+    skyCleared = true;
+    return RGBA(r, g, b, 255);
+}
+#define SKY_UNDER 14.0f          // pixels under the horizon where the edge of the ground may still show sky
+static void sky3DPieces(float horizon, int frame);
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
     s3Yaw = yaw; s3Pitch = pitch; s3Dx = eyeDX;
     s3F = 1.0f / tanf(62.0f * (float)M_PI / 360.0f);           // C3_FOVY_DEG
     s3Fx = s3F / (400.0f / 240.0f);
     s3Cy = cosf(-yaw); s3Sy = sinf(-yaw); s3Cp = cosf(-pitch); s3Sp = sinf(-pitch);
     if (DEGS[90] == 0.0f) for (int i = 0; i <= 450; i++) DEGS[i] = sinf(i * (float)M_PI / 180.0f);
-    float n = night();
-    float sx, sy;
 
     // gradient (the 2D sky's colours) in fine 5-pixel bands, horizon where a level gaze meets the sky
     float horizon = 120.0f + tanf(pitch) * s3F * 120.0f;
     for (int i = 0; i < 48; i++) {
-        float y0 = 5.0f * i, y1 = y0 + 5.0f;
-        float v = ((y0 + y1) * 0.5f - (horizon - 170.0f)) / 170.0f;
+        float y0 = 5.0f * i, v = (y0 + 2.5f - (horizon - 170.0f)) / 170.0f;
         int r, g, b;
         skyColor(v < 0 ? 0 : v > 1 ? 1 : v, &r, &g, &b);
-        E(0, y0, 400, 6, r, g, b, 255);
+        if (v >= 1) { if (!skyCleared) E(0, y0, 400, 240 - y0, r, g, b, 255); break; }
+        E(0, y0, 400, 5, r, g, b, 255);
     }
+    skyCleared = false;
+    skyLow = horizon + SKY_UNDER; skyOn = true;
+    sky3DPieces(horizon, frame);
+    skyOn = false;
+}
+// The rest of it: what glows, shines, drifts and flies over the gradient
+static void sky3DPieces(float horizon, int frame) {
+    float n = night();
+    float sx, sy;
 
     // sun / moon position (used by the glows below and drawn later)
     float sunP, moonP; int w;

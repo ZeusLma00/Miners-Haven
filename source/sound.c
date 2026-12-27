@@ -74,6 +74,11 @@ static const float SFX_SECONDS[NUM_SFX] = {
     0.42f, 0.42f, 0.42f,   // gem: clean strokes
     0.30f,                 // gem: slip
     1.30f,                 // gem: Perfect
+    3.30f,                 // intro: cave air
+    2.75f,                 // intro: the ride
+    1.40f,                 // intro: the crash
+    0.45f,                 // intro: landing
+    3.40f,                 // rebirth: the star
 };
 
 // Loudness of each effect (1.0 = full scale)
@@ -110,6 +115,11 @@ static const float SFX_PEAK[NUM_SFX] = {
     0.55f, 0.55f, 0.55f,   // gem: clean strokes
     0.58f,                 // gem: slip
     0.62f,                 // gem: Perfect
+    0.30f,                 // intro: cave air
+    0.72f,                 // intro: the ride
+    0.72f,                 // intro: the crash
+    0.62f,                 // intro: landing
+    0.60f,                 // rebirth: the star
 };
 
 int sfx_length(int id) { return (int)(SFX_SECONDS[id] * SR); }
@@ -636,8 +646,8 @@ static void renderTitleStart(float* out, int n) {
 // for 14 frames, then a punchy low slam and a bright E major crystal chord
 // (each note doubled a hair apart so it shimmers), glitter falling after it.
 static void renderIntro3D(float* out, int n) {
-    static const float chord[5] = { 659.3f, 830.6f, 987.8f, 1318.5f, 1480.0f };   // E5 G#5 B5 E6 F#6
-    static const float glit[7]  = { 5274.0f, 4698.6f, 3951.1f, 3520.0f, 2960.0f, 2637.0f, 2349.3f };
+    static const float chord[5] = { 659.3f, 784.0f, 987.8f, 1318.5f, 1568.0f };   // E5 G5 B5 E6 G6: the title song's second bar
+    static const float glit[7]  = { 5274.0f, 4698.6f, 3951.1f, 3136.0f, 2637.0f, 2349.3f, 1975.5f };
     const float hit = 14.0f / 60.0f;                 // lands with the intro's T_EXTRUDE
     float low = 0.0f, band = 0.0f, lp = 0.0f, ph = 0.0f, zph = 0.0f;
     for (int i = 0; i < n; i++) {
@@ -796,6 +806,115 @@ static void renderGemPerfect(float* out, int n) {
     }
 }
 
+// ---- The opening intro in the 3D world (intro3d.h has the timing) ----
+static void renderIntroCave(float* out, int n) {
+    float lp = 0, lp2 = 0;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, env = t < 0.8f ? t / 0.8f : 1.0f, e = n / SR - t;
+        if (e < 0.8f) env *= e / 0.8f;
+        lp += (noise() - lp) * 0.02f; lp2 += (lp - lp2) * 0.05f;
+        float s = lp2 * 6.0f * env * (0.7f + 0.3f * sinf(t * 2.1f));
+        for (int k = 0; k < 2; k++) {                // a drip and its echoes
+            float t0 = k ? 0.62f : 0.12f, f = k ? 1180.0f : 1420.0f;
+            for (int e2 = 0; e2 < 3; e2++) {
+                float u = t - t0 - e2 * 0.19f;
+                if (u > 0) s += sinf(TWO_PI * (f * u + 900.0f * u * u)) * expf(-u * 38.0f) * (e2 ? 0.16f / e2 : 0.42f);
+            }
+        }
+        out[i] = s;
+    }
+}
+static void renderIntroCart(float* out, int n) {
+    const float len = 2.62f;                         // I3_RIDE to I3_STOP
+    float lp = 0, lp2 = 0, low = 0, band = 0, dist = 0, lastJ = 0, jt = 9, jk = 0;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, x = t / len, nz = noise();
+        if (x > 1) x = 1;
+        float v = 0.35f + 1.3f * x;                  // how fast it rolls (rideZ)
+        dist += v * 9.0f / SR;
+        if (floorf(dist) > lastJ) { lastJ = floorf(dist); jt = 0; jk = ((int)lastJ & 1) ? 1.0f : 0.72f; }   // the rail joints
+        jt += 1.0f / SR;
+        lp += (nz - lp) * (0.05f + 0.05f * x); lp2 += (nz - lp2) * 0.30f;
+        float s = lp * 2.3f * (0.45f + 0.55f * x);   // the rumble
+        s += (sinf(TWO_PI * 128.0f * jt) * 0.8f + sinf(TWO_PI * 910.0f * jt) * 0.20f + lp2 * 0.5f) * expf(-jt * 42.0f) * jk;
+        s += sinf(TWO_PI * (520.0f + 90.0f * sinf(t * 23.0f)) * t) * 0.018f * x;                             // iron singing
+        float fc = 350.0f + 2600.0f * x * x, f = 2.0f * sinf(3.14159f * fc / SR), high = nz - low - 0.5f * band;   // wind, rising
+        band += f * high; low += f * band;
+        s += band * 0.55f * x * x;
+        float env = t < 0.12f ? t / 0.12f : 1;
+        if (t > len) env *= expf(-(t - len) * 60.0f);
+        out[i] = s * env;
+    }
+}
+static void renderIntroCrash(float* out, int n) {
+    static const float BAR[5] = { 311.0f, 742.0f, 1187.0f, 1933.0f, 2741.0f };
+    static const float COIN[6] = { 2637.0f, 3136.0f, 2093.0f, 3520.0f, 2794.0f, 3951.0f };
+    float lp = 0, sw = 0, low = 0;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, nz = noise(), s = 0;
+        lp += (nz - lp) * 0.22f;
+        s += sinf(TWO_PI * (55.0f + 80.0f * expf(-t * 22.0f)) * t) * expf(-t * 9.0f) * 1.0f + lp * expf(-t * 16.0f) * 1.1f;
+        for (int k = 0; k < 5; k++) s += sinf(TWO_PI * BAR[k] * t) * expf(-t * (11.0f + k * 4)) * 0.20f;
+        float f = 2.0f * sinf(3.14159f * (500.0f + 1300.0f * sinf(3.14159f * (t > 0.8f ? 1 : t / 0.8f))) / SR), high = nz - low - 0.45f * sw;   // the somersault
+        sw += f * high; low += f * sw;
+        if (t < 0.8f) s += sw * 0.20f * sinf(3.14159f * t / 0.8f);
+        for (int k = 0; k < 14; k++) s += bell(t, 0.10f + k * 0.075f + 0.02f * (k * 7 % 5), COIN[k % 6], 20.0f) * 0.11f;                     // gold on stone
+        out[i] = s;
+    }
+}
+static void renderIntroLand(float* out, int n) {
+    float lp = 0;
+    for (int i = 0; i < n; i++) {
+        float t = i / SR; lp += (noise() - lp) * 0.16f;
+        out[i] = sinf(TWO_PI * (62.0f + 70.0f * expf(-t * 40.0f)) * t) * expf(-t * 14.0f) + lp * expf(-t * 20.0f) * 1.2f;
+    }
+}
+
+// The star in the rebirth blast: a chord of light climbing out of the fire with the air rushing toward it,
+// brightest when the screen is all white, then bells ringing out while you're reborn.
+static void renderRebirthStar(float* out, int n) {
+    static const float CHORD[6] = { 329.6f, 493.9f, 659.3f, 830.6f, 987.8f, 1480.0f };   // E B E G# B F#
+    static const float GLINT[6] = { 1975.5f, 2489.0f, 2960.0f, 3322.4f, 2637.0f, 3951.1f };
+    const float top = (132 - REBIRTH_STAR_FRAME) / 60.0f;       // main.c FX_BLACK: fully white
+    float ph[12] = { 0 }, low = 0, band = 0, up = 0, env = 0, f = 0, sine[257];
+    for (int k = 0; k < 257; k++) { float w = sinf(TWO_PI * k / 256); sine[k] = w + 0.25f * w * w * w; }   // (sinf 13 times a sample would hold up the launch)
+    struct { int at; float re, im, c, s; } b[14];               // bells: a circle that shrinks as it turns
+    for (int k = 0; k < 14; k++) {
+        bool glint = k < 9;                                     // glints, closer and closer together; then the chord rung on the white
+        float t0 = glint ? 0.25f + 0.86f * sqrtf(k / 9.0f) : top + (k - 9) * 0.035f, w = TWO_PI * (glint ? GLINT[k % 6] : CHORD[k - 8] * 2) / SR;
+        float d = expf(-(glint ? 9.0f : 2.4f) / SR);
+        b[k].at = (int)(t0 * SR); b[k].re = glint ? 0.03f + 0.008f * k : 0.13f; b[k].im = 0; b[k].c = cosf(w) * d; b[k].s = sinf(w) * d;
+    }
+    for (int i = 0; i < n; i++) {
+        float t = i / SR, x = t < top ? t / top : 1, u = t - top, s = 0;
+        if (!(i & 15)) {
+            up = (0.75f + 0.25f * x * x * (3 - 2 * x)) / SR;    // the chord slides up a fourth into place
+            env = u < 0 ? x * sqrtf(x) * (0.30f + 0.70f * x) : expf(-u * 1.9f);
+            f = 2 * sinf(3.14159f * (500 + 3000 * x * x) / SR);
+        }
+        for (int k = 0; k < 12; k++) {                          // each note twice, a hair apart: it shimmers
+            float in = x * 1.8f - (k >> 1) * 0.16f;             // the high ones join later
+            ph[k] += CHORD[k >> 1] * up * (k & 1 ? 1.0045f : 1); if (ph[k] >= 1) ph[k] -= 1;
+            if (in <= 0) continue;
+            float a = ph[k] * 256; int q = (int)a;
+            s += (sine[q] + (sine[q + 1] - sine[q]) * (a - q)) * (in < 1 ? in : 1) * (0.13f - 0.006f * k);
+        }
+        s *= env;
+        if (u < 0.25f) {                                        // the rush of air
+            float high = noise() - low - 0.5f * band;
+            band += f * high; low += f * band;
+            s += band * 0.30f * x * x * x * (u < 0 ? 1 : expf(-u * 22));
+        }
+        for (int k = 0; k < 14; k++) {
+            if (i < b[k].at) continue;
+            float re = b[k].re * b[k].c - b[k].im * b[k].s;
+            b[k].im = b[k].re * b[k].s + b[k].im * b[k].c; b[k].re = re;
+            s += b[k].im;
+        }
+        out[i] = s;
+    }
+}
+
 void sfx_render(int id, int16_t* out) {
     int n = sfx_length(id);
     float* buf = (float*)malloc(n * sizeof(float));
@@ -831,6 +950,11 @@ void sfx_render(int id, int16_t* out) {
         renderGemCut(buf, n, id - SFX_GEM_CUT1); break;
     case SFX_GEM_CRACK:     renderGemCrack(buf, n);     break;
     case SFX_GEM_PERFECT:   renderGemPerfect(buf, n);   break;
+    case SFX_INTRO_CAVE:    renderIntroCave(buf, n);    break;
+    case SFX_INTRO_CART:    renderIntroCart(buf, n);    break;
+    case SFX_INTRO_CRASH:   renderIntroCrash(buf, n);   break;
+    case SFX_INTRO_LAND:    renderIntroLand(buf, n);    break;
+    case SFX_REBIRTH_STAR:  renderRebirthStar(buf, n);  break;
     case SFX_BREAK_STONE2: case SFX_BREAK_STONE3:
         renderBreakStone(buf, n, id - SFX_BREAK_STONE2 + 1); break;
     case SFX_BREAK_METAL1: case SFX_BREAK_METAL2: case SFX_BREAK_METAL3:

@@ -1,7 +1,7 @@
 // PC preview of the Upgrades Shop (to-do 57) drawn by the REAL Shop code from source/main.c
 // (tools/upshop_extract.sh pulls it out), with the real baked font and the per-world themes.
 //   sh tools/upshop_extract.sh source/main.c /tmp/ups     (needs /tmp/ups to exist)
-//   gcc -O2 -Itools/stub3ds -Itools -Isource -I/tmp/ups tools/upshop_preview.c source/font_data.c -lm -o upshop_preview
+//   gcc -O2 -Itools/stub3ds -Itools -Isource -I/tmp/ups tools/upshop_preview.c source/font_data.c source/upicon_data.c -lm -o upshop_preview
 //   ./upshop_preview bgdir outdir     (bgdir/bgN.rgb = optional 400x240 RGB backdrops of world N's Shop; writes .ppm)
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +11,7 @@
 #include "3ds.h"
 #include "citro2d.h"
 #include "font_data.h"
+#include "upicon_data.h"
 #undef C2D_Color32                       // a function in the real citro2d, so TC(c) can fill r, g, b
 static inline u32 C2D_Color32(u8 r, u8 g, u8 b, u8 a) { return r | (g << 8) | (b << 16) | ((u32)a << 24); }
 
@@ -138,6 +139,39 @@ static bool kcol(int w, char c, u8 rgb[3]) {
 static const char* const* places3dFace(int npc) { (void)npc; return KFACE[curCave]; }
 static bool places3dFaceColor(int npc, char c, unsigned char rgb[3]) { (void)npc; return kcol(curCave, c, rgb); }
 static void drawPickTab(void) { drawTextf(AL_CENTER, 200, 120, 0.5f, white(), "(tools tab)"); }
+// the upgrade pictures: upicon.c's calls, straight from the baked sheet (upicon_data.c)
+static float uiFade_(float a) { return a < 0 ? 0 : a > 1 ? 1 : a; }
+static void upPic(int piece, float x, float y, float a) {
+    static unsigned char ix[UPICON_TEX * UPICON_TEX + 130];
+    static bool ready;
+    if (!ready) {
+        int o = 0;
+        for (const unsigned char *q = UPICON_SHEET.pix, *end = q + UPICON_SHEET.len; q < end; ) {
+            int n = *q++;
+            if (n >= 128) { memset(ix + o, *q++, n - 125); o += n - 125; }
+            else { memcpy(ix + o, q, n + 1); q += n + 1; o += n + 1; }
+        }
+        ready = true;
+    }
+    const UiRect* r = &UPICON_PIECE[piece];
+    for (int j = 0; j < r->h; j++) for (int i = 0; i < r->w; i++) {
+        const unsigned char* c = UPICON_SHEET.pal + 4 * ix[(r->y + j) * UPICON_TEX + r->x + i];
+        blend((int)floorf(x + 0.5f) + i, (int)floorf(y + 0.5f) + j, c[0], c[1], c[2], (int)(c[3] * uiFade_(a)));
+    }
+}
+static void uiGlow(float cx, float cy, float r, u32 col, float a) {
+    for (int y = (int)(cy - r); y < cy + r; y++) for (int x = (int)(cx - r); x < cx + r; x++) {
+        float d = 1 - hypotf(x + 0.5f - cx, y + 0.5f - cy) / r;
+        if (d > 0) blend(x, y, col & 255, col >> 8 & 255, col >> 16 & 255, (int)(255 * d * d * uiFade_(a)));
+    }
+}
+static void upIcon(int pic, float x, float y) { upPic(NUM_UPI + pic, x, y, 1); }
+static void upIconTab(int pic, float x, float y, float a) { upPic(pic, x, y, a); }
+static void upIconCard(int pic, float x, float y, float flash) {
+    const unsigned char* c = UPICON_GLOW[pic];
+    uiGlow(x + 18, y + 18, 19, C2D_Color32(c[0], c[1], c[2], 255), 0.42f + 0.4f * flash);
+    upPic(pic, x, y, 1);
+}
 #include "shop_look.inc"
 #include "shop_body.inc"
 

@@ -34,7 +34,9 @@ typedef struct {
 
 void boardsInit(void);                                    // paints the boards' backgrounds and the signs
 // Repaints the boards whose writing changed. True if pixels changed; *y0..*y1 = rows to upload.
+// All of it the first time; after that one piece per call (a note takes a few ms), so while it's true, ask again soon.
 bool boardsUpdate(const BoardsInput* in, int* y0, int* y1);
+void boardsColumns(int* x0, int* x1);                     // the columns the last boardsUpdate touched
 // The sign over the cave mouth reads "<world>" / "CAVE" (world in capitals, e.g. "FUNGAL").
 // True if it changed; *y0..*y1 = rows to upload.
 bool boardsSetCaveSign(int world, const char* name, int* y0, int* y1);   // world 0..4: what the sign is made of

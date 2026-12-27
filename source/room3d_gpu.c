@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include "room3d.h"
 #include "room3d_gpu.h"
+#include "gfx3d.h"
 
 static C3D_Tex tex;
 static Vtx3*  vStatic;                 // walls, floor, pillars, dais (rebuilt only when r3StaticVersion changes)
@@ -130,6 +131,7 @@ static void drawBlastLight(void) {
 void room3dGpuHook(int stage, const C3D_Mtx* proj, const C3D_Mtx* view) {
     (void)proj; (void)view;
     if (stage != 0 || !ready) return;
+    gfx3dHookOriginZ(R3_ORIGIN_Z);                      // (the room's batches are in room coordinates)
     C3D_TexBind(0, &tex);
     float dim = r3BlastDim();
     if (dim < 0.999f) {                                 // one more multiply after the fog
@@ -147,7 +149,9 @@ void room3dGpuHook(int stage, const C3D_Mtx* proj, const C3D_Mtx* view) {
     C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_COLOR);
     if (blast) {
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+        C3D_DepthMap(true, -1.0f, 3.0f / 65536.0f);     // a touch nearer than the wall it lies on: the 16-bit depth can't tell them apart far off (stripes)
         drawBlastLight();
+        C3D_DepthMap(true, -1.0f, 0.0f);
     }
     C3D_AlphaTest(true, GPU_GREATER, 0);
     if (vcount[R3B_SMOKE] > 0) {                        // smoke: smooth, big pixels would look like blocks

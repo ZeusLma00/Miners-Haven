@@ -661,24 +661,49 @@ int voxBakeWorld(const VoxMesh* m, int q0, int q1, const VoxXf* xf, VoxWQ* out) 
     }
     return k;
 }
-void voxDrawWorld(const VoxWQ* q, int n, const VoxCol* pal, const float light[3]) {
+void voxDrawSpin(const VoxWQ* q, int n, const VoxCol* pal, const float light[3], const VoxSpin* sp) {
     if (!uvReady) return;
     if (U8F[255] == 0.0f) for (int i = 0; i < 256; i++) U8F[i] = i / 255.0f;
     Vtx3 one[4], *run;
     int room = meshRun(voxTex, &run), used = 0;
     const float wu = wuv[0][0], wv = wuv[0][1], oz = meshOriginZ();
+    const float c = cosf(sp->yaw), s = sinf(sp->yaw), ax = sp->at[0], ay = sp->at[1], az = sp->at[2];
+    const float ex = eyeX - ax, ey = eyeY - ay, ez = eyeZ - az;
+    const float lx = c * ex - s * ez, lz = s * ex + c * ez;                       // the camera as the model sees it
+    const float fade = sp->underH > 0 ? 1.0f / sp->underH : 0;
+    float nx = 9, ny = 9, nz = 9, sr = 0, sg = 0, sb = 0, u = 0;                 // the last face's way, its light, its share of the light from below
     for (int k = 0; k < n; k++, q++) {
-        if (eyeX * q->n[0] + eyeY * q->n[1] + eyeZ * q->n[2] < q->d) continue;   // turned away from the camera
+        if (lx * q->n[0] + ey * q->n[1] + lz * q->n[2] < q->d) continue;         // turned away from the camera
         if (run && used >= room) break;
         Vtx3* o = run ? run + used * 4 : one;
         used++;
         const VoxCol* col = &pal[q->col];
-        float r = U8F[col->r], g = U8F[col->g], b = U8F[col->b];
-        if (col->glow == 1) { r *= 1.12f; g *= 1.12f; b *= 1.12f; }
-        else { float s = q->shade; r *= light[0] * s; g *= light[1] * s; b *= light[2] * s; }
-        for (int i = 0; i < 4; i++, o++) {
-            o->x = q->p[i][0]; o->y = q->p[i][1]; o->z = q->p[i][2] - oz;
-            o->u = wu; o->v = wv; o->r = r; o->g = g; o->b = b;
+        const float cr = U8F[col->r], cg = U8F[col->g], cb = U8F[col->b];
+        float r, g, b;
+        bool lit = false;
+        if (col->glow == 1) { r = cr * 1.12f; g = cg * 1.12f; b = cb * 1.12f; }
+        else {
+            if (q->n[0] != nx || q->n[1] != ny || q->n[2] != nz) {               // (faces come sorted by the way they look)
+                nx = q->n[0]; ny = q->n[1]; nz = q->n[2];
+                const float wn[3] = { c * nx + s * nz, ny, c * nz - s * nx };
+                float f = shadeFor(wn);
+                sr = light[0] * f; sg = light[1] * f; sb = light[2] * f;
+                u = 0.65f - 0.35f * ny;                                          // (most on what faces down)
+            }
+            r = cr * sr; g = cg * sg; b = cb * sb;
+            lit = q->p[0][1] < sp->underH || q->p[2][1] < sp->underH;
+        }
+        for (int i = 0; i < 3; i++) {
+            const float* p = q->p[i];
+            o[i].x = c * p[0] + s * p[2] + ax; o[i].y = p[1] + ay; o[i].z = c * p[2] - s * p[0] + az - oz;
+        }
+        o[3].x = o[0].x + o[2].x - o[1].x; o[3].y = o[0].y + o[2].y - o[1].y; o[3].z = o[0].z + o[2].z - o[1].z;
+        for (int i = 0; i < 4; i++) { o[i].u = wu; o[i].v = wv; o[i].r = r; o[i].g = g; o[i].b = b; }
+        if (lit) for (int i = 0; i < 4; i++) {
+            float up = 1.0f - q->p[i][1] * fade;
+            if (up <= 0) continue;
+            up = up > 1 ? u : up * up * u;
+            o[i].r += cr * up * sp->under[0]; o[i].g += cg * up * sp->under[1]; o[i].b += cb * up * sp->under[2];
         }
         if (!run) putQuad(one);                         // (deco3d box-tests each model)
     }

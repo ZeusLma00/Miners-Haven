@@ -2,6 +2,7 @@
 // that can stand on them. Build like amb3d_preview.c (and source/trophy3d.c, keyart.c, pets3d.c, fishart.c, shops3d.c, shopkeep3d.c, toolmat3d.c, wx3d.c, bigjob3d.c, blockart_hd.c, blockart_cracks.c):
 //   ./trophy3d_preview outdir              every trophy, from the menu's own camera
 //   ./trophy3d_preview outdir walk [world] a mixed collection seen from the town
+//   ./trophy3d_preview outdir film [world] [d|n] [step]  one whole turn, a picture every step frames: the two rows, then two trophies up close (the menu's view)
 #define main world3d_preview_main
 #include "world3d_preview.c"
 #undef main
@@ -25,7 +26,8 @@ int main(int argc, char** argv) {
     bool walk = argc > 2 && !strcmp(argv[2], "walk");
     char n[64];
     c3Init(); blockArtInit();
-    fakeMs = 300 * 1000ull;
+    bool film = argc > 2 && !strcmp(argv[2], "film");
+    fakeMs = (film && argc > 4 && argv[4][0] == 'n' ? 900 : 300) * 1000ull;
     setupWorld(argc > 3 ? atoi(argv[3]) : 0, &s);
     s.floor = 1; fillFloor(1, 7, 20); s.frame = 1200; s.pets[0] = -1;
     c3ResetPlayer();
@@ -37,6 +39,27 @@ int main(int argc, char** argv) {
         for (int q = 0; q < 4; q++) {
             c3p.x = AT[q][0]; c3p.z = AT[q][1]; c3p.yaw = AT[q][2]; c3p.pitch = AT[q][3]; c3p.thirdPerson = q == 1;
             snprintf(n, sizeof n, "walk%d", q); render(&s, dir, n);
+        }
+        return 0;
+    }
+    if (film) {
+        static const int MIX[TROPHY_SLOTS][2] = { { TROPHY_BOSS, 4 }, { TROPHY_DRIP, 2 }, { TROPHY_KEY, 2 }, { TROPHY_PET, 0 }, { TROPHY_BOSS, 1 }, { TROPHY_KEY, 0 }, { TROPHY_TOOL, 9 }, { TROPHY_TOOL, 2 } };
+        int step = argc > 5 ? atoi(argv[5]) : 6;
+        for (int i = 0; i < TROPHY_SLOTS; i++) put(i, MIX[i][0], MIX[i][1]);
+        warmUp(dir);
+        noCrosshair = true;
+        s.hideYou = true;
+        for (int v = 0; v < 3; v++) for (int f = 0; f < 720; f += step) {
+            float e[3] = { 10.5f, 1.9f, 29.4f }, t[3] = { 10.5f, 1.0f, 35.0f };
+            if (v) { trophy3dCamera(v == 1 ? 1 : 5, e, t); for (int i = 0; i < 3; i += 2) e[i] += (e[i] - t[i]) * 0.25f; }
+            c3p.x = e[0]; c3p.y = 0; c3p.z = e[2];
+            C3Camera cam;
+            c3Camera(&s, &cam);
+            for (int i = 0; i < 3; i++) cam.eye[i] = e[i];
+            cam.yaw = atan2f(e[0] - t[0], e[2] - t[2]); cam.pitch = atan2f(t[1] - e[1], hypotf(t[0] - e[0], t[2] - e[2]));
+            fixedCam = &cam;
+            s.frame = 1440 + f;
+            snprintf(n, sizeof n, "film%d_%03d", v, f / step); render(&s, dir, n);
         }
         return 0;
     }

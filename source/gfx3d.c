@@ -9,6 +9,8 @@
 #include "plaza3d.h"
 #include "bldg3d.h"
 #include "shopkit3d.h"           // the Shop rooms' texture (TEX_SHOP)
+#include "worldsky.h"
+#include "worldsky_gpu.h"
 #include "world3d_shbin.h"
 #include "laglog.h"
 #include <math.h>
@@ -26,7 +28,7 @@ static C3D_Tex  facTex, txTex[NUM_TX];
 static C3D_Tex  boardTex;                // TEX_BOARD: board writing (boards3d.c), see gfx3dSetBoardTex
 static bool     boardTexReady;
 static const uint32_t* boardPix;         // waiting to be uploaded (NULL = nothing new)
-static int      boardW, boardH, boardY0, boardY1;   // rows [y0, y1) changed
+static int      boardW, boardH, boardX0, boardX1, boardY0, boardY1;   // columns [x0, x1) of rows [y0, y1) changed
 static C3D_Tex* texFor[NUM_TEX3];
 static uint32_t* facPix;                 // scratch for facades.c, bldg3d_tex.c and plaza3d_tex.c
 static uint32_t* txPix;                  // scratch for tex3d.c
@@ -50,28 +52,41 @@ static int   lastWorld;
 static bool  haveLook;
 
 // ---- textures ----
-static void uploadPart(C3D_Tex* t, int level, int w, const uint32_t* pix, int x0, int y0, int x1, int y1) {
+// The world's textures live in the video memory (VRAM), which the GPU reads faster than the main memory. The CPU can't
+// write there: a row of 8x8 tiles at a time goes to vramRow, and the GPU copies it over (so never between
+// C3D_FrameBegin and C3D_FrameEnd, where a copy would wait for the end of the frame). Two rows in turn: a copy may
+// still be running when C3D_SyncTextureCopy returns, but the next one only starts when it's done
+#define VRAM_ROW (512 * 8)
+static u32* vramRow;
+static int  vramTurn;
+_Static_assert(FACADE_ATLAS_W * 8 <= VRAM_ROW && PLAZA_W * 8 <= VRAM_ROW && BLDG_ATLAS * 8 <= VRAM_ROW, "the widest sheet fits a row");
+static bool inVram(const void* p) { return (u32)p - OS_VRAM_VADDR < OS_VRAM_SIZE; }
+static void uploadLevel(C3D_Tex* t, int level, int w, int h, const uint32_t* pix) {
     u32* dst = (u32*)C3D_Tex2DGetImagePtr(t, level, NULL);    // 8x8 tiles, Morton order inside (same as blockart.c)
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++) {
-            u32 tile = ((y >> 3) * (w >> 3) + (x >> 3)) << 6;
-            u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
-            dst[tile + m] = pix[y * w + x];
-        }
-    C3D_TexFlush(t);
+    bool vram = inVram(dst);
+    for (int y0 = 0; y0 < h; y0 += 8, dst += w * 8) {
+        u32* row = vram ? vramRow + (vramTurn ^= 1) * VRAM_ROW : dst;
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < w; x++) {
+                u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+                row[((x >> 3) << 6) + m] = pix[(y0 + y) * w + x];
+            }
+        GSPGPU_FlushDataCache(row, w * 8 * sizeof(u32));
+        if (vram) C3D_SyncTextureCopy(row, 0, dst, 0, w * 8 * sizeof(u32), GX_TRANSFER_RAW_COPY(1));
+    }
 }
-static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) { uploadPart(t, 0, w, pix, 0, 0, w, h); }
+static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) { uploadLevel(t, 0, w, h, pix); }
 
 // The plaza floor and its smaller copies (facPix holds the sheet, txPix has room for them)
 static void plazaUpload(void) {
     if (!texFor[TEX_PLAZA]) return;
     const uint32_t* from = facPix;
     uint32_t* to = txPix;
-    uploadPart(&plazaTex, 0, PLAZA_W, facPix, 0, 0, PLAZA_W, PLAZA_H);
+    uploadLevel(&plazaTex, 0, PLAZA_W, PLAZA_H, facPix);
     for (int l = 1, w = PLAZA_W, h = PLAZA_H; l <= PLAZA_MIPS; l++) {
         plaza3dHalf(from, w, h, to);
         w /= 2; h /= 2;
-        uploadPart(&plazaTex, l, w, to, 0, 0, w, h);
+        uploadLevel(&plazaTex, l, w, h, to);
         from = to; to += w * h;
     }
 }
@@ -82,8 +97,32 @@ static VtxS* mdDraw;                       // the placed models (mesh3d.h)
 static int   mdDrawQuads;
 static C3D_Tex glowTex;                    // TEX_GLOW: a soft round light
 static void* stAlloc(unsigned n) { return linearAlloc(n); }
+static bool texNew(C3D_Tex* t, int w, int h, GPU_TEXTURE_WRAP_PARAM wrap) {
+    if (!C3D_TexInitVRAM(t, w, h, GPU_RGBA8) && !C3D_TexInit(t, w, h, GPU_RGBA8)) return false;
+    C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(t, wrap, wrap);
+    return true;
+}
+// All the memory the 3D world can't do without; false = something didn't fit
+static bool allocAll(void) {
+    ibo = (u16*)linearAlloc(sizeof(u16) * 6 * MESH_MAX_QUADS);
+    vramRow = (u32*)linearAlloc(2 * VRAM_ROW * sizeof(u32));
+    if (!ibo || !vramRow) return false;
+    for (int s = 0; s < 2; s++)
+        for (int t = 0; t < NUM_TEX3; t++) if (!(vbo[s][t] = (Vtx3*)linearAlloc(sizeof(Vtx3) * 4 * MESH_CAP[t]))) return false;
+    if (!texNew(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, GPU_CLAMP_TO_EDGE)) return false;
+    for (int t = 0; t < NUM_TX; t++)
+        if (!texNew(&txTex[t], tex3dSize(t), tex3dSize(t), t == TX_MISC ? GPU_CLAMP_TO_EDGE : GPU_REPEAT)) return false;
+    if (!texNew(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, GPU_CLAMP_TO_EDGE) || !texNew(&gateTex, GATE_ATLAS, GATE_ATLAS, GPU_CLAMP_TO_EDGE)
+        || !texNew(&glowTex, 32, 32, GPU_CLAMP_TO_EDGE)) return false;
+    _Static_assert(PLAZA_W * PLAZA_H >= BLDG_ATLAS * BLDG_ATLAS && PLAZA_W * PLAZA_H >= FACADE_ATLAS_W * FACADE_ATLAS_H, "facPix fits every sheet");
+    facPix = (uint32_t*)malloc(sizeof(uint32_t) * PLAZA_W * PLAZA_H);
+    txPix  = (uint32_t*)malloc(sizeof(uint32_t) * TX_MISC_SIZE * TX_MISC_SIZE);
+    return facPix && txPix;
+}
 void gfx3dInit(void) {
     dvlb = DVLB_ParseFile((u32*)world3d_shbin, world3d_shbin_size);
+    if (!dvlb) return;                            // no 3D world: main.c falls back to the flat one
     shaderProgramInit(&prog);
     shaderProgramSetVsh(&prog, &dvlb->DVLE[0]);
     uProj = shaderInstanceGetUniformLocation(prog.vertexShader, "projection");
@@ -103,34 +142,20 @@ void gfx3dInit(void) {
     AttrInfo_AddLoader(&attrS, 1, GPU_FLOAT, 2);
     AttrInfo_AddLoader(&attrS, 2, GPU_UNSIGNED_BYTE, 4);
     AttrInfo_Init(&attrRoom);
-    AttrInfo_AddLoader(&attrRoom, 0, GPU_SHORT, 3);
+    AttrInfo_AddLoader(&attrRoom, 0, GPU_SHORT, 4);
     AttrInfo_AddLoader(&attrRoom, 1, GPU_SHORT, 2);
-    AttrInfo_AddLoader(&attrRoom, 2, GPU_UNSIGNED_BYTE, 3);
+    AttrInfo_AddLoader(&attrRoom, 2, GPU_UNSIGNED_BYTE, 4);
+    // what the loaders read must be the whole vertex, or a real 3DS freezes at the first draw (3dbrew: GPU/Pitfalls)
+    _Static_assert(sizeof(Vtx3) == 3 * 4 + 2 * 4 + 3 * 4 && sizeof(VtxS) == 3 * 4 + 2 * 4 + 4 && sizeof(RoomVtx) == 4 * 2 + 2 * 2 + 4, "no gaps in a vertex");
 
-    ibo = (u16*)linearAlloc(sizeof(u16) * 6 * MESH_MAX_QUADS);
+    if (!allocAll()) { gfx3dExit(); return; }     // (gives back what it did get)
     for (int q = 0; q < MESH_MAX_QUADS; q++) {
         u16 b = (u16)(q * 4);
         u16* i = &ibo[q * 6];
         i[0] = b; i[1] = b + 1; i[2] = b + 2; i[3] = b; i[4] = b + 2; i[5] = b + 3;
     }
-    for (int s = 0; s < 2; s++)
-        for (int t = 0; t < NUM_TEX3; t++) vbo[s][t] = (Vtx3*)linearAlloc(sizeof(Vtx3) * 4 * MESH_CAP[t]);
     meshSetBuffers(vbo[0], vbo[1]);              // cave3d.c builds each frame right into GPU memory
     meshStaticSetAlloc(stAlloc, linearFree);     // the static town layer lives in GPU memory too
-
-    C3D_TexInit(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, GPU_RGBA8);
-    C3D_TexSetFilter(&facTex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&facTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-    for (int t = 0; t < NUM_TX; t++) {
-        int sz = tex3dSize(t);
-        C3D_TexInit(&txTex[t], sz, sz, GPU_RGBA8);
-        C3D_TexSetFilter(&txTex[t], GPU_NEAREST, GPU_NEAREST);
-        if (t == TX_MISC) C3D_TexSetWrap(&txTex[t], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-        else              C3D_TexSetWrap(&txTex[t], GPU_REPEAT, GPU_REPEAT);
-    }
-    _Static_assert(PLAZA_W * PLAZA_H >= BLDG_ATLAS * BLDG_ATLAS && PLAZA_W * PLAZA_H >= FACADE_ATLAS_W * FACADE_ATLAS_H, "facPix fits every sheet");
-    facPix = (uint32_t*)malloc(sizeof(uint32_t) * PLAZA_W * PLAZA_H);
-    txPix  = (uint32_t*)malloc(sizeof(uint32_t) * TX_MISC_SIZE * TX_MISC_SIZE);
 
     texFor[TEX_ORES] = blockArtTexture();
     texFor[TEX_FACADE] = texFor[TEX_SKYLINE] = &facTex;
@@ -140,36 +165,30 @@ void gfx3dInit(void) {
     texFor[TEX_MISC] = texFor[TEX_VOXW] = &txTex[TX_MISC];
     texFor[TEX_WALL] = &txTex[TX_WALL];     texFor[TEX_STONE] = &txTex[TX_STONE];
     texFor[TEX_ROOF] = &txTex[TX_ROOF];
-    if (C3D_TexInitWithParams(&plazaTex, NULL, (C3D_TexInitParams){ PLAZA_W, PLAZA_H, PLAZA_MIPS, GPU_RGBA8, GPU_TEX_2D, false })) {
+    if (C3D_TexInitWithParams(&plazaTex, NULL, (C3D_TexInitParams){ PLAZA_W, PLAZA_H, PLAZA_MIPS, GPU_RGBA8, GPU_TEX_2D, true })
+        || C3D_TexInitWithParams(&plazaTex, NULL, (C3D_TexInitParams){ PLAZA_W, PLAZA_H, PLAZA_MIPS, GPU_RGBA8, GPU_TEX_2D, false })) {
         C3D_TexSetFilter(&plazaTex, GPU_NEAREST, GPU_NEAREST);
         C3D_TexSetFilterMipmap(&plazaTex, GPU_NEAREST);
         C3D_TexSetLodBias(&plazaTex, PLAZA_LOD_BIAS);
         C3D_TexSetWrap(&plazaTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         texFor[TEX_PLAZA] = &plazaTex;
     }
-    C3D_TexInit(&bldgTex, BLDG_ATLAS, BLDG_ATLAS, GPU_RGBA8);
-    C3D_TexSetFilter(&bldgTex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&bldgTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     texFor[TEX_BLDG] = &bldgTex;
-    C3D_TexInit(&gateTex, GATE_ATLAS, GATE_ATLAS, GPU_RGBA8);
-    C3D_TexSetFilter(&gateTex, GPU_NEAREST, GPU_NEAREST);
-    C3D_TexSetWrap(&gateTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     texFor[TEX_GATE] = &gateTex;
     uint32_t glow[32 * 32];
     for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
         float r = sqrtf((x - 15.5f) * (x - 15.5f) + (y - 15.5f) * (y - 15.5f)) / 15.5f, k = r < 1 ? 1 - r : 0;
         glow[y * 32 + x] = 0xFFFFFF00u | (uint32_t)(255 * k * k);
     }
-    C3D_TexInit(&glowTex, 32, 32, GPU_RGBA8);
     C3D_TexSetFilter(&glowTex, GPU_LINEAR, GPU_LINEAR);
-    C3D_TexSetWrap(&glowTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     uploadPix(&glowTex, 32, 32, glow);
     texFor[TEX_GLOW] = &glowTex;
-    ready = dvlb && ibo && facPix && txPix;
+    ready = true;
 }
 
 void gfx3dExit(void) {
     if (!dvlb) return;
+    worldSkyGpuExit();
     meshStaticDrop();
     while (!meshModelsDrop()) {}
     shaderProgramFree(&prog);
@@ -188,6 +207,7 @@ void gfx3dExit(void) {
     for (int s = 0; s < 2; s++) for (int t = 0; t < NUM_TEX3; t++) linearFree(vbo[s][t]);
     if (gradeVbo) { C3D_TexDelete(&gradeTex); linearFree(gradeVbo); gradeVbo = NULL; }
     linearFree(ibo);
+    linearFree(vramRow);
     free(facPix); free(txPix);
     ready = false;
 }
@@ -234,6 +254,7 @@ void gfx3dSetLook(const Gfx3dLook* lk) {
     deco3dBake(lk->world);                        // this world's voxel decorations
     entrance3dBake(lk->world, txPix);             // the cave entrance: its tiles and its shape
     uploadPix(&gateTex, GATE_ATLAS, GATE_ATLAS, txPix);
+    worldSkyGpuWorld(lk->world);                    // its sky and mountains (worldsky_gpu.c)
 }
 
 // ---- per frame ----
@@ -291,15 +312,15 @@ void gfx3dUpload(void) {
         }
         lagMark(LAG_M_BOARD);
         if (boardTexReady) {
-            if (texFor[TEX_BOARD] != &boardTex) { boardY0 = 0; boardY1 = boardH; }   // first time: all of it
+            if (texFor[TEX_BOARD] != &boardTex) { boardX0 = boardY0 = 0; boardX1 = boardW; boardY1 = boardH; }   // first time: all of it
             u32* dst = (u32*)boardTex.data;          // only the rows that changed (8x8 tiles, Morton order inside)
             for (int y = boardY0 & ~7; y < boardY1 && y < boardH; y++)
-                for (int x = 0; x < boardW; x++) {
+                for (int x = boardX0; x < boardX1; x++) {
                     u32 tile = ((y >> 3) * (boardW >> 3) + (x >> 3)) << 6;
                     u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
                     dst[tile + m] = boardPix[y * boardW + x];
                 }
-            C3D_TexFlush(&boardTex);
+            GSPGPU_FlushDataCache(dst + (boardY0 >> 3) * boardW * 8, ((boardY1 + 7) / 8 - (boardY0 >> 3)) * boardW * 8 * sizeof(u32));
             texFor[TEX_BOARD] = &boardTex;
         }
         boardPix = NULL;
@@ -307,10 +328,15 @@ void gfx3dUpload(void) {
 }
 
 // The boards' writing changed: uploaded at the next gfx3dUpload (pix must stay valid until then)
-void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int y0, int y1) {
+void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int x0, int x1, int y0, int y1) {
     if (!ready || !pix) return;
-    if (boardPix) { if (y0 > boardY0) y0 = boardY0; if (y1 < boardY1) y1 = boardY1; }   // not uploaded yet: merge
-    boardPix = pix; boardW = w; boardH = h; boardY0 = y0 < 0 ? 0 : y0; boardY1 = y1 > h ? h : y1;
+    if (boardPix) {                                  // not uploaded yet: merge
+        if (y0 > boardY0) y0 = boardY0;
+        if (y1 < boardY1) y1 = boardY1;
+        if (x0 > boardX0) x0 = boardX0;
+        if (x1 < boardX1) x1 = boardX1;
+    }
+    boardPix = pix; boardW = w; boardH = h; boardX0 = x0 < 0 ? 0 : x0; boardX1 = x1 > w ? w : x1; boardY0 = y0 < 0 ? 0 : y0; boardY1 = y1 > h ? h : y1;
 }
 
 // originZ: where the vertices' z = 0 is in the world (meshOriginZ for the batches)
@@ -346,16 +372,40 @@ bool gfx3dProject(const C3Camera* cam, const float p[3], float* sx, float* sy) {
 
 // ---- sky (citro2d) ----
 
+static bool skyClear;                      // the screen has the color for it already: the cave's fog, or the sky's at the horizon
+u32 gfx3dSkyClear(const C3Camera* cam) {
+    skyClear = true;
+    return cam->inCave ? C2D_Color32(5, 5, 8, 255) : worldSkyOn ? worldSkyGpuClear() : skyClearColor();
+}
 void gfx3dDrawSky(const C3Camera* cam, int frame) { gfx3dDrawSkyEye(cam, frame, 0.0f); }
 
 // The 2D town's animated sky wrapped round the camera (scenery.c drawSky3D): each
 // world's clouds, flyers, sun/moon, stars and extras. iod as for gfx3dDrawWorld:
 // the sky sits at infinity, so each eye just shifts it sideways.
+// That's the way without the graphics chip's own sky (worldsky_gpu.c), when there was no memory for it.
+static bool chipSky;                               // this eye's sky was the graphics chip's
+static void projMtx(const C3Camera* cam, float iod, C3D_Mtx* m) {     // (filming: nothing is close, and the screen's 16-bit depth goes 5 times as far)
+    Mtx_PerspStereoTilt(m, C3D_AngleFromDegrees(C3_FOVY_DEG), C3D_AspectRatioTop, cam->filming ? 0.5f : 0.1f, 200.0f, iod, 3.0f, false);
+}
 void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod) {
     // citro2d normally writes depth (0.5 at z = 0), which would hide every 3D pixel farther than
     // a few cm (GPU_GREATER): the sky must only write color. Applies when C2D_Flush draws it.
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-    if (cam->inCave) { C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 8, 255)); return; }   // = the cave's fog color
+    bool cleared = skyClear;
+    skyClear = chipSky = false;
+    if (cam->inCave) {                               // = the cave's fog color
+        if (!cleared) C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 8, 255));
+        return;
+    }
+    if (worldSkyOn) {
+        C3D_Mtx proj;
+        projMtx(cam, iod, &proj);
+        C2D_Flush();
+        worldSkyGpuDraw(cam, &proj, frame, iod, cleared, ibo);
+        gfx3dRestore2D();
+        chipSky = true;
+        return;
+    }
     float f = 1.0f / tanf(C3_FOVY_DEG * (float)M_PI / 360.0f), fx = f / (400.0f / 240.0f);
     drawSky3D(cam->yaw, cam->pitch, floorf(iod * 0.5f * (1.0f / 3.0f) * fx * 200.0f + 0.5f), frame);
 }
@@ -652,15 +702,23 @@ void gfx3dGrade(C3D_RenderTarget* t, int bright, int color) {
     gfx3dRestore2D();
 }
 
+static const C3Camera* hookCam;
+void gfx3dHookOriginZ(float z) {
+    C3D_Mtx v;
+    viewMtx(hookCam, z, &v);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, uView, &v);
+}
 void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
     if (!ready) return;
+    hookCam = cam;
     C2D_Flush();
     C3D_Mtx proj, view, bview;                      // world coordinates; the batches' own (mesh3d.h meshSetOriginZ)
-    Mtx_PerspStereoTilt(&proj, C3D_AngleFromDegrees(C3_FOVY_DEG), C3D_AspectRatioTop, 0.1f, 200.0f, iod, 3.0f, false);
+    projMtx(cam, iod, &proj);
     viewMtx(cam, 0.0f, &view);
     viewMtx(cam, meshOriginZ(), &bview);
     float inv = 1.0f / (cam->fogFar - cam->fogNear);
 
+    if (chipSky) worldSkyGpuRidge(cam, &proj, &view, ibo);
     bindWorld(&proj, &bview, cam, false);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, 0.0f, 0.0f, 0.0f, 0.0f);       // the skyline never fogs
     drawBatch(TEX_SKYLINE);
@@ -690,6 +748,7 @@ void gfx3dDrawWorld(const C3Camera* cam, float iod, Gfx3dHook hook) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, uFog, cam->fogNear, -inv, 0.0f, 0.0f);
         drawGlow();
     }
+    if (chipSky && meshStaticOn()) worldSkyGpuDust(cam, &proj, iod != 0.0f, ibo);
     if (hook) hook(1, &proj, &view);
     gfx3dRestore2D();
 }

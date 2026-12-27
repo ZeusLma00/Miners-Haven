@@ -7,13 +7,17 @@
 // Two textures: the common sheet, and ONE for the pets, filled with the world you are in
 enum { COMMON, PETS_TEX };
 static C3D_Tex tex[2];
-static signed char ready[2];                // 0 not made yet, 1 made, -1 no memory
+static signed char ready[2];                // 0 not made yet, 1 made, -1 no memory (tried again after a second)
+static int failedAt[2];
 static int petWorld = -1;                   // whose pets are in PETS_TEX
 
 static bool fill(int t, const UiSheet* S) {
-    if (ready[t] < 0) return false;
+    if (ready[t] < 0) {
+        if (uiFrame() - failedAt[t] < 60) return false;
+        ready[t] = 0;
+    }
     if (!ready[t]) {
-        if (!C3D_TexInit(&tex[t], TOWN_W, TOWN_H, GPU_RGBA8)) { ready[t] = -1; return false; }
+        if (!C3D_TexInit(&tex[t], TOWN_W, TOWN_H, GPU_RGBA8)) { ready[t] = -1; failedAt[t] = uiFrame(); return false; }
         C3D_TexSetFilter(&tex[t], GPU_NEAREST, GPU_NEAREST);
         C3D_TexSetWrap(&tex[t], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         ready[t] = 1;
@@ -41,7 +45,7 @@ static bool fill(int t, const UiSheet* S) {
     C3D_TexFlush(&tex[t]);
     return true;
 }
-static bool common(void) { return ready[COMMON] ? ready[COMMON] > 0 : fill(COMMON, &TOWN_SHEET[0]); }
+static bool common(void) { return ready[COMMON] > 0 || fill(COMMON, &TOWN_SHEET[0]); }
 void townPets(int world) {
     if (world < 0 || world >= UI_THEMES || world == petWorld) return;
     if (fill(PETS_TEX, &TOWN_SHEET[1 + world])) petWorld = world;

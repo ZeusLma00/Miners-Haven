@@ -5,7 +5,7 @@
 //
 //   S=source; gcc -O2 -DSCENERY_PREVIEW -Itools -I$S tools/world3d_preview.c (continued)
 //     $S/cave3d.c $S/entrance3d.c $S/amb3d.c $S/boss3d.c $S/cart3d.c $S/mesh3d.c $S/tex3d.c $S/facades.c $S/facades_scn.c $S/facades_riv.c $S/bldg3d.c $S/bldg3d_tex.c $S/plaza3d.c $S/plaza3d_tex.c $S/plaza3d_rim.c \
-//     $S/scenery.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c -lm -o world3d_preview
+//     $S/scenery.c $S/worldsky.c $S/skythings.c $S/skyart_*.c $S/riverside.c $S/blockart.c $S/blockart_data.c $S/blockart_hd.c -lm -lz -o world3d_preview
 //   ./world3d_preview outdir       (writes .ppm files)
 #include "shopkit3d.h"
 #include "cave3d.h"
@@ -225,26 +225,43 @@ static void drawStatic(void) {
     for (int k = 0; k < MESH_MK_KINDS; k++)
         drawRuns(v, first, count, meshModelsRuns(k, first, count, MESH_RUNS), meshModelsLightOf(k), k == MESH_MK_LIT ? meshLampsColor() : none, &tex[TEX_VOXW]);
 }
-// The lamps' halos, added on top (gfx3d.c drawGlow): flat on the screen, so one depth and size each will do
+// The lamps' halos and the light under the trophies, added on top (gfx3d.c drawGlow)
 static void drawGlow(void) {
+    static const int TRI[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
     Batch3* b = meshBatch(TEX_GLOW);
     for (int q = 0; q + 3 < b->n; q += 4) {
-        float c[4], v4[4], sx[2], sy[2], w = 1, d = 0;
-        for (int i = 0; i < 2; i++) {
-            const Vtx3* s = &b->v[q + i * 2];
-            float p[4] = { s->x, s->y, s->z, 1 };
+        float sx[4], sy[4], iw[4], z[4];
+        bool behind = false;
+        for (int i = 0; i < 4; i++) {
+            const Vtx3* s = &b->v[q + i];
+            float p[4] = { s->x, s->y, s->z, 1 }, v4[4], c[4];
             mul4(V, p, v4); mul4(P, v4, c);
-            w = c[3]; d = c[2];
-            sx[i] = (c[0] / w * 0.5f + 0.5f) * W; sy[i] = (1 - (c[1] / w * 0.5f + 0.5f)) * H;
+            if (c[3] < 0.1f) { behind = true; break; }
+            iw[i] = 1 / c[3]; z[i] = c[2];
+            sx[i] = (c[0] * iw[i] * 0.5f + 0.5f) * W; sy[i] = (1 - (c[1] * iw[i] * 0.5f + 0.5f)) * H;
         }
-        if (w < 0.1f) continue;
-        float cx = (sx[0] + sx[1]) / 2, cy = (sy[0] + sy[1]) / 2, r = fabsf(sy[1] - sy[0]) / 2, f = 1 - (w - fogNear) / (fogFar - fogNear);
-        f = f < 0 ? 0 : f > 1 ? 1 : f;
-        for (int y = (int)fmaxf(0, cy - r); y < H && y < cy + r; y++) for (int x = (int)fmaxf(0, cx - r); x < W && x < cx + r; x++) {
-            float k = 1 - sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy)) / r;
-            if (k <= 0 || zbuf[y * W + x] < d) continue;
-            const float* rgb = &b->v[q].r;
-            for (int i = 0; i < 3; i++) { float o = fb[(y * W + x) * 3 + i] + 255 * rgb[i] * k * k * f; fb[(y * W + x) * 3 + i] = o > 255 ? 255 : (unsigned char)o; }
+        if (behind) continue;
+        for (int t = 0; t < 2; t++) {
+            int A = TRI[t][0], B = TRI[t][1], C = TRI[t][2];
+            float area = (sx[B] - sx[A]) * (sy[C] - sy[A]) - (sx[C] - sx[A]) * (sy[B] - sy[A]);
+            if (fabsf(area) < 1e-3f) continue;
+            int x0 = (int)fmaxf(0, fminf(sx[A], fminf(sx[B], sx[C]))), x1 = (int)fminf(W - 1, fmaxf(sx[A], fmaxf(sx[B], sx[C])));
+            int y0 = (int)fmaxf(0, fminf(sy[A], fminf(sy[B], sy[C]))), y1 = (int)fminf(H - 1, fmaxf(sy[A], fmaxf(sy[B], sy[C])));
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+                float px = x + 0.5f, py = y + 0.5f;
+                float wb = ((px - sx[A]) * (sy[C] - sy[A]) - (sx[C] - sx[A]) * (py - sy[A])) / area;
+                float wc = ((sx[B] - sx[A]) * (py - sy[A]) - (px - sx[A]) * (sy[B] - sy[A])) / area, wa = 1 - wb - wc;
+                if (wa < 0 || wb <= 0 || wc < 0) continue;
+                float w = 1 / (wa * iw[A] + wb * iw[B] + wc * iw[C]);
+                wa *= iw[A] * w; wb *= iw[B] * w; wc *= iw[C] * w;
+                if (zbuf[y * W + x] < wa * z[A] + wb * z[B] + wc * z[C]) continue;
+                const Vtx3* v = &b->v[q];
+                float u = wa * v[A].u + wb * v[B].u + wc * v[C].u - 0.5f, o = wa * v[A].v + wb * v[B].v + wc * v[C].v - 0.5f;
+                float k = 1 - 2 * sqrtf(u * u + o * o), f = 1 - (w - fogNear) / (fogFar - fogNear);
+                if (k <= 0 || f <= 0) continue;
+                f = f > 1 ? 1 : f;
+                for (int i = 0; i < 3; i++) { float n = fb[(y * W + x) * 3 + i] + 255 * (&v->r)[i] * k * k * f; fb[(y * W + x) * 3 + i] = n > 255 ? 255 : (unsigned char)n; }
+            }
         }
     }
 }
@@ -288,22 +305,27 @@ static void setCamera(const C3Camera* cam) {
     memcpy(P, Pm, sizeof P);
 }
 
-static bool noCrosshair;
+#include "worldsky_sw.h"
+static bool noCrosshair, oldSky;
 static const C3Camera* fixedCam;     // look from here instead of from the player's eyes
 static void render(const C3State* s, const char* dir, const char* name) {
     C3Camera cam;
     for (int i = 0; i < 40; i++) c3Camera(s, &cam);      // let the third-person camera settle
     if (fixedCam) cam = *fixedCam;
     setCamera(&cam);
-    // sky: the same animated skybox as the 3DS (scenery.c drawSky3D)
+    // sky: the same as on the 3DS (worldsky.h; oldSky: scenery.c's, for when there's no memory for that)
     skyRects = 0;
-    if (cam.inCave) memset(fb, 6, sizeof fb);
+    worldSkyOn = !oldSky;
+    bool sky = worldSkyOn && !cam.inCave;
+    if (sky) skySwSky(&cam, s->cave, s->frame);
+    else if (cam.inCave) memset(fb, 6, sizeof fb);
     else drawSky3D(cam.yaw, cam.pitch, 0.0f, s->frame);
     for (int i = 0; i < W * H; i++) zbuf[i] = 1e30f;
     for (int i = 0; i < 3; i++)                          // (a new day/night bake of the town takes three frames)
         c3Build(s, &cam, rects);
     fogNear = cam.fogNear; fogFar = cam.fogFar;
     memcpy(fogC, cam.fogColor, sizeof fogC);
+    if (sky) skySwRidge(&cam);
     fogOn = false; drawBatch(TEX_SKYLINE, false);
     fogOn = true;
     for (int t = 0; t < NUM_TEX3; t++) if (t != TEX_SKYLINE && t != TEX_WATER && t != TEX_GLOW) drawBatch(t, false);
@@ -311,6 +333,7 @@ static void render(const C3State* s, const char* dir, const char* name) {
     drawStatic();
     drawBatch(TEX_WATER, true);
     drawGlow();
+    if (sky && meshStaticOn()) skySwDust(&cam, s->frame, c3Detail == C3_DETAIL_LOW ? 0.35f : c3Detail == C3_DETAIL_MED ? 0.65f : 1);
     // crosshair
     if (!noCrosshair) for (int i = -4; i <= 4; i++) { unsigned char* o = &fb[(H / 2 * W + W / 2 + i) * 3]; o[0] = o[1] = o[2] = 255; o = &fb[((H / 2 + i) * W + W / 2) * 3]; o[0] = o[1] = o[2] = 255; }
     char path[512];

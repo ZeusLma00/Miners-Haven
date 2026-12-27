@@ -35,11 +35,12 @@ static const struct { const char* key; short icon; char kind; } NOTES[] = {
     { "GOLD RUSH", UI_IC_COIN, N_BIG }, { "METEOR", UI_IC_METEOR, N_BIG }, { "EMBER", UI_IC_FLAME, N_BIG }, { "AURORA", UI_IC_AURORA, N_BIG },
     { "SPORE", UI_IC_SPORE, N_BIG }, { "STARFALL", UI_IC_STARFALL, N_BIG }, { "MARKET DAY", UI_IC_TENT, N_BIG }, { "*has passed", UI_IC_CLOCK, N_PLAIN },
     { "Forged", UI_IC_PICK, N_BIG }, { "New look", UI_IC_SHIRT, N_BIG }, { "New for your pets", UI_IC_PAW, N_BIG }, { "You adopted", UI_IC_PAW, N_BIG },
+    { "Tour complete", UI_IC_STAR, N_BIG }, { "Tour skipped", UI_IC_PICK, N_PLAIN },
     { "*and learned", UI_IC_PAW, N_BIG }, { "*chest", UI_IC_CHEST, N_BIG },
     { "Sold", UI_IC_COIN, N_PLAIN }, { "Mine cart", UI_IC_CART, N_PLAIN }, { "Cart", UI_IC_CART, N_PLAIN }, { "All aboard", UI_IC_CART, N_PLAIN },
     { "*the cart", UI_IC_CART, N_PLAIN }, { "*Mine Cart", UI_IC_CART, N_PLAIN }, { "Waiting for", UI_IC_COOP, N_PLAIN },
     { "Entered", UI_IC_GLOBE, N_PLAIN }, { "*went to", UI_IC_GLOBE, N_PLAIN }, { "*took everyone", UI_IC_GLOBE, N_PLAIN }, { "Digging", UI_IC_PICK, N_PLAIN },
-    { "*Star Shard", UI_IC_STAR, N_PLAIN }, { "*potion", UI_IC_POTION, N_PLAIN }, { "*Potion", UI_IC_POTION, N_PLAIN }, { "*brew", UI_IC_POTION, N_PLAIN },
+    { "*Star Shard", UI_IC_SHARD, N_PLAIN }, { "*potion", UI_IC_POTION, N_PLAIN }, { "*Potion", UI_IC_POTION, N_PLAIN }, { "*brew", UI_IC_POTION, N_PLAIN },
     { "*minutes", UI_IC_POTION, N_PLAIN }, { "*ingredients", UI_IC_POTION, N_PLAIN }, { "*fish", UI_IC_FISH, N_PLAIN }, { "*merchant", UI_IC_TENT, N_PLAIN },
     { "*pet", UI_IC_PAW, N_PLAIN }, { "*Pet", UI_IC_PAW, N_PLAIN }, { "*follow", UI_IC_PAW, N_PLAIN }, { "*resting", UI_IC_PAW, N_PLAIN }, { "*running!", UI_IC_PAW, N_PLAIN },
     { "*reached Lv", UI_IC_PAW, N_PLAIN }, { "*upgraded", UI_IC_PLUS, N_PLAIN }, { "*level", UI_IC_PLUS, N_PLAIN }, { "*unlocked", UI_IC_STAR, N_BIG },
@@ -155,6 +156,57 @@ void hudDrawNotes(float cx, float y, int most) {
 }
 
 // ===================================================================
+//  Co-op chat: what a teammate wrote, small and out of the way
+// ===================================================================
+#define CHAT_MAX  2
+#define CHAT_LIFE 300                                // about 5 seconds
+#define CHAT_FADE 40
+#define CHAT_TEXT 140                                // the widest message, in pixels; the rest is in the chat window
+#define CHAT_H    34
+typedef struct { char name[16], text[64]; u32 color; int age; float w, up; } Chat;      // up glides to its place above the bottom line
+static Chat chat[CHAT_MAX];                          // newest first
+static int  chatN;
+void hudChat(const char* name, u32 color, const char* text) {
+    Chat c;
+    memset(&c, 0, sizeof c);
+    snprintf(c.name, sizeof c.name, "%.12s", name);
+    snprintf(c.text, sizeof c.text, "%s", text);
+    c.color = color;
+    if (fontWidthC(c.text, 0.42f, 0xFFFFFFFF) > CHAT_TEXT) {                            // cut it where "..." still fits
+        int n = (int)strlen(c.text);
+        if (n > (int)sizeof c.text - 4) n = (int)sizeof c.text - 4;
+        do {
+            while (n > 1 && c.text[n - 1] == ' ') n--;
+            memcpy(c.text + n, "...", 4);
+        } while (fontWidthC(c.text, 0.42f, 0xFFFFFFFF) > CHAT_TEXT && --n > 0);
+    }
+    float nw = fontWidthC(c.name, 0.40f, color), tw = fontWidthC(c.text, 0.42f, 0xFFFFFFFF);
+    c.w = ceilf(28 + (nw > tw ? nw : tw) + 10);
+    if (chatN < CHAT_MAX) chatN++;
+    for (int i = chatN - 1; i > 0; i--) chat[i] = chat[i - 1];
+    chat[0] = c;
+}
+static void chatTick(void) {
+    for (int i = 0; i < chatN; i++) { chat[i].age++; uiGlide(&chat[i].up, i * (CHAT_H + 3)); }
+    while (chatN && chat[chatN - 1].age >= CHAT_LIFE) chatN--;                           // the oldest is always last
+}
+static void chatDraw(const Chat* c, float x, float y) {
+    float a = c->age > CHAT_LIFE - CHAT_FADE ? (float)(CHAT_LIFE - c->age) / CHAT_FADE : uiEase(c->age, 9);
+    if (a <= 0.02f) return;
+    uiPlate(x, y, c->w, CHAT_H, a);
+    uiIcon(UI_IC_CHAT, x + 7, y + 9, 1.0f, a);
+    uiText(UI_LEFT, x + 28, y + 2, 0.40f, uiFade(c->color, a), "%s", c->name);
+    uiText(UI_LEFT, x + 28, y + 15, 0.42f, uiFade(uiCol(UIC_TEXT), a), "%s", c->text);
+}
+void hudDrawChat(float bottom) {
+    for (int i = chatN - 1; i >= 0; i--)
+        chatDraw(&chat[i], 4 + floorf(uiSlideIn(chat[i].age, 12, -40)), floorf(bottom - CHAT_H - chat[i].up));
+}
+void hudDrawChatTop(float cx, float y) {
+    if (chatN) chatDraw(&chat[0], floorf(cx - chat[0].w / 2), floorf(y + (noteN ? note[0].h + 3 : 0)));
+}
+
+// ===================================================================
 //  Ore pickups: a list under the Bag meter
 // ===================================================================
 #define GOT_MAX  4
@@ -244,7 +296,7 @@ void hudBump(void) { bump = 12; }
 static long long shown, last, gain;                  // the number rolls to the real amount
 static int gainT, lastTick = -999;
 static float gainW, full;
-void hudClear(void) { noteN = gotN = 0; bump = gainT = 0; gain = 0; gainW = 0; lastTick = -999; }
+void hudClear(void) { noteN = gotN = chatN = 0; bump = gainT = 0; gain = 0; gainW = 0; lastTick = -999; }
 void hudTick(long long m, int noteLeft) {
     int f = uiFrame();
     if (f - lastTick > 30) { shown = last = m; gainT = 0; }        // just loaded, or back from a pause
@@ -264,6 +316,7 @@ void hudTick(long long m, int noteLeft) {
     if (bump) bump--;
     full += 0.09f;
     notesTick(noteLeft);
+    chatTick();
     gotTick();
 }
 void hudDrawMoney(void) {

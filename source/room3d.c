@@ -3,6 +3,7 @@
 #include "rebmods.h"
 #include "cave3d.h"
 #include "portals3d.h"
+#include "shard3d.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -25,7 +26,7 @@
 #define STEP_H     0.35f
 #define GUIDE_Z    (-23.3f)
 #define GUIDE_Y    (STEP_H * 2)
-#define CIRCLE_Z   (-16.0f)
+#define CIRCLE_Z   R3_CIRCLE_Z
 #define CIRCLE_R   3.0f
 #define HOLE_HW    2.0f              // the opening in the ceiling over the rune circle
 #define SKY_UP     1.3f              // how far above the ceiling the night sky is
@@ -191,7 +192,7 @@ static void quadC(int b, const float p[4][3], const float uv[4][2], const float 
     if (!buf[b] || cnt[b] + 4 > 4 * CAP[b]) return;
     Vtx3* v = &buf[b][cnt[b]];
     for (int i = 0; i < 4; i++) {
-        v[i].x = p[i][0] + R3_ORIGIN_X; v[i].y = p[i][1]; v[i].z = p[i][2] + R3_ORIGIN_Z;
+        v[i].x = p[i][0]; v[i].y = p[i][1]; v[i].z = p[i][2];
         v[i].u = uv[i][0]; v[i].v = uv[i][1];
         v[i].r = c[i][0]; v[i].g = c[i][1]; v[i].b = c[i][2];
     }
@@ -1055,7 +1056,8 @@ static void buildDust(void) {
     for (int k = 0; k < 26; k++) {
         float x = (hashf(k * 7 + 1) - 0.5f) * 2 * (W - 0.5f) + 0.4f * sinf(frame * 0.01f + k);
         float z = -hashf(k * 7 + 2) * (LEN - 1) - 0.5f;
-        float y = fmodf(hashf(k * 7 + 3) * 6.0f - frame * 0.004f + 60.0f, 6.0f) + 0.3f;
+        float y = fmodf(hashf(k * 7 + 3) * 6.0f - frame * 0.004f, 6.0f) + 0.3f;
+        if (y < 0.3f) y += 6.0f;                    // (fmodf keeps the minus sign)
         float a = 0.25f + 0.25f * sinf(frame * 0.05f + k * 2.3f);
         float c[3] = { 0.78f * a, 0.7f * a, 0.9f * a };
         spriteFull(R3B_GLOW, T_STAR, x, y, z, k % 4 == 0 ? 0.16f : 0.08f, c);
@@ -1096,7 +1098,7 @@ static bool blownOut(float x, float z) {                       // torches: out o
 }
 // The fire's brightness (0..1) and color right now
 static float fireNow(float t, float col[3]) {
-    float k = t < 6 ? 1 : 0.16f + 0.84f * expf(-(t - 6) / 34.0f);
+    float k = t < 6 ? 1 : 0.24f + 0.76f * expf(-(t - 6) / 48.0f);
     k *= 0.93f + 0.07f * sinf(t * 0.9f) * sinf(t * 0.37f + 1.0f);
     float w = expf(-t / 12.0f), s = smooth(68, 106, t);         // white at first; starlight at the end
     col[0] = 1.0f;
@@ -1150,7 +1152,7 @@ static void buildBlastLight(void) {
         if (nl < 1e-6f) continue;
         if (fabsf(n[1]) > 0.9f * nl && (v[0].y < 0.06f ? n[1] < 0 : v[0].y > HGT - 0.01f && n[1] > 0)) nl = -nl;   // floor and roof face into the room
         for (int i = 0; i < 3; i++) n[i] /= nl;
-        float mx = (v[0].x + v[2].x) * 0.5f - R3_ORIGIN_X, my = (v[0].y + v[2].y) * 0.5f, mz = (v[0].z + v[2].z) * 0.5f - R3_ORIGIN_Z;
+        float mx = (v[0].x + v[2].x) * 0.5f, my = (v[0].y + v[2].y) * 0.5f, mz = (v[0].z + v[2].z) * 0.5f;
         if (n[0] * -mx + n[1] * (BLAST_Y - my) + n[2] * (CIRCLE_Z - mz) <= 0) continue;      // turned away
         float lu = sqrtf(U[0] * U[0] + U[1] * U[1] + U[2] * U[2]), lv = sqrtf(V[0] * V[0] + V[1] * V[1] + V[2] * V[2]);
         int nu = lu > 1.05f ? 2 : 1, nv = lv > 1.05f ? 2 : 1;
@@ -1166,7 +1168,7 @@ static void buildBlastLight(void) {
                     for (int c = 0; c < 4; c++) {
                         p[0] += v[c].x * w[c]; p[1] += v[c].y * w[c]; p[2] += v[c].z * w[c]; p[3] += v[c].u * w[c]; p[4] += v[c].v * w[c];
                     }
-                    float x = p[0] - R3_ORIGIN_X, z = p[2] - R3_ORIGIN_Z;
+                    float x = p[0], z = p[2];
                     float dx = -x, dy = BLAST_Y - p[1], dz = CIRCLE_Z - z, d = sqrtf(dx * dx + dy * dy + dz * dz) + 1e-3f;
                     float l = (n[0] * dx + n[1] * dy + n[2] * dz) / d;
                     l = (0.25f + 0.75f * clamp01(l)) * 1.9f / (1 + d * d * 0.024f) * pillarShadow(x, z);
@@ -1185,7 +1187,7 @@ void r3BlastTint(float out[3]) {
     for (int i = 0; i < 3; i++) out[i] = clamp01(out[i] * k);
 }
 
-float r3BlastDim(void) { return blastOn() ? 1 - 0.55f * smooth(3, 22, (float)fxT) : 1; }
+float r3BlastDim(void) { return blastOn() ? 1 - 0.45f * smooth(3, 22, (float)fxT) : 1; }
 
 // ---- fire and smoke puffs -----------------------------------------
 // Collected first, then drawn from the back to the front (they're see-through)
@@ -1230,7 +1232,7 @@ static void drawPuffs(float t, float firey) {
             if (q->lit > 0) {                                    // smoke: dark, except where it faces the fire
                 float dx = p[k][0], dy = p[k][1] - firey, dz = p[k][2] - CIRCLE_Z;
                 float f = 2.6f * fk / (1 + (dx * dx + dy * dy + dz * dz) * 0.10f);
-                for (int j = 0; j < 3; j++) l[j] = 1 + (0.42f + f * fc[j] - 1) * q->lit;
+                for (int j = 0; j < 3; j++) l[j] = 1 + (0.5f + f * fc[j] - 1) * q->lit;
             }
             for (int j = 0; j < 3; j++) c[k][j] = fminf(1.95f, q->c[j] * l[j]);
         }
@@ -1323,6 +1325,22 @@ static void glare(Tile T, float y, float size, const float col[3]) {
     spriteFull(R3B_GLOW, T, camEye[0] + dx * f, camEye[1] + dy * f, camEye[2] + dz * f, size * f, col);
 }
 
+// The blast has a camera of its own (chase, playtest of V1.8.3: yours ended up inside the guide's robe): down the
+// hall, over everyone's heads, so the fire, you and the guide are all in the picture and nothing stands in front.
+// It takes over during the white flash, is pushed back by the shock, then drawn toward the star.
+static bool blastFilm(const C3State* s, float eye[3], float* yaw, float* pitch) {
+    (void)s;
+    if (fxT <= 0) return false;                                  // (held until the screen is black and you're reborn)
+    float t = fxT < BLAST_LAST ? (float)fxT : (float)BLAST_LAST;
+    float back = 1 - expf(-t / 16.0f), in = smooth(58, 126, t);
+    float x = 1.3f - 0.5f * in, y = 2.7f + 0.3f * back - 0.2f * in, z = -7.4f + 1.7f * back - 2.0f * in;
+    float dx = -x, dy = 2.55f + 0.45f * smooth(6, 50, t) - 0.4f * in - y, dz = CIRCLE_Z - z;
+    eye[0] = R3_ORIGIN_X + x; eye[1] = y; eye[2] = R3_ORIGIN_Z + z;
+    *yaw = atan2f(-dx, -dz);
+    *pitch = atan2f(dy, sqrtf(dx * dx + dz * dz));
+    return true;
+}
+
 static void buildBlast(void) {
     if (!blastOn()) {
         if (fxT == 0 && lightBat.v) { free(lightBat.v); lightBat.v = NULL; lightBat.n = 0; }
@@ -1360,13 +1378,13 @@ static void buildBlast(void) {
             z += cz;
             if (z > -0.8f) z = -0.8f;
             if (y < size * 0.30f) y = size * 0.30f;
-            float age = t / (58.0f + 58.0f * h2) + 0.10f * (hr > 2.2f), turn = (h3 - 0.5f) * 0.02f * t;
+            float age = t / (78.0f + 74.0f * h2) + 0.10f * (hr > 2.2f), turn = (h3 - 0.5f) * 0.02f * t;
             float fl = 1 + 0.10f * sinf(t * 0.5f + i * 1.7f);
             if (age < 0.17f)      addPuff(PF_HOT, x, y, z, size, (unsigned)i, turn, 1.45f * fl, 1.40f * fl, 1.25f * fl, 0);
             else if (age < 0.42f) addPuff(PF_FIRE, x, y, z, size, (unsigned)i, turn, 1.45f * fl, 1.28f * fl, 1.1f * fl, 0);
-            else if (age < 0.72f) addPuff(PF_EMBER, x, y, z, size, (unsigned)i, turn, 1.35f * fl, 1.15f * fl, 1.0f, 0.25f);
-            else if (age < 1.0f)  addPuff(PF_COAL, x, y, z, size, (unsigned)i, turn, 1.3f, 1.12f, 1.0f, 0.5f);
-            else                  addPuff(PF_SMOKE, x, y, z, size, (unsigned)i, turn, 0.40f, 0.35f, 0.36f, 1);
+            else if (age < 0.72f) addPuff(PF_EMBER, x, y, z, size, (unsigned)i, turn, 1.6f * fl, 1.22f * fl, 1.0f, 0.12f);
+            else if (age < 1.0f)  addPuff(PF_COAL, x, y, z, size, (unsigned)i, turn, 1.6f, 1.22f, 1.05f, 0.35f);
+            else                  addPuff(PF_SMOKE, x, y, z, size, (unsigned)i, turn, 0.55f, 0.47f, 0.48f, 1);
         }
     }
     // ---- the dust the shock front tears off the floor, climbing the walls where it hits them ----
@@ -1393,7 +1411,7 @@ static void buildBlast(void) {
             float x = (h2 - 0.5f) * 8.5f, z = cz + (i & 1 ? (h1 - 0.5f) * 10 : toCam * (2.0f + 2.2f * u));
             float size = 2.0f + 1.6f * smooth(0, 1.2f, u) + 0.5f * h1, y = HGT - 1.0f - 2.6f * smooth(0.2f, 1.7f, u) * (0.4f + 0.8f * h2);
             size *= clamp01(u * 3);
-            addPuff(i % 3 ? PF_SMOKE : PF_SMOKE2, x, y, z, size, (unsigned)(i + 700), (h1 - 0.5f) * 0.6f * u, 0.30f, 0.27f, 0.29f, 1);
+            addPuff(i % 3 ? PF_SMOKE : PF_SMOKE2, x, y, z, size, (unsigned)(i + 700), (h1 - 0.5f) * 0.6f * u, 0.46f, 0.40f, 0.43f, 1);
         }
     }
 
@@ -1512,10 +1530,10 @@ static void buildBlast(void) {
             float c[3] = { 1.5f * k, 1.25f * k, 0.9f * k };
             glare(T_GLOW, 1.6f + t * 0.03f, 3.0f + 5.0f * clamp01(t / 14.0f), c);
         }
-        k = 0.34f * fk;
-        float c[3] = { k * fc[0], k * fc[1], k * fc[2] };
-        glare(T_GLOW, firey, 10.0f, c);
         float s = smooth(64, 112, t);
+        k = 0.34f * fk * (1 - s);                                 // (the star's own glow takes over: one full screen less to blend)
+        float c[3] = { k * fc[0], k * fc[1], k * fc[2] };
+        if (k > 0.02f) glare(T_GLOW, firey, 10.0f, c);
         if (s > 0) {
             float a[3] = { 1.5f * s, 1.25f * s, 1.9f * s }, b[3] = { 1.9f * s, 1.8f * s, 1.9f * s };
             glare(T_GLOW, 2.4f, 2.0f + 15.0f * s, a);
@@ -1525,33 +1543,25 @@ static void buildBlast(void) {
     }
 }
 
-// The Star Altar's crystal: a spinning eight-sided star gem floating over the bowl, shards
+// The Star Altar's crystal: a great Star Shard (shard3d.c) turning over the bowl, chips
 // circling it, motes rising, the rune band glowing, a violet halo
+static void shardFacet(const float p[4][3], const float c[4][3]) {
+    float u0, v0, u1, v1, uv[4][2];
+    tileUV(T_WHITE, 0, 0, 1, 1, &u0, &v0, &u1, &v1);
+    for (int k = 0; k < 4; k++) { uv[k][0] = u0; uv[k][1] = v0; }
+    quadC(R3B_DYNAMIC, p, uv, c);
+}
 static void buildAltarFx(void) {
     const float x = ALTAR_X, z = ALTAR_Z;
-    float cy = ALTAR_TOP + 0.62f + 0.06f * sinf(frame * 0.05f), r = 0.26f, h = 0.38f;
-    float spin = frame * 0.025f;
-    float top[3] = { x, cy + h, z }, bot[3] = { x, cy - h, z }, ring[4][3];
-    for (int k = 0; k < 4; k++) { float a = spin + k * M_PI * 0.5f; ring[k][0] = x + sinf(a) * r; ring[k][1] = cy; ring[k][2] = z + cosf(a) * r; }
-    float pl = 0.85f + 0.15f * sinf(frame * 0.09f);
-    for (int k = 0; k < 4; k++) {                                       // facets: bright tops, deeper violet bottoms
-        float facing = 0.7f + 0.3f * cosf(spin + k * M_PI * 0.5f + M_PI * 0.25f - 1.2f);
-        float cT[3] = { 0.88f * facing * pl + 0.1f, 0.8f * facing * pl + 0.08f, 1.0f * pl };
-        float cB[3] = { 0.5f * facing * pl, 0.3f * facing * pl, 0.85f * pl };
-        tri(R3B_DYNAMIC, top, ring[k], ring[(k + 1) % 4], cT);
-        tri(R3B_DYNAMIC, bot, ring[(k + 1) % 4], ring[k], cB);
-    }
-    float hc[3] = { 0.32f * pl, 0.2f * pl, 0.55f * pl };               // halo + the light on the bowl
-    spriteFull(R3B_GLOW, T_GLOW, x, cy, z, 1.6f, hc);
+    float cy = ALTAR_TOP + 0.74f + 0.05f * sinf(frame * 0.05f), pl = 0.85f + 0.15f * sinf(frame * 0.09f), lit[3] = { pl + 0.12f, pl + 0.10f, pl + 0.12f };
+    shard3dDraw(&(Shard3d){ x, cy, z, 0.50f, frame * 0.02f, 4, frame, 0, lit, camEye }, shardFacet);
+    float hc[3] = { 0.36f * pl, 0.2f * pl, 0.52f * pl };               // halo + the light on the bowl
+    spriteFull(R3B_GLOW, T_GLOW, x, cy, z, 1.9f, hc);
     float bc[3] = { 0.18f, 0.1f, 0.3f };
     floorQuad(R3B_GLOW, T_GLOW, x, ALTAR_TOP + 0.03f, z, 0.7f, 0.7f, 0, false, false, bc, 1);
     float wc[3] = { 0.9f, 0.85f, 1.0f };
-    if ((frame / 6) % 9 < 2) spriteFull(R3B_GLOW, T_STAR, x + 0.08f, cy + 0.18f, z + 0.1f, 0.35f, wc);   // glint
-    for (int i = 0; i < 5; i++) {                                       // Star Shards circling it
-        float a = frame * 0.03f + i * 1.2566f, rr = 0.55f;
-        float sc[3] = { 0.75f, 0.6f, 1.0f };
-        spriteFull(R3B_GLOW, T_STAR, x + sinf(a) * rr, cy + 0.12f * sinf(frame * 0.07f + i), z + cosf(a) * rr, 0.16f, sc);
-    }
+    int gl = frame % 110;                                               // a glint, on its top point and its bottom one in turn
+    if (gl < 16) spriteFull(R3B_GLOW, T_STAR, x + 0.06f, cy + (frame / 110 & 1 ? -0.60f : 0.48f), z, 0.42f * sinf(gl * (float)M_PI / 16), wc);
     for (int i = 0; i < 6; i++) {                                       // motes rising out of the bowl
         float t = fmodf(frame * 0.007f + i / 6.0f, 1.0f);
         float a = i * 2.1f + t * 2.0f;
@@ -1644,7 +1654,7 @@ void r3Build(const C3State* s, const C3Camera* cam) {
     buildBlast();
 }
 
-static const C3Room ROOM_DEF = { NULL, NULL, NULL, NULL, { 0.035f, 0.02f, 0.065f }, 13.0f, 48.0f };
+static const C3Room ROOM_DEF = { NULL, NULL, NULL, NULL, { 0.035f, 0.02f, 0.065f }, 13.0f, 48.0f, NULL };
 static bool solidCb(const C3State* s, float x, float z) { (void)s; return r3Solid(x, z); }
 static bool camCb(const C3State* s, float x, float y, float z) { (void)s; return r3CamSolid(x, y, z); }
 void r3Register(void) {
@@ -1654,6 +1664,7 @@ void r3Register(void) {
     def.camSolid = camCb;
     def.light = r3Light;
     def.build = r3Build;
+    def.film = blastFilm;
     r3Fog(def.fogColor, &def.fogNear, &def.fogFar);
     c3RegisterRoom(ROOM_REBIRTH, &def);
     if (!staticBuilt) buildStatic();

@@ -5,6 +5,9 @@
 //   Frost:     snowman, ice crystals (glow at night), snowy rock with icicles, snowy pines
 //   Fungal:    glowcap cluster, spotted puffball (glow at night), mossy stump, giant mushrooms
 //   Celestial: its own models, celdeco3d.c (crystal shrine, moon lantern, geode, crystal clusters, starlight trees)
+// Round the town stand two big ones per world, DECO_FAR0 + DECO_FAR1 (cave3d.c FAR_AT):
+//   Haven: windmill, cherry tree - Crimson: basalt with a lava fall, a dragon's bones
+//   Frost: ice spires, crag with a frozen waterfall - Fungal: giant bell mushroom, dead trunk with shelf mushrooms
 // Every world also gets voxel trees / bushes (colors from scenery.c's world looks)
 // and voxel lamp posts. Models are greedy-meshed once per world (deco3dBake),
 // with a half-resolution copy for far away (LOD), and drawn through vox3d into
@@ -131,7 +134,7 @@ static void litSide(int from, int to, int w, int h, int d) {
 // ===================================================================
 //  Models
 // ===================================================================
-enum { M_PROP0, M_PROP1, M_PROP2, M_TREE_BIG, M_TREE, M_TREE_SMALL, M_BUSH, M_LAMP, NUM_MODELS };
+enum { M_PROP0, M_PROP1, M_PROP2, M_TREE_BIG, M_TREE, M_TREE_SMALL, M_BUSH, M_LAMP, M_FAR0, M_FAR1, M_SAILS, NUM_MODELS };
 typedef struct { int q[3], n[3]; float half, height; } Model;   // quads [q, q + n) per detail level (full, half, quarter resolution)
 #define MAX_VQ 7000
 static VoxQuad quadPool[MAX_VQ];
@@ -484,6 +487,199 @@ static void fungalProps(void) {
     finish(M_PROP2);
 }
 
+// ---------------- far things: two big ones a world, behind the fence and on the hill ----------------
+// Their front is +z. Big voxels and flat sides: about as many quads as the tree each stands in for.
+static void shadeBelow(int from, int to) {                 // undersides
+    for (int y = 0; y < GH_; y++) for (int z = 0; z < GD_; z++) for (int x = 0; x < GW_; x++)
+        if (voxGet(x, y, z) == from && !voxGet(x, y - 1, z)) voxSet(x, y, z, to);
+}
+static void bar(float x0, float y0, float z0, float x1, float y1, float z1, int w, int c) {      // a square beam, w voxels thick
+    int n = (int)(fmaxf(fabsf(x1 - x0), fmaxf(fabsf(y1 - y0), fabsf(z1 - z0)))) + 1;
+    for (int i = 0; i <= n; i++) {
+        float t = (float)i / n;
+        int x = (int)(x0 + (x1 - x0) * t), y = (int)(y0 + (y1 - y0) * t), z = (int)(z0 + (z1 - z0) * t);
+        voxBox(x, y, z, x + w, y + w, z + w, c);
+    }
+}
+#define SAIL_Y 7.65f                // the windmill's hub: how high, and how far in front
+#define SAIL_Z 2.75f
+static void havenFar(void) {
+    begin(18, 33, 18, 0.30f);                                  // a windmill
+    {
+        int wall = col(246, 236, 214, G_NONE), stone = col(156, 150, 152, G_NONE), stoneLt = col(188, 182, 180, G_NONE), beam = col(124, 82, 52, G_NONE);
+        int roof = col(182, 78, 58, G_NONE), roofLt = col(216, 108, 78, G_NONE), glass = colDN(122, 164, 196, 255, 214, 120), door = col(74, 104, 142, G_NONE);
+        for (int y = 0; y < 25; y++) cyl(9, 9, 7.2f - (y / 6) * 0.75f, y, y + 1, y < 4 ? stone : y < 6 ? stoneLt : wall);
+        cyl(9, 9, 8.6f, 9, 10, beam);                          // the gallery round it
+        voxBox(7, 0, 15, 11, 6, 17, door); voxBox(6, 6, 15, 12, 7, 17, beam);
+        for (int k = 0; k < 2; k++) for (int f = 0; f < 4; f++) {                                  // windows on four sides
+            int y = 12 + k * 7, r = 6 - k;
+            int x0 = f == 0 ? 8 + r : f == 1 ? 8 - r : 8, z0 = f == 2 ? 8 + r : f == 3 ? 8 - r : 8;
+            for (int q = 0; q < 2; q++) for (int h = 0; h < 3; h++) for (int d = -1; d < 3; d++) {
+                int x = f < 2 ? x0 + d : x0 + q, z = f < 2 ? z0 + q : z0 + d;
+                if (voxGet(x, y + h, z) == wall) voxSet(x, y + h, z, glass);
+            }
+        }
+        cyl(9, 9, 5.8f, 25, 26, beam);
+        for (int y = 26; y < 33; y += 2) cyl(9, 9, 5.4f - (y - 26) * 0.72f, y, y + 2, y > 28 ? roofLt : roof);
+        voxBox(8, 25, 12, 10, 27, 18, beam);                   // the shaft
+    }
+    finish(M_FAR0);
+    begin(38, 38, 2, 0.30f);                                   // its sails, turned in deco3dBuild
+    {
+        int beam = col(110, 72, 46, G_NONE), cloth = col(255, 248, 232, G_NONE), red = col(214, 86, 72, G_NONE);
+        for (int a = 0; a < 4; a++) for (int r = 1; r < 19; r++) for (int w = -1; w < 5; w++) {
+            int c = w < 1 ? (w == 0 ? beam : 0) : r < 5 ? 0 : (r - 5) % 7 == 6 ? beam : r > 11 ? cloth : r < 12 && w < 4 ? red : cloth;
+            if (!c) continue;
+            int u = a & 1 ? w : r, v = a & 1 ? r : -w;
+            if (a >= 2) { u = -u; v = -v; }
+            voxSet(19 + u - (u < 0), 19 + v - (v < 0), 0, c);
+        }
+        voxBox(17, 17, 0, 21, 21, 2, beam);
+    }
+    finish(M_SAILS);
+    begin(20, 19, 20, 0.60f);                                  // a great cherry tree in blossom
+    {
+        int bark = col(112, 74, 62, G_NONE), pink = col(246, 158, 196, G_NONE), lit = col(255, 206, 226, G_NONE), dark = col(208, 104, 160, G_NONE);
+        voxBox(8, 0, 8, 12, 1, 12, bark); voxBox(9, 0, 9, 11, 10, 11, bark);
+        bar(9, 6, 9, 4, 10, 7, 1, bark); bar(10, 6, 10, 15, 10, 12, 1, bark); bar(9, 7, 10, 9, 10, 15, 1, bark);
+        ell(10, 14, 10, 6.6f, 4.6f, 6.6f, pink); ell(4.5f, 11, 8, 4.0f, 2.6f, 4.0f, pink); ell(15.5f, 11, 11, 4.0f, 2.6f, 4.0f, pink); ell(9, 11, 15.5f, 4.0f, 2.6f, 4.0f, pink);
+        topCap(pink, lit, GW_, GH_, GD_); shadeBelow(pink, dark);
+    }
+    finish(M_FAR1);
+}
+static void crimsonFar(void) {
+    begin(30, 27, 30, 0.42f);                                  // a hill of basalt pillars, lava running down between them
+    {
+        int rock = col(66, 42, 50, G_NONE), dark = col(48, 28, 36, G_NONE), top = col(98, 66, 72, G_NONE);
+        int hot = col(255, 126, 30, G_ALWAYS), hotter = col(255, 206, 92, G_ALWAYS);
+        static const signed char FLOW[14][2] = { { 5, 6 }, { 5, 7 }, { 6, 7 }, { 6, 8 }, { 6, 9 }, { 4, 5 }, { 3, 5 }, { 2, 5 }, { 2, 6 }, { 1, 6 }, { 6, 4 }, { 7, 4 }, { 7, 3 }, { 8, 3 } };     // (pillars of lava)
+        for (int j = 0; j < 10; j++) for (int i = 0; i < 10; i++) {
+            float dx = i - 4.6f, dz = j - 4.6f, d = sqrtf(dx * dx + dz * dz) / 5.4f;
+            if (d >= 1) continue;
+            unsigned r = h3(i, 5, j);
+            int h = 1 + (int)(23 * powf(1 - d, 1.15f) + r % 4);
+            bool lava = (i == 4 || i == 5) && (j == 4 || j == 5);
+            if (lava) h = 21;
+            for (int k = 0; k < 14; k++) if (FLOW[k][0] == i && FLOW[k][1] == j) { lava = true; h = 1 + (int)(23 * powf(1 - d, 1.15f)); }
+            int x = i * 3, z = j * 3;
+            if (lava) { voxBox(x, 0, z, x + 3, h, z + 3, hot); voxBox(x, h - 1, z, x + 3, h, z + 3, hotter); }
+            else { voxBox(x, 0, z, x + 3, h, z + 3, r & 8 ? rock : dark); voxBox(x, h - 1, z, x + 3, h, z + 3, top); }
+        }
+    }
+    finish(M_FAR0);
+    begin(34, 18, 18, 0.54f);                                  // what's left of a dragon: its ribs and skull
+    {
+        int bone = col(236, 218, 192, G_NONE), shade = col(186, 158, 144, G_NONE), eye = col(255, 96, 40, G_ALWAYS);
+        for (int i = 0; i < 6; i++) {
+            float k = sinf(0.75f + i * 0.36f);
+            int x = 2 + i * 4, hi = 6 + (int)(8.6f * k), out = 3 + (int)(5.2f * k), mid = hi / 2;
+            for (int sd = 0; sd < 2; sd++) {                   // a rib in four straight pieces: out, down, down, in
+                int a = sd ? 9 : 8, d = sd ? 1 : -1, z1 = a + d * out, z2 = a + d * (out - 2);
+                voxBox(x, hi - 1, z2 < a ? z2 : a, x + 1, hi, (z2 < a ? a : z2) + 1, bone);
+                voxBox(x, hi - 3, a + d * (out - 1), x + 1, hi - 1, a + d * (out - 1) + 1, bone);
+                voxBox(x, mid - 1, z1, x + 1, hi - 2, z1 + 1, bone);
+                voxBox(x, 0, a + d * (out - 1), x + 1, mid, a + d * (out - 1) + 1, shade);
+            }
+            voxBox(x - 1, hi, 7, x + 2, hi + 1, 11, shade); voxBox(x, hi + 1, 8, x + 1, hi + 3, 10, bone);
+        }
+        voxBox(25, 0, 5, 31, 5, 13, bone); voxBox(30, 0, 6, 34, 3, 12, bone); voxBox(26, 5, 6, 30, 6, 12, shade);      // the skull, lying on the ground
+        voxBox(29, 3, 5, 31, 4, 6, eye); voxBox(29, 3, 12, 31, 4, 13, eye); voxBox(33, 2, 7, 34, 3, 8, shade); voxBox(33, 2, 10, 34, 3, 11, shade);
+        for (int sd = 0; sd < 2; sd++) { int z = sd ? 12 : 5; voxBox(24, 5, z, 27, 7, z + 1, shade); voxBox(22, 7, z, 25, 9, z + 1, shade); voxBox(21, 9, z, 23, 12, z + 1, bone); }
+    }
+    finish(M_FAR1);
+}
+// a six-sided crystal from (x, z), leaning, with a point
+static void iceCrystal(float x, float z, float r, int h, float lx, float lz, int side, int lit, int edge) {
+    for (int y = 0; y < h; y++) {
+        float t = (float)y / h, R = r * (t < 0.25f ? 1 : (1 - t) / 0.75f), cx = x + lx * (y < h * 3 / 4 ? y / 3 : h / 4), cz = z + lz * (y < h * 3 / 4 ? y / 3 : h / 4);
+        R = floorf(R * 1.6f + 0.5f) / 1.6f;
+        if (R < 0.6f) R = 0.6f;
+        for (int k = (int)(cz - R - 1); k <= (int)(cz + R + 1); k++) for (int i = (int)(cx - R - 1); i <= (int)(cx + R + 1); i++) {
+            float dx = fabsf(i + 0.5f - cx), dz = fabsf(k + 0.5f - cz);
+            if (dx <= R && dx * 0.5f + dz <= R) voxSet(i, y, k, dx > R - 1.1f ? edge : i + 0.5f < cx ? lit : side);
+        }
+    }
+}
+static void frostFar(void) {
+    int side = colDN(118, 182, 232, 52, 104, 196), lit = colDN(206, 238, 255, 104, 178, 244), edge = colDN(244, 252, 255, 150, 210, 255), snow = col(250, 253, 255, G_NONE), shade = col(196, 214, 240, G_NONE);
+    begin(22, 28, 18, 0.54f);                                  // spires of ice, glowing at night
+    blob(11, 0, 9, 9, 2.6f, 8.4f, shade, 41, true); topCap(shade, snow, GW_, GH_, GD_);
+    iceCrystal(11, 9, 4.0f, 28, -0.12f, 0, side, lit, edge); iceCrystal(6.5f, 10, 2.9f, 19, -0.75f, 0.1f, side, lit, edge); iceCrystal(15.5f, 8, 3.0f, 21, 0.70f, 0.0f, side, lit, edge);
+    iceCrystal(9, 13.5f, 2.2f, 12, -0.3f, 0.7f, side, lit, edge); iceCrystal(14.5f, 13, 2.2f, 11, 0.8f, 0.6f, side, lit, edge);
+    finish(M_FAR0);
+    begin(30, 28, 18, 0.42f);                                  // a crag with a waterfall frozen on it
+    {
+        int rock = col(104, 118, 150, G_NONE), dark = col(80, 92, 126, G_NONE), ice = col(142, 206, 244, G_NONE), pale = col(214, 242, 255, G_NONE);
+        for (int j = 0; j < 4; j++) for (int i = 0; i < 10; i++) {
+            unsigned r = h3(i, 9, j);
+            float d = fabsf(i - 4.3f);
+            int h = 26 - (int)(d * d * 0.95f) - j * 5 + (int)(r % 5);
+            if (i > 3 && i < 6) h = 23 - j * 5;                // the cleft the water came down
+            if (h < 2) h = 2;
+            if (h > 27) h = 27;
+            voxBox(i * 3, 0, j * 4, i * 3 + 3, h, j * 4 + 4, r & 4 ? rock : dark);
+            voxBox(i * 3, h - 1, j * 4, i * 3 + 3, h + 1, j * 4 + 4, snow);
+        }
+        for (int j = 0; j < 4; j++) for (int x = 11; x < 19; x++) {                               // it spills from ledge to ledge, wider and longer in the middle
+            int c = x % 3 == 0 ? pale : x % 3 == 1 ? ice : lit, z = j * 4 + 4 - (j == 3), y1 = 23 - j * 5, off = abs(2 * x - 29) / 2;
+            if (off > 2 + j / 2) continue;
+            voxBox(x, y1 - 6 + off, z, x + 1, y1 + 1, z + (x & 1 ? 2 : 1), c);
+            voxBox(x, y1, z - 3, x + 1, y1 + 1, z, c);
+        }
+        for (int i = 0; i < 8; i++) { int x = i < 4 ? 1 + i * 2 : 13 + i * 2, l = 2 + (int)(hh(i) % 4), y = 0; while (y < 27 && voxGet(x, y, 11)) y++; if (y > 5) voxBox(x, y - 1 - l, 12, x + 1, y - 1, 13, pale); }
+        cyl(14.5f, 15, 4.4f, 0, 1, ice);
+    }
+    finish(M_FAR1);
+}
+static void fungalFar(void) {
+    begin(20, 25, 20, 0.58f);                                  // a tall bell mushroom, lanterns hanging from its rim
+    {
+        int stem = col(232, 220, 206, G_NONE), stemLo = col(196, 178, 190, G_NONE), cap = col(120, 92, 220, G_NONE), lit = col(172, 146, 252, G_NONE), hem = col(84, 58, 160, G_NONE);
+        int spot = colDN(238, 232, 255, 214, 255, 240), vine = col(74, 138, 104, G_NONE), bulb = col(150, 255, 214, G_ALWAYS), bulb2 = col(255, 170, 232, G_ALWAYS);
+        cyl(10, 10, 2.4f, 0, 1, stemLo);
+        for (int k = 0; k < 4; k++) cyl(10 + (k == 1 || k == 2 ? 1 : 0), 10, 1.5f, k * 3, k * 3 + 3, k & 1 ? stemLo : stem);
+        cyl(10, 10, 9.4f, 10, 11, hem);
+        for (int y = 11; y < 25; y++) {
+            float t = ((y - 11) & ~1) / 14.0f;
+            cyl(10, 10, 8.0f * powf(1 - t * t, 0.62f) + 0.7f, y, y + 1, cap);
+        }
+        cyl(10, 10, 7.4f, 10, 11, 0); cyl(10, 10, 1.5f, 9, 12, stem);
+        for (int y = 17; y < 25; y++) for (int z = 0; z < GD_; z++) for (int x = 0; x < GW_; x++) if (voxGet(x, y, z) == cap) voxSet(x, y, z, lit);
+        for (int i = 0; i < 13; i++) {                         // spots: patches on its skin
+            float a = i * 2.4f, cx = cosf(a), cz = sinf(a);
+            int y0 = 12 + (i * 5) % 11;
+            for (int v = 0; v < 2; v++) for (int u = 0; u < 2; u++)
+                for (float r = 10; r > 1; r -= 0.5f) {
+                    int x = (int)(10 + cx * r - cz * u), z = (int)(10 + cz * r + cx * u), c = voxGet(x, y0 + v, z);
+                    if (c) { if (c == cap || c == lit) voxSet(x, y0 + v, z, spot); break; }
+                }
+        }
+        for (int i = 0; i < 8; i++) {
+            float a = i * 0.785f + 0.2f; int x = (int)(10 + cosf(a) * 8.4f), z = (int)(10 + sinf(a) * 8.4f), l = 2 + (int)(hh(i + 3) % 4);
+            voxBox(x, 10 - l, z, x + 1, 10, z + 1, vine); voxBox(x, 8 - l, z, x + 1, 10 - l, z + 1, i & 1 ? bulb : bulb2);
+        }
+    }
+    finish(M_FAR0);
+    begin(20, 21, 20, 0.58f);                                  // an old trunk with shelves of fungus winding up it
+    {
+        int bark = col(96, 74, 84, G_NONE), barkLt = col(130, 102, 104, G_NONE), moss = col(96, 184, 104, G_NONE);
+        int top[2] = { col(250, 164, 78, G_NONE), col(74, 200, 206, G_NONE) }, rim[2] = { col(255, 226, 172, G_NONE), col(196, 250, 246, G_NONE) }, under[2] = { col(255, 206, 128, G_NIGHT), col(130, 255, 236, G_NIGHT) };
+        cyl(10, 10, 4.6f, 0, 2, bark);
+        for (int z = 6; z < 14; z += 2) for (int x = 6; x < 14; x += 2) {                          // staves of bark, broken off at the top
+            if ((x == 6 || x == 12) && (z == 6 || z == 12)) continue;
+            unsigned r = h3(x, 3, z);
+            voxBox(x, 0, z, x + 2, 14 + (int)(r % 6), z + 2, r & 8 ? bark : barkLt);
+        }
+        topCap(bark, moss, GW_, GH_, GD_); topCap(barkLt, moss, GW_, GH_, GD_);
+        for (int i = 0; i < 7; i++) {
+            float a = i * 1.9f + 0.6f, r = 4.4f - (i % 3) * 0.7f, cx = 10 + cosf(a) * 4.0f, cz = 10 + sinf(a) * 4.0f;
+            int y = 2 + i * 2, k = i & 1;
+            cyl(cx, cz, r - 0.9f, y, y + 1, under[k]); cyl(cx, cz, r, y + 1, y + 2, rim[k]); cyl(cx, cz, r - 1.1f, y + 2, y + 3, top[k]);
+        }
+    }
+    finish(M_FAR1);
+}
+
 static void buildModels(int world) {
     MESH.n = 0; nPal = 1;
     memset(capRole, 0, sizeof capRole);
@@ -514,6 +710,12 @@ static void buildModels(int world) {
         break;
     }
     begin(12, 5, 10, 0.18f); bush(t, world * 13 + 1); finish(M_BUSH);
+    switch (world) {
+    case 1:  crimsonFar(); break;
+    case 2:  frostFar(); break;
+    case 3:  fungalFar(); break;
+    default: havenFar(); break;
+    }
     begin(8, 34, 8, 0.12f); lamp(); finish(M_LAMP);
     if (world == 3) buildCapPalettes();
 }
@@ -548,6 +750,9 @@ static bool spotUsable(int i) { return !places3dKeepClear(SPOTS[i].x, SPOTS[i].z
 static float EYE[3], LIT[3];
 static bool  baking;
 static int   forceLod = -1;         // -1 = by Graphics detail
+#define MAX_MILLS 4
+static struct { float x, y, z, scale, yaw; } mill[MAX_MILLS];      // Haven's windmills: their sails turn
+static int nMill;
 unsigned deco3dVersion(void) { return bakeId; }
 void deco3dForceLod(int lv) { forceLod = lv; }
 #define MAX_MOVING 96
@@ -556,7 +761,7 @@ static int nMoving;
 static VoxWQ* wq;                   // scratch while baking
 static int    wqCap;
 
-void deco3dBakeBegin(void) { baking = bakedWorld >= 0; nMoving = 0; }
+void deco3dBakeBegin(void) { baking = bakedWorld >= 0; nMoving = nMill = 0; }
 void deco3dBakeEnd(void)   { baking = false; free(wq); wq = NULL; wqCap = 0; }
 
 // The palette for a model standing at x, z: each giant mushroom's spot picks its cap color
@@ -566,13 +771,14 @@ static const VoxCol* palAt(int model, float x, float z, bool night) {
     return night ? capNight[k] : capDay[k];
 }
 void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
-    if (!baking || model < 0 || model >= NUM_MODELS) return;
+    if (!baking || model < 0 || model >= (bakedWorld == 4 ? DECO_CEL_END : M_SAILS)) return;
     // Medium and High: always the full model, however far away (chase: the simpler copies were an eyesore)
-    int lv = forceLod >= 0 ? forceLod : c3Detail == C3_DETAIL_LOW && model != M_LAMP ? 1 : 0;   // (a lamp's thin post vanishes in the simpler copy)
-    float half = MOD[model].half, height = MOD[model].height;
+    int lv = model == M_LAMP ? 0 : forceLod >= 0 ? forceLod : c3Detail == C3_DETAIL_LOW ? 1 : 0;   // (a lamp's thin post vanishes in the simpler copy: never that one)
+    float half, height;
     if (bakedWorld == 4) celDecoSize(model, &half, &height);
+    else { half = MOD[model].half; height = MOD[model].height; }
     float r = half * scale, h = height * scale;
-    const float box[6] = { x - r, y - 0.1f, z - r, x + r, y + h, z + r };
+    const float box[6] = { x - r, y - (bakedWorld == 4 && model > M_LAMP ? 6.0f * scale : 0.1f), z - r, x + r, y + h, z + r };       // (an island hangs below its y)
     if (!meshModel(box, 17.0f * scale)) return;            // (that far off the Celestial models' tiles are smaller than a pixel)
     if (bakedWorld == 4) {
         if (celDecoStatic(model, x, y, z, scale, yaw, lv) && nMoving < MAX_MOVING) {
@@ -581,6 +787,7 @@ void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
         }
         return;
     }
+    if (bakedWorld == 0 && model == M_FAR0 && nMill < MAX_MILLS) { mill[nMill].x = x; mill[nMill].y = y; mill[nMill].z = z; mill[nMill].scale = scale; mill[nMill++].yaw = yaw; }
     const Model* m = &MOD[model];
     while (lv > 0 && m->n[lv] < 8) lv--;                   // thin models lose everything when halved
     if (m->n[lv] > wqCap) {
@@ -625,6 +832,17 @@ void deco3dBuild(const C3State* s, const float eye[3]) {
     static const float one[3] = { 1, 1, 1 };
     meshModelsLight(MESH_MK_LIT, LIT);
     meshModelsLight(MESH_MK_GLOW, one);
+    if (bakedWorld == 0)
+        for (int i = 0; i < nMill; i++) {
+            float sc = mill[i].scale, r = 6.6f * sc, y = mill[i].y + SAIL_Y * sc;
+            if (!meshBoxView(mill[i].x - r, y - r, mill[i].z - r, mill[i].x + r, y + r, mill[i].z + r)) continue;
+            VoxXf xf; voxXfIdent(&xf);
+            voxXfTrans(&xf, mill[i].x, y, mill[i].z); voxXfRotY(&xf, mill[i].yaw); voxXfScale(&xf, sc); voxXfTrans(&xf, 0, 0, SAIL_Z);
+            voxXfRotZ(&xf, -6.2832f * (float)((s->frame + i * 170) % 1500) / 1500.0f); voxXfTrans(&xf, 0, -19 * 0.30f, 0);
+            voxTownBatch(MOD[M_SAILS].n[0]);
+            voxDraw(&MESH, MOD[M_SAILS].q[0], MOD[M_SAILS].q[0] + MOD[M_SAILS].n[0], &xf, palDay, LIT);
+            voxSetBatch(TEX_MISC);
+        }
     if (s->cave != 1) return;
     voxSetBatch(TEX_VOXW);
     for (int i = 0; i < NUM_SPOTS_D; i++) {                        // Crimson: embers rising off the braziers

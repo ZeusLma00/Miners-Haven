@@ -108,6 +108,7 @@ enum {
     UI_IC_HAT,
     UI_IC_MINER,
     UI_IC_SHARD,
+    UI_IC_SHARD_S,
     UI_IC_GIFT,
     UI_IC_CART,
     UI_IC_SKULL,

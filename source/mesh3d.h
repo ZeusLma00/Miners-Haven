@@ -102,7 +102,9 @@ typedef struct { float x, y, z, u, v; unsigned char c[4]; } VtxS;
 // meshLayerBegin captures every quad built from then on (no limit per batch, nothing culled);
 // meshLayerEnd sorts them by texture and place into L and hands them to the GPU. meshLayerShow(L) then
 // draws what's in view this frame without the CPU touching a single vertex, however much there is.
-typedef struct { int16_t x, y, z, u, v; uint8_t r, g, b, pad[3]; } RoomVtx;   // half a Vtx3: whole steps of...
+// Every byte of a vertex must belong to an attribute the GPU is told about (w and a are never used, but they're loaded):
+// a real 3DS freezes when the attributes add up to less than the stride. Emulators don't show it.
+typedef struct { int16_t x, y, z, w, u, v; uint8_t r, g, b, a; } RoomVtx;   // half a Vtx3: whole steps of...
 #define ROOMV_POS (1.0f / 1024.0f)            // ...a unit (reaches 32 units from oz)
 #define ROOMV_UV  (1.0f / 16384.0f)           // ...a texture
 #define ROOMV_RGB (2.0f / 255.0f)             // ...the light
@@ -129,11 +131,13 @@ void meshLayerFlushed(void (*flush)(const void* p, unsigned bytes));   // calls 
 // the outdoor light, so day/night never needs a new bake.
 #define MESH_ST_X0   (-72.0f)
 #define MESH_ST_Z0   (-72.0f)
-#define MESH_ST_CELL 12.0f
-#define MESH_ST_NX   12
-#define MESH_ST_NZ   14
+#define MESH_ST_CELL 8.0f            // (12 drew an eighth more that was off screen)
+#define MESH_ST_NX   18
+#define MESH_ST_NZ   21
 #define MESH_ST_CELLS (MESH_ST_NX * MESH_ST_NZ)
-enum { MESH_ST_ALL, MESH_ST_NEAR, MESH_ST_FAR };   // always / only close by (full-detail models) / only far
+// always / only close by (full-detail models) / only far / the same two for the finest voxels, nearer by (MESH_ST_FINE)
+enum { MESH_ST_ALL, MESH_ST_NEAR, MESH_ST_FAR, MESH_ST_NEAR_F, MESH_ST_FAR_F, MESH_ST_LODS };
+#define MESH_ST_FINE 15.0f           // a halved 1/28 voxel is one pixel from here on
 void meshStaticSetAlloc(void* (*alloc)(unsigned bytes), void (*fr)(void* p));   // GPU memory (default malloc)
 void meshStaticBegin(int pass);      // 1 = full light, 2 = half light: meshQuad* now go to the bake
 void meshStaticEnd(void);            // end of a pass (the passes may be in different frames)
@@ -145,6 +149,7 @@ void meshQuadOut(int tex, const float p[4][3], const float uv[4][2], const float
 bool meshStaticFinish(void);         // sort + store the bake (false: passes differed or no memory; frees what was collected)
 void meshStaticDrop(void);
 int  meshStaticQuads(void);
+bool meshStaticSettled(void);        // the bake before this one is out of memory again (it stays 3 frames: the GPU may be reading it)
 int  meshStaticCellOf(float x, float z);
 // Per frame, after meshSetView: which cells are seen (on = draw the layer at all this frame)
 void meshStaticFrame(bool on, const float eye[3], float nearDist, const float outside[3]);
@@ -168,6 +173,7 @@ void meshModelsBegin(void);
 bool meshModel(const float box[6], float farDist);         // the next faces are this model's (false: no room)
 void meshModelQuad(int kind, int when, const float p[4][3], const float uv[4][2], const float c[4][3], const float n[3]);
 bool meshModelsEnd(void);                                  // false: no GPU memory for them
+bool meshModelsRoom(void);                                 // after that: would they fit now?
 bool meshModelsDrop(void);                                 // stop drawing them; true once their memory is free again (ask each frame)
 void meshModelsFrame(bool on, const float eye[3], bool night);     // after meshSetView
 void meshModelsLight(int kind, const float rgb[3]);

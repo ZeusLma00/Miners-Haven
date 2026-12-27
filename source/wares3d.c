@@ -13,9 +13,9 @@ enum { W_GLASS = 1, W_SHINE, W_LIQ, W_LIQL, W_LIQD, W_CORK, W_GOLD, W_GOLDD, W_I
 const unsigned char WARE_LIQUID[6][3] = { { 255, 200, 50 }, { 90, 200, 255 }, { 110, 230, 120 }, { 255, 110, 190 }, { 255, 146, 56 }, { 176, 116, 255 } };
 const unsigned char WARE_BREW_RGB[5][3] = { { 255, 200, 60 }, { 255, 140, 40 }, { 130, 214, 255 }, { 150, 240, 100 }, { 196, 130, 255 } };
 
-enum { M_BREW0 = WARE_BOTTLES, M_STAR = M_BREW0 + 5, M_COUNT };
-static VoxQuad quads[3600];
-static VoxMesh mesh = { quads, 0, 3600 };
+enum { M_BREW0 = WARE_BOTTLES, M_COUNT = M_BREW0 + 5 };
+static VoxQuad quads[4000];
+static VoxMesh mesh = { quads, 0, 4000 };
 static struct { int q0, q1; } part[M_COUNT];
 static bool built;
 
@@ -108,15 +108,6 @@ static void build(void) {
     }
     disc(20, 1.4f, W_GOLD, 0); disc(21, 2.2f, W_GOLD, 0); disc(22, 1.2f, W_GOLD, 0);
     done(M_BREW0 + 4, -7.5f, 0, -7.5f);
-    // the Star Shard: a cut star with four long points up, down and across, two short ones front and back
-    voxBegin(23, 23, 15);
-    for (int y = 0; y < 23; y++) for (int z = 0; z < 15; z++) for (int x = 0; x < 23; x++) {
-        float dx = fabsf(x - 11.0f), dy = fabsf(y - 11.0f), dz = fabsf(z - 7.0f) * 1.55f;
-        if (powf(dx / 11.6f, 0.62f) + powf(dy / 11.6f, 0.62f) + powf(dz / 11.6f, 0.62f) > 1.02f) continue;
-        bool l = (x < 11) == (y < 11), up = y > 11;
-        voxSet(x, y, z, dx + dy < 3 ? W_WHITE : up && !l ? W_LIQL : up || !l ? W_LIQ : W_LIQD);
-    }
-    done(M_STAR, -11.5f, -11.5f, -7.5f);
 }
 
 static void draw(int id, const unsigned char rgb[3], float x, float y, float z, float yaw, float s, const float light[3]) {
@@ -141,8 +132,4 @@ void wareBottle(int shape, int liquid, float x, float y, float z, float yaw, con
 void wareBrew(int world, float x, float y, float z, float yaw, const float light[3]) {
     if (world < 0 || world > 4) world = 0;
     draw(M_BREW0 + world, WARE_BREW_RGB[world], x, y, z, yaw, WS * 1.35f, light);      // the star of the counter: bigger
-}
-void wareStar(float x, float y, float z, float yaw, float scale, const float light[3]) {
-    static const unsigned char GOLD[3] = { 255, 206, 70 };
-    draw(M_STAR, GOLD, x, y, z, yaw, WS * scale, light);
 }

@@ -13,9 +13,10 @@
 //   - Block health is synced as a FRACTION of full health, and each console
 //     turns its own damage into that fraction using its own block health. So
 //     every player keeps their own backpack, upgrades, pickaxe, pets, money
-//     and rebirths, and each one's progress really counts.
-//   - Every block that breaks gives EVERY player its ore (each console rolls
-//     its own lucky drops, chests and perks). A full backpack still lets you
+//     and rebirths, and each one's progress really counts. All of it is saved
+//     on the HOST's console, the guests' miners too (coopsave.h).
+//   - Only the player who breaks a block gets its ore (with their own lucky
+//     drops, chests and perks). A full backpack still lets you
 //     hit blocks to help ("Assist"), you just don't get the ore.
 //   - Co-op extras: Tandem Strikes (hit the same block within half a second
 //     of a teammate = double damage), ore trading on the Co-op tab,
@@ -48,10 +49,13 @@
 // ---------------------------------------------------------------------------
 void coopTick(void);                       // once per frame (after hidScanInput)
 void coopExit(void);                       // at shutdown
-// Title-menu flow: the lobby runs on the title screen. When the host starts
-// the game, coopTakeStart() turns true once: main.c loads the co-op save file, then
-// calls coopBegin(). coopTakeEnded() turns true once when a co-op game ends
-// (host left, everyone else left, or you left): main.c saves and goes back to the title.
+// Title-menu flow: the lobby (Host / Join) runs on the title screen. Host: coopTakeHostPick() turns
+// true once, main.c shows the co-op saves, loads the picked one and calls coopHostGame(). Join: no save,
+// the host sends your miner (coopsave.h: the whole co-op game is saved on the host's 3DS). When the host
+// starts the game, coopTakeStart() turns true once: main.c calls coopBegin(). coopTakeEnded() turns true
+// once when a co-op game ends (host left, everyone else left, or you left): main.c goes back to the title.
+bool coopTakeHostPick(void);
+void coopHostGame(void);
 bool coopTakeStart(void);
 void coopBegin(void);
 bool coopTakeEnded(void);
@@ -161,6 +165,7 @@ bool coopBlockRebirth(void);                               // startRebirth start
 bool coopBlockCaveSwitch(int cave);                        // switchCave start: true = return (guest: asked the host to move everyone)
 void coopOnCaveSwitched(int cave, u8 by);                  // host, after switching: everyone to that world + the plaza (by 0 = you)
 int  coopTradeLocked(int ore);                             // ore on your side of an open trade (can't be sold/used)
+bool coopTradePetLocked(int pet);                          // this pet is on the trade table (can't be bought)
 int  coopTradeReserve(void);                               // backpack room an accepted trade still needs
 bool coopAssistMode(void);                                 // hits land even with a full backpack
 
@@ -200,6 +205,9 @@ typedef struct {
     u16 bossBackFloor;                   // a boss on this floor knocked you back (0 = none): the gong is out
     u8  bossClockOn;                     // ...and whether it runs
     u8  bossPad[3];
+    u8  hitFrom[COOP_MATES];             // these players' (net ids)...
+    u8  hitPad;
+    u16 hitN[COOP_MATES];                // ...first hitN hit messages are already in this floor
     u32 nextSeed;                        // the next floor's seed (its first layer shows on the cave face; 0 = none)
 } CoopFloor;
 static inline u8  coopFracPack(u32 f)  { if (!f) return 0; u32 b = (u32)(((unsigned long long)f * 255 + COOP_FRAC_ONE - 1) / COOP_FRAC_ONE); return (u8)(b > 255 ? 255 : b < 1 ? 1 : b); }
@@ -249,8 +257,6 @@ void      mhcPetTake(int pet, int xp);            // traded to you, with its XP
 void      mhcDrawPet(int pet, float cx, float cy);// pet sprite centered at (cx, cy) on the bottom screen
 long long mhcTapRefHp(void);                   // health of the block mhcTapFrac is measured against
 u32       mhcTapFrac(void);                      // one tap on this floor's commonest ore, as a fraction
-void      mhcSoloSave(void);                     // guest joining: remember own world + floor
-void      mhcSoloRestore(void);                  // session over: back to own world + floor
 int       mhcCave(void);
 const char* mhcCaveName(int c);
 void mhcSwitchCaveFor(int cave, const char* who);         // host: a guest picked this world: switch + to the plaza
@@ -258,10 +264,13 @@ void mhcWorldMoved(int cave, const char* who, bool me);    // guest: the host mo
 int       mhcFloor(void);
 int       mhcRebirths(void);
 void      mhcToast(const char* text);
+void      mhcChatNote(const char* name, u32 color, const char* text);   // a teammate wrote: a small card on the top screen
 void      mhcSfx(int which);                     // 0 cursor, 1 tab, 2 buy, 3 deny, 4 portal, 5 sell
 void      mhcSaveSoon(void);
 void      mhcTradeDone(void);                    // a trade went through (stats / achievements)
 void      mhcLeaveWorld(int c);                  // a guest's host is moving everyone to world c: the Mine Cart sells first if it should
+u8        mhcCartSpot(void);                     // where the shared Mine Cart was left, for the status message (cart3dSpot)
+void      mhcCartHeard(u8 spot);                 // a teammate's
 u8        mhcCartState(void);                    // your Mine Cart for the status message (COOP_CART_*)
 // boss clock + rematch
 void      mhcBossClockGet(u8* on, u16* left, u16* backFloor);   // host: for the floor message

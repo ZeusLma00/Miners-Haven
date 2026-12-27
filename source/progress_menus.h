@@ -341,6 +341,7 @@ static void statsTick(u32 kDown, touchPosition t) {
     menuSel = pmClamp(menuSel, ORES_N);
     if (pmGridMove(&menuSel, ORES_N, OC_COLS, kDown)) playSfx(SFX_CURSOR);
     if (kDown & KEY_B) { menu = MENU_NONE; playSfx(SFX_TAB); }
+    else if ((kDown & KEY_X) && coopActive()) { setToast(guestGame ? "Only the host can start this save over" : "Co-op saves: delete them on the title screen"); playSfx(SFX_DENY); }
     else if (kDown & KEY_X) { resetConfirm = true; playSfx(SFX_CURSOR); }    // asks first
     else if ((kDown & KEY_TOUCH) && t.px >= OC_X && t.py >= OC_Y) {
         int c = (t.px - OC_X) / OC_PW, k = (t.py - OC_Y) / OC_PH * OC_COLS + c;
@@ -587,7 +588,7 @@ static void drawWardrobeTop(void) {
 // ===================================================================
 //  Rebirth Room: what a rebirth costs and gives, the guide's question, the gift cards.
 //  Always in the Celestial look (the hall is starlight and marble), whatever world you're in.
-//  The Star Altar (drawAltar) keeps its own look.
+//  The Star Altar (drawAltar) is in main.c.
 // ===================================================================
 static void roomMoneyLine(float x, float y, float w) {                 // have / need, as a filling tube
     long long cost = rebirthCost();
@@ -633,7 +634,7 @@ static void drawRoomSides(void) {
     if (runMod >= 0) drawModIcon(runMod, 240, 182, 1, 255);
     uiTextFit(UI_LEFT, runMod >= 0 ? 252 : 234, 176, 0.38f, runMod >= 0 ? 60 : 78, uiCol(UIC_TEXT), "%s", runMod >= 0 ? modName(runMod) : "No gift yet");
     uiIcon(UI_IC_SHARD, 232, 193, 1, 1);
-    uiText(UI_LEFT, 252, 194, 0.42f, uiCol(UIC_GOLD), "%d", starShards);
+    uiText(UI_LEFT, 252, 194, 0.42f, purple(), "%d", starShards);
     if (coopActive() && (coopLocalReady() || coopPartnerReady())) {     // co-op: the votes so far
         uiRow(3, 216, 314, 22, true);
         if (coopLocalReady()) uiTextFit(UI_CENTER, 160, 220, 0.4f, 296, uiCol(UIC_TITLE), "Rebirth: waiting for %s", coopNames(COOP_NAMES_NOT_READY));
@@ -671,7 +672,7 @@ static void drawRebirthAsk(void) {
     rebirthLine(169, 86, UI_IC_COIN, uiCol(UIC_TEXT), b);
     rebirthLine(169, 104, UI_IC_GIFT, uiCol(UIC_TEXT), "A gift you choose");
     snprintf(b, sizeof b, "%d Star Shards", SHARDS_PER_REBIRTH + (runMod == MOD_HARD ? modExtra(MOD_HARD, modLevel[MOD_HARD]) : 0));
-    rebirthLine(169, 122, UI_IC_SHARD, uiCol(UIC_TEXT), b);
+    rebirthLine(169, 122, UI_IC_SHARD, purple(), b);
     snprintf(b, sizeof b, to ? "%s" : "Back to %s", CAVES[to].name);
     rebirthLine(169, 140, UI_IC_GLOBE, uiCol(UIC_GOLD), b);
     uiSign(160, 0, "Be Reborn?", UI_IC_REBORN);
@@ -718,13 +719,13 @@ static void drawModPick(void) {
         float ty = drawWrapped(x + 4, y + 73, MODCARD_W - 8, 0.36f, uiCol(UIC_TEXT), e);
         drawWrapped(x + 4, ty + 2, MODCARD_W - 8, 0.32f, uiCol(UIC_DIM), modBlurb(m));
         if (m == runMod) uiIcon(UI_IC_CHECK, x + MODCARD_W - 21, y + 5, 1, 1);         // the one you carry now
-        drawModPips(cx - 22, y + MODCARD_H - 12, modLevel[m], c);
+        drawModPips(cx - 17, y + MODCARD_H - 12, modUps(m), c);
     }
     uiSign(160, 0, "Choose a Gift", UI_IC_GIFT);
     uiButton(100, 196, 120, 34, "Take it", UI_KEY_A, UIB_ON);
     uiHint(20, 206, UI_LEFT, "{B} Not yet");
     uiIcon(UI_IC_SHARD, 254, 204, 1, 1);
-    uiText(UI_LEFT, 274, 205, 0.44f, uiCol(UIC_GOLD), "%d", starShards);
+    uiText(UI_LEFT, 274, 205, 0.44f, purple(), "%d", starShards);
 }
 
 static void drawRoomPrompt(void) {
@@ -779,6 +780,7 @@ static bool drawProgressTop(void) {
     else if (menu == MENU_STATS) drawStatsTop();
     else return false;
     hudDrawNotes(200, 36, 1);                       // (under the sign)
+    hudDrawChatTop(200, 36);
     return true;
 }
 static bool drawProgressBottom(void) {

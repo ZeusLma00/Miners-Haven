@@ -21,6 +21,7 @@
 void  sceneryUpdate(void);             // call once per frame
 void  sceneryAddTime(int secs);        // debug: fast-forward the clock
 float sceneryDaylight(void);           // 1.0 = full day, 0.0 = full night
+float sceneryWarmth(void);             // 0..1, strongest right at sunset / sunrise
 bool  sceneryIsNight(void);
 int   scenerySecsToSwitch(void);       // seconds until the next sunset/sunrise
 int   sceneryDayNumber(void);          // counts up by 1 every full day/night cycle (night N belongs to day N)
@@ -135,4 +136,9 @@ const char* depthLayerName(int cave, int floor);                // "Crystal Cave
 // yaw/pitch = camera angles (radians, yaw 0 looks toward -z), eyeDX = stereo
 // shift for this eye in pixels (things at infinity), frame = animation clock.
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame);
+// The graphics chip draws the world's own sky and mountains (worldsky.h) instead of drawSky3D and cave3d.c's skyline.
+// false = no room for them, or a preview without them
+extern bool worldSkyOn;
+u32  skyClearColor(void);      // clear the screen to this right before drawSky3D: it then leaves out all it can
 void scenerySetTownEvent(int kind, float strength);   // 3D sky: 1 Gold Rush, 2 Meteor Shower (TOWNWX_*), fade 0..1
+int  sceneryTownEvent(float* strength);               // -> that kind, 0 = none

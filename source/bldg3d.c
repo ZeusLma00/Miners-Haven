@@ -42,12 +42,23 @@ static float SH = 1.0f;                      // extra shade
 static bool  TINY;                           // small things: left out at Low detail
 static bool  GL;                             // lights itself (the tint is its color)
 static bool  GROUND = true;                  // darker toward the ground
+static bool  SOLID;                          // part of a closed box: not drawn while it faces away from the camera
+static const float* OUTW;                   // ...and which way it looks, before X (NULL: as its corners go round)
 static float LAMP;                           // > 0: under a lantern, at night it shows by that light instead
 static void tint(float r, float g, float b) { TN[0] = r / 255; TN[1] = g / 255; TN[2] = b / 255; }
 static void tintc(const uint8_t c[3]) { tint(c[0], c[1], c[2]); }
 static void plain(void) { TN[0] = TN[1] = TN[2] = 1; SH = 1; GL = false; }
 static float hf(int n) { unsigned k = (unsigned)n * 2654435761u + 977; k ^= k >> 15; k *= 2246822519u; k ^= k >> 13; return (float)(k % 10000) / 10000.0f; }
 
+static void put(const float w[4][3], const float uv[4][2], const float c[4][3], float n[3]) {
+    if (!SOLID) { meshQuadC(TEX_BLDG, w, uv, c); return; }
+    if (OUTW) {                               // (a beam's corners don't always go round the same way)
+        float d = 0;
+        for (int i = 0; i < 3; i++) d += n[i] * (X.m[i * 3] * OUTW[0] + X.m[i * 3 + 1] * OUTW[1] + X.m[i * 3 + 2] * OUTW[2]);
+        if (d < 0) for (int i = 0; i < 3; i++) n[i] = -n[i];
+    }
+    meshQuadOut(TEX_BLDG, w, uv, c, n);
+}
 // Four corners (top left, top right, bottom right, bottom left, seen from outside) + where each is in the atlas (pixels)
 static void quadUV(const float p[4][3], const float px[4][2]) {
     float w[4][3], uv[4][2], c[4][3], n[3], e1[3], e2[3];
@@ -68,7 +79,7 @@ static void quadUV(const float p[4][3], const float px[4][2]) {
     if (LAMP > 0 && night) {
         for (int k = 0; k < 3; k++) c[0][k] = TN[k] * s * LAMP * (0.42f + 0.58f * L->glow[k] / 255.0f);
         for (int i = 1; i < 4; i++) memcpy(c[i], c[0], sizeof c[0]);
-        meshQuadC(TEX_BLDG, w, uv, c);
+        put(w, uv, c, n);
         return;
     }
     for (int i = 0; i < 4; i++) {
@@ -76,7 +87,7 @@ static void quadUV(const float p[4][3], const float px[4][2]) {
         c3pLight(w[i][0], w[i][1], w[i][2], s * g, c[i]);
         for (int k = 0; k < 3; k++) c[i][k] *= TN[k];
     }
-    meshQuadC(TEX_BLDG, w, uv, c);
+    put(w, uv, c, n);
 }
 #define IN 0.03f                             // stay off the neighbouring tile
 static void quadT(int t, const float p[4][3], float x0, float y0, float x1, float y1) {      // pixels inside tile t
@@ -120,12 +131,14 @@ static void boxM(int t, float a0, float y0, float d0, float a1, float y1, float 
         beamU(t, p, q, w, dd, up, (faces & FR ? 1 : 0) | (faces & FL ? 2 : 0) | (faces & FF ? 4 : 0) | (faces & FB ? 8 : 0) | (faces & FD ? 16 : 0) | (faces & FT ? 32 : 0));
         return;
     }
+    SOLID = true;
     if (faces & FF) { float o[3] = { a0, y1, d1 }; surf(t, o, R, D, w, h, a0, vo); }
     if (faces & FB) { float o[3] = { a1, y1, d0 }; surf(t, o, L_, D, w, h, -a1, vo); }
     if (faces & FR) { float o[3] = { a1, y1, d1 }; surf(t, o, B, D, dd, h, -d1, vo); }
     if (faces & FL) { float o[3] = { a0, y1, d0 }; surf(t, o, O, D, dd, h, d0, vo); }
     if (faces & FT) { float o[3] = { a0, y1, d0 }; surf(t, o, R, O, w, dd, a0, d0); }
     if (faces & FD) { float o[3] = { a0, y0, d1 }; surf(t, o, R, B, w, dd, a0, d1); }
+    SOLID = false;
 }
 // A box where every face shows the whole tile (crates, color boxes...)
 static void boxW(int t, float a0, float y0, float d0, float a1, float y1, float d1, int faces) {
@@ -133,7 +146,9 @@ static void boxW(int t, float a0, float y0, float d0, float a1, float y1, float 
         { { a0, y1, d1 }, { a1, y1, d1 }, { a1, y0, d1 }, { a0, y0, d1 } }, { { a1, y1, d0 }, { a0, y1, d0 }, { a0, y0, d0 }, { a1, y0, d0 } },
         { { a1, y1, d1 }, { a1, y1, d0 }, { a1, y0, d0 }, { a1, y0, d1 } }, { { a0, y1, d0 }, { a0, y1, d1 }, { a0, y0, d1 }, { a0, y0, d0 } },
         { { a0, y1, d0 }, { a1, y1, d0 }, { a1, y1, d1 }, { a0, y1, d1 } }, { { a0, y0, d1 }, { a1, y0, d1 }, { a1, y0, d0 }, { a0, y0, d0 } } };
+    SOLID = true;
     for (int f = 0; f < 6; f++) if (faces & (1 << f)) whole(t, P[f]);
+    SOLID = false;
 }
 static void cbox(const uint8_t c[3], float a0, float y0, float d0, float a1, float y1, float d1, int faces) { tintc(c); boxW(BT_PLAIN, a0, y0, d0, a1, y1, d1, faces); plain(); }
 static void cboxRGB(int r, int g, int b, float a0, float y0, float d0, float a1, float y1, float d1, int faces) { tint(r, g, b); boxW(BT_PLAIN, a0, y0, d0, a1, y1, d1, faces); plain(); }
@@ -157,6 +172,7 @@ static void beamU(int t, const float p[3], const float q[3], float w, float h, c
     float hw = w * 0.5f, hh = h * 0.5f, th = BLDG_TILE[t].h, tw = BLDG_TILE[t].w, off = hf((int)(p[0] * 91 + p[1] * 57 + p[2] * 33)) * tw * 0.5f;
     float hpx = h * PXU < th ? h * PXU : th, wpx = w * PXU < th ? w * PXU : th;
     if (t == BT_TRIM || t == BT_FRIEZE) hpx = wpx = th;
+    SOLID = true;
     for (float s = 0; s < len - 0.001f;) {
         float e = s + (tw - off) / PXU;
         if (e > len) e = len;
@@ -177,7 +193,11 @@ static void beamU(int t, const float p[3], const float q[3], float w, float h, c
                 if (flip) { float tt = A; A = Bk; Bk = tt; }
                 P[0][k] = A + o1[k]; P[1][k] = Bk + o1[k]; P[2][k] = Bk + o2[k]; P[3][k] = A + o2[k];
             }
+            float out[3];
+            for (int k = 0; k < 3; k++) out[k] = f == 0 ? S[k] : f == 1 ? -S[k] : f == 2 ? U[k] : -U[k];
+            OUTW = out;
             quadT(t, P, x0, 0, x1, bpx);
+            OUTW = NULL;
         }
         off = 0; s = e;
     }
@@ -189,8 +209,12 @@ static void beamU(int t, const float p[3], const float q[3], float w, float h, c
             P[0][k] = c[k] - S[k] * hw * sg + U[k] * hh; P[1][k] = c[k] + S[k] * hw * sg + U[k] * hh;
             P[2][k] = c[k] + S[k] * hw * sg - U[k] * hh; P[3][k] = c[k] - S[k] * hw * sg - U[k] * hh;
         }
+        float out[3] = { D[0] * sg, D[1] * sg, D[2] * sg };
+        OUTW = out;
         quadT(t, P, 0, 0, wpx < 8 ? wpx : 8, hpx < 8 ? hpx : 8);
+        OUTW = NULL;
     }
+    SOLID = false;
 }
 static void beam(int t, float a0, float y0, float d0, float a1, float y1, float d1, float w, float h) {
     float p[3] = { a0, y0, d0 }, q[3] = { a1, y1, d1 }, up[3] = { 0, 1, 0 };
@@ -1173,7 +1197,7 @@ static void hall(void) {
         float bk[4][3] = { { -CW, y1, dB }, { CW, y1, dB }, { CW, y0, dB }, { -CW, y0, dB } };
         static const uint8_t VEL[5][3] = { { 58, 74, 128 }, { 92, 34, 42 }, { 52, 92, 148 }, { 54, 84, 66 }, { 64, 48, 128 } };
         tint(VEL[W][0] * (night ? 1.25f : 1), VEL[W][1] * (night ? 1.25f : 1), VEL[W][2] * (night ? 1.25f : 1)); GL = night;
-        for (int i = 0; i < 4; i++) { float p[4][3]; for (int k = 0; k < 4; k++) { memcpy(p[k], bk[k], 12); p[k][0] = -CW + CW * 0.5f * (i + (k == 1 || k == 2)); } quadT(BT_AWNING, p, 0, 0, 1, 1); whole(BT_PLAIN, p); }
+        for (int i = 0; i < 4; i++) { float p[4][3]; for (int k = 0; k < 4; k++) { memcpy(p[k], bk[k], 12); p[k][0] = -CW + CW * 0.5f * (i + (k == 1 || k == 2)); } whole(BT_PLAIN, p); }
         plain();
         for (int s = -1; s <= 1; s += 2) { float q[4][3] = { { s * CW, y1, s > 0 ? dB : FD_ }, { s * CW, y1, s > 0 ? FD_ : dB }, { s * CW, y0, s > 0 ? FD_ : dB }, { s * CW, y0, s > 0 ? dB : FD_ } }; tintc(VEL[W]); SH = 0.8f; whole(BT_PLAIN, q); plain(); }
         boxM(BT_BEAM2, -CW, y0 - 0.17f, dB, CW, y0, FD_ + 0.1f, FF | FT);

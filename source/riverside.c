@@ -414,6 +414,7 @@ static void drawSporeBloom(int frame, float s) {           // Fungal: slow drift
         float x = fmodf(h % 400 + frame * ((h >> 8) % 3 - 1.6f) * 0.7f, 400.0f);   // drifts sideways slowly
         float y = fmodf(((h >> 5) % 200) * 1.0f - frame * (0.5f + (h % 3) * 0.2f), 200.0f);   // floats upward and wraps
         if (x < 0) x += 400;
+        if (y < 0) y += 200;
         float sway = sinf(frame * 0.04f + k) * 6.0f;
         int a = (int)((90 + (k * 17) % 60) * s);
         E(x + sway, y, 2, 2, 150, 230, 120, a);             // spore body

@@ -364,13 +364,22 @@ static void note(int x, int y, int w, int h, const BoardQuest* q, int idx) {
         textC(x + w / 2, sy + 1, SZ12, 180, 50, 40, 0, "CLAIMED");
     }
 }
-static void paintQuests(const BoardsInput* in) {
+// The board is painted a piece at a time: all of it at once takes longer than two frames. Pieces 0..2 = a note and
+// the cork around it, QP_FOOT = the line under them
+enum { QP_FOOT = 3, QP_NUM };
+static Area questPart(int k) {
     const Area* A = &AREA[BOARD_QUEST];
-    clip = *A;
-    if (!questBgReady) { corkPlanks(A); saveBg(A, questBg); questBgReady = true; }   // painted once, then copied
-    else restoreBg(A, questBg, A->x, A->y, A->w, A->h);
+    if (k == QP_FOOT) return (Area){ A->x, A->y + A->h - 16, A->w, 16 };
+    return (Area){ A->x + (k ? 5 + k * 125 : 0), A->y, k == 0 ? 130 : k == 1 ? 125 : A->w - 255, A->h - 16 };
+}
+static void paintQuestPart(const BoardsInput* in, int k) {
+    const Area* A = &AREA[BOARD_QUEST];
+    if (!questBgReady) { clip = *A; corkPlanks(A); saveBg(A, questBg); questBgReady = true; }   // painted once, then copied
+    clip = questPart(k);
+    restoreBg(A, questBg, clip.x, clip.y, clip.w, clip.h);
     int n = in->nQuests > 3 ? 3 : in->nQuests;
-    for (int i = 0; i < n; i++) note(A->x + 8 + i * 125, A->y + 7 + (i == 1 ? 4 : 0), 118, 160, &in->quests[i], i);
+    if (k < n) note(A->x + 8 + k * 125, A->y + 7 + (k == 1 ? 4 : 0), 118, 160, &in->quests[k], k);
+    if (k == QP_FOOT && n > 1) fillA(A->x + 8 + 125 + 3, A->y + 7 + 4 + 3, 118, 160, 70, 48, 28, 150);     // (the end of the middle note's shadow)
     if (n == 0) textC(A->x + A->w / 2, A->y + A->h / 2 - 8, SZ16, 80, 56, 34, 0, "No quests today");
     if (in->questFoot[0]) {
         int w = textW(SZ10, in->questFoot) + 12;
@@ -380,14 +389,22 @@ static void paintQuests(const BoardsInput* in) {
 }
 
 // The Big Job: a royal contract - parchment with a gold border, a purple title band and a wax seal
-static void starShape(int cx, int cy, int R_, int r, int g, int b) {      // a four-pointed Star Shard
-    for (int dy = -R_; dy <= R_; dy++)
+// A Star Shard, the same cut as the 3D one (shard3d.c): R up, R * 1.28 down, a heart of gold.
+// wax: pressed into the seal instead, all in r, g, b
+static void starShape(int cx, int cy, int R_, int r, int g, int b, bool wax) {
+    float R = R_ + 0.4f, W = R * 0.78f;
+    for (int dy = -R_; dy <= R_ * 13 / 10; dy++)
         for (int dx = -R_; dx <= R_; dx++) {
-            int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-            int lo = ax < ay ? ax : ay, hi = ax < ay ? ay : ax;
-            if (hi + lo * 3 > R_) continue;
-            int l = (dx < 0) == (dy < 0) ? 24 : -18;                      // faceted
-            put(cx + dx, cy + dy, r + l, g + l, b + l, 255);
+            float ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy, H = dy > 0 ? R * 1.28f : R, nx = R * 0.24f, ny = R * 0.27f;
+            // under the edge from the tip of this arm to the notch beside it
+            if (ax * ny < ay * nx ? ax * (H - ny) > nx * (H - ay) : ay * (W - nx) > ny * (W - ax)) continue;
+            int l = wax ? (dx < 0) == (dy < 0) ? 24 : -18 : (dx > 0) + (dy > 0);       // which way the facet looks
+            static const unsigned char CUT[3][3] = { { 206, 160, 255 }, { 158, 98, 236 }, { 102, 52, 184 } };
+            if (wax) put(cx + dx, cy + dy, r + l, g + l, b + l, 255);
+            else if (ax + ay <= R_ * 0.22f) put(cx + dx, cy + dy, 255, 222, 110, 255);
+            else if (ax + ay <= R_ * 0.40f) put(cx + dx, cy + dy, 255, 160, 206, 255);
+            else if (dy < 0 && ay > R * 0.75f) put(cx + dx, cy + dy, r, g, b, 255);        // the bright top
+            else put(cx + dx, cy + dy, CUT[l][0], CUT[l][1], CUT[l][2], 255);
         }
 }
 static void paintBigJob(const BoardsInput* in) {
@@ -412,8 +429,8 @@ static void paintBigJob(const BoardsInput* in) {
     fill(x0 + 8, y0 + 8, w - 16, 2, 136, 80, 186);
     fill(x0 + 8, y0 + 26, w - 16, 2, 66, 30, 102);
     textC(cx, y0 + 9, SZ14, 255, 226, 130, 0, "BIG JOB");
-    starShape(x0 + 19, y0 + 18, 7, 226, 200, 255);
-    starShape(x0 + w - 20, y0 + 18, 7, 226, 200, 255);
+    starShape(x0 + 19, y0 + 17, 7, 246, 234, 255, false);
+    starShape(x0 + w - 20, y0 + 17, 7, 246, 234, 255, false);
     if (!in->bigTitle[0]) return;                                        // (not rolled yet)
     textC(cx, y0 + 31, SZ13, 120, 56, 160, 0, in->bigTitle);
     fill(x0 + 22, y0 + 49, w - 44, 1, 190, 150, 90);
@@ -430,7 +447,9 @@ static void paintBigJob(const BoardsInput* in) {
     if (fw > 0) fillA(bx, by, fw, 3, 255, 255, 255, 80);
     textC(cx, y0 + 119, SZ11, 96, 72, 50, 0, q->count);
     textC(cx, y0 + 135, SZ14, 40, 116, 52, 0, q->reward);
-    textC(cx, y0 + 152, SZ12, 116, 58, 166, 0, in->bigShards);
+    int shardW = textW(SZ12, in->bigShards);
+    textC(cx + 7, y0 + 152, SZ12, 116, 58, 166, 0, in->bigShards);
+    if (shardW > 0) starShape(cx - shardW / 2 - 3, y0 + 159, 6, 176, 122, 240, false);
     if (q->state == 1) {                                                 // gold ribbon
         fill(x0 + 12, y0 + h - 34, w - 24, 20, 122, 80, 18);
         fill(x0 + 13, y0 + h - 33, w - 26, 18, 244, 200, 76);
@@ -449,7 +468,7 @@ static void paintBigJob(const BoardsInput* in) {
         disc(sx + 1, sy + 1, 12, 90, 40, 30, 120);
         disc(sx, sy, 11, 150, 34, 44, 255);
         disc(sx, sy, 8, 186, 48, 58, 255);
-        starShape(sx, sy, 6, 236, 150, 150);
+        starShape(sx, sy - 1, 6, 236, 150, 150, true);
     }
 }
 
@@ -761,10 +780,9 @@ static bool sameNote(const BoardQuest* p, const BoardQuest* q) {
 static bool sameBig(const BoardsInput* a, const BoardsInput* b) {
     return sameNote(&a->big, &b->big) && !strcmp(a->bigTitle, b->bigTitle) && !strcmp(a->bigShards, b->bigShards) && !strcmp(a->bigFoot, b->bigFoot);
 }
-static bool sameQuests(const BoardsInput* a, const BoardsInput* b) {
-    if (a->nQuests != b->nQuests || strcmp(a->questFoot, b->questFoot)) return false;
-    for (int i = 0; i < a->nQuests && i < 3; i++) if (!sameNote(&a->quests[i], &b->quests[i])) return false;
-    return true;
+static bool sameQuestPart(const BoardsInput* a, const BoardsInput* b, int k) {
+    if (a->nQuests != b->nQuests) return false;
+    return k == QP_FOOT ? !strcmp(a->questFoot, b->questFoot) : k >= a->nQuests || sameNote(&a->quests[k], &b->quests[k]);
 }
 
 void boardsInit(void) {
@@ -772,7 +790,7 @@ void boardsInit(void) {
     BoardsInput empty;
     memset(&empty, 0, sizeof empty);
     paintStats(&empty);
-    paintQuests(&empty);
+    for (int k = 0; k < QP_NUM; k++) paintQuestPart(&empty, k);
     paintBigJob(&empty);
     paintSigns();
     paintShopSigns();
@@ -781,20 +799,47 @@ void boardsInit(void) {
     painted = true;
 }
 
+static bool fed;                         // the first writing goes up all at once, then a piece per call
+static int  colA, colB;                  // the columns the last change touched
+void boardsColumns(int* x0, int* x1) { *x0 = colA; *x1 = colB; }
+static void touched(Area p, int* y0, int* y1) {
+    if (p.y < *y0) *y0 = p.y;
+    if (p.y + p.h > *y1) *y1 = p.y + p.h;
+    if (p.x < colA) colA = p.x;
+    if (p.x + p.w > colB) colB = p.x + p.w;
+}
 bool boardsUpdate(const BoardsInput* in, int* y0, int* y1) {
     if (!painted) boardsInit();
-    bool s = !sameStats(in, &last), q = !sameQuests(in, &last), big = !sameBig(in, &last);
-    if (!s && !q && !big) return false;
     int a = BOARDS_TEX_H, b = 0;
-    if (s) paintStatsDiff(in, &last, &a, &b);
-    if (q) { paintQuests(in); if (AREA[BOARD_QUEST].y < a) a = AREA[BOARD_QUEST].y; if (AREA[BOARD_QUEST].y + AREA[BOARD_QUEST].h > b) b = AREA[BOARD_QUEST].y + AREA[BOARD_QUEST].h; }
-    if (big) {
-        const Area* A = &AREA[BOARD_BIGJOB];
-        paintBigJob(in);
-        if (A->y < a) a = A->y;
-        if (A->y + A->h > b) b = A->y + A->h;
+    colA = BOARDS_TEX_W; colB = 0;
+    if (!sameStats(in, &last)) paintStatsDiff(in, &last, &a, &b);
+    if (b) { colA = AREA[BOARD_STATS].x; colB = colA + AREA[BOARD_STATS].w; }
+    bool all = !fed || in->nQuests != last.nQuests;
+    fed = true;
+    if (all || b == 0) {
+        bool asked[QP_NUM];
+        for (int k = 0; k < QP_NUM; k++) asked[k] = !sameQuestPart(in, &last, k);
+        for (int k = 0; k < QP_NUM && (all || b == 0); k++) {
+            if (!asked[k]) continue;
+            paintQuestPart(in, k);
+            touched(questPart(k), &a, &b);
+            if (k == QP_FOOT) copyStr(last.questFoot, sizeof last.questFoot, in->questFoot);
+            else last.quests[k] = in->quests[k];
+        }
     }
-    last = *in;
+    if ((all || b == 0) && !sameBig(in, &last)) {
+        paintBigJob(in);
+        touched(AREA[BOARD_BIGJOB], &a, &b);
+        last.big = in->big;
+        memcpy(last.bigTitle, in->bigTitle, sizeof last.bigTitle);
+        memcpy(last.bigShards, in->bigShards, sizeof last.bigShards);
+        memcpy(last.bigFoot, in->bigFoot, sizeof last.bigFoot);
+    }
+    if (b == 0) return false;
+    last.nQuests = in->nQuests;
+    memcpy(last.stats, in->stats, sizeof last.stats);
+    memcpy(last.statsFoot, in->statsFoot, sizeof last.statsFoot);
+    last.nStats = in->nStats;
     if (y0) *y0 = a;
     if (y1) *y1 = b;
     return true;

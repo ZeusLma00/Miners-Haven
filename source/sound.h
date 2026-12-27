@@ -45,8 +45,16 @@ enum {
     SFX_GEM_CUT1, SFX_GEM_CUT2, SFX_GEM_CUT3,   // a clean stroke: each one rings a step higher
     SFX_GEM_CRACK,                      // a slip: a dull crack
     SFX_GEM_PERFECT,                    // the Perfect gem's chime
+    // The opening intro in the 3D world (intro3d.c)
+    SFX_INTRO_CAVE,                     // the dark: slow cave air, two drips
+    SFX_INTRO_CART,                     // the ride out: wheels, rail joints, wind, all speeding up into the daylight
+    SFX_INTRO_CRASH,                    // the cart hits the stop: iron, wood, the gold flying
+    SFX_INTRO_LAND,                     // boots on the plaza
+    SFX_REBIRTH_STAR,                   // the rebirth blast's star swells until all is white (REBIRTH_STAR_FRAME), and rings on as you're reborn
     NUM_SFX
 };
+
+#define REBIRTH_STAR_FRAME 64            // when it starts, in frames of the blast (room3d.c lights the star then); its peak is at main.c's FX_BLACK
 
 // Number of samples sfx_render() writes for this effect.
 int  sfx_length(int id);

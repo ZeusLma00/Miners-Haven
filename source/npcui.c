@@ -61,6 +61,7 @@ void npcuiOpen(int npc, const char* const* p, int n) {
 }
 bool npcuiActive(void) { return speaker >= 0; }
 int  npcuiSpeaker(void) { return speaker; }
+int  npcuiPage(void) { return page; }
 
 bool npcuiInput(u32 kDown) {
     if (speaker < 0) return false;

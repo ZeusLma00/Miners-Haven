@@ -16,7 +16,7 @@ const int MESH_CAP[NUM_TEX3] = {
     80,     // TEX_BLDG: the buildings are all in the static town layer; per frame only the Quest Board's "!" and the Gem Cutter's wheel
     512,    // TEX_GATE: the cave entrance's moving pieces (the rest is in the static layer)
     1,      // TEX_SHOP: only ever drawn from a room layer
-    24,     // TEX_GLOW
+    26,     // TEX_GLOW: 16 lamp halos (MESH_LAMPS) + the light under the 8 trophies + 2 Star Shards
 };
 static Vtx3* arr[NUM_TEX3];              // the set being built / last built
 static int   cnt[NUM_TEX3];
@@ -280,7 +280,7 @@ static void* (*stAlloc)(unsigned) ;
 static void  (*stFree)(void*);
 static unsigned stVersion;
 // bucket = (tex, class, lod); per bucket the quads of each cell are one run
-#define ST_BUCKETS (NUM_TEX3 * 2 * 3)
+#define ST_BUCKETS (NUM_TEX3 * 2 * MESH_ST_LODS)
 // ... and in a cell the faces of closed models (meshQuadOut) are kept by which way they look: the ones all
 // turned away from the camera are left out. ST_ANY = the rest, seen from both sides
 #define ST_ANY  6
@@ -294,7 +294,8 @@ static int*  stStart[ST_BUCKETS];                 // where each run starts in th
 static float stPlane[MESH_ST_CELLS][6];           // the nearest a face of that direction can be seen from (its axis, its sign)
 static float stBox[MESH_ST_CELLS][6];
 static int   stDir = ST_ANY;                      // of the quad being captured
-static unsigned char stVis[MESH_ST_CELLS];        // bit 0 seen, bit 1 near (full-detail models)
+static unsigned char stVis[MESH_ST_CELLS];        // of a cell in view: 2 = near (full-detail models), 4 = nearer than MESH_ST_FINE
+static unsigned short stSeen[MESH_ST_CELLS]; static int nSeen;   // the cells in view, in order
 static unsigned char stTurned[MESH_ST_CELLS];     // a bit per direction: all of those faces are turned away
 static bool  stOn;
 
@@ -450,7 +451,7 @@ static bool stCapture(int tex, const float p[4][3], const float uv[4][2], const 
     }
     return true;
 }
-static int bucketOf(int tex, int cls, int lod) { return (tex * 2 + cls) * 3 + lod; }
+static int bucketOf(int tex, int cls, int lod) { return (tex * 2 + cls) * MESH_ST_LODS + lod; }
 static bool stFinish(void) {
     if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
     if (stFull || stAN != stBN || stAN == 0) return false;      // the two passes must build the same quads
@@ -470,9 +471,8 @@ static bool stFinish(void) {
         int bk = bucketOf(q->tex, q->cls, q->lod);
         if (slot[bk] < 0) slot[bk] = (signed char)nUsed++;
     }
-    int (*fill)[ST_RUNS] = (int (*)[ST_RUNS])calloc(nUsed, sizeof *fill);
-    int* rows = (int*)malloc(sizeof(int) * (ST_RUNS + 1) * nUsed);
-    if (!fill || !rows) { free(fill); free(rows); return false; }
+    int (*fill)[ST_RUNS + 1] = (int (*)[ST_RUNS + 1])calloc(nUsed, sizeof *fill);
+    if (!fill) return false;
     for (int k = 0; k < stAN; k++) { const StQ* q = stQuad(k); fill[slot[bucketOf(q->tex, q->cls, q->lod)]][q->cell * ST_DIRS + q->dir]++; }
     VtxS* buf = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN);
     if (!buf && stOld) { stFree(stOld); stOld = NULL; buf = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN); }
@@ -480,17 +480,17 @@ static bool stFinish(void) {
         meshStaticDrop();
         buf = (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)stAN);
     }
-    if (!buf) { free(fill); free(rows); return false; }
+    if (!buf) { free(fill); return false; }
     free(stRows);
-    stRows = rows;
+    stRows = fill[0];
     int at = 0;
     for (int bk = 0; bk < ST_BUCKETS; bk++) {
         stStart[bk] = stEmpty;
         if (slot[bk] < 0) continue;
         int* f = fill[slot[bk]];
-        stStart[bk] = rows; rows += ST_RUNS + 1;
-        for (int c = 0; c < ST_RUNS; c++) { int n = f[c]; stStart[bk][c] = f[c] = at; at += n; }
-        stStart[bk][ST_RUNS] = at;
+        stStart[bk] = f;
+        f[ST_RUNS] = at;                              // (its first, kept here while the runs fill up)
+        for (int c = 0; c < ST_RUNS; c++) { int n = f[c]; f[c] = at; at += n; }
     }
     for (int c = 0; c < MESH_ST_CELLS; c++) { stBox[c][0] = stBox[c][1] = stBox[c][2] = 1e9f; stBox[c][3] = stBox[c][4] = stBox[c][5] = -1e9f; for (int d = 0; d < 6; d++) stPlane[c][d] = 1e9f; }
     for (int k = 0; k < stAN; k++) {
@@ -510,7 +510,11 @@ static bool stFinish(void) {
             }
         }
     }
-    free(fill);
+    for (int u = 0; u < nUsed; u++) {                 // each start has moved on to its run's end, which is the next one's start
+        int first = fill[u][ST_RUNS];
+        for (int c = ST_RUNS; c > 0; c--) fill[u][c] = fill[u][c - 1];
+        fill[u][0] = first;
+    }
     if (stOld) stFree(stOld);                         // two bakes ago: long done on the GPU
     stOld = stBuf; stOldAge = 0;
     stBuf = buf; stQuads = stAN;
@@ -531,6 +535,7 @@ void meshStaticDrop(void) {
     stOn = false;
 }
 int meshStaticQuads(void) { return stQuads; }
+bool meshStaticSettled(void) { return !stOld; }
 
 static float stLight[3] = { 1, 1, 1 };
 void meshStaticLight(float out[3]) { out[0] = stLight[0]; out[1] = stLight[1]; out[2] = stLight[2]; }
@@ -538,10 +543,10 @@ void meshStaticFrame(bool on, const float eye[3], float nearDist, const float ou
     stOn = on && stBuf;
     if (outside) { stLight[0] = outside[0]; stLight[1] = outside[1]; stLight[2] = outside[2]; }
     if (stOld && ++stOldAge > 3) { stFree(stOld); stOld = NULL; }
+    nSeen = 0;
     if (!stOn) return;
     for (int c = 0; c < MESH_ST_CELLS; c++) {
         const float* b = stBox[c];
-        stVis[c] = 0;
         if (b[0] > b[3]) continue;                    // empty cell
         if (!meshBoxView(b[0], b[1], b[2], b[3], b[4], b[5])) continue;
         float cx = (b[0] + b[3]) * 0.5f - eye[0], cz = (b[2] + b[5]) * 0.5f - eye[2];
@@ -550,7 +555,8 @@ void meshStaticFrame(bool on, const float eye[3], float nearDist, const float ou
         float dx = fabsf(cx) - hx, dz = fabsf(cz) - hz;
         if (dx < 0) dx = 0;
         if (dz < 0) dz = 0;
-        stVis[c] = 1 | ((dx * dx + dz * dz < nearDist * nearDist) ? 2 : 0);
+        stVis[c] = (dx * dx + dz * dz < nearDist * nearDist ? 2 : 0) | (dx * dx + dz * dz < MESH_ST_FINE * MESH_ST_FINE ? 4 : 0);
+        stSeen[nSeen++] = (unsigned short)c;
         stTurned[c] = 0;
         for (int d = 0; d < 6; d++) if ((d & 1 ? -eye[d >> 1] : eye[d >> 1]) < stPlane[c][d] - TURNED_SLACK) stTurned[c] |= 1 << d;
     }
@@ -566,13 +572,14 @@ static int addRun(int* first, int* count, int n, int maxRuns, int a, int b, int 
 int meshStaticRuns(int tex, int cls, int* first, int* count, int maxRuns) {
     if (!stOn) return 0;
     int n = 0;
-    for (int lod = 0; lod < 3; lod++) {
+    for (int lod = 0; lod < MESH_ST_LODS; lod++) {
         const int* st = stStart[bucketOf(tex, cls, lod)];
         if (st[ST_RUNS] == st[0]) continue;
-        for (int c = 0; c < MESH_ST_CELLS; c++) {
+        int bit = lod >= MESH_ST_NEAR_F ? 4 : 2, want = lod == MESH_ST_NEAR || lod == MESH_ST_NEAR_F ? bit : 0;
+        for (int i = 0; i < nSeen; i++) {
+            int c = stSeen[i];
             const int* sc = st + c * ST_DIRS;
-            int v = stVis[c];
-            if (sc[ST_DIRS] == sc[0] || !(v & 1) || (lod != MESH_ST_ALL && (lod == MESH_ST_NEAR) != ((v & 2) != 0))) continue;
+            if (sc[ST_DIRS] == sc[0] || (lod != MESH_ST_ALL && (stVis[c] & bit) != want)) continue;
             for (int d = 0; d < ST_DIRS; d++)
                 if (sc[d + 1] > sc[d] && !(stTurned[c] >> d & 1)) n = addRun(first, count, n, maxRuns, sc[d], sc[d + 1], n && first[n - 1] >= sc[0] ? RUN_GAP : 0);
         }
@@ -594,7 +601,7 @@ static bool   mdLamp;                                 // the model being collect
 static MdBox  md[MESH_MODELS];
 static int    nMd;
 static VtxS*  mdBuf; static int mdQuads, mdOff;       // mdOff: frames since they were last drawn
-static unsigned mdVersion;
+static unsigned mdVersion, mdWant;                    // mdWant: how much the last ones that didn't fit need
 #define MD_BUCKETS (MESH_MK_KINDS * MESH_MW_NUM)
 #define MD_RUNS (MESH_MODELS * ST_DIRS)
 static int    mdStart[MD_BUCKETS][MD_RUNS + 1];
@@ -629,10 +636,12 @@ void meshModelQuad(int kind, int when, const float p[4][3], const float uv[4][2]
         q->v[i] = (VtxS){ p[i][0], p[i][1], p[i][2], uv[i][0], uv[i][1],
                           { byteOf(c[i][0], 128), byteOf(c[i][1], 128), byteOf(c[i][2], 128), kind == MESH_MK_LIT && mdLamp ? byteOf(meshLampReach(p[i], n), 255) : 0 } };
 }
+static void bury(void* p);
 bool meshModelsEnd(void) {
     if (!stAlloc) { stAlloc = defAlloc; stFree = defFree; }
     bool ok = !mdFull && mdN > 0;
     VtxS* buf = ok ? (VtxS*)stAlloc(sizeof(VtxS) * 4 * (unsigned)mdN) : NULL;
+    if (ok && !buf) mdWant = sizeof(VtxS) * 4 * (unsigned)mdN;
     if (buf) {
         static int at[MD_BUCKETS][MD_RUNS];
         memset(at, 0, sizeof at);
@@ -643,12 +652,20 @@ bool meshModelsEnd(void) {
             mdStart[b][MD_RUNS] = n;
         }
         for (int i = 0; i < mdN; i++) { const MdQ* q = mdQuad(i); memcpy(&buf[at[q->bucket][q->model * ST_DIRS + q->dir]++ * 4], q->v, sizeof q->v); }
-        if (mdBuf) stFree(mdBuf);                     // (the caller dropped the old ones first)
+        bury(mdBuf);                                  // (only the simple ones, when the full ones fit after all)
         mdBuf = buf; mdQuads = mdN; mdVersion++;
     }
     for (int i = 0; i < MD_BLKS; i++) { free(mdBlk[i]); mdBlk[i] = NULL; }
     mdN = 0;                                          // a couple of MB: not worth keeping for the next world
     return buf != NULL;
+}
+// The last meshModelsEnd found no GPU memory: is there enough now? (cheap to ask, unlike building them again)
+bool meshModelsRoom(void) {
+    if (!mdWant) return false;
+    void* p = stAlloc(mdWant);
+    if (!p) return false;
+    stFree(p);
+    return true;
 }
 bool meshModelsDrop(void) {
     if (!mdBuf) return true;
@@ -748,7 +765,7 @@ static void layCapture(int tex, const float p[4][3], const float uv[4][2], const
         o->x = packS(p[i][0], 1.0f / ROOMV_POS); o->y = packS(p[i][1], 1.0f / ROOMV_POS); o->z = packS(p[i][2] - layOz, 1.0f / ROOMV_POS);
         o->u = packS(uv[i][0] - u0, 1.0f / ROOMV_UV); o->v = packS(uv[i][1] - v0, 1.0f / ROOMV_UV);
         o->r = packC(c[i][0]); o->g = packC(c[i][1]); o->b = packC(c[i][2]);
-        memset(o->pad, 0, sizeof o->pad);
+        o->w = 0; o->a = 0;
     }
     q->tex = tex;
 }

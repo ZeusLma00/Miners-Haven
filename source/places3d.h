@@ -8,7 +8,7 @@
 #include <stdbool.h>
 #include "cave3d.h"
 
-enum { NPC_BARNABY, NPC_WILLOW, NPC_OPAL, NUM_NPCS };       // Opal runs the Gem Cutter (bldg3d.c)
+enum { NPC_BARNABY, NPC_WILLOW, NPC_OPAL, NPC_ALCH, NUM_NPCS };       // Opal runs the Gem Cutter, Fizzwick the Alchemist (bldg3d.c)
 
 // ---- hooks called by cave3d.c ----
 bool  places3dTownSolid(const C3State* s, float x, float z);   // Wardrobe + Pet Corner collision

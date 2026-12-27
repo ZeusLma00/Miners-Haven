@@ -141,8 +141,9 @@ static void buildCart(void) {
 // ===================================================================
 //  Where the cart is
 // ===================================================================
-enum { CS_HOME, CS_UP, CS_UNLOAD, CS_DOWN, CS_CALL, CS_RIDE };
-static struct {
+// CS_HOME: parked, CS_FETCH: parked in town, off to the dig for a load, CS_DOWN: back to where it's parked
+enum { CS_HOME, CS_FETCH, CS_UP, CS_UNLOAD, CS_DOWN, CS_CALL, CS_RIDE };
+typedef struct {
     bool  init;
     int   state, t, legT;
     float z, z0, z1, lastZ;
@@ -152,13 +153,36 @@ static struct {
     bool  mineKnown, mateKnown;
     int   seenMine, seenMate;    // trip counters already shown
     float fill;                  // heap shown while it waits (smoothed)
-} C;
+    bool  inTown;                // where the last ride left it: outside the cave mouth, or at the dig
+    int   rides;                 // co-op: counts everyone's rides, 1..127 (0 = no word from the team yet)
+} Cart;
+static Cart C;
 
 // Every 25 floors deeper it rolls faster (chase, Dec 23), so a ride stays a few
 // seconds however long the tunnel gets: blocks per frame on the open stretch
 float cart3dTopSpeed(const C3State* s) { return 0.36f + 0.30f * (float)(s->floor / 25); }
 float cart3dHomeZ(const C3State* s) {
     return c3FloorFrontZ(s) + 1.0f;                     // the last stretch of rails before the floor you dig
+}
+// Where it stands when nobody uses it: where the last rider got off (chase, Dec 26)
+float cart3dParkZ(const C3State* s) { return C.inTown ? CART3D_TOWN_Z : cart3dHomeZ(s); }
+bool  cart3dInTown(void) { return C.inTown; }
+void  cart3dPark(bool inTown) {                         // a save was loaded: it's simply there
+    memset(&C, 0, sizeof C);
+    C.inTown = inTown;
+}
+// Co-op: every console runs its own cart, so they tell each other where the newest ride left it
+// (you miss a teammate's ride while you're in the Shop, or before you join).
+unsigned char cart3dSpot(bool host) {
+    if (host && !C.rides) C.rides = 1;                          // before anyone rode: the host's save decides
+    return (unsigned char)(C.rides << 1 | (C.inTown ? 1 : 0));
+}
+void cart3dHeard(unsigned char spot) {
+    int r = spot >> 1;
+    if (!r || r == C.rides) return;
+    if (C.rides && ((r - C.rides + 127) % 127) > 63) return;    // older than what you know
+    C.rides = r;
+    C.inTown = spot & 1;
 }
 int cart3dRideSecs(const C3State* s) {                  // the stretch at top speed + getting going and braking (measured)
     return (int)((CART3D_TOWN_Z - cart3dHomeZ(s)) / (cart3dTopSpeed(s) * 60.0f) + 1.6f);
@@ -171,6 +195,9 @@ bool cart3dHit(const C3State* s, float x, float z, float r) {
     if ((C.state == CS_CALL || C.state == CS_RIDE) && C.rider == 0) return false;
     return fabsf(x - CART3D_X) < 6.5f * PXU + r && fabsf(z - C.z) < 9.0f * PXU + r;
 }
+float cart3dIntroLoad;
+void cart3dReset(void) { memset(&C, 0, sizeof C); }
+void cart3dSwap(void) { static Cart other; Cart c = C; C = other; other = c; }
 float cart3dZ(void) { return C.z; }
 float cart3dLift(int who) { return (who == 0 || who == 1) ? C.lift[who] : 0.0f; }
 
@@ -180,28 +207,39 @@ static void startLeg(int state, float to) {
     C.z0 = C.z; C.z1 = to;
     C.legT = legFrames(to - C.z);
 }
-// A backpack was just auto-sold: haul it up to town (the sale already happened, as in 2D)
-static void startTrip(void) {
-    if (C.state == CS_CALL || C.state == CS_RIDE) return;      // busy carrying someone
-    if (C.state == CS_UP || C.state == CS_UNLOAD) return;      // already on its way
-    startLeg(CS_UP, CART3D_TOWN_Z);
+static void goPark(const C3State* s) {                         // nobody needs it: back to where it's parked
+    float to = cart3dParkZ(s);
+    if (fabsf(C.z - to) < 0.5f) C.state = CS_HOME;
+    else startLeg(CS_DOWN, to);
+}
+// A backpack was just auto-sold: haul it up to town (the sale already happened, as in 2D).
+// Parked in town it rolls down for the load first; sold in town (world switch), it tips out right there.
+static void startTrip(const C3State* s, bool inCave) {
+    if (C.state != CS_HOME && C.state != CS_DOWN) return;      // busy carrying someone, or already on its way
+    if (!C.inTown) startLeg(CS_UP, CART3D_TOWN_Z);
+    else if (inCave) startLeg(CS_FETCH, cart3dHomeZ(s));
+    else if (fabsf(C.z - CART3D_TOWN_Z) < 0.5f) { C.state = CS_UNLOAD; C.t = 0; }
+}
+static bool mateInCave(const C3State* s) {
+    for (int i = 0; i < C3_MATES; i++) if (s->mate[i].on && s->mate[i].z < 0.0f) return true;
+    return false;
 }
 
 void cart3dTick(const C3State* s) {
     float home = cart3dHomeZ(s);
     if (!C.init) {
         C.init = true;
-        C.state = CS_HOME; C.z = C.lastZ = home; C.tilt = 0; C.fill = 0;
+        C.state = CS_HOME; C.z = C.lastZ = cart3dParkZ(s); C.tilt = 0; C.fill = 0;
     }
 
     // trips: yours, and (co-op) your partner's, on the same cart
     if (s->hasCart) {
         if (!C.mineKnown) { C.mineKnown = true; C.seenMine = s->cartTrips; }
-        else if (s->cartTrips != C.seenMine) { C.seenMine = s->cartTrips; startTrip(); }
+        else if (s->cartTrips != C.seenMine) { C.seenMine = s->cartTrips; startTrip(s, c3InCave()); }
     } else C.mineKnown = false;
     if (s->partnerCart) {
         if (!C.mateKnown) { C.mateKnown = true; C.seenMate = s->partnerCartTrips; }
-        else if (s->partnerCartTrips != C.seenMate) { C.seenMate = s->partnerCartTrips; startTrip(); }
+        else if (s->partnerCartTrips != C.seenMate) { C.seenMate = s->partnerCartTrips; startTrip(s, mateInCave(s)); }
     } else C.mateKnown = false;
 
     // riders: you, or your partner (one at a time)
@@ -211,8 +249,8 @@ void cart3dTick(const C3State* s) {
     if (want >= 0) {
         if ((C.state != CS_CALL && C.state != CS_RIDE) || C.rider != want) { C.state = CS_CALL; C.rider = want; C.t = 0; C.tilt = 0; }
     } else if (C.state == CS_CALL || C.state == CS_RIDE) {
-        if (fabsf(C.z - home) < 0.5f) C.state = CS_HOME;
-        else startLeg(CS_DOWN, home);                                   // got off in town: it rolls back down
+        if (C.state == CS_RIDE && C.rider == 0) C.rides = C.rides % 127 + 1;   // your ride: the others hear where it ended
+        goPark(s);                                                      // it stays at the end you got off
     }
 
     switch (C.state) {
@@ -225,31 +263,35 @@ void cart3dTick(const C3State* s) {
     case CS_RIDE:
         C.z = riderZ;
         break;
+    case CS_FETCH:
     case CS_UP:
     case CS_DOWN: {
         C.t++;
-        float to = C.state == CS_DOWN ? home : C.z1;     // home can move (next floor) while it rolls back
+        float to = C.state == CS_DOWN ? cart3dParkZ(s) : C.state == CS_FETCH ? home : C.z1;   // home can move (next floor) meanwhile
         C.z = C.z0 + (to - C.z0) * smooth01((float)C.t / C.legT);
         if (C.t >= C.legT) {
             C.z = to;
-            if (C.state == CS_UP) { C.state = CS_UNLOAD; C.t = 0; }
+            if (C.state == CS_FETCH) startLeg(CS_UP, CART3D_TOWN_Z);
+            else if (C.state == CS_UP) { C.state = CS_UNLOAD; C.t = 0; }
             else C.state = CS_HOME;
         }
         break; }
     case CS_UNLOAD:
         C.t++;
         C.tilt = C.t < UNLOAD_T - 8 ? sinf(clampf((float)C.t / (UNLOAD_T - 8), 0, 1) * (float)M_PI) * 0.6f : 0.0f;
-        if (C.t >= UNLOAD_T) { C.tilt = 0; startLeg(CS_DOWN, home); }
+        if (C.t >= UNLOAD_T) { C.tilt = 0; goPark(s); }
         break;
-    default: {                                            // waiting at the dig face (follows it down a floor)
-        float d = home - C.z;
-        if (fabsf(d) > 40.0f) C.z = home;                 // new world / co-op floor: just be there
+    default: {                                            // parked (at the dig it follows you down a floor)
+        float to = cart3dParkZ(s), d = to - C.z;
+        if (fabsf(d) > 40.0f) C.z = to;                   // new world / co-op floor: just be there
         else if (fabsf(d) > 0.01f) {
             float step = d * 0.06f + (d > 0 ? 0.02f : -0.02f);
-            if (fabsf(step) >= fabsf(d)) C.z = home; else C.z += step;
+            if (fabsf(step) >= fabsf(d)) C.z = to; else C.z += step;
         }
         break; }
     }
+
+    if (C.state == CS_RIDE) C.inTown = C.z > (home + CART3D_TOWN_Z) * 0.5f;   // the end it's nearer to (a ride can be cut short)
 
     // wheels spin with the distance rolled (not on a big jump)
     float dz = C.z - C.lastZ;
@@ -264,10 +306,11 @@ void cart3dTick(const C3State* s) {
         if (fabsf(target - C.lift[w]) < 0.002f) C.lift[w] = target;
     }
 
-    // the heap while it waits: the fuller backpack of the players whose cart is switched on
+    // the heap while it waits at the dig: the fuller backpack of the players whose cart is switched on
     float f = 0;
     if (s->hasCart && s->cartOn) f = s->cartFill;
     if (s->partnerCart && s->partnerCartOn && s->partnerCartFill > f) f = s->partnerCartFill;
+    if (C.inTown) f = 0;                                  // it waits in town, empty
     C.fill += (clampf(f, 0, 1) - C.fill) * 0.15f;
 }
 
@@ -315,6 +358,7 @@ void cart3dBuild(const C3State* s, const C3Camera* cam) {
     float load = 0;
     if (C.state == CS_HOME) load = C.fill;
     else if (C.state == CS_UP) load = 1.0f;
+    else if (cart3dIntroLoad > 0) load = cart3dIntroLoad;
     else if (C.state == CS_UNLOAD) load = C.t < (UNLOAD_T - 8) / 2 ? 1.0f : 0.0f;
     int n = (int)(load * N_LUMPS + 0.5f);
     if (load > 0.02f && n < 1) n = 1;

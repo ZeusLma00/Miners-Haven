@@ -390,6 +390,9 @@ static int    nMat;
 static GQuad* Q;
 static int    nQ, capQ;
 static int    bakedWorld = -1;
+static int    shortWorld = -1;                      // there wasn't enough memory for this world's entrance (entrance3dRetry)
+static unsigned builds;
+static bool   lost;                                 // a list couldn't grow: faces are missing
 static int    part;                                 // where new quads go
 static int    partAt[MAX_PARTS + 2];                // the moving pieces' quads: [partAt[p], partAt[p + 1])
 static VoxMesh tmp;
@@ -408,7 +411,7 @@ static GQuad* newQuad(void) {
     if (nQ >= capQ) {
         int c = capQ ? capQ * 3 / 2 : 3000;
         GQuad* n = (GQuad*)realloc(Q, sizeof(GQuad) * (size_t)c);
-        if (!n) return NULL;
+        if (!n) { lost = true; return NULL; }
         Q = n; capQ = c;
     }
     return &Q[nQ++];
@@ -1111,24 +1114,42 @@ bool entrance3dCamSolid(int world, float x, float y, float z) {
 // ===================================================================
 //  Bake and draw
 // ===================================================================
+static void shape(int world) {
+    static void (* const BUILD[5])(void) = { buildHaven, buildCrimson, buildFrost, buildFungal, buildCelestial };
+    if (world == bakedWorld) return;
+    bakedWorld = -1; shortWorld = world;                             // (put right when nothing failed)
+    nMat = 1; nQ = 0; part = 0; MX = 0;
+    tmp.cap = 4096; tmp.n = 0;
+    tmp.q = (VoxQuad*)malloc(sizeof(VoxQuad) * (size_t)tmp.cap);
+    if (!tmp.q) return;
+    lost = false;
+    BUILD[world]();
+    free(tmp.q); tmp.q = NULL;
+    MX = 0;
+    if (lost) return;
+    for (int p = 0, i = 0; p < MAX_PARTS + 2; p++) { while (i < nQ && Q[i].part < p) i++; partAt[p] = i; }   // (built in order: still pieces first)
+    bakedWorld = world; shortWorld = -1;
+}
+void entrance3dRetry(int world) {
+    static int wait, pause;
+    if (world != shortWorld) { wait = pause = 0; return; }
+    if (!pause) { wait = pause = 60; return; }
+    if (--wait > 0) return;
+    shape(world);
+    if (bakedWorld == world) { builds++; pause = 0; return; }
+    pause = pause < 600 ? pause * 2 : pause;
+    wait = pause;
+}
+unsigned entrance3dVersion(void) { return builds; }
 void entrance3dBake(int world, uint32_t* pix) {
     if (world < 0 || world > 4) world = 0;
     memset(pix, 0, sizeof(uint32_t) * GATE_ATLAS * GATE_ATLAS);
     AP = pix;
     tPlain();
     static void (* const PAINT[5])(void) = { paintHaven, paintCrimson, paintFrost, paintFungal, paintCelestial };
-    static void (* const BUILD[5])(void) = { buildHaven, buildCrimson, buildFrost, buildFungal, buildCelestial };
     PAINT[world]();
     AP = NULL;
-    if (world == bakedWorld) return;
-    nMat = 1; nQ = 0; part = 0; MX = 0;
-    tmp.cap = 4096; tmp.n = 0;
-    tmp.q = (VoxQuad*)malloc(sizeof(VoxQuad) * (size_t)tmp.cap);
-    if (tmp.q) BUILD[world]();
-    free(tmp.q); tmp.q = NULL;
-    MX = 0;
-    for (int p = 0, i = 0; p < MAX_PARTS + 2; p++) { while (i < nQ && Q[i].part < p) i++; partAt[p] = i; }   // (built in order: still pieces first)
-    bakedWorld = world;
+    shape(world);
 }
 
 // Lamplight goes on top of the GPU's blue night light, so it's turned the other way first

@@ -17,6 +17,7 @@
 #include <time.h>
 
 #include "sound.h"
+#include "blastsfx.h"
 #include "font.h"
 #include "scenery.h"
 #include "blockart.h"
@@ -25,9 +26,11 @@
 #include "ui.h"
 #include "hud.h"            // the top screen: money, Bag meter, notifications, ore pickups
 #include "townart.h"         // the town menus' scenes and portraits
+#include "upicon.h"          // the Shop's upgrade pictures
 #include "update.h"
 #include "saveslots.h"
 #include "coop.h"
+#include "coopsave.h"
 #if defined(__has_include)
 #if __has_include("settings.h")
 #include "settings.h"
@@ -50,6 +53,7 @@
 #include "gfx3d.h"
 #include "mesh3d.h"         // meshSetOriginZ
 #include "amb3d.h"          // amb3dKeep
+#include "intro3d.h"        // the opening intro
 #include "room3d.h"         // the 3D Rebirth Room (room3d.c) and its GPU side
 #include "room3d_gpu.h"
 #include "wx3d.h"            // weather event props + the color they cast
@@ -502,7 +506,7 @@ static int  keyBannerWorld;
 static int  bossKeyWorld = -1;          // the boss on this floor dropped this world's key (cleared overlay)
 // Rebirth modifiers (chase #50, rebmods.c): pick one of three when you're reborn, it lasts the
 // whole run. The Star Altar in the Rebirth Room levels them up for Star Shards.
-static int  modLevel[NUM_MODS];         // 1..MOD_MAX_LVL (all start at 1)
+static int  modLevel[NUM_MODS];         // 1..MOD_MAX_LVL (1 = no upgrade bought; players see modUps, which starts at 0)
 static int  runMod = -1;                // this run's modifier (-1 = none yet)
 static int  debugBossWorld __attribute__((unused));             // debug cheat: which world's boss mechanic to try next
 static int  pendingMod = -1;            // picked at the guide, takes effect at the rebirth
@@ -510,6 +514,7 @@ static int  starShards;
 static int  modOffers[MOD_OFFER];       // the guide's offer for this rebirth...
 static int  modOfferRb = -1;            // ...rolled for this many rebirths (so leaving the room doesn't reroll it)
 static int  modSel, altarSel;           // cursor on the pick cards / the altar list
+static int  modUps(int m) { return modLevel[m] - 1; }      // upgrades bought at the Star Altar: the level on screen
 static int  runModPct(int m) { return runMod == m ? modValue(m, modLevel[m]) : 100; }
 static int  runModCrit(void) { return runMod == MOD_LUCK ? modValue(MOD_LUCK, modLevel[MOD_LUCK]) : 0; }
 static bool cavesAllCheat = false;      // debug cheat: every cave is open in the Caves portal
@@ -524,7 +529,7 @@ static int  pool[NUM_TYPES], poolN;    // ores that can spawn on the current flo
 
 enum { MENU_NONE, MENU_SHOP, MENU_ALCH, MENU_CAVES, MENU_STATS, MENU_CHEAT, MENU_SELL, MENU_QUEST, MENU_FISH, MENU_MERCHANT, MENU_FISHLOG,
        MENU_WARDROBE, MENU_PETS, MENU_TALK, MENU_FORGE,
-      MENU_TROPHY, MENU_GEMS };   // GEMS = the Gem Cutter. Wardrobe coat stand, Willow's Pet Corner, talking to an NPC; touch GUIs: the Shop's tool wall, the Trophy Walk (Y at the Hall of Fame)
+      MENU_TROPHY, MENU_GEMS, MENU_WELCOME };   // GEMS = the Gem Cutter. WELCOME = a fresh save: take the tour or not (tutorial.h). Wardrobe coat stand, Willow's Pet Corner, talking to an NPC; touch GUIs: the Shop's tool wall, the Trophy Walk (Y at the Hall of Fame)
 enum { SCENE_TOWN, SCENE_ROOM };
 enum { PROMPT_NONE, PROMPT_ASK, PROMPT_BROKE, PROMPT_MOD, PROMPT_ALTAR };   // BROKE = short of the money or the world key; MOD = pick a modifier; ALTAR = the Star Altar shop
 
@@ -542,7 +547,8 @@ static bool  promptCooldown;
 static int   fxTimer;                  // rebirth explosion timeline (0 = not running)
 // The rebirth blast timeline (chase #41): flash, the blast tearing through the Rebirth Room
 // (room3d.c buildBlast), a star swelling out of the dying fire, all white at 2.2 s (chase: 2.5 s at most), white to black, reborn, fade back in.
-// Its sound (renderRebirthBlast) runs 5 s, so the last rumble dies as you come back.
+// Its sound: blastsfx.c (the bang; its echoes come back on the frames the camera is shaken again) + SFX_REBIRTH_STAR.
+// Both run a little past the end, so the last of it dies away as you come back.
 #define FX_WHITE   106                   // start fading to white
 #define FX_BLACK   132                   // fully white: start fading to black (room3d.c BLAST_LAST)
 #define FX_REBIRTH 156                   // fully black: the rebirth happens here
@@ -898,6 +904,12 @@ static int  gemsCut[NUM_TYPES];        // the gem pouch: Perfect gems by ore (ge
 static int  gemTry[NUM_TYPES];         // cuts since the last Perfect one (gemTry.<ore>): the bright line widens
 static int  statGems;                  // Perfect gems cut so far
 static bool gemIntroSeen;              // Opal explained the Gem Cutter once
+static bool alchIntroSeen;             // so did Fizzwick with the potions
+// A fresh save's tour of the town (tutorial.h). Saved as "tut"; a save from before the tour has none and counts as done
+enum { TUT_ASK, TUT_SHOP, TUT_MINE, TUT_SELL, TUT_ALCH, TUT_GEMS, TUT_TOUR, TUT_DONE };
+static int  tutStep = TUT_DONE;
+static bool tutSold;                   // sold some ore since the game started
+static void tutReset(void);
 static bool gemTipSeen;                // the one-time "you can cut this" note
 static bool petOwned[NUM_PETS];
 static int  petActive = -1;            // -1 = no pet out
@@ -1419,7 +1431,7 @@ static void buildPool(void) {
 //  Needs dspfirm.cdc on the console; if it's missing the game is just silent.
 // ===================================================================
 #define SFX_RATE        22050
-#define SFX_SAMPLES     (SFX_RATE * 5)     // the rebirth blast: 5 s, rolling thunder and all
+#define SFX_SAMPLES     ((int)(SFX_RATE * BLAST_SECONDS))   // the rebirth blast (blastsfx.c)
 #define SFX_CH_FIRST    1
 #define SFX_CH_COUNT    4
 #define MUSIC_CH        8
@@ -1453,66 +1465,6 @@ static void setupChannel(int ch, float vol) {
     ndspChnSetMix(ch, mix);
 }
 
-// The rebirth blast (chase #41: "nuclear magnitude"): a split-second white crack, a sub-bass
-// boom that falls through the floor, a roaring fireball that swells for half a second and rolls
-// on for seconds, the shock front slamming back off the walls twice, rubble raining down, and
-// thunder rumbling away into the distance. Soft-clipped so it's as loud as the 3DS speakers go.
-static void renderRebirthBlast(s16* out, int n) {
-    uint32_t seed = 0x5eed1234u;
-    float lp1 = 0, lp2 = 0, lp3 = 0, hp = 0, ph = 0, ph2 = 0;
-    // rubble: fixed hit times so it sounds the same every time
-    float rt[48], rf[48], ra[48];
-    for (int k = 0; k < 48; k++) {
-        seed = seed * 1664525u + 1013904223u; float u = (seed >> 8) / 16777216.0f;
-        seed = seed * 1664525u + 1013904223u; float v = (seed >> 8) / 16777216.0f;
-        rt[k] = 0.35f + u * u * 2.6f; rf[k] = 90.0f + v * 260.0f; ra[k] = 0.35f + 0.65f * (1.0f - u);
-    }
-    for (int i = 0; i < n; i++) {
-        float t = (float)i / SFX_RATE;
-        seed = seed * 1664525u + 1013904223u;
-        float nz = (float)(int)(seed >> 9) / 4194304.0f - 1.0f;      // white noise -1..1
-        // 1. the crack: bright noise for the first ~40 ms
-        hp += (nz - hp) * 0.6f;
-        float crack = (nz - hp) * expf(-t * 70.0f) * 1.6f;
-        // 2. the boom: a sine dropping from 70 Hz to ~24 Hz, ringing for 2 s, plus its octave
-        float f = 24.0f + 46.0f * expf(-t * 3.5f);
-        ph += f / SFX_RATE; if (ph >= 1) ph -= 1;
-        ph2 += f * 2.02f / SFX_RATE; if (ph2 >= 1) ph2 -= 1;
-        float boomEnv = (1.0f - expf(-t * 120.0f)) * expf(-t * 1.25f);
-        float boom = (sinf(6.2832f * ph) * 1.25f + sinf(6.2832f * ph2) * 0.35f) * boomEnv;
-        // 3. the roar: dark noise swelling for 0.4 s, then rolling (slow wobble) for seconds
-        lp1 += (nz - lp1) * 0.035f;
-        lp2 += (lp1 - lp2) * 0.08f;
-        float roarEnv = (1.0f - expf(-t * 7.0f)) * expf(-t * 0.75f);
-        float roll = 0.75f + 0.25f * sinf(t * 6.2832f * 3.1f) * sinf(t * 6.2832f * 0.7f + 1.0f);
-        float roar = lp2 * 5.5f * roarEnv * roll;
-        // 4. the shock front coming back off the walls / hills: two big thumps
-        float echo = 0;
-        static const float ET[2] = { 0.42f, 1.05f }, EA[2] = { 0.8f, 0.45f };
-        for (int k = 0; k < 2; k++) {
-            float u = t - ET[k];
-            if (u > 0 && u < 1.2f) echo += sinf(6.2832f * (38.0f - 10.0f * u) * u) * expf(-u * 4.5f) * EA[k]
-                                           + lp1 * 2.0f * expf(-u * 9.0f) * EA[k];
-        }
-        // 5. rubble raining down: short dull knocks
-        lp3 += (nz - lp3) * 0.3f;
-        float rub = 0;
-        for (int k = 0; k < 48; k++) {
-            float u = t - rt[k];
-            if (u < 0 || u > 0.07f) continue;
-            rub += (sinf(6.2832f * rf[k] * u) * 0.6f + lp3 * 1.2f) * expf(-u * 70.0f) * ra[k] * 0.5f;
-        }
-        // 6. distant thunder rumbling away at the end
-        float thEnv = t > 1.6f ? (1.0f - expf(-(t - 1.6f) * 2.0f)) * expf(-(t - 1.6f) * 0.9f) : 0;
-        float thunder = lp2 * 3.0f * thEnv * (0.6f + 0.4f * sinf(t * 6.2832f * 1.3f));
-        float sOut = crack + boom + roar + echo + rub + thunder;
-        float fade = t > 4.6f ? (5.0f - t) / 0.4f : 1.0f;            // no click at the end
-        if (fade < 0) fade = 0;
-        sOut = tanhf(sOut * 1.15f) * fade;                           // soft clip: loud, never harsh
-        out[i] = (s16)(sOut * 31000.0f);
-    }
-}
-
 static void audioInit(void) {
     if (R_FAILED(ndspInit())) return;
     sfxBuf = (s16*)linearAlloc(SFX_SAMPLES * sizeof(s16));
@@ -1524,7 +1476,7 @@ static void audioInit(void) {
         return;
     }
 
-    renderRebirthBlast(sfxBuf, SFX_SAMPLES);
+    blastRender(sfxBuf, SFX_SAMPLES);
     DSP_FlushDataCache(sfxBuf, SFX_SAMPLES * sizeof(s16));
 
     // The other effects (mining, selling, potions, portals)
@@ -1573,14 +1525,16 @@ static void audioExit(void) {
     audioReady = false;
 }
 
-static void playExplosion(void) {
+static void setVolume(int ch, float vol);
+static void playExplosion(float vol) {
     if (!audioReady) return;
     if (sfxWave.status == NDSP_WBUF_QUEUED || sfxWave.status == NDSP_WBUF_PLAYING) return;
+    setVolume(0, vol * gSettings.sfxVol / 10.0f);
     ndspChnWaveBufAdd(0, &sfxWave);
 }
 
 // Plays an effect on the next free effect channel (or cuts off the oldest one)
-static void playSfx(int id) {
+static void playSfxAt(int id, float vol) {
     if (!audioReady || !fxData[id]) return;
     int c = -1;
     for (int k = 0; k < SFX_CH_COUNT; k++) {
@@ -1595,7 +1549,18 @@ static void playSfx(int id) {
     memset(&fxWave[c], 0, sizeof(ndspWaveBuf));
     fxWave[c].data_vaddr = fxData[id];
     fxWave[c].nsamples = sfx_length(id);
+    setVolume(SFX_CH_FIRST + c, vol * gSettings.sfxVol / 10.0f);
     ndspChnWaveBufAdd(SFX_CH_FIRST + c, &fxWave[c]);
+}
+static void playSfx(int id) { playSfxAt(id, 1.0f); }
+// The title's sounds: the intro's big ones often sound together, so they're turned down to leave each other room
+static void playTitleSfx(int id) {
+    if (id == TITLE_HUSH) {
+        for (int c = 0; audioReady && c < SFX_CH_COUNT; c++) ndspChnWaveBufClear(SFX_CH_FIRST + c);
+        return;
+    }
+    playSfxAt(id, id == SFX_INTRO_STRIKE || id == SFX_INTRO_CRASH || id == SFX_INTRO_SHINE ? 0.9f
+                : id == SFX_INTRO_SHATTER || id == SFX_GEM_PERFECT || id == SFX_INTRO_LOGO || id == SFX_INTRO_3D ? 0.75f : 1.0f);
 }
 
 static void playMineHit(void) { playSfx(SFX_MINE1 + rand() % 3); }
@@ -1975,8 +1940,7 @@ static bool writeFile(const char* path, const void* data, size_t len) {
     FILE* f = fopen(path, "wb");
     if (!f) return false;
     size_t n = fwrite(data, 1, len, f);
-    fclose(f);
-    return n == len;
+    return fclose(f) == 0 && n == len;              // a full SD card often only shows when the file is closed
 }
 
 // Fills saveBuf with the save text (fast, no SD card access)
@@ -2002,6 +1966,11 @@ static int trophyAt(int kind, int idx) {        // the pedestal it stands on, -1
     for (int i = 0; i < TROPHY_SLOTS; i++) if (trophyKind[i] == kind && trophyIdx[i] == idx) return i;
     return -1;
 }
+
+// Co-op guest: your miner is saved on the host's 3DS (coopsave.h), and nothing on this one. The save text
+// leaves out what belongs to the host's save: the floor, its boss and the Boss Gong.
+static bool guestGame;
+static bool bossBeatenHere(void) { return isBossFloor(floorNum) && !bossActive; }
 
 static bool buildSave(void) {
     caveFloor[curCave] = floorNum;
@@ -2031,6 +2000,8 @@ static bool buildSave(void) {
     putInt("shopIntroW", shopIntroWorlds);
     putInt("petIntro", petIntroSeen ? 1 : 0);
     putInt("gemIntro", gemIntroSeen ? 1 : 0);
+    putInt("alchIntro", alchIntroSeen ? 1 : 0);
+    putInt("tut", tutStep);
     putInt("gemTip", gemTipSeen ? 1 : 0);
     putInt("fish.caught", statFish);
     putInt("fish.lure", fishLure);
@@ -2072,7 +2043,7 @@ static bool buildSave(void) {
     putInt("petSlot2", petSlot2 ? 1 : 0);
     putInt("petMode", petMode);
     for (int i = 0; i < NUM_PETS; i++) if (petXp[i]) putNamed("petxp", PETS[i].name, petXp[i]);
-    putInt("chestX", chestX);
+    if (!guestGame) putInt("chestX", chestX);
     putInt("chestY", chestY);
     putLine("chestRarity=%s\n", CHEST_RARITY[chestRarity].name);
     for (int i = 0; i < NUM_ACH; i++) if (achDone[i]) putNamed("ach", ACHS[i].id, 1);
@@ -2116,18 +2087,20 @@ static bool buildSave(void) {
     putInt("stat.coopFloors", statCoopFloors);
     putInt("stat.trades", statTrades);
     putInt("cartOn", cartOn);
+    putInt("cartTown", cart3dInTown());
     putInt("depthAuto", depthAuto);
-    if (goldenFloor) putLine("goldenOre=%s\n", BLOCKS[goldenOre].name);
+    if (goldenFloor && !guestGame) putLine("goldenOre=%s\n", BLOCKS[goldenOre].name);
 
     // Boss on the current floor (only while it's standing)
-    if (bossActive) {
+    if (!guestGame && bossBeatenHere()) putInt("floor.redig", 1);   // its boss is beaten: it doesn't come back when you load
+    if (bossActive && !guestGame) {
         putLine("boss.type=%s\n", BLOCKS[bossType].name);
         long long cs = coopScale();          // co-op: save solo health (the scale goes back on when co-op starts)
         putInt("boss.hp", bossHp > 0 && bossHp / cs < 1 ? 1 : bossHp / cs);
         putInt("boss.max", bossMaxHp / cs < 1 ? 1 : bossMaxHp / cs);
         putInt("boss.clock", bossClock);     // frames left (it waits again after loading)
     }
-    if (bossBackFloor > 0) {                 // knocked back by a boss: the gong stays out
+    if (bossBackFloor > 0 && !guestGame) {   // knocked back by a boss: the gong stays out
         putInt("bossBack.cave", bossBackCave);
         putInt("bossBack.floor", bossBackFloor);
     }
@@ -2146,6 +2119,7 @@ static bool buildSave(void) {
         snprintf(k, sizeof(k), "quest%d.claimed", i); putInt(k, quests[i].claimed);
     }
 
+    if (guestGame) goto done;                      // the floor is in the host's own save
     // The floor you're on (thrown away and re-dug if the ore list changes)
     putInt("numTypes", NUM_TYPES);
     putInt("gridRows", ROWS);                      // 32 since floors got 6-8 long (chase #63)
@@ -2162,6 +2136,7 @@ static bool buildSave(void) {
         putRow("maxHp", y, row, COLS);
     }
 
+done:
     if (saveOverflow) return false;
     putChecksum();
     return !saveOverflow;
@@ -2169,12 +2144,12 @@ static bool buildSave(void) {
 
 // Writes finished save text to the SD card. This is the slow part
 // (tens to hundreds of ms), so during play it runs on a background thread.
-static bool writeSaveFile(const char* data, int len) {
+static bool writeSaveFile(const char* path, const char* data, int len) {
     char tmp[160];
-    snprintf(tmp, sizeof(tmp), "%s%s", SAVE_PATH, SAVE_TMP_SUFFIX);
+    snprintf(tmp, sizeof(tmp), "%s%s", path, SAVE_TMP_SUFFIX);
     if (!writeFile(tmp, data, len)) return false;
-    remove(SAVE_PATH);
-    if (rename(tmp, SAVE_PATH) != 0) return false;   // if this fails the .tmp copy is still loadable
+    remove(path);
+    if (rename(tmp, path) != 0) return false;   // if this fails the .tmp copy is still loadable
     return true;
 }
 
@@ -2186,8 +2161,10 @@ static bool writeSaveFile(const char* data, int len) {
 
 static char           saveOut[SAVE_BUF];  // the copy the worker is writing
 static int            saveOutLen;
+static char           saveOutPath[140];  // where it goes: your save, or a co-op guest's next to it
 static volatile bool  saveBusy;           // worker is writing saveOut
 static volatile bool  saveQuit;
+static volatile bool  saveFailed;         // the last write didn't work (SD card full, locked or taken out)
 static bool           savePending;
 static int            saveCooldown;
 static LightEvent     saveEvent;
@@ -2197,7 +2174,7 @@ static void saveWorker(void* arg) {
     (void)arg;
     for (;;) {
         LightEvent_Wait(&saveEvent);
-        if (saveBusy) { writeSaveFile(saveOut, saveOutLen); saveBusy = false; }
+        if (saveBusy) { saveFailed = !writeSaveFile(saveOutPath, saveOut, saveOutLen); saveBusy = false; }
         if (saveQuit) break;
     }
 }
@@ -2228,23 +2205,37 @@ static void saveWorkerStop(void) {
 static bool saveGame(void) {
     saveWorkerWait();
     savePending = false;
-    return buildSave() && writeSaveFile(saveBuf, saveLen);
+    if (guestGame) return true;            // (the host has it: coop.c sent it)
+    return buildSave() && writeSaveFile(SAVE_PATH, saveBuf, saveLen);
+}
+
+static void saveInBackground(const char* path, const char* text, int len) {   // (only while !saveBusy)
+    if (!saveThread) { saveFailed = !writeSaveFile(path, text, len); return; }  // no thread: write it now
+    memcpy(saveOut, text, len);
+    saveOutLen = len;
+    snprintf(saveOutPath, sizeof saveOutPath, "%s", path);
+    lagMark(LAG_M_SAVE);
+    saveBusy = true;
+    LightEvent_Signal(&saveEvent);
 }
 
 // Call once per frame: starts a background save when something changed
 static void saveTick(void) {
+    static bool told;                     // said once, until a save works again
+    if (!saveBusy && saveFailed != told) {
+        told = saveFailed;
+        if (told) { setToast("Couldn't save! Is the SD card full or locked?"); playSfx(SFX_DENY); }
+    }
     if (saveDirty) { savePending = true; saveDirty = false; }
+    if (guestGame) {                      // co-op guest: the text goes to the host
+        if (savePending && coopActive() && coopSaveCanSend() && buildSave()) { savePending = false; coopSaveSend(saveBuf, saveLen); }
+        return;
+    }
     if (saveCooldown > 0) saveCooldown--;
     if (!savePending || saveCooldown > 0 || saveBusy) return;
     savePending = false;
     saveCooldown = SAVE_MIN_GAP;
-    if (!buildSave()) return;
-    if (!saveThread) { writeSaveFile(saveBuf, saveLen); return; }   // no thread: old behaviour
-    memcpy(saveOut, saveBuf, saveLen);
-    saveOutLen = saveLen;
-    lagMark(LAG_M_SAVE);
-    saveBusy = true;
-    LightEvent_Signal(&saveEvent);
+    if (buildSave()) saveInBackground(SAVE_PATH, saveBuf, saveLen);
 }
 
 // Checks the checksum and splits saveBuf (n bytes) into key/value pairs
@@ -2400,7 +2391,9 @@ static bool convertOldSave(const char* path) {
 }
 
 // Copies the parsed key/value pairs into the game
+static bool g3Old = true;                     // g3 (what the 3D world reads) isn't about this save yet: fill3d() first
 static void applySave(void) {
+    g3Old = true;
     wxFrames = wxGap = 0;                     // the weather isn't saved: a loaded game starts under a clear sky
     earnHistN = 0; saleBoostExtra = 0;        // nor what the last game earned per minute (it sets fish cash and Merchant prices)
     nextCave = nextFloorN = -1;               // nor is the next floor's preview: it belonged to the last game
@@ -2435,10 +2428,14 @@ static void applySave(void) {
     c3p.thirdPerson = gSettings.thirdPerson;          // camera view lives in Settings (settings.cfg)
     c3p.y = 0.0f; c3p.vy = 0.0f; c3p.pitch = -0.08f; c3p.ground = true; c3p.riding = false;
     c3ForgetRoom();                                                 // a loaded game starts outside
+    cart3dPark(getInt("cartTown", c3p.z >= 0.0f) != 0);             // the Mine Cart where you left it (new game, older save: near you)
     shopIntroSeen = getInt("shopIntro", 0) != 0;
     shopIntroWorlds = (int)getInt("shopIntroW", 0) & 0x1e;
     petIntroSeen = getInt("petIntro", 0) != 0;
     gemIntroSeen = getInt("gemIntro", 0) != 0;
+    alchIntroSeen = getInt("alchIntro", keyCount > 0) != 0;         // (no keys at all = a new game)
+    tutStep = (int)clampLL(getInt("tut", keyCount > 0 ? TUT_DONE : TUT_ASK), TUT_ASK, TUT_DONE);
+    tutReset();
     gemTipSeen = getInt("gemTip", 0) != 0;
     statFish = (int)clampLL(getInt("fish.caught", 0), 0, 2000000000);
     fishLure = (int)clampLL(getInt("fish.lure", 0), 0, 100000);
@@ -2578,7 +2575,8 @@ static void applySave(void) {
     for (int y = 0; y < ROWS && ok; y++)
         for (int x = 0; x < COLS; x++)
             if (grid[y][x] < 0 || grid[y][x] >= NUM_TYPES || (y >= floorRows() && grid[y][x] != EMPTY)) ok = false;
-    if (!ok) generateFloor();
+    bool redig = getInt("floor.redig", 0) != 0;        // a boss floor whose boss is beaten already
+    if (!ok) { bossRedig = redig; generateFloor(); bossRedig = false; }
     else {
         chestX = (int)getInt("chestX", -1);
         chestY = (int)getInt("chestY", -1);
@@ -2596,7 +2594,7 @@ static void applySave(void) {
         bossActive = false;
         bool anyLeft = false;
         for (int y = 0; y < ROWS; y++) for (int x = 0; x < COLS; x++) if (grid[y][x] != EMPTY) anyLeft = true;
-        if (isBossFloor(floorNum) && anyLeft) {
+        if (isBossFloor(floorNum) && anyLeft && !redig) {
             const char* bt = getStr("boss.type");
             bossType = -1;
             for (int t = STONE; t < NUM_TYPES; t++) if (bt && strcmp(bt, BLOCKS[t].name) == 0) bossType = t;
@@ -2644,6 +2642,7 @@ static void grantIdleMoney(long long secsAway) {
     saveDirty = true;
 }
 
+static void loadedGame(bool converted);
 static bool loadGame(void) {
     char tmp[160];
     snprintf(tmp, sizeof(tmp), "%s%s", SAVE_PATH, SAVE_TMP_SUFFIX);
@@ -2652,6 +2651,10 @@ static bool loadGame(void) {
         if (!convertOldSave(SAVE_PATH) && !convertOldSave(tmp)) return false;
         converted = true;
     }
+    loadedGame(converted);
+    return true;
+}
+static void loadedGame(bool converted) {     // saveBuf is read and parsed: it becomes the game
     applySave();
 
     targetsLeft = 0;
@@ -2667,7 +2670,6 @@ static bool loadGame(void) {
     invOpen = false;
     if (converted) saveDirty = true;     // rewrite it in the new format right away
     if (savedAt > 0) grantIdleMoney((long long)time(NULL) - savedAt);
-    return true;
 }
 
 // Stats Board > X > Y: deletes the save file and starts a brand new game.
@@ -2688,6 +2690,7 @@ static void wipeSave(void) {
     remove(SAVE_PATH);
 
     resetToNewGame();
+    saveDirty = true;                 // the fresh game takes the old one's place on the SD card right away
     playSfx(SFX_PORTAL);
     setToast("Save wiped. Fresh start!");
 }
@@ -2706,6 +2709,9 @@ static void resetToNewGame(void) {
     floorCleared = (targetsLeft == 0);
     clearTimer = 0;
     holdTimer = 0;
+    comboMeter = 0;
+    comboIdle = 999;
+    cartWarned = false;
 
     petTX = -1;
     buildPool();
@@ -2717,6 +2723,7 @@ static void resetToNewGame(void) {
     hudClear();
 }
 
+static int lookPickCodeOf(int tier) { return -(2 + tier); }
 // ---- Saves on the title screen (title.c draws the picker, saveslots.c owns
 //      the files). One card per save in that list, most recent first.
 static TitleSlot titleSlots[TITLE_MAX_SLOTS];
@@ -2738,6 +2745,11 @@ static int buildTitleSlots(int kind, TitleSlot* out) {
         if (T->world > 4) T->world = 4;                 // title.c draws 5 worlds
         for (int k = 0; k < NUM_LOOK_SLOTS; k++)
             T->look[k] = ss->look[k] < LOOK_N[k] ? ss->look[k] : 0;
+        int tool = 0;
+        for (int k = 0; k < NUM_PICKS; k++) if (strcmp(ss->tool, PICKS[k].name) == 0) tool = k;
+        T->look[3] = lookPickCodeOf(tool);
+        T->pet = -1;
+        for (int k = 0; k < NUM_PETS; k++) if (strcmp(ss->pet, PETS[k].name) == 0) T->pet = k;
         snprintf(T->name, sizeof T->name, "%s", CAVES[T->world].name);
         if (ss->rebirths > 0) snprintf(T->line1, sizeof T->line1, "Floor %d  -  Rebirth %d", ss->floor, ss->rebirths);
         else                  snprintf(T->line1, sizeof T->line1, "Floor %d  -  No rebirths yet", ss->floor);
@@ -2752,13 +2764,33 @@ static void refreshTitleSlots(int kind, int selId) {
     titleSetSlots(titleSlots, n, selId);
 }
 
+// Loads the picked save. A new game (or a damaged save) starts fresh and is written right away;
+// the damaged file is kept next to it as <id>.sav.bad, so it can still be looked at.
+static void loadOrStart(void) {
+    if (loadGame()) return;
+    static const char* const END[2] = { "", SAVE_TMP_SUFFIX };
+    for (int i = 0; i < 2; i++) {
+        char from[160], bad[160];
+        snprintf(from, sizeof from, "%s%s", SAVE_PATH, END[i]);
+        snprintf(bad, sizeof bad, "%s.bad", SAVE_PATH);
+        FILE* f = fopen(from, "rb");
+        if (!f) continue;
+        fclose(f);
+        remove(bad);
+        rename(from, bad);
+        break;
+    }
+    saveDirty = true;
+}
+
 // The player picked a save (0 = a brand new one): load it, or start a new miner there
 static void startSlot(int id) {
     saveWorkerWait();
     saveDirty = savePending = false;
+    guestGame = false;
     saveSlotSelect(id);
     resetToNewGame();                 // nothing from the last save leaks into this one
-    if (!loadGame()) saveDirty = true;   // new game: write the save file right away
+    loadOrStart();
 }
 
 // Title screen: the player deleted or copied a save; do it and refresh the cards
@@ -2768,31 +2800,97 @@ static void doTitleSlotAction(void) {
     if (act == TSA_NONE) return;
     int kind = titlePickerCoop() ? SAVE_COOP : SAVE_SOLO;
     int sel = -1;
-    if (act == TSA_DELETE) saveSlotDelete(kind, a);
-    if (act == TSA_COPY) { int to = saveSlotCopy(kind, a); if (to > 0) sel = to; }
+    bool ok = true;
+    if (act == TSA_DELETE) { ok = saveSlotDelete(kind, a); titleNote(ok ? "Save deleted" : "Couldn't delete: SD card locked?", ok); }
+    if (act == TSA_COPY) {
+        int to = saveSlotCopy(kind, a);
+        if (to > 0) sel = to; else ok = false;
+        titleNote(ok ? "Save copied" : "Couldn't copy: SD card full?", ok);
+    }
+    if (!ok) playSfx(SFX_DENY);
     refreshTitleSlots(kind, sel);
 }
 
 // Co-op saves are their own list (coop/<id>.sav, never mixed with single-player):
-// the picked one loads before the lobby opens, so the lobby already shows its world and floor
+// the picked one loads before the game opens for others, so the lobby already shows its world and floor
 static void startCoopSave(int id) {
     saveWorkerWait();
     saveDirty = savePending = false;
+    guestGame = false;
     saveSlotSelectCoop(id);
     resetToNewGame();
-    if (!loadGame()) saveDirty = true;   // a new co-op game: write its file right away
+    loadOrStart();
+}
+
+// ---- Co-op guests' miners in the host's save (coopsave.h) ----
+int mhcGuestRead(unsigned long long who, char* buf, int cap) {
+    char path[140], from[160];
+    if (!saveSlotGuestPath(who, path, sizeof path)) return 0;
+    saveWorkerWait();
+    for (int i = 0; i < 2; i++) {                 // the save, or the .tmp copy if it isn't whole
+        snprintf(from, sizeof from, "%s%s", path, i ? SAVE_TMP_SUFFIX : "");
+        FILE* f = fopen(from, "rb");
+        if (!f) continue;
+        int n = (int)fread(buf, 1, cap - 1, f);
+        fclose(f);
+        buf[n] = '\0';
+        if (saveTextOk(buf, n)) return n;
+        char bad[160];                            // damaged: they start fresh, and the file stays for a look
+        snprintf(bad, sizeof bad, "%s.bad", path);
+        remove(bad);
+        rename(from, bad);
+    }
+    return 0;
+}
+bool mhcGuestStore(unsigned long long who, const char* text, int len, bool now) {
+    char path[140];
+    if (!saveSlotGuestPath(who, path, sizeof path)) return true;
+    if (now) {
+        saveWorkerWait();
+        if (!writeSaveFile(path, text, len)) saveFailed = true;
+        return true;
+    }
+    if (saveBusy) return false;
+    saveInBackground(path, text, len);
+    return true;
+}
+static bool guestArriving;                        // guest: the host's first floor isn't here yet
+void mhcGuestStart(void) {
+    saveWorkerWait();
+    saveDirty = savePending = false;
+    guestGame = guestArriving = true;
+    saveSlotSelectNone();
+    resetToNewGame();
+}
+bool mhcGuestApply(const char* text, int len) {
+    if (!guestGame || len <= 0 || len >= SAVE_BUF) return false;
+    memcpy(saveBuf, text, len);
+    if (!parseSave(len)) return false;
+    loadedGame(false);
+    return true;
+}
+const char* mhcGuestText(int* len) {
+    if (!guestGame || !buildSave()) return NULL;
+    savePending = saveDirty = false;
+    *len = saveLen;
+    return saveBuf;
 }
 
 // The title screen (intro, Play / Co-op / Settings / Quit, save slots)
+static void title3dStart(const TitleInfo* ti);   // below fill3d
 static void openTitle(bool coopLobby) {
+    static bool played;                      // the intro opens the game; coming back from a save goes straight to the title
     int n = buildTitleSlots(SAVE_SOLO, titleSlots);
     int last = saveSlotActive(), li = -1;
     for (int i = 0; i < n; i++) if (titleSlots[i].id == last) li = i;
     TitleInfo ti;
     memset(&ti, 0, sizeof ti);
+    ti.look[3] = lookPickCodeOf(0);
+    ti.pet = n > 0 ? -1 : 1;                 // (nobody has played yet: Haven's bat comes along)
     if (li >= 0 && titleSlots[li].used && !titleSlots[li].damaged) {
         ti.world = titleSlots[li].world;
-        for (int s = 0; s < NUM_LOOK_SLOTS; s++) ti.look[s] = titleSlots[li].look[s];
+        memcpy(ti.look, titleSlots[li].look, sizeof ti.look);
+        ti.pet = titleSlots[li].pet;
         snprintf(ti.line, sizeof ti.line, "Last played: Save %d - %s", last, titleSlots[li].name);
     } else if (n > 0) {
         snprintf(ti.line, sizeof ti.line, n == 1 ? "1 save" : "%d saves", n);
@@ -2800,7 +2898,10 @@ static void openTitle(bool coopLobby) {
         snprintf(ti.line, sizeof ti.line, "No saves yet - start a new miner");
     }
     ti.version = APP_VERSION_STR;   // set in the Makefile (APP_VERSION)
-    titleStart(&ti);
+    title3dStart(&ti);
+    titleAllowSkip(gSettings.introSeen);     // the first time it plays to the end
+    titleStart(&ti, !played && !coopLobby);
+    played = true;
     titleSetSlots(titleSlots, n, li >= 0 ? last : 0);
     titleEnableMenu(true);
     if (coopLobby) titleEnterCoop();
@@ -3130,7 +3231,7 @@ static void defeatBoss(void) {
     for (int y = BOSS_Y0; y < BOSS_Y0 + BOSS_CELLS; y++)
         for (int x = BOSS_X0; x < BOSS_X0 + BOSS_CELLS; x++) { grid[y][x] = EMPTY; hp[y][x] = maxHp[y][x] = 0; }
     targetsLeft = 0;
-    playExplosion();
+    playExplosion(0.65f);                       // (a bit softer than a rebirth: the coins are heard over it)
     playSfx(SFX_SELL);
     if (baitBonus > 0)                                 setToast("BOSS DEFEATED! +$%s (Boss Bait +50%%)", moneyStr(bossPayout + baitBonus));
     else if (timed)                                    setToast("BOSS DEFEATED with %ds to spare! +$%s", left, moneyStr(bossPayout));
@@ -3796,8 +3897,6 @@ static void comboTick(void) {
 // ===================================================================
 #if COOP
 static void startRebirth(void);
-static bool mhcSoloSaved;
-static int  mhcSoloCave, mhcSoloFloor, mhcSoloRebirths;
 
 int mhcCellType(int cx, int cy) {
     if (cx < 0 || cx >= COLS || cy < 0 || cy >= ROWS) return -1;
@@ -3865,6 +3964,10 @@ void mhcFillFloor(CoopFloor* f) {
     f->nextSeed = nextReady() ? nextSeed : 0;
 }
 void mhcLoadFloor(const CoopFloor* f) {
+    if (guestArriving) {                         // you stood in the cave where the team hasn't dug (yet), or it's your first time
+        guestArriving = false;
+        if (f->cave != curCave || f->floor < floorNum || (c3p.x == 0.0f && c3p.z == 22.0f)) worldMoveToPlaza();
+    }
     int mult = f->hpMult ? f->hpMult : COOP_HP_MULT_DEF;
     curCave = f->cave < NUM_CAVES ? f->cave : 0;
     floorNum = f->floor;
@@ -3936,7 +4039,7 @@ bool mhcRebirthEligible(char* why, int n) {
 }
 void mhcStartRebirth(void) { startRebirth(); }
 // look[3] as the 3D models and co-op read it: -(2 + tier) = the crafted tool you hold
-static int lookPickCode(void) { return -(2 + pickTier); }
+static int lookPickCode(void) { return lookPickCodeOf(pickTier); }
 void mhcGetLook(int look[4]) { for (int i = 0; i < NUM_LOOK_SLOTS; i++) look[i] = lookSel[i]; look[3] = lookPickCode(); }
 void mhcPack(int* used, int* cap) { *used = backpackOre(); *cap = backpackCap(); }
 // trading on the Co-op tab (coop.c)
@@ -3989,21 +4092,6 @@ u32 mhcTapFrac(void) {
     unsigned long long f = (unsigned long long)tapDamage() * COOP_FRAC_ONE / (unsigned long long)h;
     return f > COOP_FRAC_ONE ? COOP_FRAC_ONE : (u32)f;
 }
-void mhcSoloSave(void) {
-    mhcSoloSaved = true;
-    mhcSoloCave = curCave;
-    mhcSoloFloor = floorNum;
-    mhcSoloRebirths = rebirths;
-}
-void mhcSoloRestore(void) {
-    if (!mhcSoloSaved) { generateFloor(); return; }
-    mhcSoloSaved = false;
-    if (rebirths == mhcSoloRebirths) { curCave = mhcSoloCave; floorNum = mhcSoloFloor; }
-    else { curCave = 0; floorNum = caveFloor[0]; }      // you reborn together: start fresh
-    bossRedig = false;
-    generateFloor();
-    saveDirty = true;
-}
 // Co-op world switch (coop.c M_WORLD): host = a guest asked for this world; guest = the host moved everyone
 void mhcSwitchCaveFor(int c, const char* who) {
     if (c < 0 || c >= NUM_CAVES || fxTimer > 0) return;
@@ -4023,13 +4111,16 @@ const char* mhcCaveName(int c) { return CAVES[c >= 0 && c < NUM_CAVES ? c : 0].n
 int mhcFloor(void) { return floorNum; }
 int mhcRebirths(void) { return rebirths; }
 void mhcToast(const char* text) { setToast("%s", text); }
+void mhcChatNote(const char* name, u32 color, const char* text) { hudChat(name, color, text); }
 void mhcSfx(int which) {
     static const int MAP[6] = { SFX_CURSOR, SFX_TAB, SFX_BUY, SFX_DENY, SFX_PORTAL, SFX_SELL };
     if (which >= 0 && which < 6) playSfx(MAP[which]);
 }
 void mhcSaveSoon(void) { saveDirty = true; }
-void mhcTradeDone(void) { statTrades++; saveDirty = true; }      // achievements: Fair Trade / Trading Post
+void mhcTradeDone(void) { statTrades++; saveDirty = true; saveCooldown = 0; }      // achievements: Fair Trade / Trading Post
 void mhcLeaveWorld(int c) { if (c >= 0 && c < NUM_CAVES) cartLeaveWorld(c); }
+u8 mhcCartSpot(void) { return cart3dSpot(coopIsHost()); }
+void mhcCartHeard(u8 spot) { cart3dHeard(spot); }
 u8 mhcCartState(void) {                          // the one shared 3D Mine Cart (cart3d.c): your side of it
     if (upgradeLevel[UP_CART] <= 0) return 0;
     int cap = backpackCap(), fill = cap > 0 ? backpackCount() * 7 / cap : 0;
@@ -4097,6 +4188,7 @@ static void sellAll(void) {
         statEarned += total;
         noteSale(total);
         questEvent(Q_EARN, -1, total);
+        tutSold = true;
         playSfx(SFX_SELL);
         setToast("Sold everything for $%s", moneyStr(total));
     } else {
@@ -4148,6 +4240,7 @@ static bool cartSell(void) {
     statEarned += total;
     noteSale(total);
     questEvent(Q_EARN, -1, total);
+    tutSold = true;
     playSfx(SFX_SELL);
     cartTimer = 1;
     cartTrips++;                                  // the 3D cart makes its trip (cart3d.c)
@@ -4206,6 +4299,7 @@ static void sellSome(int type, int count) {
     statEarned += total;
     noteSale(total);
     questEvent(Q_EARN, -1, total);
+    tutSold = true;
     playSfx(SFX_SELL);
     setToast("Sold %d %s for $%s", count, BLOCKS[type].name, moneyStr(total));
     saveDirty = true;
@@ -4431,6 +4525,7 @@ static void doRebirth(void) {
     starShards += shards;
     runMod = pendingMod;                           // the modifier picked at the guide lasts this whole run (the first floor included)
     pendingMod = -1;
+    bossActive = false;
     generateFloor();
     questRefresh();
     if (runMod == MOD_START) money = paid * modValue(MOD_START, modLevel[MOD_START]) / 100;
@@ -4443,9 +4538,9 @@ static void startRebirth(void) {
     if (coopBlockRebirth()) { roomPrompt = PROMPT_NONE; return; }   // co-op: both players must be ready
     roomPrompt = PROMPT_NONE;
     fxTimer = 1;
-    playExplosion();
-    if (scene == SCENE_ROOM && gfx3dReady() && c3Room() == ROOM_REBIRTH) {   // 3D: turn round to watch the blast go up
-        c3p.yaw = (float)M_PI;                  // from the guide's dais toward the rune circle
+    playExplosion(1.0f);
+    if (scene == SCENE_ROOM && gfx3dReady() && c3Room() == ROOM_REBIRTH) {   // 3D: you turn round to face the blast (its camera: room3d.c blastFilm)
+        c3p.yaw = atan2f(c3p.x - R3_ORIGIN_X, c3p.z - (R3_ORIGIN_Z + R3_CIRCLE_Z));
         c3p.pitch = 0.22f;
     }
 }
@@ -4582,6 +4677,7 @@ static void petAction(int id) {
         saveDirty = true;
         return;
     }
+    if (coopTradePetLocked(id)) { setToast("%s is on the trade table", PETS[id].name); playSfx(SFX_DENY); return; }   // (a trade can't bring one you already have)
     if (money < PETS[id].cost) { setToast("Not enough money"); playSfx(SFX_DENY); return; }
     money -= PETS[id].cost;
     petOwned[id] = true;
@@ -5458,14 +5554,16 @@ static void startFishing(void) {
 
 // Co-op (chase, Dec 10): when anyone switches worlds, EVERY player goes to that world and lands
 // in the middle of the plaza (side by side, by player color), out of any menu, room or fishing.
+static bool plazaMoved;                         // you were just put in the plaza: closing the Wardrobe doesn't put you back
 static void worldMoveToPlaza(void) {
     if (fxTimer > 0) return;                    // mid-rebirth: the rebirth puts you somewhere anyway
-    places3dSetTalking(NPC_BARNABY, false); places3dSetTalking(NPC_WILLOW, false); places3dSetTalking(NPC_OPAL, false);
+    places3dSetTalking(NPC_BARNABY, false); places3dSetTalking(NPC_WILLOW, false); places3dSetTalking(NPC_OPAL, false); places3dSetTalking(NPC_ALCH, false);
     menu = MENU_NONE; invOpen = false;
     fishState = FS_READY; fishLogFromFishing = false;
     if (scene == SCENE_ROOM) { roomPrompt = PROMPT_NONE; scene = SCENE_TOWN; }
     c3ForgetRoom();
     c3ResetPlayer();
+    plazaMoved = true;
     int spot = coopMyDockSpot();                // player color 0..3: stand side by side, not inside each other
     if (spot >= 0) c3p.x = (spot - 1.5f) * 1.3f;
     townArea = 0;
@@ -5766,6 +5864,7 @@ static const int ALCH_FIRST[3] = { 0, NUM_CLASSICS, NUM_CRAFTABLE }, ALCH_ROWS[3
 static int worldsShown(void);                                                // progress_menus.h
 static int menuRowCount(void) {
     if (menu == MENU_CAVES) return worldsShown();
+    if (menu == MENU_WELCOME) return 2;                              // the tour, or not
     if (menu == MENU_STATS) return statsTab == 1 ? NUM_ACH : NUM_TYPES - STONE;     // medals / ores
     if (menu == MENU_PETS) return PETS_PER_WORLD + 1;                // this world's pets + the Second Pet Slot row
     if (menu == MENU_SHOP && shopTab == ST_TOOLS) return pickWorldCount(curCave);   // this world's set
@@ -5822,9 +5921,24 @@ static bool nearFishSpot(void)   { return spot3 == SPOT_FISH; }
 static bool nearMerchant(void)   { return spot3 == SPOT_MERCHANT; }
 
 static void caveTint(int* r, int* g, int* b);
+// The outside: the same day/night light, sky and weather as the 2D town
+static void outside3d(C3State* s, int world) {
+    scenerySetWorld(world);
+    int r, g, b;
+    sceneryAmbient(&r, &g, &b);
+    s->outside[0] = r / 256.0f; s->outside[1] = g / 256.0f; s->outside[2] = b / 256.0f;
+    scenerySkyColor(1.0f, &r, &g, &b);
+    s->sky[0] = r / 255.0f; s->sky[1] = g / 255.0f; s->sky[2] = b / 255.0f;
+    s->night = sceneryIsNight();
+    SceneryColors sc;
+    sceneryWorldColors(&sc);
+    s->weatherKind = (float)sc.weather;
+    memcpy(s->weatherRgb, sc.fly, 3);
+}
 // Copies the game state cave3d.c draws from (cheap: pointers + a few numbers)
 static void fill3d(void) {
     C3State* s = &g3;
+    g3Old = false;
     s->cave = curCave;
     s->floor = floorNum;
     s->minFloor = cave()->minFloor;
@@ -5894,18 +6008,7 @@ static void fill3d(void) {
     s->bossGongRing = gongRingAge;
     s->bossGongVoted = coopBossVoteLocal();
 
-    // the outside: the same day/night light, sky and weather as the 2D town
-    scenerySetWorld(curCave);
-    int r, g, b;
-    sceneryAmbient(&r, &g, &b);
-    s->outside[0] = r / 256.0f; s->outside[1] = g / 256.0f; s->outside[2] = b / 256.0f;
-    scenerySkyColor(1.0f, &r, &g, &b);
-    s->sky[0] = r / 255.0f; s->sky[1] = g / 255.0f; s->sky[2] = b / 255.0f;
-    s->night = sceneryIsNight();
-    SceneryColors sc;
-    sceneryWorldColors(&sc);
-    s->weatherKind = (float)sc.weather;
-    memcpy(s->weatherRgb, sc.fly, 3);
+    outside3d(s, curCave);
     // town weather events: particles in 3D (amb3d.c), props round the plaza (wx3d.c), the sky (scenery.c)
     // and a color cast over the outdoor light and the fog
     s->townEvent = wxNow();
@@ -5994,6 +6097,91 @@ static void look3d(void) {
     }
     gfx3dSetLook(&lk);
     actors3dSetLook(lk.look, lk.partnerLook);           // the 3D voxel miner + partner (actors3d.c)
+}
+
+#define AMB_STEREO_KEEP 0.35f
+// ---- The opening intro and the title in the 3D world (intro3d.c is what happens there, title.c the clock) ----
+static C3State  introG;                    // its own stage and player: a picked save loads while the title still shows
+static C3Player introP;
+static C3Camera introCam;
+static bool     introOn;                   // the world is set up for it
+static int      introT, introBuilt = -1;   // the last frame it moved to / built
+static void introSwap(void) { C3Player p = c3p; c3p = introP; introP = p; cart3dSwap(); }   // (the Mine Cart too: a picked save has parked it already)
+
+// draw(0) = the sky, or ready for a 2D one; draw(1) = the world (title.c calls it, once per eye)
+static void title3dDraw(int stage, float eye) {
+    float iod = eye / 3.0f * gSettings.depthPct / 100.0f * intro3dDepth(introT);
+    if (stage == 0) gfx3dDrawSkyEye(&introCam, introG.frame, iod);
+    else gfx3dDrawWorld(&introCam, iod, NULL);
+}
+
+// Loads the title's world (a second or two when it isn't the one that's there; the screens are black)
+static void blockArtForWorld(void);
+static void worldSigns3d(void);
+static void title3dStart(const TitleInfo* ti) {
+    titleSetWorld3D(gfx3dReady() ? title3dDraw : NULL);
+    if (!gfx3dReady()) return;
+    int was = curCave;
+    curCave = ti->world;                             // (what bakes the art asks for the world you're in)
+    blockArtForWorld();
+    look3d();
+    worldSigns3d();
+    gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, 0, BOARDS_TEX_W, 0, BOARDS_TEX_H);   // (nothing has sent the signs to the GPU yet)
+    curCave = was;
+    memset(&introG, 0, sizeof introG);
+    Intro3dWho who = { .world = ti->world, .floor = 9, .maxFloor = CAVES[ti->world].maxFloor, .pet = ti->pet };
+    memcpy(who.look, ti->look, sizeof who.look);
+    memset(&introP, 0, sizeof introP);
+    c3Detail = gSettings.detail;
+    introSwap();
+    intro3dStart(&who, &introG);
+    sceneryUpdate();                                 // what time of day it is
+    outside3d(&introG, ti->world);
+    intro3dCamera(&introG, I3_OUT, &introCam);
+    c3Build(&introG, &introCam, gfx3dFacRects());    // bakes the town now, not when the cart comes out
+    introSwap();
+    introOn = true;
+    introT = 0; introBuilt = -1;
+}
+static void title3dEnd(void) {
+    if (!introOn) return;
+    introOn = false;
+    introSwap();
+    intro3dEnd();
+    introSwap();
+}
+
+// Once a frame: moves the world to the title's clock and builds it
+static void title3dTick(void) {
+    if (!introOn) return;
+    int t = titleClock(), look[4], pet;
+    bool home = titleShown(look, &pet);
+    if (t < introT || t > introT + 30) introT = t - 60;  // skipped (a second's worth of moving: the cart rolls to where it stops)
+    introSwap();
+    bool night = introG.night;
+    outside3d(&introG, introG.cave);
+    if (t < I3_DONE) introG.night = night;           // nightfall bakes the town again: not in the middle of the intro
+    intro3dLook(look, pet);
+    while (introT < t) {
+        introT++;
+        introG.frame = 4000 + introT;
+        intro3dTick(&introG, introT);
+        places3dTick(&introG);
+        c3Tick(&introG);
+    }
+    if (introBuilt != t) {
+        introBuilt = t;
+        c3Detail = gSettings.detail;
+        amb3dKeep = osGet3DSliderState() > 0.01f ? AMB_STEREO_KEEP : 1.0f;
+        intro3dCamera(&introG, t, &introCam);
+        meshSetOriginZ(introCam.eye[2] < -32.0f ? floorf(introCam.eye[2]) : 0.0f);   // (as in update3dWorld)
+        blockArtAnimate(introG.cave, introG.floor, introG.frame);
+        if (home) {
+            c3Build(&introG, &introCam, gfx3dFacRects());
+            intro3dBuild(&introG, t, &introCam);
+        } else intro3dLogo(t, &introCam);            // another world's save: the logo over its 2D sky
+    }
+    introSwap();
 }
 
 static bool atDigFace3(void) {             // standing in (or right in front of) the current floor
@@ -6277,11 +6465,12 @@ static void wardCam3d(void) {
         memcpy(wardShown, lookSel, sizeof wardShown);
         wardSpin = 0; settle = 0; k = 1;
     }
-    if (!on && was && menu == MENU_NONE && !c3Room() && scene == SCENE_TOWN) {   // back where you stood
+    if (!on && was && !plazaMoved && menu == MENU_NONE && !c3Room() && scene == SCENE_TOWN) {   // back where you stood
         c3p.x = fromX; c3p.z = fromZ; c3p.yaw = fromYaw; c3p.pitch = fromPitch;
         c3Camera(&g3, &cam3);
     }
     was = on;
+    plazaMoved = false;
     g3.dressing = on;
     if (on) {
         settle = memcmp(before, wardBrowse, sizeof before) ? 0 : settle + 1;
@@ -6330,6 +6519,12 @@ static bool infoRailTouch(touchPosition t) {
 }
 
 static bool petsPageTouch(touchPosition t);
+static bool tutHere(void);                     // tutorial.h
+static void tutTick(u32 kDown, touchPosition t);
+static bool tutTalked(int who);
+static void tutCam3d(void);
+static bool tutGuideUp(void);
+static void drawWelcomeTop(void);
 static void openGemMenu(void);                 // gemcut_menu.h
 static void gemTick(u32 kDown, touchPosition t);
 static void drawGemMenu(void);
@@ -6347,7 +6542,7 @@ static const char* const SHOP_INTRO[] = {
     "Well hello there, a new face! Welcome to The Shop. I'm Barnaby, and I've kept this shop since the first miner came to town.",
     "Here's how the Haven works. Walk into the cave past the plaza and swing your pickaxe at the rock. Every block you break drops ore in your backpack.",
     "When your backpack is full, carry it to the Marketplace and sell it. The deeper you dig, the richer the ore. Watch out: every 25th floor a boss block waits.",
-    "That's where I come in! Spend your coins here on UPGRADES: harder hits, a bigger backpack, faster clicks and more. Bring me ore and Perfect gems and I'll forge you a better PICKAXE.",
+    "That's where I come in! Spend your coins here on UPGRADES: harder hits, a bigger backpack, faster clicks and more. Bring me ore and Perfect gems for a better PICKAXE.",
     "Gems, you ask? Opal cuts them at the GEM CUTTER, in the corner past the Alchemist. Bring a few of your rarest ores and a steady hand.",
     "Dig all the way down and the Rebirth Room opens. Rebirth starts you over, but stronger every time, with new worlds to mine.",
     "Oh, and my friend Willow sells pets in her corner behind this shop. Fancy new clothes? The Wardrobe stands by the plaza. Daily quests go up on the Quest Board.",
@@ -6365,6 +6560,13 @@ static const char* const GEM_INTRO[] = {
     "Bring me three ore of one kind and we'll cut a gem. A light runs across it: stop the light on the bright line, three times.",
     "Three clean strokes make a PERFECT gem, and those are what the Shop forges tools with. It goes in your gem pouch, safe even through a Rebirth.",
     "A slip is no shame. I'll buy the gem anyway, and your next one gets easier every time. Shall we?",
+};
+// Fizzwick by the Alchemist's porch
+static const char* const ALCH_INTRO[] = {
+    "Ho there! Mind the puddle, it bites. I'm Fizzwick, the ALCHEMIST. If it bubbles, I brewed it!",
+    "Bring me ore and I'll turn it into POTIONS. One makes your clicks faster, one makes your ore worth more, and one brings you luck.",
+    "Drink one before a big dig! It works for 15 minutes, and another one on top makes it last even longer.",
+    "My first recipes take tin, lead and ardite. You'll find those from floor 26 on, so keep some instead of selling it all. Here, have a look at my shelf!",
 };
 // Every rebirth world's Shop has its own keeper (shopkeep3d.c), who says hello once
 static const char* const KEEPER_INTRO[NUM_CAVES][3] = {
@@ -6482,6 +6684,7 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     if (gSettings.invertY) dPitch = -dPitch;
     c3p.thirdPerson = gSettings.thirdPerson;         // camera view: Settings (START > Settings)
     c3Look(dYaw, dPitch);
+    if (g3Old) fill3d();                             // first frame of a loaded save: you may stand in the cave, against its blocks
     c3Move(&g3, fwd, strafe, (kDown & KEY_B) != 0, lHeld);
 
     if (kDown & KEY_R) invOpen = !invOpen;
@@ -6523,7 +6726,14 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
         }
         else if (nearPortal()) { menu = MENU_CAVES; menuSel = curCave; invOpen = false; playSfx(SFX_SHOP_OPEN); }
         else if (nearDoor())  enterRoom();             // the Rebirth Room
-        else if (nearAlch())  { menu = MENU_ALCH;  menuSel = 0; invOpen = false; playSfx(SFX_ALCH_OPEN); }
+        else if (nearAlch()) {
+            invOpen = false;
+            if (!alchIntroSeen) {                      // first visit: Fizzwick explains potions
+                menu = MENU_TALK;
+                npcuiOpen(NPC_ALCH, ALCH_INTRO, (int)(sizeof ALCH_INTRO / sizeof ALCH_INTRO[0]));
+                playSfx(SFX_TAB);
+            } else { menu = MENU_ALCH; menuSel = 0; playSfx(SFX_ALCH_OPEN); }
+        }
         else if (nearBoard())    { menu = MENU_STATS; statsTab = 0; menuSel = 0; invOpen = false; resetConfirm = false; }
         else if (nearTrophies()) { menu = MENU_STATS; statsTab = 1; menuSel = 0; invOpen = false; }
         else if (nearQuestBoard()) { questCheckDay(false); menu = MENU_QUEST; menuSel = fabsf(c3p.x - BIGJOB_X) < 1.8f ? QUEST_BIG : 0; invOpen = false; playSfx(SFX_TAB); }
@@ -6595,13 +6805,32 @@ static void update3dInput(u32 kDown, u32 kHeld, touchPosition touch, circlePosit
     if (infoTab == TAB_BAG && (kDown & KEY_TOUCH)) bagTouch(touch);     // Bag page: pick an ore, next page, Mine Cart switch
 }
 
+// What the town takes from the world you're in: the pets in Willow's pen, the Shop's signs, the sign over the cave
+static void worldSigns3d(void) {
+    places3dSetPenPets(petWorldFirst(curCave), PETS_PER_WORLD);   // Willow's pen: this world's pets
+    places3dSetWorld(curCave);                                     // each world's Shop has its own keeper...
+    {   // ...and its own signs (name, motto, labels, the board over the door)
+        int y0, y1;
+        if (boardsSetShopWorld(curCave, shops3dName(curCave), shops3dMotto(curCave), &y0, &y1))
+            gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, 0, BOARDS_TEX_W, y0, y1);
+    }
+    {   // the sign over the cave mouth names the current world: "FUNGAL" / "CAVE"
+        char wn[24]; int k = 0;
+        for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
+        wn[k] = 0;
+        int y0, y1;
+        if (boardsSetCaveSign(curCave, wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, 0, BOARDS_TEX_W, y0, y1);
+    }
+}
+
 // The Stats Board and Quest Board show their writing in 3D (boards3d.c paints
 // it into one texture). Repainted only when you're near the Hall and only
 // when a line changed, at most twice a second.
 static void fmtTime(char* out, size_t n, long long frames);
 static void boards3dFeed(void) {
     static int pickInfoKey = -1;
-    int key = pickTier * 64 + curCave * 8 + picksOwnedCount();
+    int key = pickTier * 8 + curCave;
+    for (int i = 0; i < 8; i++) key = key * 2 + (i < pickWorldCount(curCave) && pickOwned[pickWorldFirst(curCave) + i]);
     if (pickInfoKey != key) {                           // the Shop: your tool on the counter, this world's set on the rack
         unsigned char rgb[8][3];
         int f = pickWorldFirst(curCave), n = pickWorldCount(curCave), mask = 1;
@@ -6616,22 +6845,9 @@ static void boards3dFeed(void) {
         places3dSetShopTools(f, pickTier);
         pickInfoKey = key;
     }
-    places3dSetPenPets(petWorldFirst(curCave), PETS_PER_WORLD);   // Willow's pen: this world's pets
-    places3dSetWorld(curCave);                                     // each world's Shop has its own keeper...
-    {   // ...and its own signs (name, motto, labels, the board over the door)
-        int y0, y1;
-        if (boardsSetShopWorld(curCave, shops3dName(curCave), shops3dMotto(curCave), &y0, &y1))
-            gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
-    }
-    {   // the sign over the cave mouth names the current world: "FUNGAL" / "CAVE"
-        char wn[24]; int k = 0;
-        for (const char* c = CAVES[curCave].name; *c && *c != ' ' && k < (int)sizeof wn - 1; c++) wn[k++] = (char)toupper((unsigned char)*c);
-        wn[k] = 0;
-        int y0, y1;
-        if (boardsSetCaveSign(curCave, wn, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
-    }
-    static bool first = true;
-    if (c3Room() || (!first && frameCount % 30 != 7)) return;
+    worldSigns3d();
+    static bool first = true, more;                      // more: the board is painted a piece at a time, the rest follows
+    if (c3Room() || (!first && frameCount % (more ? 5 : 30) != (more ? 2 : 7))) return;
     // The Hall of Fame boards stand around z 40. Their writing is painted on the CPU and
     // re-uploaded, and the play-time clocks change every second: only keep it fresh when
     // you're close enough to read it (it used to repaint from anywhere in town).
@@ -6686,11 +6902,15 @@ static void boards3dFeed(void) {
     snprintf(in.questFoot, sizeof in.questFoot, "New quests in %dh %02dm", s / 3600, (s / 60) % 60);
 
     int y0, y1;
-    if (boardsUpdate(&in, &y0, &y1)) gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, y0, y1);
+    more = boardsUpdate(&in, &y0, &y1);
+    if (more) {
+        int x0, x1;
+        boardsColumns(&x0, &x1);
+        gfx3dSetBoardTex(boardsPixels(), BOARDS_TEX_W, BOARDS_TEX_H, x0, x1, y0, y1);
+    }
 }
 
 // Runs every frame in town (menus open or not): the world keeps moving
-#define AMB_STEREO_KEEP 0.35f
 static void update3dWorld(void) {
     fill3d();
     if (c3p.riding && g3.partnerRiding && !cart3dAboard()) {   // co-op: you both jumped for the one cart at once
@@ -6738,6 +6958,7 @@ static void update3dWorld(void) {
     fishCam3d();
     trophyCam3d();
     wardCam3d();
+    tutCam3d();
     trophySync();
     look3d();
     places3dTick(&g3);                                 // Barnaby / Willow look at you, pen pets play
@@ -6765,7 +6986,7 @@ static void leaveRoom(void) {
 // Talking to the guide: in co-op everyone has to be in the room (chase's rule)
 static void roomTalk(void) {
     if (coopActive() && !coopAllInScene(2)) {
-        setToast("Waiting for %s to join you in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+        setToast("Rebirth Room: waiting for %s", coopNames(COOP_NAMES_OUT_OF_ROOM));
         playSfx(SFX_DENY);
         return;
     }
@@ -6802,7 +7023,7 @@ static void buyModLevel(int m) {
     modLevel[m]++;
     char e[48];
     modEffect(m, modLevel[m], e, sizeof e);
-    setToast("%s is now level %d: %s", modName(m), modLevel[m], e);
+    setToast("%s is now level %d: %s", modName(m), modUps(m), e);
     playSfx(SFX_BUY);
     saveDirty = true;
 }
@@ -6820,7 +7041,7 @@ static void updateModPick(u32 kDown, touchPosition touch) {
     if (!pick) return;
     if (coopActive() && !coopAllInScene(2)) {
         roomPrompt = PROMPT_NONE;
-        setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+        setToast("Rebirth Room: waiting for %s", coopNames(COOP_NAMES_OUT_OF_ROOM));
         playSfx(SFX_DENY);
         return;
     }
@@ -6864,7 +7085,7 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
         if (yes) {
             if (coopActive() && !coopAllInScene(2)) {          // a teammate walked out while you were deciding
                 roomPrompt = PROMPT_NONE;
-                setToast("Waiting for %s in the Rebirth Room", coopNames(COOP_NAMES_OUT_OF_ROOM));
+                setToast("Rebirth Room: waiting for %s", coopNames(COOP_NAMES_OUT_OF_ROOM));
                 playSfx(SFX_DENY);
             } else openModPick();                              // pick this run's modifier, then the rebirth (chase #50)
         }
@@ -6899,6 +7120,7 @@ static void updateRoom(u32 kDown, u32 kHeld, touchPosition touch, circlePosition
     if (gSettings.invertY) dPitch = -dPitch;
     c3p.thirdPerson = gSettings.thirdPerson;         // camera view: Settings (START > Settings)
     c3Look(dYaw, dPitch);
+    if (g3Old) fill3d();                             // first frame of a loaded save: you may stand in the cave, against its blocks
     c3Move(&g3, fwd, strafe, (kDown & KEY_B) != 0, lHeld);
 
     int sp = r3Spot(c3p.x, c3p.z);
@@ -6978,6 +7200,7 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
             if (fxTimer >= 63) s += 0.10f * expf(-(fxTimer - 63) / 9.0f);
             c3Shake(s);
         }
+        if (fxTimer == REBIRTH_STAR_FRAME) playSfx(SFX_REBIRTH_STAR);
         if (fxTimer == FX_REBIRTH) doRebirth();  // the screen is fully black here
         if (fxTimer >= FX_END) fxTimer = 0;
         return;
@@ -7021,10 +7244,16 @@ static void update(u32 kDown, u32 kHeld, touchPosition touch, circlePosition cp)
     if (coopLobbyOpen()) goto done;               // the co-op lobby uses the buttons itself
 
     // ---- Menus ----
-    if (menu == MENU_TALK) {                      // talking to Barnaby / Willow: A / B turn the pages
+    tutTick(kDown, touch);                        // a fresh save: the tour (tutorial.h)
+    if (menu == MENU_WELCOME) goto done;
+    if (menu == MENU_TALK) {                      // talking to Barnaby / Willow / Opal / Fizzwick: A / B turn the pages
         int who = npcuiSpeaker();
         if (npcuiInput(kDown)) {
-            if (who == NPC_OPAL) {
+            if (tutTalked(who)) menu = MENU_NONE;     // the look around town at the end of the tour
+            else if (who == NPC_ALCH) {
+                if (!alchIntroSeen) { alchIntroSeen = true; saveDirty = true; }
+                menu = MENU_ALCH; menuSel = 0; playSfx(SFX_ALCH_OPEN);
+            } else if (who == NPC_OPAL) {
                 if (!gemIntroSeen) { gemIntroSeen = true; saveDirty = true; }
                 openGemMenu();
             } else if (who == NPC_WILLOW) {       // Willow's intro ends at her pet menu
@@ -7296,193 +7525,10 @@ static void shopPanel(void) {
     if (uiShopTheme) shopPanelDeco();
 }
 
-// 12 x 12 pixel icon for each upgrade
-static void upgradeIcon(int id, float x, float y) {
-    switch (id) {
-    case UP_PACK:       // backpack
-        rect(x + 2, y + 3, 8, 9, 150, 100, 56, 255);
-        rect(x + 4, y + 1, 4, 3, 120, 80, 44, 255);
-        rect(x + 3, y + 7, 6, 3, 120, 80, 44, 255);
-        rect(x + 5, y + 8, 2, 1, 230, 200, 90, 255);
-        break;
-    case UP_DAMAGE:     // pickaxe
-        rect(x + 1, y + 1, 10, 3, 190, 196, 210, 255);
-        rect(x + 1, y + 4, 2, 2, 190, 196, 210, 255);
-        rect(x + 9, y + 4, 2, 2, 190, 196, 210, 255);
-        rect(x + 5, y + 4, 2, 8, 150, 100, 56, 255);
-        break;
-    case UP_SPEED:      // lightning bolt
-        rect(x + 6, y, 4, 2, 255, 220, 80, 255);
-        rect(x + 4, y + 2, 4, 3, 255, 220, 80, 255);
-        rect(x + 3, y + 5, 7, 2, 255, 220, 80, 255);
-        rect(x + 5, y + 7, 3, 2, 255, 220, 80, 255);
-        rect(x + 3, y + 9, 3, 3, 255, 220, 80, 255);
-        break;
-    case UP_CRIT:       // star
-        rect(x + 5, y, 2, 3, 255, 120, 90, 255);
-        rect(x, y + 3, 12, 3, 255, 120, 90, 255);
-        rect(x + 2, y + 6, 8, 2, 255, 120, 90, 255);
-        rect(x + 1, y + 8, 4, 3, 255, 120, 90, 255);
-        rect(x + 7, y + 8, 4, 3, 255, 120, 90, 255);
-        break;
-    case UP_CART:       // mine cart
-        rect(x, y + 3, 12, 6, 118, 84, 52, 255);
-        rect(x, y + 3, 12, 1, 180, 180, 190, 255);
-        rect(x + 2, y + 1, 3, 2, 235, 195, 40, 255);
-        rect(x + 6, y + 1, 3, 2, 90, 225, 235, 255);
-        rect(x + 1, y + 9, 3, 3, 50, 50, 56, 255);
-        rect(x + 8, y + 9, 3, 3, 50, 50, 56, 255);
-        break;
-    case UP_VALUE:      // gold coin
-        rect(x + 3, y + 1, 6, 10, 240, 196, 60, 255);
-        rect(x + 1, y + 3, 10, 6, 240, 196, 60, 255);
-        rect(x + 5, y + 3, 2, 6, 190, 140, 30, 255);
-        rect(x + 3, y + 2, 2, 2, 255, 240, 160, 255);
-        break;
-    case UP_LUCK:       // four-leaf clover
-        rect(x + 2, y + 1, 4, 4, 90, 200, 90, 255);
-        rect(x + 6, y + 1, 4, 4, 90, 200, 90, 255);
-        rect(x + 2, y + 5, 4, 4, 90, 200, 90, 255);
-        rect(x + 6, y + 5, 4, 4, 90, 200, 90, 255);
-        rect(x + 5, y + 8, 2, 4, 60, 140, 60, 255);
-        break;
-    case UP_CRITPOW:    // fist-sized burst
-        rect(x + 4, y, 4, 12, 255, 90, 60, 255);
-        rect(x, y + 4, 12, 4, 255, 90, 60, 255);
-        rect(x + 4, y + 4, 4, 4, 255, 230, 120, 255);
-        break;
-    case UP_PETDMG:     // paw print
-        rect(x + 3, y + 6, 6, 5, 200, 150, 110, 255);
-        rect(x + 1, y + 3, 2, 3, 200, 150, 110, 255);
-        rect(x + 4, y + 1, 2, 3, 200, 150, 110, 255);
-        rect(x + 7, y + 1, 2, 3, 200, 150, 110, 255);
-        rect(x + 10, y + 3, 2, 3, 200, 150, 110, 255);
-        break;
-    case UP_CHEST:      // treasure chest
-        rect(x, y + 3, 12, 8, 150, 95, 45, 255);
-        rect(x, y + 6, 12, 1, 240, 196, 60, 255);
-        rect(x + 5, y + 5, 2, 3, 240, 196, 60, 255);
-        break;
-    case UP_WALK:       // winged boot with speed lines
-        rect(x + 5, y + 1, 4, 7, 80, 160, 230, 255);       // shaft
-        rect(x + 5, y + 1, 4, 1, 200, 230, 255, 255);      // cuff
-        rect(x + 4, y + 7, 8, 3, 80, 160, 230, 255);       // foot
-        rect(x + 4, y + 10, 8, 2, 60, 60, 70, 255);        // sole
-        rect(x + 9, y + 2, 3, 2, 235, 240, 255, 255);      // little wing
-        rect(x + 9, y + 4, 2, 1, 235, 240, 255, 255);
-        rect(x, y + 3, 4, 1, 255, 255, 255, 200);          // speed lines
-        rect(x + 1, y + 6, 3, 1, 255, 255, 255, 200);
-        rect(x, y + 9, 3, 1, 255, 255, 255, 200);
-        break;
-    case UP_RHYTHM:     // a glove with a beat
-        rect(x + 2, y + 4, 7, 7, 200, 120, 70, 255);
-        rect(x + 2, y + 1, 2, 4, 200, 120, 70, 255); rect(x + 4, y, 2, 4, 200, 120, 70, 255); rect(x + 6, y + 1, 2, 4, 200, 120, 70, 255);
-        rect(x + 9, y + 5, 2, 3, 200, 120, 70, 255);
-        rect(x + 2, y + 9, 7, 2, 240, 200, 90, 255);
-        break;
-    case UP_POLISH:     // a cloth and a shining gem
-        rect(x + 4, y + 2, 6, 6, 110, 220, 235, 255); rect(x + 5, y + 3, 2, 2, 230, 255, 255, 255);
-        rect(x + 1, y + 7, 7, 4, 230, 210, 170, 255);
-        rect(x + 10, y, 1, 3, 255, 255, 255, 220); rect(x + 9, y + 1, 3, 1, 255, 255, 255, 220);
-        break;
-    case UP_TEMPER:     // a glowing blade on the anvil
-        rect(x + 1, y + 8, 10, 2, 90, 90, 100, 255); rect(x + 3, y + 10, 6, 2, 70, 70, 80, 255);
-        rect(x + 2, y + 3, 9, 3, 255, 140, 50, 255); rect(x + 2, y + 3, 9, 1, 255, 220, 120, 255);
-        rect(x, y + 4, 2, 1, 120, 84, 52, 255);
-        break;
-    case UP_MOLTEN:     // a burst of molten fire
-        rect(x + 4, y + 1, 4, 10, 255, 110, 30, 255); rect(x + 1, y + 4, 10, 4, 255, 110, 30, 255);
-        rect(x + 5, y + 4, 2, 4, 255, 230, 120, 255);
-        rect(x + 2, y + 2, 2, 2, 255, 170, 60, 255); rect(x + 8, y + 8, 2, 2, 255, 170, 60, 255);
-        break;
-    case UP_FURPACK:    // a pack with a fur trim
-        rect(x + 2, y + 3, 8, 9, 90, 130, 180, 255);
-        rect(x + 1, y + 2, 10, 3, 240, 240, 236, 255);
-        rect(x + 4, y + 7, 4, 2, 60, 90, 130, 255);
-        break;
-    case UP_WARMERS:    // two little red mittens
-        rect(x + 1, y + 3, 4, 7, 210, 60, 70, 255); rect(x, y + 4, 1, 3, 210, 60, 70, 255);
-        rect(x + 7, y + 3, 4, 7, 210, 60, 70, 255); rect(x + 11, y + 4, 1, 3, 210, 60, 70, 255);
-        rect(x + 1, y + 9, 4, 2, 240, 240, 236, 255); rect(x + 7, y + 9, 4, 2, 240, 240, 236, 255);
-        break;
-    case UP_SPOREFEED:  // a bowl of glowing spores
-        rect(x + 1, y + 7, 10, 3, 150, 100, 70, 255); rect(x + 2, y + 10, 8, 2, 120, 80, 56, 255);
-        rect(x + 3, y + 4, 2, 2, 150, 255, 190, 255); rect(x + 6, y + 2, 2, 2, 200, 150, 255, 255); rect(x + 8, y + 5, 2, 2, 150, 255, 190, 255);
-        break;
-    case UP_TRUFFLE:    // a sniffing snout over a truffle
-        rect(x + 1, y + 2, 6, 5, 230, 170, 170, 255); rect(x + 2, y + 4, 1, 1, 120, 60, 60, 255); rect(x + 4, y + 4, 1, 1, 120, 60, 60, 255);
-        rect(x + 6, y + 8, 5, 4, 90, 64, 44, 255); rect(x + 7, y + 8, 1, 1, 140, 110, 80, 255);
-        break;
-    case UP_STARCHART:  // a scroll with stars on it
-        rect(x + 1, y + 2, 10, 8, 230, 216, 170, 255); rect(x, y + 1, 2, 10, 190, 170, 120, 255); rect(x + 10, y + 1, 2, 10, 190, 170, 120, 255);
-        rect(x + 3, y + 4, 1, 1, 60, 60, 140, 255); rect(x + 6, y + 3, 1, 1, 60, 60, 140, 255); rect(x + 8, y + 6, 1, 1, 60, 60, 140, 255); rect(x + 4, y + 7, 1, 1, 60, 60, 140, 255);
-        break;
-    case UP_METEOR:     // a falling meteor with a tail
-        rect(x + 6, y + 6, 5, 5, 150, 120, 110, 255); rect(x + 7, y + 7, 2, 2, 255, 200, 120, 255);
-        rect(x + 4, y + 4, 2, 2, 255, 170, 80, 255); rect(x + 2, y + 2, 2, 2, 255, 220, 140, 220); rect(x, y, 2, 2, 255, 240, 200, 160);
-        break;
-    case UP_STEADY:     // a steady hand over a level combo bar
-        rect(x + 1, y + 9, 10, 3, 40, 40, 50, 255); rect(x + 2, y + 10, 6, 1, 255, 190, 60, 255);
-        rect(x + 3, y + 3, 6, 5, 230, 180, 140, 255); rect(x + 3, y + 1, 1, 3, 230, 180, 140, 255);
-        rect(x + 5, y, 1, 3, 230, 180, 140, 255); rect(x + 7, y + 1, 1, 3, 230, 180, 140, 255);
-        rect(x + 9, y + 4, 2, 2, 230, 180, 140, 255); rect(x + 3, y + 7, 6, 1, 190, 140, 110, 255);
-        break;
-    case UP_SLAYER:     // a cracked boss rock with a sword through it
-        rect(x + 1, y + 4, 9, 8, 120, 110, 120, 255); rect(x + 2, y + 3, 7, 1, 150, 140, 150, 255);
-        rect(x + 4, y + 6, 1, 4, 50, 40, 50, 255); rect(x + 5, y + 8, 2, 1, 50, 40, 50, 255);
-        rect(x + 8, y, 2, 7, 220, 226, 240, 255); rect(x + 7, y + 6, 4, 1, 230, 190, 80, 255); rect(x + 8, y + 7, 2, 2, 140, 90, 50, 255);
-        break;
-    case UP_HAGGLE:     // a price tag with a coin
-        rect(x + 1, y + 2, 8, 7, 240, 220, 170, 255); rect(x + 9, y + 3, 1, 5, 240, 220, 170, 255); rect(x + 10, y + 4, 1, 3, 240, 220, 170, 255);
-        rect(x + 2, y + 3, 1, 1, 90, 70, 50, 255); rect(x + 4, y + 5, 4, 1, 200, 60, 60, 255);
-        rect(x + 6, y + 7, 5, 5, 240, 196, 60, 255); rect(x + 8, y + 8, 1, 3, 190, 140, 30, 255);
-        break;
-    case UP_BOUNTY:     // a pinned quest note with a coin
-        rect(x + 1, y + 1, 9, 10, 236, 222, 186, 255); rect(x + 5, y, 2, 2, 210, 60, 60, 255);
-        rect(x + 3, y + 4, 5, 1, 120, 100, 80, 255); rect(x + 3, y + 6, 4, 1, 120, 100, 80, 255);
-        rect(x + 7, y + 7, 5, 5, 240, 196, 60, 255); rect(x + 9, y + 8, 1, 3, 190, 140, 30, 255);
-        break;
-    case UP_BREW:       // a potion with a little clock
-        rect(x + 2, y + 5, 7, 7, 160, 90, 230, 255); rect(x + 4, y + 2, 3, 3, 200, 220, 240, 255); rect(x + 4, y + 1, 3, 1, 150, 100, 60, 255);
-        rect(x + 3, y + 6, 2, 2, 220, 180, 255, 255);
-        rect(x + 8, y, 4, 4, 255, 255, 255, 255); rect(x + 9, y + 1, 1, 2, 40, 40, 60, 255); rect(x + 10, y + 2, 1, 1, 40, 40, 60, 255);
-        break;
-    case UP_TACKLE:     // a hook and a bobber
-        rect(x + 6, y, 1, 7, 200, 200, 210, 255); rect(x + 3, y + 7, 4, 1, 200, 200, 210, 255); rect(x + 3, y + 5, 1, 2, 200, 200, 210, 255);
-        rect(x + 7, y + 7, 4, 4, 230, 60, 60, 255); rect(x + 7, y + 9, 4, 2, 245, 245, 245, 255); rect(x + 8, y + 6, 2, 1, 60, 60, 60, 255);
-        break;
-    case UP_TREASMAP:   // a treasure map with an X
-        rect(x, y + 2, 12, 9, 226, 200, 140, 255); rect(x, y + 2, 1, 9, 190, 160, 100, 255); rect(x + 11, y + 2, 1, 9, 190, 160, 100, 255);
-        rect(x + 2, y + 8, 1, 1, 150, 110, 70, 255); rect(x + 3, y + 7, 2, 1, 150, 110, 70, 255); rect(x + 5, y + 6, 1, 1, 150, 110, 70, 255);
-        rect(x + 7, y + 3, 1, 1, 210, 50, 50, 255); rect(x + 9, y + 3, 1, 1, 210, 50, 50, 255); rect(x + 8, y + 4, 1, 1, 210, 50, 50, 255);
-        rect(x + 7, y + 5, 1, 1, 210, 50, 50, 255); rect(x + 9, y + 5, 1, 1, 210, 50, 50, 255);
-        break;
-    case UP_BELLOWS:    // forge bellows puffing fire
-        rect(x, y + 4, 7, 6, 140, 90, 50, 255); rect(x + 1, y + 5, 5, 4, 110, 70, 40, 255); rect(x + 7, y + 6, 2, 2, 120, 120, 130, 255);
-        rect(x + 9, y + 5, 2, 4, 255, 140, 40, 255); rect(x + 10, y + 3, 2, 2, 255, 200, 90, 255); rect(x + 11, y + 6, 1, 1, 255, 230, 140, 255);
-        rect(x + 1, y + 10, 1, 2, 90, 60, 30, 255); rect(x + 5, y + 10, 1, 2, 90, 60, 30, 255);
-        break;
-    case UP_SKATES:     // an ice skate
-        rect(x + 2, y + 1, 5, 6, 230, 236, 245, 255); rect(x + 2, y + 6, 9, 3, 230, 236, 245, 255);
-        rect(x + 3, y + 2, 3, 1, 90, 130, 190, 255); rect(x + 3, y + 4, 3, 1, 90, 130, 190, 255);
-        rect(x + 1, y + 10, 11, 1, 180, 220, 255, 255); rect(x + 3, y + 9, 1, 1, 150, 160, 170, 255); rect(x + 9, y + 9, 1, 1, 150, 160, 170, 255);
-        break;
-    case UP_STEW:       // a bowl of mushroom stew
-        rect(x + 1, y + 6, 10, 3, 150, 100, 70, 255); rect(x + 2, y + 9, 8, 2, 120, 80, 56, 255);
-        rect(x + 2, y + 5, 8, 1, 200, 140, 90, 255);
-        rect(x + 3, y + 2, 4, 2, 210, 70, 70, 255); rect(x + 4, y + 4, 2, 1, 236, 226, 200, 255); rect(x + 4, y + 2, 1, 1, 255, 255, 255, 255);
-        rect(x + 8, y + 1, 1, 2, 220, 220, 230, 160); rect(x + 9, y, 1, 2, 220, 220, 230, 120);
-        break;
-    case UP_NEBULA:     // a starry pouch
-        rect(x + 2, y + 4, 8, 8, 90, 60, 160, 255); rect(x + 3, y + 2, 6, 2, 120, 90, 190, 255); rect(x + 4, y + 1, 4, 1, 240, 206, 110, 255);
-        rect(x + 4, y + 6, 1, 1, 255, 255, 255, 255); rect(x + 7, y + 8, 1, 1, 255, 240, 180, 255); rect(x + 5, y + 10, 1, 1, 200, 220, 255, 255);
-        break;
-    default:            // anything else: a gem
-        rect(x + 3, y + 2, 6, 8, 120, 200, 255, 255);
-        rect(x + 1, y + 4, 10, 4, 120, 200, 255, 255);
-        break;
-    }
-}
+// Each upgrade's picture (upicon.h), found by name: UP_PACK has UPI_PACK
+#define UP_PIC_OF(n) [UP_##n] = UPI_##n + 1,
+static const u8 UP_PIC[NUM_UPGRADES] = { UPGRADE_PICS(UP_PIC_OF) };      // 0 = no picture (only the retired one)
+#undef UP_PIC_OF
 
 // ---- The Upgrades Shop (to-do 57): tabs, a list on the left, a detail card on the right ----
 static int shopAffordable(int tab) {                 // upgrades in that tab you could buy right now
@@ -7491,30 +7537,14 @@ static int shopAffordable(int tab) {                 // upgrades in that tab you
     for (int i = 0; i < n; i++) if (upgradeLevel[ids[i]] < upgradeMax(ids[i]) && money >= upgradeCost(ids[i])) k++;
     return k;
 }
-static void upgradeIconAt(int id, float x, float y, float sc) {   // an upgrade's 12 x 12 icon, scaled up
-    C2D_ViewTranslate(x, y);
-    C2D_ViewScale(sc, sc);
-    upgradeIcon(id, 0, 0);
-    C2D_ViewReset();
-}
-static void shopTabIcon(int tab, float x, float y) {
-    const ShopTheme* t = TH;
-    switch (tab) {
-    case ST_MINING: upgradeIcon(UP_DAMAGE, x, y); break;
-    case ST_LOOT:   upgradeIcon(UP_VALUE, x, y); break;
-    case ST_EXTRAS: upgradeIcon(UP_WALK, x, y); break;
-    case ST_SPECIAL: {                                   // this world's star, glowing
-        float g = 0.75f + 0.25f * sinf(frameCount * 0.08f);
-        int r = (int)(t->special[0] * g), gg = (int)(t->special[1] * g), b = (int)(t->special[2] * g);
-        rect(x + 5, y, 2, 12, r, gg, b, 255); rect(x, y + 5, 12, 2, r, gg, b, 255);
-        rect(x + 3, y + 3, 6, 6, r, gg, b, 255); rect(x + 5, y + 5, 2, 2, 255, 255, 255, 255);
-        break; }
-    default:                                             // Tools: two little picks on a rack
-        rect(x, y + 10, 12, 2, 120, 84, 52, 255);
-        rect(x + 1, y + 1, 4, 2, 190, 196, 210, 255); rect(x + 2, y + 3, 2, 7, 150, 100, 56, 255);
-        rect(x + 7, y + 1, 4, 2, 110, 200, 235, 255); rect(x + 8, y + 3, 2, 7, 150, 100, 56, 255);
-        break;
+static void shopTabIcon(int tab, float x, float y, bool sel) {        // 14 x 14
+    static const u8 PIC[NUM_STABS] = { [ST_MINING] = UPI_TAB_MINING, [ST_LOOT] = UPI_TAB_LOOT, [ST_EXTRAS] = UPI_TAB_EXTRAS, [ST_TOOLS] = UPI_TAB_TOOLS };
+    int pic = PIC[tab];
+    if (tab == ST_SPECIAL) {                             // this world's own sign, glowing
+        pic = UPI_TAB_HAVEN + (int)(TH - SHOP_THEMES);
+        uiGlow(x + 7, y + 7, 10, C2D_Color32(TC(TH->special), 255), 0.35f + 0.2f * sinf(frameCount * 0.08f));
     }
+    upIconTab(pic, x, y, sel ? 1.0f : 0.8f);
 }
 static void drawShopTabs(void) {
     const ShopTheme* t = TH;
@@ -7534,9 +7564,9 @@ static void drawShopTabs(void) {
             rect(x + 1, 58, w - 2, 1, TC(t->rowShadow), 255);
         }
         float tw = fontWidthC(NAMES[i], 0.38f, white());
-        float ix = x + (w - tw - 15) / 2, ty = sel ? 44 : 45;
-        shopTabIcon(i, ix, ty + 1);
-        drawTextf(AL_LEFT, ix + 15, ty, 0.38f, C2D_Color32(TC(sel ? t->title : t->tabOffText), 255), "%s", NAMES[i]);
+        float ix = floorf(x + (w - tw - 16) / 2), ty = sel ? 44 : 45;
+        shopTabIcon(i, ix, ty, sel);
+        drawTextf(AL_LEFT, ix + 16, ty, 0.38f, C2D_Color32(TC(sel ? t->title : t->tabOffText), 255), "%s", NAMES[i]);
         int k = shopAffordable(i);
         if (k > 0 && !sel) {                             // green bubble: how many you can buy in there
             float bx = x + w - 8, by = 36;
@@ -7596,17 +7626,19 @@ static void drawUpgradeCard(int id) {
     rect(X - 1, Y - 1, W + 2, H + 2, TC(t->outline), 255);
     rect(X, Y, W, H, TC(t->header), 255);
     rect(X, Y, W, 1, TC(t->rowHi), 255);
-    // the icon at 2x in its slot
-    rect(X + 5, Y + 5, 32, 32, TC(t->outlineIn), 255);
-    rect(X + 6, Y + 6, 30, 30, TC(t->rowShadow), 255);
-    rect(X + 6, Y + 6, 30, 1, TC(t->row), 255);
-    upgradeIconAt(id, X + 9, Y + 9, 2.0f);
+    // the big picture in its niche: this Shop's metal around the dark, corners cut
+    rect(X + 3, Y + 1, 38, 40, TC(t->outlineIn), 255);
+    rect(X + 2, Y + 2, 40, 38, TC(t->outlineIn), 255);
+    rect(X + 3, Y + 2, 38, 38, TC(t->rowShadow), 255);
+    rect(X + 3, Y + 2, 38, 38, 0, 0, 0, 90);
+    rect(X + 3, Y + 2, 38, 1, 0, 0, 0, 130);
+    upIconCard(UP_PIC[id] - 1, X + 4, Y + 3, shopBuyFlash / 20.0f);
     // name + level
     u32 nameCol = C2D_Color32(TC(special ? t->special : t->title), 255);
-    float nameScale = fontWidthC(UPGRADES[id].name, 0.46f, nameCol) > W - 46 ? 0.40f : 0.46f;
-    drawTextf(AL_LEFT, X + 42, Y + 4, nameScale, nameCol, "%s", UPGRADES[id].name);
-    if (maxed) drawTextf(AL_LEFT, X + 42, Y + 20, 0.36f, C2D_Color32(TC(t->pointer), 255), "MAX LEVEL %d", mx);
-    else       drawTextf(AL_LEFT, X + 42, Y + 20, 0.36f, C2D_Color32(TC(t->desc), 255), "Level %d / %d", lv, mx);
+    float nameScale = fontWidthC(UPGRADES[id].name, 0.46f, nameCol) > W - 49 ? 0.40f : 0.46f;
+    drawTextf(AL_LEFT, X + 45, Y + 4, nameScale, nameCol, "%s", UPGRADES[id].name);
+    if (maxed) drawTextf(AL_LEFT, X + 45, Y + 20, 0.36f, C2D_Color32(TC(t->pointer), 255), "MAX LEVEL %d", mx);
+    else       drawTextf(AL_LEFT, X + 45, Y + 20, 0.36f, C2D_Color32(TC(t->desc), 255), "Level %d / %d", lv, mx);
     {   // level track, a tick every 5 levels
         float bx = X + 6, by = Y + 42, bw = W - 12, fill = mx > 0 ? bw * lv / mx : 0;
         rect(bx - 1, by - 1, bw + 2, 7, TC(t->border), 255);
@@ -7829,12 +7861,12 @@ static void drawShopBody(void) {
     if (shopTab == ST_TOOLS) { drawPickTab(); return; }
 
     int ids[NUM_UPGRADES], n = upgradesInTab(shopTab, ids);   // at most 7: every tab fits, no scrolling
+    for (int i = 0; i < n && i < 7; i++) shopListRow(26, 67 + i * 20.5f, 196, 18, i == menuSel, UPGRADES[ids[i]].onlyIn != 0);
+    for (int i = 0; i < n && i < 7; i++) upIcon(UP_PIC[ids[i]] - 1, 29, 68 + i * 20.5f);     // all the pictures, then the text: fewer texture switches
     for (int i = 0; i < n && i < 7; i++) {
         int id = ids[i], lv = upgradeLevel[id], mx = upgradeMax(id);
         float y = 67 + i * 20.5f, x = 26, w = 196;
-        bool sel = i == menuSel, special = UPGRADES[id].onlyIn != 0;
-        shopListRow(x, y, w, 18, sel, special);
-        upgradeIcon(id, x + 4, y + 3);
+        bool special = UPGRADES[id].onlyIn != 0;
         float tw = drawTextf(AL_LEFT, x + 21, y + 2, 0.42f, special ? C2D_Color32(TC(t->special), 255) : white(), "%s", UPGRADES[id].name);
         if (upgradeIsNew(id) && !upEver[id]) {           // NEW until you buy it the first time
             float nx = x + 21 + tw + 4;
@@ -8402,7 +8434,7 @@ static float shardTag(float right, float y, float sc, u32 col, int n) {         
 }
 static void drawMerchantMenu(void) {
     static const char* const TAB[2] = { "Tonight's Goods", "Star Exchange" };
-    static const int ICON[2] = { UI_IC_CHEST, UI_IC_STAR };
+    static const int ICON[2] = { UI_IC_CHEST, UI_IC_SHARD };
     int age = menuAge(), f = uiFrame();
     bool star = merchantTab == 1;
     int n = star ? NUM_SX : MERCHANT_SLOTS, sel = menuSel < n ? menuSel : n - 1;
@@ -8411,8 +8443,9 @@ static void drawMerchantMenu(void) {
     townAwning(TA_AWN_WAGON, 10, 9 + uiSlideIn(age, 14, -22), 380);
     uiSign(200, 0, "Traveling Merchant", UI_IC_STAR);
     uiTabs(14, 36, 250, TAB, ICON, 2, merchantTab);
-    if (star) shardTag(385, 38, 0.46f, uiCol(UIC_GOLD), starShards); else myMoney(384, 37);
+    if (star) shardTag(385, 38, 0.46f, purple(), starShards); else myMoney(384, 37);
     int s = scenerySecsToSwitch();
+    if (wxNow() == TOWNWX_MARKET && !(sceneryIsNight() && merchantComesOn(sceneryDayNumber()))) s = wxFrames / 60;   // here for Market Day only
     uiText(UI_RIGHT, 384, 50, 0.34f, uiCol(UIC_DIM), "Leaves in %d:%02d", s / 60, s % 60);
 
     // the goods
@@ -8433,7 +8466,7 @@ static void drawMerchantMenu(void) {
         uiTextFit(UI_LEFT, x, y + 3, 0.42f, LW - 52, uiCol(gone ? UIC_OFF : i == sel ? UIC_TITLE : UIC_TEXT), "%s", nm);
         if (gone)                       uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(UIC_OFF), star ? "Done for tonight" : "Sold out");
         else if (star && i == SX_TRADE) uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(tradeBottles() >= SX_TRADE_BOTTLES ? UIC_GOOD : UIC_BAD), "%d bottles for 1", SX_TRADE_BOTTLES);
-        else if (star)                  uiText(UI_LEFT, x, y + 17, 0.38f, uiCol(starShards >= sxCost(i) ? UIC_GOLD : UIC_BAD), sxCost(i) == 1 ? "%d Star Shard" : "%d Star Shards", sxCost(i));
+        else if (star)                  uiText(UI_LEFT, x, y + 17, 0.38f, starShards >= sxCost(i) ? purple() : uiCol(UIC_BAD), sxCost(i) == 1 ? "%d Star Shard" : "%d Star Shards", sxCost(i));
         else                            uiText(UI_LEFT, x, y + 17, 0.40f, uiCol(money >= dealCost(i) ? UIC_GOOD : UIC_BAD), "$%s", moneyStr(dealCost(i)));
     }
 
@@ -8448,7 +8481,7 @@ static void drawMerchantMenu(void) {
     }
     townPicPart(f % 300 < 56 || age < 60 ? TA_MERCHANT1 : TA_MERCHANT0, 0, 0, 58, 50, SX + 14 + uiSlideIn(age, 18, -20), SY + 10);
     float gx = SX + TOWN_GOODS_X, gy = SY + TOWN_GOODS_Y - 17 + (gone ? 0 : 1.6f * sinf(f * 0.06f));
-    uiGlow(gx, gy, 30, uiCol(UIC_GOLD), gone ? 0.1f : 0.42f);
+    uiGlow(gx, gy, 30, star && sel == SX_TRADE ? purple() : uiCol(UIC_GOLD), gone ? 0.1f : 0.42f);
     if (star) starPicAt(sel, gx, gy, 2, gone); else dealPicAt(sel, gx, gy, 2, gone);
     if (!gone) for (int i = 0; i < 4; i++) {                        // it glints
         int tt = (f + i * 31) % 124;
@@ -8558,7 +8591,7 @@ static void bigJobEnds(char* out, size_t n) {
     if (d > 1) snprintf(out, n, "%d days left", d);
     else       snprintf(out, n, "last day: %dh %02dm", h, (secsToNewDay() / 60) % 60);
 }
-static void drawShard(float x, float y, float sc, u8 a);
+static void drawShard(float x, float y, u8 a);
 
 // Quest Board (A at the board in the Hall of Fame): the three dailies, then the Big Job's own card
 static void drawQuests(void) {
@@ -8606,7 +8639,7 @@ static void drawQuests(void) {
         if (big) {
             fmtNum(a, sizeof(a), questCash(q));
             float w = drawTextf(AL_LEFT, 36, y + 23, 0.38f, q->claimed ? grey() : green(), "Reward: $%s", a);
-            drawShard(36 + w + 13, y + 30, 1.0f, q->claimed ? 110 : 255);
+            drawShard(36 + w + 13, y + 30, q->claimed ? 110 : 255);
             drawTextf(AL_LEFT, 36 + w + 22, y + 23, 0.38f, q->claimed ? grey() : purple(), "%d Star Shards", q->shards);
         } else if (q->cash > 0) { fmtNum(a, sizeof(a), questCash(q)); drawTextf(AL_LEFT, 36, y + 21, 0.38f, green(), "Reward: $%s", a); }
         else if (q->recipe >= 0) drawTextf(AL_LEFT, 36, y + 21, 0.36f, purple(), "Reward: ingredients for a %s (%d ore)", RECIPES[q->recipe].name, questRewardOre(q));
@@ -8923,8 +8956,8 @@ static void drawFishLog(void) {
         if (drip) uiText(UI_RIGHT, x + 149, y - 12, 0.33f, uiCol(UIC_DIM), "%d/%d", got, FISH_PER_WORLD);
         else {
             float sw = uiText(UI_RIGHT, x + 149, y - 12, 0.33f, paid ? uiCol(UIC_GOOD) : purple(), "+%d", WPOOL_SHARDS);
-            drawShard(x + 143 - sw, y - 6, 0.9f, 255);
-            uiText(UI_RIGHT, x + 135 - sw, y - 12, 0.33f, paid ? uiCol(UIC_GOOD) : uiCol(UIC_DIM), "%d/%d", got, FISH_PER_WORLD);
+            drawShard(x + 142 - sw, y - 6, 255);
+            uiText(UI_RIGHT, x + 134 - sw, y - 12, 0.33f, paid ? uiCol(UIC_GOOD) : uiCol(UIC_DIM), "%d/%d", got, FISH_PER_WORLD);
         }
     }
     for (int i = 0; i < NUM_FISH; i++) {
@@ -9243,6 +9276,7 @@ static void drawTownHud(void) {
     if (menu == MENU_FORGE)  drawToolWallTop();
     if (menu == MENU_GEMS)   drawGemTop();
     if (menu == MENU_TALK)   npcuiDraw();
+    if (menu == MENU_WELCOME) drawWelcomeTop();
     if (menu == MENU_ALCH)   drawAlchemy();
     if (menu == MENU_SELL)   drawSellMenu();
     if (menu == MENU_TROPHY) drawTrophyTop();
@@ -9251,6 +9285,8 @@ static void drawTownHud(void) {
     if (menu == MENU_FISHLOG)  drawFishLogTop();
 
     if (!playing || invOpen) hudDrawNotes(200, 3, 1);  // over a menu: just the newest card
+    if ((playing && !invOpen) || menu == MENU_FISH) hudDrawChat(noticeTimer > 0 || tutGuideUp() ? 178 : 212);   // above the button hints
+    else hudDrawChatTop(200, 3);
 }
 
 static void drawFx(float cx, float cy);
@@ -9307,7 +9343,7 @@ static void hint3d(char* out, size_t n) {
     else if (spot3 == SPOT_TOOLWALL) snprintf(out, n, "{A}Look at the %s", PICKS[pickWorldFirst(curCave)].drill ? "drills" : "pickaxes");
     else if (spot3 == SPOT_WARDROBE) snprintf(out, n, "{A}Change your look");
     else if (spot3 == SPOT_PETS)     snprintf(out, n, petIntroSeen ? "{A}See Willow's pets" : "{A}Talk to Willow");
-    else if (nearAlch())   snprintf(out, n, "{A}Alchemist");
+    else if (nearAlch())   snprintf(out, n, alchIntroSeen ? "{A}Brew potions" : "{A}Talk to %s", places3dNpcName(NPC_ALCH));
     else if (spot3 == SPOT_GEMS) snprintf(out, n, gemIntroSeen ? "{A}Cut gems" : "{A}Talk to Opal");
     else if (nearPortal()) snprintf(out, n, "{A}Choose a world");
     else if (nearDoor())   snprintf(out, n, "{A}Enter the Rebirth Room");
@@ -9338,56 +9374,7 @@ static void hint3d(char* out, size_t n) {
     else snprintf(out, n, "{STICK}Walk   {DPAD}Look   {B}Jump   {START}Menu");
 }
 
-// Fresh save: until Barnaby's one-time intro is seen, the top screen says where to go and an
-// arrow points at the Shop (bobbing over it when it's in view, at the screen edge when it's not).
-static void arrowDown3(float x, float y, u8 a) {          // tip at (x, y)
-    for (int i = 0; i < 9; i++) {
-        float w = 2 + i * 2;
-        rect(x - w / 2 - 1, y - i * 1.5f - 2.5f, w + 2, 2.5f, 40, 26, 16, a);      // dark rim
-        rect(x - w / 2, y - i * 1.5f - 2, w, 1.5f, 255, 210, 90, a);
-    }
-    rect(x - 4, y - 24, 8, 11, 40, 26, 16, a);
-    rect(x - 3, y - 23, 6, 10, 255, 210, 90, a);
-}
-static void arrowSide3(float x, float y, int dir, u8 a) {  // tip at (x, y), dir -1 = points left
-    for (int i = 0; i < 9; i++) {
-        float h = 2 + i * 2;
-        float cx = x - dir * (i * 1.5f + 2);
-        rect(cx - 1.25f, y - h / 2 - 1, 2.5f, h + 2, 40, 26, 16, a);
-        rect(cx - 0.75f, y - h / 2, 1.5f, h, 255, 210, 90, a);
-    }
-    float bx = dir < 0 ? x + 13 : x - 24;
-    rect(bx, y - 4, 11, 8, 40, 26, 16, a);
-    rect(bx + 1, y - 3, 10, 6, 255, 210, 90, a);
-}
-static void drawShopGuide3(float iod) {
-    if (shopIntroSeen || menu != MENU_NONE || fishView3 || c3InCave() || c3Room() != ROOM_NONE) return;
-    float p[3], sx, sy;
-    c3SpotLabel(SPOT_SHOP, p);
-    float bob = sinf(frameCount * 0.12f) * 4.0f;
-    u8 a = 240;
-    const char* msg = "New here? Head to the Shop - Barnaby will show you the ropes!";
-    float sc = 0.46f;
-    while (sc > 0.3f && fontWidthInk(msg, sc) + 16 > 392) sc -= 0.02f;   // always fits the screen
-    float w = fontWidthInk(msg, sc) + 16, by = 194;                      // just above the hint line
-    rect(200 - w / 2 - 2, by - 2, w + 4, 22, 40, 26, 16, 225);          // same parchment as the NPC bubbles
-    rect(200 - w / 2, by, w, 18, 250, 240, 214, 235);
-    rect(200 - w / 2, by, w, 1, 205, 160, 80, 235);
-    rect(200 - w / 2, by + 17, w, 1, 205, 160, 80, 235);
-    fontDrawInk(msg, 200 - fontWidthInk(msg, sc) / 2, by + 1, sc, C2D_Color32(46, 28, 16, 255));
-    if (spot3 == SPOT_SHOP) return;                                  // already at the door ("A: Go into the Shop")
-    if (gfx3dProjectEye(&cam3, p, iod, &sx, &sy) && sx > 16 && sx < 384 && sy > 60 && sy < 186) {
-        arrowDown3(sx, sy - 18 + bob, a);                            // over the Shop's name
-        return;
-    }
-    // off screen or behind you: which side to turn to (camera space x, like gfx3dProjectEye)
-    float dx = p[0] - cam3.eye[0], dz = p[2] - cam3.eye[2];
-    float x1 = cosf(-cam3.yaw) * dx + sinf(-cam3.yaw) * dz;
-    int dir = x1 >= 0 ? 1 : -1;
-    float ax = dir > 0 ? 392 + bob * 0.5f : 8 - bob * 0.5f;
-    arrowSide3(ax, 120, dir, a);
-    drawTextf(dir > 0 ? AL_RIGHT : AL_LEFT, dir > 0 ? 364 : 36, 113, 0.42f, gold(), "SHOP");
-}
+#include "tutorial.h"                  // a fresh save's tour: Barnaby, the first ore, the Marketplace, Fizzwick, Opal, a look around
 
 static void drawWorldOverlay3(float iod) {
     uiSetTheme(curCave);
@@ -9421,7 +9408,7 @@ static void drawWorldOverlay3(float iod) {
         }
     }
 
-    // NPC speech bubbles (Barnaby, Willow)
+    // NPC speech bubbles (Barnaby, Willow, Opal, Fizzwick)
     for (int who = 0; who < NUM_NPCS && !fishView3; who++) {
         float p[3]; const char* text; int age;
         if (menu == MENU_TALK || !places3dBubble(who, p, &text, &age) || age > 180) continue;
@@ -9546,18 +9533,29 @@ static void drawRoomHud3(float iod) {
             if (here) uiHint(sx, sy + 8, UI_CENTER, k == R3_SPOT_GUIDE ? "{A}Speak" : k == R3_SPOT_ALTAR ? "{A}Upgrade modifiers" : "{A}Leave");
         }
     if (roomPrompt == PROMPT_ALTAR) {                       // the Star Altar
-        drawTextf(AL_CENTER, 200, 4, 0.55f, purple(), "REBIRTH ROOM");
-        rect(24, 150, 352, 64, 10, 4, 20, 225);
-        rect(24, 150, 352, 2, 200, 160, 80, 255);
-        rect(24, 212, 352, 2, 200, 160, 80, 255);
+        int theme = uiTheme(), c = modCost(modLevel[altarSel]);
+        unsigned char rgb[3];
+        modColor(altarSel, rgb);
+        uiSetTheme(UI_CELESTIAL);
+        uiSign(200, 2, "The Star Altar", UI_IC_SHARD);
+        uiPlate(24, 152, 352, 60, 1);
         char e[48];
         modEffect(altarSel, modLevel[altarSel], e, sizeof e);
-        drawTextf(AL_LEFT, 34, 154, 0.42f, purple(), "THE STAR ALTAR");
-        drawTextf(AL_LEFT, 34, 172, 0.45f, white(), "%s, level %d: %s", modName(altarSel), modLevel[altarSel], e);
-        int c = modCost(modLevel[altarSel]);
-        if (c < 0) drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "At its best. Star Shards: %d       B: Close", starShards);
-        else drawTextf(AL_LEFT, 34, 192, 0.4f, gold(), "Next level: %d shards (you have %d)    A: Buy   B: Close", c, starShards);
-        hudDrawNotes(200, 26, 1);
+        uiText(UI_LEFT, 36, 157, 0.46f, C2D_Color32(rgb[0], rgb[1], rgb[2], 255), "%s, level %d", modName(altarSel), modUps(altarSel));
+        uiTextFit(UI_LEFT, 36, 174, 0.42f, 328, uiCol(UIC_TEXT), "%s", e);
+        if (c < 0) uiText(UI_LEFT, 36, 191, 0.4f, uiCol(UIC_GOLD), "At its best");
+        else {
+            float w = uiText(UI_LEFT, 36, 191, 0.4f, uiCol(UIC_DIM), "Next level:");
+            drawShard(36 + w + 11, 198, 255);
+            uiText(UI_LEFT, 36 + w + 21, 191, 0.4f, starShards >= c ? purple() : uiCol(UIC_BAD), "%d", c);
+        }
+        float w = uiText(UI_RIGHT, 364, 191, 0.4f, purple(), "%d", starShards);
+        drawShard(364 - w - 10, 198, 255);
+        uiText(UI_RIGHT, 364 - w - 21, 191, 0.4f, uiCol(UIC_DIM), "You have");
+        uiHint(200, 218, UI_CENTER, "{A} Level up   {B} Close");
+        uiSetTheme(theme);
+        hudDrawNotes(200, 36, 1);
+        hudDrawChatTop(200, 36);
         return;
     }
     int wasTheme = uiTheme();
@@ -9572,6 +9570,8 @@ static void drawRoomHud3(float iod) {
         uiHint(200, 218, UI_CENTER, h);
     }
     hudDrawNotes(200, 36, 3);
+    if (roomPrompt != PROMPT_NONE || roomTalkState() == R3_TALK_WAIT) hudDrawChatTop(200, 36);   // (the guide's words are at the bottom)
+    else hudDrawChat(212);
     uiSetTheme(wasTheme);
 }
 
@@ -9589,16 +9589,17 @@ static void drawRoom3DEye(C3D_RenderTarget* t, float iod) {
 }
 
 static void drawTop3DEye(C3D_RenderTarget* t, float iod) {
-    C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
+    bool world = !progressCoversTop() && !townMenuOpen();   // (a menu that fills the screen: nothing to see behind it)
+    C2D_TargetClear(t, world ? gfx3dSkyClear(&cam3) : C2D_Color32(0, 0, 0, 255));
     C2D_SceneBegin(t);
-    if (!progressCoversTop() && !townMenuOpen()) {      // (a menu that fills the screen: nothing to see behind it)
+    if (world) {
         int was = lagPart(LAG_SKY);
         gfx3dDrawSkyEye(&cam3, frameCount, iod);
         lagPart(LAG_DRAW);
         gfx3dDrawWorld(&cam3, iod, (fishView3 || mateFish3) ? fishHook3 : NULL);
         lagPart(was);
         if (menu != MENU_WARDROBE) drawWorldOverlay3(iod);
-        if (menu != MENU_WARDROBE) drawShopGuide3(iod); // fresh save: arrow to the Shop
+        if (menu != MENU_WARDROBE) drawTutGuide(iod); // a fresh save's tour: what's next, and an arrow to it
     }
     if (roomFade > 0) rect(0, 0, 400, 240, 0, 0, 0, roomFade * 15);   // walking in / out of the Shop
     drawTownHud();
@@ -9650,7 +9651,7 @@ static void drawTop(C3D_RenderTarget* top, C3D_RenderTarget* topR, bool stereo) 
 // ===================================================================
 //  Bottom screen
 // ===================================================================
-static void drawShard(float x, float y, float sc, u8 a);
+static void drawShard(float x, float y, u8 a);
 static void drawRoomBottom(void) {
     if (!gfx3dReady()) {                    // no 3D: the original 2D room
         drawRebirthRoomBottom(frameCount);  // floor, walls, torches, dais, carpet, the guide (scenery.c)
@@ -9672,15 +9673,11 @@ static void drawRoomBottom(void) {
     if (roomPrompt == PROMPT_NONE) drawRoomSides();    // what a rebirth costs and gives, either side of the hall (progress_menus.h)
 }
 
-// A small four-point star (Star Shards)
-static void drawShard(float x, float y, float sc, u8 a) {
-    rect(x - 1 * sc, y - 4 * sc, 2 * sc, 8 * sc, 190, 150, 255, a);
-    rect(x - 4 * sc, y - 1 * sc, 8 * sc, 2 * sc, 190, 150, 255, a);
-    rect(x - 1 * sc, y - 1 * sc, 2 * sc, 2 * sc, 255, 245, 255, a);
-}
+// The little Star Shard that stands in a line of text, centered on x, y (9 x 10 and its dark edge)
+static void drawShard(float x, float y, u8 a) { uiIcon(UI_IC_SHARD_S, floorf(x) - 8, floorf(y) - 8, 1.0f, a / 255.0f); }
 // Level pips: filled up to lvl
 static void drawModPips(float x, float y, int lvl, const unsigned char c[3]) {
-    for (int i = 0; i < MOD_MAX_LVL; i++) {
+    for (int i = 0; i < MOD_MAX_LVL - 1; i++) {
         rect(x + i * 9, y, 7, 5, 20, 12, 34, 255);
         if (i < lvl) rect(x + i * 9 + 1, y + 1, 5, 3, c[0], c[1], c[2], 255);
     }
@@ -10152,46 +10149,49 @@ static void twTopNote(const char* msg) {
     uiShopTheme = 0;
 }
 static void drawAltar(void) {
-    rect(0, 0, 320, 240, 8, 4, 16, 240);
-    drawTextf(AL_LEFT, 10, 6, 0.52f, purple(), "The Star Altar");
-    float w = drawTextf(AL_RIGHT, 310, 9, 0.4f, white(), "%d Star Shard%s", starShards, starShards == 1 ? "" : "s");
-    drawShard(310 - w - 10, 17, 1.2f, 255);
+    int was = uiTheme();
+    uiSetTheme(UI_CELESTIAL);
+    uiScreen(320);
     for (int i = 0; i < NUM_MODS; i++) {
         unsigned char c[3]; modColor(i, c);
-        float x = ALTAR_X_(i), y = ALTAR_Y_(i);
+        u32 col = C2D_Color32(c[0], c[1], c[2], 255);
+        float x = ALTAR_X_(i), y = ALTAR_Y_(i), cx = x + ALTAR_CW / 2;
         bool sel = i == altarSel;
-        if (sel) rect(x - 2, y - 2, ALTAR_CW + 4, ALTAR_CH + 4, 255, 240, 200, 255);
-        rect(x, y, ALTAR_CW, ALTAR_CH, sel ? 62 : 28, sel ? 40 : 18, sel ? 98 : 48, 255);
-        rect(x, y, ALTAR_CW, 3, c[0], c[1], c[2], 255);
-        drawModIcon(i, x + ALTAR_CW / 2, y + 22, 2, 255);
-        drawModPips(x + ALTAR_CW / 2 - 22, y + ALTAR_CH - 11, modLevel[i], c);
-        if (i == runMod) { rect(x, y + 3, 9, 9, 40, 140, 70, 255); rect(x + 3, y + 5, 3, 5, 200, 255, 200, 255); }   // green tab: this run's
+        uiRow(x, y, ALTAR_CW, ALTAR_CH, sel);
+        uiGlow(cx, y + 22, 24, col, sel ? 0.75f : 0.28f);
+        drawModIcon(i, cx, y + 22, 2, 255);
+        drawModPips(cx - 17, y + ALTAR_CH - 11, modUps(i), c);
+        if (i == runMod) uiIcon(UI_IC_CHECK, x + ALTAR_CW - 18, y + 2, 1, 1);      // the one you carry now
     }
     // the chosen one: what it does now, what the next level does and costs
     int m = altarSel, cost = modCost(modLevel[m]);
     unsigned char c[3]; modColor(m, c);
-    rect(8, 146, 304, 53, 26, 16, 44, 255);
-    rect(8, 146, 3, 53, c[0], c[1], c[2], 255);
-    float nw = drawTextf(AL_LEFT, 18, 147, 0.46f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
-    drawTextf(AL_LEFT, 24 + nw, 150, 0.34f, grey(), "level %d", modLevel[m]);
-    if (m == runMod) drawTextf(AL_RIGHT, 306, 150, 0.32f, green(), "ON THIS RUN");
+    uiWell(8, 144, 304, 56);
+    float nw = uiText(UI_LEFT, 18, 148, 0.46f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
+    uiText(UI_LEFT, 24 + nw, 151, 0.36f, uiCol(UIC_DIM), "level %d", modUps(m));
+    if (m == runMod) uiText(UI_RIGHT, 302, 151, 0.34f, uiCol(UIC_GOOD), "On this run");
     char e[48]; modEffect(m, modLevel[m], e, sizeof e);
-    drawTextf(AL_LEFT, 18, 165, 0.36f, white(), "%s", e);
-    if (cost < 0) drawTextf(AL_LEFT, 18, 181, 0.34f, gold(), "At its best");
+    uiTextFit(UI_LEFT, 18, 165, 0.38f, 284, uiCol(UIC_TEXT), "%s", e);
+    if (cost < 0) uiText(UI_LEFT, 18, 181, 0.36f, uiCol(UIC_GOLD), "At its best");
     else {
         modEffect(m, modLevel[m] + 1, e, sizeof e);
-        drawTextf(AL_LEFT, 18, 181, 0.34f, grey(), "Next: %s", e);
+        uiTextFit(UI_LEFT, 18, 181, 0.36f, 284, uiCol(UIC_DIM), "Next: %s", e);
     }
+    uiSign(160, 0, "The Star Altar", UI_IC_SHARD);
     bool can = cost >= 0 && starShards >= cost;
-    rect(8, 204, 170, 30, can ? 40 : 52, can ? 140 : 46, can ? 70 : 66, 255);
-    if (cost < 0) drawTextf(AL_CENTER, 93, 211, 0.45f, gold(), "MAX LEVEL");
-    else {
-        float bw = drawTextf(AL_LEFT, 18, 211, 0.45f, can ? white() : grey(), "Level up (A)");
-        drawShard(18 + bw + 14, 220, 1.2f, can ? 255 : 130);
-        drawTextf(AL_LEFT, 18 + bw + 23, 211, 0.45f, can ? white() : red(), "%d", cost);
+    if (cost < 0) uiButton(8, 204, 170, 30, "Max level", UI_IC_NONE, UIB_OFF);
+    else {                                                   // what it costs, on the button
+        uiButton(8, 204, 170, 30, "", UI_IC_NONE, can ? UIB_ON : UIB_OFF);
+        uiIcon(UI_KEY_A, 28, 211, 1, can ? 1 : 0.5f);
+        uiText(UI_LEFT, 48, 211, 0.48f, uiCol(can ? UIC_TITLE : UIC_OFF), "Level up");
+        uiIcon(UI_IC_SHARD, 118, 211, 1, 1);
+        uiText(UI_LEFT, 138, 211, 0.48f, can ? purple() : uiCol(UIC_BAD), "%d", cost);
     }
-    rect(250, 204, 62, 30, 70, 80, 130, 255);
-    drawTextf(AL_CENTER, 281, 211, 0.45f, white(), "Close");
+    uiGlow(198, 219, 16, purple(), 0.30f + 0.12f * sinf(uiFrame() * 0.05f));         // your shards
+    uiIcon(UI_IC_SHARD, 190, 211, 1, 1);
+    uiTextFit(UI_LEFT, 209, 212, 0.46f, 38, purple(), "%d", starShards);
+    uiButton(250, 204, 62, 30, "Close", UI_IC_NONE, UIB_IDLE);
+    uiSetTheme(was);
 }
 
 
@@ -10261,6 +10261,7 @@ static void cartWhere(char* out, size_t n) {
     int f = (int)c3FloorAt(&g3, cart3dZ());
     if (c3p.riding)             snprintf(out, n, "You're riding");
     else if (g3.partnerRiding)  snprintf(out, n, "%s rides", coopNames(COOP_NAMES_RIDER));
+    else if (cart3dZ() > 0)     snprintf(out, n, "In town");
     else if (f > 0)             snprintf(out, n, "At floor %d", f >= floorNum - 1 ? floorNum : f);   // (it waits just in front of the floor you dig)
     else                        snprintf(out, n, floorNum == cave()->minFloor ? "At floor %d" : "In town", floorNum);
 }
@@ -10778,7 +10779,7 @@ static void drawQuestsPage(void) {
             uiIcon(UI_IC_COIN, x - 2, ty + 28, 1.0f, 1.0f);
             x += 16 + uiText(UI_LEFT, x + 16, ty + 30, 0.36f, uiCol(UIC_GOOD), "$%s", a);
             if (big) {
-                drawShard(x + 13, ty + 36, 1.0f, 255);
+                drawShard(x + 13, ty + 36, 255);
                 uiText(UI_LEFT, x + 21, ty + 30, 0.36f, purple(), "%d Star Shards", q->shards);
             }
         }
@@ -11061,8 +11062,8 @@ static void drawBottom(C3D_RenderTarget* bot) {
     blockArtForWorld();                                    // the world's ores + cave walls in the block atlas
     if (coopLobbyOpen()) { coopDrawLobby(); return; }   // co-op lobby: the whole bottom screen
     if (scene == SCENE_ROOM) {
-        drawRoomBottom();
-        if (roomPrompt != PROMPT_NONE) drawRoomPrompt();
+        if (roomPrompt != PROMPT_NONE) drawRoomPrompt();   // (a whole screen: no map to draw under it)
+        else drawRoomBottom();
         return;
     }
     if (menu == MENU_FISH)    { drawFishing(); return; }   // the fish are in 3D on the top screen
@@ -11070,6 +11071,7 @@ static void drawBottom(C3D_RenderTarget* bot) {
     if (menu == MENU_GEMS)    { drawGemMenu(); return; }    // the Gem Cutter's list and cutting game
     if (menu == MENU_FORGE)   { drawToolWall(); return; }   // the Shop's tool wall: its own touch GUI
     if (menu == MENU_TROPHY)  { drawTrophyMenu(); return; } // the Trophy Walk: pedestals, trophies
+    if (menu == MENU_WELCOME) { drawWelcomeBottom(); return; }   // a fresh save: the tour, or not
     if (drawProgressBottom()) return;                      // Worlds, Stats Board, Trophy Hall, Wardrobe
 
     drawInfoPage();                                        // Home, Bag, Map, Quests, Pets, Co-op
@@ -11122,6 +11124,10 @@ static const struct { s16 x, y, w, h; } PAUSE_BTN[NUM_PAUSE - 1] = { { 22, 40, 2
 #define ASK_H     36
 #define ASK_NO_Y 128
 #define ASK_YES_Y 189
+#define SKIP_X    84                     // "Skip the tour", under the tiles while there is one
+#define SKIP_Y   210
+#define SKIP_W   152
+#define SKIP_H    26
 static int pauseT;                       // frames since the menu opened (it slides in)
 // Returns PA_TITLE / PA_QUIT when main() has to act (after "Are you sure?"), else PA_NONE
 static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
@@ -11144,6 +11150,11 @@ static int pauseInput(u32 kDown, u32 kHeld, touchPosition touch) {
     }
     int pick = PA_NONE, was = pauseSel;
     if (kDown & (KEY_START | KEY_B)) { paused = false; playSfx(SFX_CURSOR); return PA_NONE; }
+    if (tutHere() && ((kDown & KEY_X) || ((kDown & KEY_TOUCH) && inRect(touch, SKIP_X, SKIP_Y, SKIP_W, SKIP_H)))) {
+        tutSkip();
+        paused = false;
+        return PA_NONE;
+    }
     if (kDown & (up | down)) pauseSel = pauseSel ? 0 : 2;        // Resume <-> the tiles
     else if (kDown & left)   pauseSel = pauseSel <= 1 ? NUM_PAUSE - 2 : pauseSel - 1;
     else if (kDown & right)  pauseSel = pauseSel >= NUM_PAUSE - 2 ? 1 : pauseSel + 1;
@@ -11182,7 +11193,7 @@ static void drawPauseBottom(void) {
         uiSign(160, 0, "Are you sure?", UI_IC_NONE);
         uiIcon(pauseAsk == PA_QUIT ? UI_IC_DOOR : coopActive() ? UI_IC_COOP : UI_IC_HOUSE, 144, 40, 2.0f, 1.0f);
         uiText(UI_CENTER, 160, 78, 0.48f, uiCol(UIC_TEXT), "%s", pauseAsk == PA_QUIT ? "This closes the game." : coopActive() ? "You'll leave your team." : "You'll go back to the title screen.");
-        uiText(UI_CENTER, 160, 97, 0.44f, uiCol(UIC_GOOD), "Your progress gets saved first.");
+        uiText(UI_CENTER, 160, 97, 0.44f, uiCol(UIC_GOOD), coopIsGuest() ? "Your progress is saved on the host's 3DS." : "Your progress gets saved first.");
         uiButton(ASK_X, ASK_NO_Y, ASK_W, ASK_H, "No, keep playing", UI_IC_PICK, pauseYes ? UIB_IDLE : UIB_ON);
         uiButton(ASK_X, ASK_YES_Y, ASK_W, ASK_H, pauseLabel(pauseAsk), UI_IC_NONE, pauseYes ? UIB_ON : UIB_IDLE);
         uiHint(160, 169, UI_CENTER, "{UD} Choose   {A} Select   {B} Go back");
@@ -11202,7 +11213,8 @@ static void drawPauseBottom(void) {
         uiTile(PAUSE_BTN[i].x, PAUSE_BTN[i].y + d2, PAUSE_BTN[i].w, PAUSE_BTN[i].h, a, b, i == 1 ? UI_IC_GEAR : co ? UI_IC_COOP : i == 2 ? UI_IC_HOUSE : UI_IC_DOOR, PST(i));
     }
 #undef PST
-    uiHint(160, 202, UI_CENTER, "{DPAD} Choose   {A} Select   {B} Resume");
+    uiHint(160, tutHere() ? 190 : 202, UI_CENTER, "{DPAD} Choose   {A} Select   {B} Resume");
+    if (tutHere()) uiButton(SKIP_X, SKIP_Y, SKIP_W, SKIP_H, "Skip the tour", UI_KEY_X, UIB_IDLE);
 }
 
 // ===================================================================
@@ -11268,12 +11280,44 @@ static void lagLogFrame(bool stereo) {
 }
 #endif
 
+// How many frames the opening intro moves on: 1, or more when a slow frame made it fall behind the clock (the ride's
+// sound and the song play in real time, and the pictures have to land on them)
+static int titleSteps(void) {
+    static u64 from;                                 // when the intro's frame 0 was
+    static int last = -1;
+    int t = titleClock();
+    if (titleIntroDone()) return 1;
+    u64 now = osGetTime();
+    int due = (int)((double)(now - from) * 0.0598261);   // the screen draws 59.83 times a second
+    if (last < 0 || t < last || due - t > 30) { from = now - (u64)(t / 0.0598261); due = t; }   // it starts, or the HOME Menu was open
+    last = t;
+    return due - t > 1 ? due - t : 1;
+}
+
 // The end of every frame: Settings > Brightness and Color over everything that was drawn (gfx3d.c; does nothing at 100%)
+// (bot NULL: the bottom screen keeps the picture it has)
 static void frameEnd(C3D_RenderTarget* top, C3D_RenderTarget* topR, C3D_RenderTarget* bot) {
     gfx3dGrade(top, gSettings.bright, gSettings.color);
     if (topR && gfxIs3D()) gfx3dGrade(topR, gSettings.bright, gSettings.color);
-    gfx3dGrade(bot, gSettings.bright, gSettings.color);
+    if (bot) gfx3dGrade(bot, gSettings.bright, gSettings.color);
     C3D_FrameEnd(0);
+}
+
+// The bottom screen can rest: when a frame's drawing (the CPU's part, then the GPU's) doesn't fit between two pictures
+// of the screen, the town's bottom screen is drawn every other frame, which leaves that time to the world on top.
+// Never while you touch it, change its page or have a menu open. busy = the last whole frame's drawing in ms
+#define BOTTOM_BUSY 15.5f
+#define BOTTOM_AWAKE 30                       // frames it stays at full speed after you did something
+static bool bottomRests(void) {
+    static float busy;
+    static bool  rested;
+    static int   awake, world = -1, tab = -1;
+    if (!rested) busy += (C3D_GetProcessingTime() + C3D_GetDrawingTime() - busy) * 0.2f;
+    if (((hidKeysDown() | hidKeysHeld()) & KEY_TOUCH) || menu != MENU_NONE || paused || scene != SCENE_TOWN || fxTimer > 0 || roomFade > 0
+        || coopLobbyOpen() || curCave != world || infoTab != tab) awake = BOTTOM_AWAKE;
+    else if (awake > 0) awake--;
+    world = curCave; tab = infoTab;
+    return rested = !rested && !awake && busy > BOTTOM_BUSY;
 }
 
 // ===================================================================
@@ -11316,8 +11360,8 @@ int main(void) {
 #endif
     settingsInit();                     // settings.cfg (look speed, volumes, hide controls...)
     resetToNewGame();
-    bool slotLoaded = false;
-    updateInit(saveList(SAVE_SOLO, &(int){ 0 }, NULL, 1) + saveList(SAVE_COOP, &(int){ 0 }, NULL, 1) > 0);   // patch notes after an update (update.c)
+    bool slotLoaded = false, introUnsaved = false;
+    updateInit(saveAny());   // patch notes after an update (update.c)
     openTitle(false);                   // title screen + intro (title.c): shows your last slot's world sky and miner
     saveWorkerStart();
 
@@ -11365,14 +11409,14 @@ int main(void) {
                 updateInput(kDown, touch, playSfx);
                 if (updateRestart()) break;            // installed: close, and the new version starts
             } else if (titleInCoop()) {    // co-op lobby: it reads the buttons itself
-                if (coopTakeStart()) {     // everyone in: the picked co-op save is already loaded
+                if (coopTakeStart()) {     // everyone in: the host's save is loaded, and the guests have their miners
                     slotLoaded = true;
                     coopBegin();
                     titleLeave(playSfx);
-                } else if (!coopLobbyOpen()) {   // lobby closed: back to the co-op saves
-                    refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : -1);
-                    titleBackToCoopPicker();
-                }
+                } else if (coopTakeHostPick()) {   // hosting: which co-op save?
+                    refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : 0);
+                    titleToCoopPicker();
+                } else if (!coopLobbyOpen()) titleBackToMenu();
             } else {   // title menu + save slot picker
                 unsigned tk = 0;
                 if (kDown & (KEY_UP | KEY_CPAD_UP))     tk |= TK_UP;
@@ -11390,8 +11434,7 @@ int main(void) {
             }
             {   // Play / Co-op / Settings / Quit
                 int pick = titleMenuChoice();
-                if (pick == TM_COOP) updateNetPause();   // co-op will want the wireless
-                if (pick == TM_COOP) refreshTitleSlots(SAVE_COOP, saveSlotActiveCoop() > 0 ? saveSlotActiveCoop() : 0);   // co-op saves first
+                if (pick == TM_COOP) { updateNetPause(); coopOpenLobby(); }   // Host / Join (co-op will want the wireless)
                 else if (pick == TM_PLAY) refreshTitleSlots(SAVE_SOLO, saveSlotActive() > 0 ? saveSlotActive() : -1);
 #ifdef HAVE_SETTINGS
                 else if (pick == TM_SETTINGS) settingsOpen();
@@ -11399,17 +11442,26 @@ int main(void) {
                 else if (pick == TM_QUIT) break;
             }
             bool lobby = updating || titleInCoop() || coopLobbyOpen();
+            for (int n = titleSteps(); n > 1; n--) titleUpdate(false, false, playTitleSfx);
+            bool intro = !titleIntroDone();
             titleUpdate(!lobby && (kDown & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_START | KEY_TOUCH)),
-                        !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playSfx);
+                        !lobby && (kDown & (KEY_A | KEY_START | KEY_TOUCH)), playTitleSfx);
+            if (intro && titleIntroDone() && !gSettings.introSeen) {   // seen it once: from the next launch on a button skips it
+                gSettings.introSeen = introUnsaved = true;
+            }
+            if (introUnsaved && (kDown & (KEY_A | KEY_START | KEY_TOUCH))) { settingsSave(); introUnsaved = false; }   // (the SD card is slow: not while the logo shines)
             if (!slotLoaded && titleChosenSlot() >= 0) { startSlot(titleChosenSlot()); slotLoaded = true; }
-            {   // a co-op save was picked: load it, then the lobby
+            {   // a co-op save was picked: load it, then host it
                 int cs = titleChosenCoop();
-                if (cs >= 0) { startCoopSave(cs); coopOpenLobby(); }
+                if (cs >= 0) { startCoopSave(cs); coopHostGame(); }
+                else if (cs == TITLE_COOP_BACK) coopOpenLobby();
             }
             audioUpdate(titleMusic());
+            title3dTick();
             C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
             C2D_TextBufClear(textBuf);
-            {   // stereo 3D title: with the 3D slider up the logo floats out of the screen (titleDrawTopEye)
+            gfx3dUpload();
+            {   // stereo 3D: one picture per eye (titleDrawTopEye)
                 float sl = osGet3DSliderState();
                 bool st3 = sl > 0.01f;
                 gfxSet3D(st3);
@@ -11433,6 +11485,7 @@ int main(void) {
             continue;
         }
 
+        title3dEnd();
         if (!slotLoaded) { startSlot(saveSlotActive()); slotLoaded = true; }
         updateGameStarted();
 #if DEBUG_CHEATS
@@ -11463,7 +11516,7 @@ int main(void) {
         bool frozen = paused && !coopActive();          // solo: the world stops; co-op: soft pause
 
         coopTick();                     // co-op link (does nothing when solo)
-        if (coopTakeEnded()) {          // co-op game over (you or your partner left): save coop.sav, back to the title
+        if (coopTakeEnded()) {          // co-op game over (you or your partner left): the host saves, back to the title
             saveGame();
             saveWorkerWait();
             paused = false;             // (the session can end while you're in the pause menu)
@@ -11508,6 +11561,7 @@ int main(void) {
 #endif
         lagPart(LAG_WAIT);
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        bool rest = bottomRests();
         lagPart(LAG_UPLOAD);
 #if DEBUG_CHEATS
         lagGpu(C3D_GetDrawingTime());
@@ -11527,11 +11581,13 @@ int main(void) {
             C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
             C2D_SceneBegin(bot);
             drawPauseBottom();
-        } else drawBottom(bot);
+        } else if (!rest) drawBottom(bot);
         uiHintMap(NULL);
-        C2D_SceneBegin(bot);
-        drawFx(160, 120);
-        titleDrawFadeIn(320);
+        if (!rest) {
+            C2D_SceneBegin(bot);
+            drawFx(160, 120);
+            titleDrawFadeIn(320);
+        }
         lagPart(LAG_OTHER);
 #if DEBUG_CHEATS
         if (gSettings.showFps) {        // Settings > Show FPS
@@ -11547,19 +11603,20 @@ int main(void) {
         perfDrawEnd();
 #endif
         lagPart(LAG_FINISH);
-        frameEnd(top, topR, bot);
+        frameEnd(top, topR, rest ? NULL : bot);
 #if DEBUG_CHEATS
         lagLogFrame(stereo);
 #endif
     }
 
     updateExit();
+    if (settingsActive() || introUnsaved) settingsSave();   // closed from the HOME Menu with Settings still open
+    coopExit();                          // (first: it brings in the guests' last progress, or sends yours)
     if (slotLoaded) saveGame();          // resume exactly where you left off (never over a slot that wasn't opened)
     saveWorkerStop();
 #if DEBUG_CHEATS
     lagExit();
 #endif
-    coopExit();
     audioExit();
     batteryExit();
     C2D_TextBufDelete(textBuf);
@@ -11571,6 +11628,7 @@ int main(void) {
     blockArtExit();
     uiExit();
     townArtExit();
+    upIconExit();
     fontExit();
     C2D_Fini();
     C3D_Fini();
