@@ -26,7 +26,7 @@ static C3D_Tex  facTex, txTex[NUM_TX];
 static C3D_Tex  boardTex;                // TEX_BOARD: board writing (boards3d.c), see gfx3dSetBoardTex
 static bool     boardTexReady;
 static const uint32_t* boardPix;         // waiting to be uploaded (NULL = nothing new)
-static int      boardW, boardH, boardY0, boardY1;   // rows [y0, y1) changed
+static int      boardW, boardH, boardX0, boardX1, boardY0, boardY1;   // columns [x0, x1) of rows [y0, y1) changed
 static C3D_Tex* texFor[NUM_TEX3];
 static uint32_t* facPix;                 // scratch for facades.c, bldg3d_tex.c and plaza3d_tex.c
 static uint32_t* txPix;                  // scratch for tex3d.c
@@ -50,28 +50,41 @@ static int   lastWorld;
 static bool  haveLook;
 
 // ---- textures ----
-static void uploadPart(C3D_Tex* t, int level, int w, const uint32_t* pix, int x0, int y0, int x1, int y1) {
+// The world's textures live in the video memory (VRAM), which the GPU reads faster than the main memory. The CPU can't
+// write there: a row of 8x8 tiles at a time goes to vramRow, and the GPU copies it over (so never between
+// C3D_FrameBegin and C3D_FrameEnd, where a copy would wait for the end of the frame). Two rows in turn: a copy may
+// still be running when C3D_SyncTextureCopy returns, but the next one only starts when it's done
+#define VRAM_ROW (512 * 8)
+static u32* vramRow;
+static int  vramTurn;
+_Static_assert(FACADE_ATLAS_W * 8 <= VRAM_ROW && PLAZA_W * 8 <= VRAM_ROW && BLDG_ATLAS * 8 <= VRAM_ROW, "the widest sheet fits a row");
+static bool inVram(const void* p) { return (u32)p - OS_VRAM_VADDR < OS_VRAM_SIZE; }
+static void uploadLevel(C3D_Tex* t, int level, int w, int h, const uint32_t* pix) {
     u32* dst = (u32*)C3D_Tex2DGetImagePtr(t, level, NULL);    // 8x8 tiles, Morton order inside (same as blockart.c)
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++) {
-            u32 tile = ((y >> 3) * (w >> 3) + (x >> 3)) << 6;
-            u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
-            dst[tile + m] = pix[y * w + x];
-        }
-    C3D_TexFlush(t);
+    bool vram = inVram(dst);
+    for (int y0 = 0; y0 < h; y0 += 8, dst += w * 8) {
+        u32* row = vram ? vramRow + (vramTurn ^= 1) * VRAM_ROW : dst;
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < w; x++) {
+                u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+                row[((x >> 3) << 6) + m] = pix[(y0 + y) * w + x];
+            }
+        GSPGPU_FlushDataCache(row, w * 8 * sizeof(u32));
+        if (vram) C3D_SyncTextureCopy(row, 0, dst, 0, w * 8 * sizeof(u32), GX_TRANSFER_RAW_COPY(1));
+    }
 }
-static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) { uploadPart(t, 0, w, pix, 0, 0, w, h); }
+static void uploadPix(C3D_Tex* t, int w, int h, const uint32_t* pix) { uploadLevel(t, 0, w, h, pix); }
 
 // The plaza floor and its smaller copies (facPix holds the sheet, txPix has room for them)
 static void plazaUpload(void) {
     if (!texFor[TEX_PLAZA]) return;
     const uint32_t* from = facPix;
     uint32_t* to = txPix;
-    uploadPart(&plazaTex, 0, PLAZA_W, facPix, 0, 0, PLAZA_W, PLAZA_H);
+    uploadLevel(&plazaTex, 0, PLAZA_W, PLAZA_H, facPix);
     for (int l = 1, w = PLAZA_W, h = PLAZA_H; l <= PLAZA_MIPS; l++) {
         plaza3dHalf(from, w, h, to);
         w /= 2; h /= 2;
-        uploadPart(&plazaTex, l, w, to, 0, 0, w, h);
+        uploadLevel(&plazaTex, l, w, h, to);
         from = to; to += w * h;
     }
 }
@@ -83,7 +96,7 @@ static int   mdDrawQuads;
 static C3D_Tex glowTex;                    // TEX_GLOW: a soft round light
 static void* stAlloc(unsigned n) { return linearAlloc(n); }
 static bool texNew(C3D_Tex* t, int w, int h, GPU_TEXTURE_WRAP_PARAM wrap) {
-    if (!C3D_TexInit(t, w, h, GPU_RGBA8)) return false;
+    if (!C3D_TexInitVRAM(t, w, h, GPU_RGBA8) && !C3D_TexInit(t, w, h, GPU_RGBA8)) return false;
     C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetWrap(t, wrap, wrap);
     return true;
@@ -91,7 +104,8 @@ static bool texNew(C3D_Tex* t, int w, int h, GPU_TEXTURE_WRAP_PARAM wrap) {
 // All the memory the 3D world can't do without; false = something didn't fit
 static bool allocAll(void) {
     ibo = (u16*)linearAlloc(sizeof(u16) * 6 * MESH_MAX_QUADS);
-    if (!ibo) return false;
+    vramRow = (u32*)linearAlloc(2 * VRAM_ROW * sizeof(u32));
+    if (!ibo || !vramRow) return false;
     for (int s = 0; s < 2; s++)
         for (int t = 0; t < NUM_TEX3; t++) if (!(vbo[s][t] = (Vtx3*)linearAlloc(sizeof(Vtx3) * 4 * MESH_CAP[t]))) return false;
     if (!texNew(&facTex, FACADE_ATLAS_W, FACADE_ATLAS_H, GPU_CLAMP_TO_EDGE)) return false;
@@ -149,7 +163,8 @@ void gfx3dInit(void) {
     texFor[TEX_MISC] = texFor[TEX_VOXW] = &txTex[TX_MISC];
     texFor[TEX_WALL] = &txTex[TX_WALL];     texFor[TEX_STONE] = &txTex[TX_STONE];
     texFor[TEX_ROOF] = &txTex[TX_ROOF];
-    if (C3D_TexInitWithParams(&plazaTex, NULL, (C3D_TexInitParams){ PLAZA_W, PLAZA_H, PLAZA_MIPS, GPU_RGBA8, GPU_TEX_2D, false })) {
+    if (C3D_TexInitWithParams(&plazaTex, NULL, (C3D_TexInitParams){ PLAZA_W, PLAZA_H, PLAZA_MIPS, GPU_RGBA8, GPU_TEX_2D, true })
+        || C3D_TexInitWithParams(&plazaTex, NULL, (C3D_TexInitParams){ PLAZA_W, PLAZA_H, PLAZA_MIPS, GPU_RGBA8, GPU_TEX_2D, false })) {
         C3D_TexSetFilter(&plazaTex, GPU_NEAREST, GPU_NEAREST);
         C3D_TexSetFilterMipmap(&plazaTex, GPU_NEAREST);
         C3D_TexSetLodBias(&plazaTex, PLAZA_LOD_BIAS);
@@ -189,6 +204,7 @@ void gfx3dExit(void) {
     for (int s = 0; s < 2; s++) for (int t = 0; t < NUM_TEX3; t++) linearFree(vbo[s][t]);
     if (gradeVbo) { C3D_TexDelete(&gradeTex); linearFree(gradeVbo); gradeVbo = NULL; }
     linearFree(ibo);
+    linearFree(vramRow);
     free(facPix); free(txPix);
     ready = false;
 }
@@ -292,15 +308,15 @@ void gfx3dUpload(void) {
         }
         lagMark(LAG_M_BOARD);
         if (boardTexReady) {
-            if (texFor[TEX_BOARD] != &boardTex) { boardY0 = 0; boardY1 = boardH; }   // first time: all of it
+            if (texFor[TEX_BOARD] != &boardTex) { boardX0 = boardY0 = 0; boardX1 = boardW; boardY1 = boardH; }   // first time: all of it
             u32* dst = (u32*)boardTex.data;          // only the rows that changed (8x8 tiles, Morton order inside)
             for (int y = boardY0 & ~7; y < boardY1 && y < boardH; y++)
-                for (int x = 0; x < boardW; x++) {
+                for (int x = boardX0; x < boardX1; x++) {
                     u32 tile = ((y >> 3) * (boardW >> 3) + (x >> 3)) << 6;
                     u32 m = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
                     dst[tile + m] = boardPix[y * boardW + x];
                 }
-            C3D_TexFlush(&boardTex);
+            GSPGPU_FlushDataCache(dst + (boardY0 >> 3) * boardW * 8, ((boardY1 + 7) / 8 - (boardY0 >> 3)) * boardW * 8 * sizeof(u32));
             texFor[TEX_BOARD] = &boardTex;
         }
         boardPix = NULL;
@@ -308,10 +324,15 @@ void gfx3dUpload(void) {
 }
 
 // The boards' writing changed: uploaded at the next gfx3dUpload (pix must stay valid until then)
-void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int y0, int y1) {
+void gfx3dSetBoardTex(const uint32_t* pix, int w, int h, int x0, int x1, int y0, int y1) {
     if (!ready || !pix) return;
-    if (boardPix) { if (y0 > boardY0) y0 = boardY0; if (y1 < boardY1) y1 = boardY1; }   // not uploaded yet: merge
-    boardPix = pix; boardW = w; boardH = h; boardY0 = y0 < 0 ? 0 : y0; boardY1 = y1 > h ? h : y1;
+    if (boardPix) {                                  // not uploaded yet: merge
+        if (y0 > boardY0) y0 = boardY0;
+        if (y1 < boardY1) y1 = boardY1;
+        if (x0 > boardX0) x0 = boardX0;
+        if (x1 < boardX1) x1 = boardX1;
+    }
+    boardPix = pix; boardW = w; boardH = h; boardX0 = x0 < 0 ? 0 : x0; boardX1 = x1 > w ? w : x1; boardY0 = y0 < 0 ? 0 : y0; boardY1 = y1 > h ? h : y1;
 }
 
 // originZ: where the vertices' z = 0 is in the world (meshOriginZ for the batches)
@@ -347,6 +368,11 @@ bool gfx3dProject(const C3Camera* cam, const float p[3], float* sx, float* sy) {
 
 // ---- sky (citro2d) ----
 
+static bool skyClear;                      // the screen has the cave's fog color already
+u32 gfx3dSkyClear(const C3Camera* cam) {
+    skyClear = cam->inCave;
+    return skyClear ? C2D_Color32(5, 5, 8, 255) : skyClearColor();
+}
 void gfx3dDrawSky(const C3Camera* cam, int frame) { gfx3dDrawSkyEye(cam, frame, 0.0f); }
 
 // The 2D town's animated sky wrapped round the camera (scenery.c drawSky3D): each
@@ -356,7 +382,11 @@ void gfx3dDrawSkyEye(const C3Camera* cam, int frame, float iod) {
     // citro2d normally writes depth (0.5 at z = 0), which would hide every 3D pixel farther than
     // a few cm (GPU_GREATER): the sky must only write color. Applies when C2D_Flush draws it.
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-    if (cam->inCave) { C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 8, 255)); return; }   // = the cave's fog color
+    if (cam->inCave) {                               // = the cave's fog color
+        if (!skyClear) C2D_DrawRectSolid(0, 0, 0, 400, 240, C2D_Color32(5, 5, 8, 255));
+        skyClear = false;
+        return;
+    }
     float f = 1.0f / tanf(C3_FOVY_DEG * (float)M_PI / 360.0f), fx = f / (400.0f / 240.0f);
     drawSky3D(cam->yaw, cam->pitch, floorf(iod * 0.5f * (1.0f / 3.0f) * fx * 200.0f + 0.5f), frame);
 }

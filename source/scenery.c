@@ -74,9 +74,15 @@ static void R(float x, float y, float w, float h, int r, int g, int b) {
     C2D_DrawRectSolid(x, y, 0.0f, w, h, RGBA(r * ambR >> 8, g * ambG >> 8, b * ambB >> 8, 255));
 }
 // glows on its own (lamps, stars, crystals, lava) and ignores lighting
+static bool  skyOn;             // drawing the 3D sky: what's off the screen is left out,
+static float skyLow;            // and what's below this line: the ground is in front of it
 static void E(float x, float y, float w, float h, int r, int g, int b, int a) {
     if (a <= 0) return;
     if (a > 255) a = 255;
+    if (skyOn) {
+        if (y >= skyLow || y + h <= 0 || x >= 400 || x + w <= 0) return;
+        if (y + h > skyLow) h = skyLow - y;
+    }
     C2D_DrawRectSolid(x, y, 0.0f, w, h, RGBA(r, g, b, a));
 }
 // a pixel-art disc (circle made of 2px rows)
@@ -4055,24 +4061,42 @@ static void skyTownEvent(int frame, float n, float horizon) {
     }
 }
 
+// Below the horizon the sky is one flat color, and most of it is behind the ground. A screen cleared to that color
+// instead of black doesn't need it drawn at all: say so with this, right before drawSky3D
+static bool skyCleared;
+u32 skyClearColor(void) {
+    int r, g, b;
+    skyColor(1, &r, &g, &b);
+    skyCleared = true;
+    return RGBA(r, g, b, 255);
+}
+#define SKY_UNDER 14.0f          // pixels under the horizon where the edge of the ground may still show sky
+static void sky3DPieces(float horizon, int frame);
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
     s3Yaw = yaw; s3Pitch = pitch; s3Dx = eyeDX;
     s3F = 1.0f / tanf(62.0f * (float)M_PI / 360.0f);           // C3_FOVY_DEG
     s3Fx = s3F / (400.0f / 240.0f);
     s3Cy = cosf(-yaw); s3Sy = sinf(-yaw); s3Cp = cosf(-pitch); s3Sp = sinf(-pitch);
     if (DEGS[90] == 0.0f) for (int i = 0; i <= 450; i++) DEGS[i] = sinf(i * (float)M_PI / 180.0f);
-    float n = night();
-    float sx, sy;
 
     // gradient (the 2D sky's colours) in fine 5-pixel bands, horizon where a level gaze meets the sky
     float horizon = 120.0f + tanf(pitch) * s3F * 120.0f;
     for (int i = 0; i < 48; i++) {
-        float y0 = 5.0f * i, y1 = y0 + 5.0f;
-        float v = ((y0 + y1) * 0.5f - (horizon - 170.0f)) / 170.0f;
+        float y0 = 5.0f * i, v = (y0 + 2.5f - (horizon - 170.0f)) / 170.0f;
         int r, g, b;
         skyColor(v < 0 ? 0 : v > 1 ? 1 : v, &r, &g, &b);
-        E(0, y0, 400, 6, r, g, b, 255);
+        if (v >= 1) { if (!skyCleared) E(0, y0, 400, 240 - y0, r, g, b, 255); break; }
+        E(0, y0, 400, 5, r, g, b, 255);
     }
+    skyCleared = false;
+    skyLow = horizon + SKY_UNDER; skyOn = true;
+    sky3DPieces(horizon, frame);
+    skyOn = false;
+}
+// The rest of it: what glows, shines, drifts and flies over the gradient
+static void sky3DPieces(float horizon, int frame) {
+    float n = night();
+    float sx, sy;
 
     // sun / moon position (used by the glows below and drawn later)
     float sunP, moonP; int w;

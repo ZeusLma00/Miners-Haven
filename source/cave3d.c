@@ -1665,7 +1665,6 @@ static void buildTownStatic(void) {
     }
     buildPlaced(1);
     places3dBuildTownPart(s, 1);                                  // the Wardrobe
-    trophy3dBuildStatic();                                       // the Trophy Walk's pedestals (trophy3d.c)
 }
 static void buildTrees(void) {
     // trees and bushes around the edges and on the hill: each world's own voxel kind (deco3d.c, chase #38)
@@ -1837,7 +1836,7 @@ static void buildEntities(void) {
 
 // Bake the static town layer again when what it shows changed (world, night palette, the
 // co-op dock, the Hall of Fame's cups): two passes, see mesh3d.h
-#define TOWN_NEAR_DIST 14.0f            // town cells closer than this show the voxel models at full detail
+#define TOWN_NEAR_DIST 20.0f            // town cells closer than this show the voxel models at full detail
 static unsigned townKey(const C3State* s, bool all) {   // all = also what can change while you look at it
     unsigned h = 2166136261u;
 #define MIX(v) (h = (h ^ (unsigned)(v)) * 16777619u)
@@ -1846,25 +1845,36 @@ static unsigned townKey(const C3State* s, bool all) {   // all = also what can c
 #undef MIX
     return h;
 }
-// The trees, props and lamp posts: placed once per world and detail setting
-static void townModelsBake(void) {
-    static unsigned version;
-    static int detail = -1;
-    static bool have;
-    if (have && version == deco3dVersion() && detail == c3Detail) return;
-    have = false;
-    if (!meshModelsDrop()) return;                                // the last frames still show the old ones
-    for (int lod = -1; lod <= 1 && !have; lod += 2) {              // not enough GPU memory: the simpler copies
-        deco3dForceLod(lod);
-        meshModelsBegin();
-        deco3dBakeBegin();
-        deco3dPlaceAll();
-        buildTrees();
-        deco3dBakeEnd();
-        have = meshModelsEnd();
-    }
+// The trees, props, lamp posts and pedestals: placed once per world and detail setting
+static bool townModelsMake(int lod) {                             // lod: -1 = as the detail setting says, 1 = the simpler copies
+    deco3dForceLod(lod);
+    meshModelsBegin();
+    deco3dBakeBegin();
+    deco3dPlaceAll();
+    buildTrees();
+    trophy3dPlaceAll();
+    deco3dBakeEnd();
     deco3dForceLod(-1);
     lagMark(LAG_M_MODELS);
+    return meshModelsEnd();
+}
+#define MODELS_ASK 30                           // frames between looks at whether there's room for the full models again
+static void townModelsBake(void) {
+    static unsigned version;
+    static int detail = -1, ask;
+    static bool have, simple;                   // simple: there was no GPU memory for the full ones
+    if (have && version == deco3dVersion() && detail == c3Detail) {
+        if (!simple || --ask > 0) return;
+        ask = MODELS_ASK;
+        if (!meshModelsRoom()) return;                            // (room for them beside the simple ones)
+        if (townModelsMake(-1)) simple = false; else ask = MODELS_ASK * 20;
+        return;
+    }
+    have = false;
+    if (!meshModelsDrop()) return;                                // the last frames still show the old ones
+    if (!meshStaticSettled()) return;                             // the last world's town still has its 3 MB: next frame
+    simple = !townModelsMake(-1);
+    if (simple) { townModelsMake(1); ask = MODELS_ASK; }
     have = true; version = deco3dVersion(); detail = c3Detail;
 }
 // The lamp posts come on as it gets dark (the glass lights up at nightfall)

@@ -568,7 +568,7 @@ static const VoxCol* palAt(int model, float x, float z, bool night) {
 void deco3dPlace(int model, float x, float y, float z, float scale, float yaw) {
     if (!baking || model < 0 || model >= NUM_MODELS) return;
     // Medium and High: always the full model, however far away (chase: the simpler copies were an eyesore)
-    int lv = forceLod >= 0 ? forceLod : c3Detail == C3_DETAIL_LOW && model != M_LAMP ? 1 : 0;   // (a lamp's thin post vanishes in the simpler copy)
+    int lv = model == M_LAMP ? 0 : forceLod >= 0 ? forceLod : c3Detail == C3_DETAIL_LOW ? 1 : 0;   // (a lamp's thin post vanishes in the simpler copy: never that one)
     float half = MOD[model].half, height = MOD[model].height;
     if (bakedWorld == 4) celDecoSize(model, &half, &height);
     float r = half * scale, h = height * scale;

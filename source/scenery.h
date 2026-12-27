@@ -135,4 +135,5 @@ const char* depthLayerName(int cave, int floor);                // "Crystal Cave
 // yaw/pitch = camera angles (radians, yaw 0 looks toward -z), eyeDX = stereo
 // shift for this eye in pixels (things at infinity), frame = animation clock.
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame);
+u32  skyClearColor(void);      // clear the screen to this right before drawSky3D: it then leaves out all it can
 void scenerySetTownEvent(int kind, float strength);   // 3D sky: 1 Gold Rush, 2 Meteor Shower (TOWNWX_*), fade 0..1
