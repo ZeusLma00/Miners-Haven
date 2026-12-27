@@ -196,7 +196,7 @@ static const WorldLook WORLDS[NUM_WORLD_LOOKS] = {
         { 82, 60, 82 }, { 68, 50, 68 }, { 56, 40, 56 }, { 56, 100, 72 }, { 112, 92, 112 },
         { { 120, 255, 140 }, { 255, 120, 200 }, { 120, 200, 255 }, { 255, 230, 120 } },
         { 150, 255, 120 }, TREE_SHROOM, WX_SPORES, false, true },
-    {   // Celestial: deep purple space (celsky.c), gold-capped peaks, crystal spires, a ringed planet
+    {   // Celestial: deep purple space (worldsky.c), gold-capped peaks, crystal spires, a ringed planet
         { 54, 28, 120 }, { 142, 84, 206 }, { 8, 3, 26 }, { 58, 22, 98 }, { 80, 30, 140 }, { 244, 112, 190 },
         { 255, 240, 255 }, { 220, 190, 240 },
         { 140, 120, 202 }, { 120, 100, 182 }, { 255, 230, 140 }, { 180, 160, 230 }, { 210, 196, 250 },
@@ -4063,7 +4063,7 @@ static void skyTownEvent(int frame, float n, float horizon) {
     }
 }
 
-bool celSkyOn;
+bool worldSkyOn;
 // Below the horizon the sky is one flat color, and most of it is behind the ground. A screen cleared to that color
 // instead of black doesn't need it drawn at all: say so with this, right before drawSky3D
 static bool skyCleared;
@@ -4076,7 +4076,6 @@ u32 skyClearColor(void) {
 #define SKY_UNDER 14.0f          // pixels under the horizon where the edge of the ground may still show sky
 static void sky3DPieces(float horizon, int frame);
 void drawSky3D(float yaw, float pitch, float eyeDX, int frame) {
-    if (celSkyOn && worldIdx == W_CELESTIAL) { skyCleared = false; return; }                   // (celsky.c's galaxy is there already)
     s3Yaw = yaw; s3Pitch = pitch; s3Dx = eyeDX;
     s3F = 1.0f / tanf(62.0f * (float)M_PI / 360.0f);           // C3_FOVY_DEG
     s3Fx = s3F / (400.0f / 240.0f);

@@ -1,12 +1,12 @@
-; Miner's Haven 3D: vertex shader for the Celestial World's sky (celsky_gpu.c)
-;   v0 = position, v1 = texcoord, v2 = color and one more number (bytes, see celsky.h CelVtx)
-;   out color = v2 x tint; one part of v2 is where it is in its twinkling (stars) or dimming (galaxy)
+; Miner's Haven 3D: vertex shader for the sky's pictures: stars, sun, clouds, mountains, the Celestial World's galaxy (worldsky_gpu.c)
+;   v0 = position, v1 = texcoord, v2 = color and one more number (bytes, see worldsky.h SkyVtx)
+;   out color = v2 x tint; one part of v2 is where it is in its twinkling (stars) or dimming (galaxy, lights on the mountains)
 
 ; Uniforms
 .fvec projection[4], modelView[4]
 .fvec tint                ; what v2 is multiplied with (after bytes became 0..1)
 .fvec twink               ; x = time (0..1), y = how much of the light comes and goes, w = the stars' alpha (0 for the rest)
-.fvec phase               ; which part of v2 is where in that time: the stars' w, the galaxy's x...
+.fvec phase               ; which part of v2 is where in that time: the stars' w, the others' x...
 .fvec white               ; ...whose color is then white (0, 0, 0 for the rest)
 
 ; Constants
