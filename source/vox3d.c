@@ -661,24 +661,38 @@ int voxBakeWorld(const VoxMesh* m, int q0, int q1, const VoxXf* xf, VoxWQ* out) 
     }
     return k;
 }
-void voxDrawWorld(const VoxWQ* q, int n, const VoxCol* pal, const float light[3]) {
+void voxDrawSpin(const VoxWQ* q, int n, const VoxCol* pal, const float light[3], const VoxSpin* sp) {
     if (!uvReady) return;
     if (U8F[255] == 0.0f) for (int i = 0; i < 256; i++) U8F[i] = i / 255.0f;
     Vtx3 one[4], *run;
     int room = meshRun(voxTex, &run), used = 0;
     const float wu = wuv[0][0], wv = wuv[0][1], oz = meshOriginZ();
+    const float c = cosf(sp->yaw), s = sinf(sp->yaw), ax = sp->at[0], ay = sp->at[1], az = sp->at[2];
+    const float ex = eyeX - ax, ey = eyeY - ay, ez = eyeZ - az;
+    const float lx = c * ex - s * ez, lz = s * ex + c * ez;                       // the camera as the model sees it
+    const float fade = sp->underH > 0 ? 1.0f / sp->underH : 0;
     for (int k = 0; k < n; k++, q++) {
-        if (eyeX * q->n[0] + eyeY * q->n[1] + eyeZ * q->n[2] < q->d) continue;   // turned away from the camera
+        if (lx * q->n[0] + ey * q->n[1] + lz * q->n[2] < q->d) continue;         // turned away from the camera
         if (run && used >= room) break;
         Vtx3* o = run ? run + used * 4 : one;
         used++;
         const VoxCol* col = &pal[q->col];
-        float r = U8F[col->r], g = U8F[col->g], b = U8F[col->b];
+        float r = U8F[col->r], g = U8F[col->g], b = U8F[col->b], ur = 0, ug = 0, ub = 0;
+        bool lit = false;
         if (col->glow == 1) { r *= 1.12f; g *= 1.12f; b *= 1.12f; }
-        else { float s = q->shade; r *= light[0] * s; g *= light[1] * s; b *= light[2] * s; }
+        else {
+            const float wn[3] = { c * q->n[0] + s * q->n[2], q->n[1], c * q->n[2] - s * q->n[0] };
+            float f = shadeFor(wn), u = 0.65f - 0.35f * q->n[1];                   // the light from below: most on what faces down
+            lit = fade > 0;
+            ur = r * u * sp->under[0]; ug = g * u * sp->under[1]; ub = b * u * sp->under[2];
+            r *= light[0] * f; g *= light[1] * f; b *= light[2] * f;
+        }
         for (int i = 0; i < 4; i++, o++) {
-            o->x = q->p[i][0]; o->y = q->p[i][1]; o->z = q->p[i][2] - oz;
+            const float* p = q->p[i];
+            o->x = c * p[0] + s * p[2] + ax; o->y = p[1] + ay; o->z = c * p[2] - s * p[0] + az - oz;
             o->u = wu; o->v = wv; o->r = r; o->g = g; o->b = b;
+            float up = lit ? 1.0f - p[1] * fade : 0;
+            if (up > 0) { if (up > 1) up = 1; up *= up; o->r += ur * up; o->g += ug * up; o->b += ub * up; }
         }
         if (!run) putQuad(one);                         // (deco3d box-tests each model)
     }

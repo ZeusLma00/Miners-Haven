@@ -93,8 +93,10 @@ typedef struct {
 } VoxMatFx;
 void voxMatFx(const VoxMatFx* fx);
 
-// Models placed once and kept in world space (a static prop): bake its quads [q0, q1) with xf into
-// out (returns how many), then draw them every frame without transforming anything again.
+// A model that floats and turns on the spot: bake its quads [q0, q1) with xf round (0, 0, 0) into out
+// (returns how many), then draw them every frame at `at`, turned by yaw. Light from under it fades out
+// on the way up. Costs little more than a still model: faces turned away are skipped before any of it.
 typedef struct { float p[4][3]; float n[3], d, shade; unsigned char col; } VoxWQ;
 int  voxBakeWorld(const VoxMesh* m, int q0, int q1, const VoxXf* xf, VoxWQ* out);
-void voxDrawWorld(const VoxWQ* q, int n, const VoxCol* pal, const float light[3]);
+typedef struct { float at[3], yaw; float under[3], underH; } VoxSpin;   // under: that light's color, underH: how high it reaches (0 = none)
+void voxDrawSpin(const VoxWQ* q, int n, const VoxCol* pal, const float light[3], const VoxSpin* s);

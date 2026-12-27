@@ -225,26 +225,43 @@ static void drawStatic(void) {
     for (int k = 0; k < MESH_MK_KINDS; k++)
         drawRuns(v, first, count, meshModelsRuns(k, first, count, MESH_RUNS), meshModelsLightOf(k), k == MESH_MK_LIT ? meshLampsColor() : none, &tex[TEX_VOXW]);
 }
-// The lamps' halos, added on top (gfx3d.c drawGlow): flat on the screen, so one depth and size each will do
+// The lamps' halos and the light under the trophies, added on top (gfx3d.c drawGlow)
 static void drawGlow(void) {
+    static const int TRI[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
     Batch3* b = meshBatch(TEX_GLOW);
     for (int q = 0; q + 3 < b->n; q += 4) {
-        float c[4], v4[4], sx[2], sy[2], w = 1, d = 0;
-        for (int i = 0; i < 2; i++) {
-            const Vtx3* s = &b->v[q + i * 2];
-            float p[4] = { s->x, s->y, s->z, 1 };
+        float sx[4], sy[4], iw[4], z[4];
+        bool behind = false;
+        for (int i = 0; i < 4; i++) {
+            const Vtx3* s = &b->v[q + i];
+            float p[4] = { s->x, s->y, s->z, 1 }, v4[4], c[4];
             mul4(V, p, v4); mul4(P, v4, c);
-            w = c[3]; d = c[2];
-            sx[i] = (c[0] / w * 0.5f + 0.5f) * W; sy[i] = (1 - (c[1] / w * 0.5f + 0.5f)) * H;
+            if (c[3] < 0.1f) { behind = true; break; }
+            iw[i] = 1 / c[3]; z[i] = c[2];
+            sx[i] = (c[0] * iw[i] * 0.5f + 0.5f) * W; sy[i] = (1 - (c[1] * iw[i] * 0.5f + 0.5f)) * H;
         }
-        if (w < 0.1f) continue;
-        float cx = (sx[0] + sx[1]) / 2, cy = (sy[0] + sy[1]) / 2, r = fabsf(sy[1] - sy[0]) / 2, f = 1 - (w - fogNear) / (fogFar - fogNear);
-        f = f < 0 ? 0 : f > 1 ? 1 : f;
-        for (int y = (int)fmaxf(0, cy - r); y < H && y < cy + r; y++) for (int x = (int)fmaxf(0, cx - r); x < W && x < cx + r; x++) {
-            float k = 1 - sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy)) / r;
-            if (k <= 0 || zbuf[y * W + x] < d) continue;
-            const float* rgb = &b->v[q].r;
-            for (int i = 0; i < 3; i++) { float o = fb[(y * W + x) * 3 + i] + 255 * rgb[i] * k * k * f; fb[(y * W + x) * 3 + i] = o > 255 ? 255 : (unsigned char)o; }
+        if (behind) continue;
+        for (int t = 0; t < 2; t++) {
+            int A = TRI[t][0], B = TRI[t][1], C = TRI[t][2];
+            float area = (sx[B] - sx[A]) * (sy[C] - sy[A]) - (sx[C] - sx[A]) * (sy[B] - sy[A]);
+            if (fabsf(area) < 1e-3f) continue;
+            int x0 = (int)fmaxf(0, fminf(sx[A], fminf(sx[B], sx[C]))), x1 = (int)fminf(W - 1, fmaxf(sx[A], fmaxf(sx[B], sx[C])));
+            int y0 = (int)fmaxf(0, fminf(sy[A], fminf(sy[B], sy[C]))), y1 = (int)fminf(H - 1, fmaxf(sy[A], fmaxf(sy[B], sy[C])));
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+                float px = x + 0.5f, py = y + 0.5f;
+                float wb = ((px - sx[A]) * (sy[C] - sy[A]) - (sx[C] - sx[A]) * (py - sy[A])) / area;
+                float wc = ((sx[B] - sx[A]) * (py - sy[A]) - (px - sx[A]) * (sy[B] - sy[A])) / area, wa = 1 - wb - wc;
+                if (wa < 0 || wb <= 0 || wc < 0) continue;
+                float w = 1 / (wa * iw[A] + wb * iw[B] + wc * iw[C]);
+                wa *= iw[A] * w; wb *= iw[B] * w; wc *= iw[C] * w;
+                if (zbuf[y * W + x] < wa * z[A] + wb * z[B] + wc * z[C]) continue;
+                const Vtx3* v = &b->v[q];
+                float u = wa * v[A].u + wb * v[B].u + wc * v[C].u - 0.5f, o = wa * v[A].v + wb * v[B].v + wc * v[C].v - 0.5f;
+                float k = 1 - 2 * sqrtf(u * u + o * o), f = 1 - (w - fogNear) / (fogFar - fogNear);
+                if (k <= 0 || f <= 0) continue;
+                f = f > 1 ? 1 : f;
+                for (int i = 0; i < 3; i++) { float n = fb[(y * W + x) * 3 + i] + 255 * (&v->r)[i] * k * k * f; fb[(y * W + x) * 3 + i] = n > 255 ? 255 : (unsigned char)n; }
+            }
         }
     }
 }
