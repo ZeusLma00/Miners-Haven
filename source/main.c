@@ -505,7 +505,7 @@ static int  keyBannerWorld;
 static int  bossKeyWorld = -1;          // the boss on this floor dropped this world's key (cleared overlay)
 // Rebirth modifiers (chase #50, rebmods.c): pick one of three when you're reborn, it lasts the
 // whole run. The Star Altar in the Rebirth Room levels them up for Star Shards.
-static int  modLevel[NUM_MODS];         // 1..MOD_MAX_LVL (all start at 1)
+static int  modLevel[NUM_MODS];         // 1..MOD_MAX_LVL (1 = no upgrade bought; players see modUps, which starts at 0)
 static int  runMod = -1;                // this run's modifier (-1 = none yet)
 static int  debugBossWorld __attribute__((unused));             // debug cheat: which world's boss mechanic to try next
 static int  pendingMod = -1;            // picked at the guide, takes effect at the rebirth
@@ -513,6 +513,7 @@ static int  starShards;
 static int  modOffers[MOD_OFFER];       // the guide's offer for this rebirth...
 static int  modOfferRb = -1;            // ...rolled for this many rebirths (so leaving the room doesn't reroll it)
 static int  modSel, altarSel;           // cursor on the pick cards / the altar list
+static int  modUps(int m) { return modLevel[m] - 1; }      // upgrades bought at the Star Altar: the level on screen
 static int  runModPct(int m) { return runMod == m ? modValue(m, modLevel[m]) : 100; }
 static int  runModCrit(void) { return runMod == MOD_LUCK ? modValue(MOD_LUCK, modLevel[MOD_LUCK]) : 0; }
 static bool cavesAllCheat = false;      // debug cheat: every cave is open in the Caves portal
@@ -2746,6 +2747,7 @@ static void wipeSave(void) {
     remove(SAVE_PATH);
 
     resetToNewGame();
+    saveDirty = true;                 // the fresh game takes the old one's place on the SD card right away
     playSfx(SFX_PORTAL);
     setToast("Save wiped. Fresh start!");
 }
@@ -2764,6 +2766,9 @@ static void resetToNewGame(void) {
     floorCleared = (targetsLeft == 0);
     clearTimer = 0;
     holdTimer = 0;
+    comboMeter = 0;
+    comboIdle = 999;
+    cartWarned = false;
 
     petTX = -1;
     buildPool();
@@ -7070,7 +7075,7 @@ static void buyModLevel(int m) {
     modLevel[m]++;
     char e[48];
     modEffect(m, modLevel[m], e, sizeof e);
-    setToast("%s is now level %d: %s", modName(m), modLevel[m], e);
+    setToast("%s is now level %d: %s", modName(m), modUps(m), e);
     playSfx(SFX_BUY);
     saveDirty = true;
 }
@@ -9587,7 +9592,7 @@ static void drawRoomHud3(float iod) {
         uiPlate(24, 152, 352, 60, 1);
         char e[48];
         modEffect(altarSel, modLevel[altarSel], e, sizeof e);
-        uiText(UI_LEFT, 36, 157, 0.46f, C2D_Color32(rgb[0], rgb[1], rgb[2], 255), "%s, level %d", modName(altarSel), modLevel[altarSel]);
+        uiText(UI_LEFT, 36, 157, 0.46f, C2D_Color32(rgb[0], rgb[1], rgb[2], 255), "%s, level %d", modName(altarSel), modUps(altarSel));
         uiTextFit(UI_LEFT, 36, 174, 0.42f, 328, uiCol(UIC_TEXT), "%s", e);
         if (c < 0) uiText(UI_LEFT, 36, 191, 0.4f, uiCol(UIC_GOLD), "At its best");
         else {
@@ -9722,7 +9727,7 @@ static void drawRoomBottom(void) {
 static void drawShard(float x, float y, u8 a) { uiIcon(UI_IC_SHARD_S, floorf(x) - 8, floorf(y) - 8, 1.0f, a / 255.0f); }
 // Level pips: filled up to lvl
 static void drawModPips(float x, float y, int lvl, const unsigned char c[3]) {
-    for (int i = 0; i < MOD_MAX_LVL; i++) {
+    for (int i = 0; i < MOD_MAX_LVL - 1; i++) {
         rect(x + i * 9, y, 7, 5, 20, 12, 34, 255);
         if (i < lvl) rect(x + i * 9 + 1, y + 1, 5, 3, c[0], c[1], c[2], 255);
     }
@@ -10205,7 +10210,7 @@ static void drawAltar(void) {
         uiRow(x, y, ALTAR_CW, ALTAR_CH, sel);
         uiGlow(cx, y + 22, 24, col, sel ? 0.75f : 0.28f);
         drawModIcon(i, cx, y + 22, 2, 255);
-        drawModPips(cx - 22, y + ALTAR_CH - 11, modLevel[i], c);
+        drawModPips(cx - 17, y + ALTAR_CH - 11, modUps(i), c);
         if (i == runMod) uiIcon(UI_IC_CHECK, x + ALTAR_CW - 18, y + 2, 1, 1);      // the one you carry now
     }
     // the chosen one: what it does now, what the next level does and costs
@@ -10213,7 +10218,7 @@ static void drawAltar(void) {
     unsigned char c[3]; modColor(m, c);
     uiWell(8, 144, 304, 56);
     float nw = uiText(UI_LEFT, 18, 148, 0.46f, C2D_Color32(c[0], c[1], c[2], 255), "%s", modName(m));
-    uiText(UI_LEFT, 24 + nw, 151, 0.36f, uiCol(UIC_DIM), "level %d", modLevel[m]);
+    uiText(UI_LEFT, 24 + nw, 151, 0.36f, uiCol(UIC_DIM), "level %d", modUps(m));
     if (m == runMod) uiText(UI_RIGHT, 302, 151, 0.34f, uiCol(UIC_GOOD), "On this run");
     char e[48]; modEffect(m, modLevel[m], e, sizeof e);
     uiTextFit(UI_LEFT, 18, 165, 0.38f, 284, uiCol(UIC_TEXT), "%s", e);
