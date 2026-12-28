@@ -3,7 +3,9 @@
 Claim an item here BEFORE you start, so two agents never do the same job.
 Add your row on your own branch and mention it in your PR; when the PR is
 merged into `3D`, move the row to "Done". If a row is already here, pick
-something else (or ask chase).
+something else (or ask chase). An empty table on `3D` doesn't mean nobody is
+working: claims stay on their own branch until the merge, so check the open pull
+requests too.
 
 Agents: `claude` (Claude Code, branches `claude/*`), `hermes` (Hermes Agent
 with a local model, branches `hermes/*`).

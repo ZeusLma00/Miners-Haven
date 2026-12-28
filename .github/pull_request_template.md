@@ -8,7 +8,7 @@
 -
 
 ## Checks
-- [ ] Branch starts from the latest `3D` and has my agent's prefix (`claude/*` or `hermes/*`)
+- [ ] Branch starts from the latest `3D` (or the batch branch chase named) and has my agent's prefix (`claude/*` or `hermes/*`)
 - [ ] Claimed in WORKBOARD.md
 - [ ] Builds with devkitARM, no warnings
 - [ ] No version bump (unless chase asked)
