@@ -16,15 +16,19 @@ same branch and never take the same job.
    - Hermes / local model: `hermes/<topic>`
    - Start every branch from the latest `origin/3D`:
      `git fetch origin 3D && git checkout -b hermes/<topic> origin/3D`
+   - Exception: while a release batch is being combined on its own branch (for
+     example `claude/v183-final`), `3D` is behind it. If chase says your work goes
+     into that batch, start from the batch branch and open your PR into it.
    - Only push to branches with your own prefix. Never push to, rebase or
      force-push another agent's branch.
 3. **Claim the job first** in [WORKBOARD.md](WORKBOARD.md): add a row
    (item, agent, branch, files you expect to touch) in a tiny commit on your
-   branch AND mention it in your PR. If an item is already claimed, pick
-   another one or ask chase.
+   branch AND mention it in your PR. Claims on other branches don't show on
+   `3D`'s board, so also look at the open pull requests and the board on any open
+   batch branch. If an item is already claimed, pick another one or ask chase.
 4. **Stay small.** One to-do item (or a small group) per branch. Small PRs
    merge cleanly; big ones conflict.
-5. **Hot files.** `source/main.c` (~10k lines) and `source/coop.c` are edited
+5. **Hot files.** `source/main.c` (the biggest file by far) and `source/coop.c` are edited
    by almost every feature. Before you open a PR: `git fetch origin 3D &&
    git merge origin/3D`, fix conflicts, rebuild. If two open PRs both touch the
    same function, say so in the PR so chase can merge them one at a time.
@@ -97,8 +101,9 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
 - `make cia` compiles a separate release copy in `build-release/` with
   `DEBUG_CHEATS=0`, so the debug `.3dsx` and the `.cia` can't get mixed up.
 - The build must have **zero warnings** (chase's devkitARM gcc shows them all).
-- You can't run the game in CI. chase tests on a real 3DS and on the Azahar
-  emulator. Don't claim something "works in game" unless chase tested it;
+- There is no automatic test run of the game. chase tests on a real 3DS and on
+  the Azahar emulator. An agent can run Azahar too, but it doesn't show every
+  freeze a real 3DS has. Don't claim something "works in game" unless chase tested it;
   say "builds clean".
 
 ### Release file names (chase's rule)
@@ -116,7 +121,8 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
   Don't edit the version anywhere else.
 - **Don't bump the version on your branch** unless chase asks. Batches of
   work are squashed into one release commit with one bump:
-  big feature batches bump MINOR (V1.6.0), small fixes bump MICRO (V1.5.4).
+  chase picks the number. If chase hasn't, suggest MINOR for a big feature batch
+  (V1.6.0) and MICRO for small fixes (V1.5.4).
 - **The in-game updater depends on this:** the release tag must be the version
   (`v1.8.1`), the attached `.cia`'s name must start with `MinersHaven3D`, and the
   `.cia` must be built from that same version, or players' games will ignore it.
@@ -154,7 +160,12 @@ make cia                     # -> MinersHaven3D.cia (release, cheat menu OFF; ne
   60 FPS. There's a Graphics detail setting; new decorations should respect it.
 - **Art detail:** new models must match the detail of the Wardrobe
   characters (`wardrobe3d.c`, 1/28-scale voxels). No flat billboards.
-- **Saves:** save compatibility isn't needed yet (chase resets saves each
+- **Saving something new:** add a put line in `buildSave()` and a get line with a
+  default in `applySave()`. Things are saved by name, so don't rename a save key,
+  ore, upgrade, tool, pet or world without also reading the old name (like
+  `CAVE_OLD_NAMES`), and never reuse an old key for something else.
+- **Saves:** players have released versions and update in-game, so an old save
+  must load in every new version (nobody should have to start over with a new
   build), but co-op saves must stay separate from single-player saves.
 - **No balance simulations** (bot playthroughs, economy sims) unless chase
   asks for one.
